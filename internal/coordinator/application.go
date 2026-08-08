@@ -196,12 +196,25 @@ func StartApplication(
 	if options.Random == nil {
 		options.Random = rand.Read
 	}
+	// The instance lock sits beside the database, so its directory must exist
+	// before the lock is taken. Open would create it, but it runs after this
+	// point, and locking into a directory that is not there yet fails.
+	if err := storage.EnsureDatabaseDirectory(options.DatabasePath); err != nil {
+		return nil, err
+	}
 	instanceLock := flock.New(
 		options.DatabasePath+".instance.lock",
 		flock.SetPermissions(0o600),
 	)
 	locked, err := instanceLock.TryLock()
-	if err != nil || !locked {
+	// A lock that could not be attempted and a lock another process holds are
+	// different outcomes and must not report the same cause. Collapsing them
+	// told the operator to hunt for a rival coordinator that did not exist.
+	if err != nil {
+		_ = instanceLock.Close()
+		return nil, fmt.Errorf("acquire coordinator instance lock: %w", err)
+	}
+	if !locked {
 		_ = instanceLock.Close()
 		return nil, errors.New("another Codeflux coordinator owns this database")
 	}

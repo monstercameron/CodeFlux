@@ -25,6 +25,49 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260808-009
+Date: 2026-08-08
+Status: REPO-049 complete
+Change-ID: CL-20260808-001
+Commit: pending
+Request-or-TODO: REPO-049
+Goal: Stop `codeflux start` reporting a missing directory as a rival
+  coordinator
+Assumptions: The single-instance lock itself is correct and wanted; only where
+  it is taken and how its two failure modes are reported are wrong
+Decisions: Two defects, one symptom, fixed together because either alone still
+  misreports. The lock file sits beside the database, and StartApplication took
+  it before storage.Open created the parent directory, so a first run into a
+  fresh root could never lock. Separately, `err != nil || !locked` collapsed
+  "could not attempt the lock" into "another process holds it", which is what
+  turned a missing directory into a hunt for a process that did not exist.
+  Directory creation was extracted to storage.EnsureDatabaseDirectory rather
+  than restated in the coordinator, so the 0o700 mode and the
+  restrictToCurrentUser narrowing stay defined once; ensureDatabaseFile now
+  calls it too and its behaviour is unchanged
+Files-or-schemas: internal/storage/paths.go, internal/coordinator/application.go,
+  internal/coordinator/application_instance_lock_test.go (new)
+Validation: `go test ./internal/coordinator/ -run TestREPO049` and the existing
+  TestAUDIT009a startup flow pass; `go test ./internal/storage/` passes whole;
+  `go build ./...` and gofmt clean. PROVEN TO DISCRIMINATE: removing the
+  EnsureDatabaseDirectory call fails the fresh-root test with the exact reported
+  message, and the second test independently fails unless the lock is still
+  taken and still refuses a second holder -- so a fix that simply stopped
+  locking cannot pass
+Failures-or-discarded-approaches: Creating the directory inside the coordinator
+  with a bare os.MkdirAll was rejected: it would have left the database
+  directory world-readable on a path that the storage layer deliberately
+  narrows, and would have put the permission decision in two places
+Known-limitations: Verified at the coordinator boundary rather than by driving
+  `codeflux start` end to end. Both CLI entry points (cmd/codeflux/start.go and
+  cmd/codeflux-local) reach this code through StartApplication and neither
+  creates the directory itself, so the boundary is the whole of the defect.
+  databaseSidecarPaths still does not list the .instance.lock file, so that one
+  file is not narrowed to the current user alongside the -wal and -shm sidecars;
+  that is a separate observation and not repaired here
+Next-safe-step: REPO-041c, the seed server's orphaned-process cleanup, which is
+  the other locally reproducible defect in this group
+
 Dev-Log: DL-20260803-190
 Date: 2026-08-04
 Status: Committed as CL-20260803-180

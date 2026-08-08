@@ -50,8 +50,29 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260803-180
+Change-ID: CL-20260808-001
 Commit: pending
+Date: 2026-08-08
+Type: Fix -- startup reported a missing directory as a rival coordinator
+Request-or-TODO: REPO-049
+Outcome: Starting into a data directory that does not exist yet now creates it
+  and starts. It previously failed with "another Codeflux coordinator owns this
+  database" and exit 1 with no coordinator running and the port free, because
+  the single-instance lock is taken on a file beside the database and was taken
+  before storage.Open created that directory. A lock that could not be attempted
+  and a lock another process holds are now reported as the different outcomes
+  they are, instead of sharing the contention message.
+Affected-behavior: `codeflux start` and `codeflux-dev serve` on a fresh root.
+  Genuine contention is unchanged and still refuses with the same wording.
+Compatibility-or-migration: None. storage.EnsureDatabaseDirectory is new and
+  exported; ensureDatabaseFile now calls it with no change in behaviour.
+Verification: New TestREPO049 pair in internal/coordinator, proven to
+  discriminate in both directions; existing TestAUDIT009a startup flow and the
+  whole internal/storage package pass; go build and gofmt clean.
+Dev-Log: DL-20260808-009
+
+Change-ID: CL-20260803-180
+Commit: ba048aa
 Date: 2026-08-04
 Type: Fix -- three tool rules were stated only in the refusal that enforced them
 Request-or-TODO: Standing goal to optimise the prompting

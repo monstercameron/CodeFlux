@@ -81,12 +81,23 @@ func isAbsoluteForOS(goos, candidate string) bool {
 		(candidate[2] == '\\' || candidate[2] == '/')
 }
 
-func ensureDatabaseFile(path string) error {
+// EnsureDatabaseDirectory creates the directory that will hold the database and
+// narrows it to the current user.
+//
+// It is exported because the coordinator needs the directory to exist before
+// Open does: it takes its single-instance lock on a file beside the database,
+// and locking a path whose parent directory does not exist fails in a way that
+// is indistinguishable from a rival process already holding the lock.
+func EnsureDatabaseDirectory(path string) error {
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return classify("create application-data directory", err)
 	}
-	if err := restrictToCurrentUser(directory); err != nil {
+	return restrictToCurrentUser(directory)
+}
+
+func ensureDatabaseFile(path string) error {
+	if err := EnsureDatabaseDirectory(path); err != nil {
 		return err
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
