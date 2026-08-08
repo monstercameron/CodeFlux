@@ -25,6 +25,49 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260808-011
+Date: 2026-08-08
+Status: REPO-041c complete
+Change-ID: CL-20260808-002
+Commit: pending
+Request-or-TODO: REPO-041c
+Goal: Make `codeflux-dev seed --serve` survive a hard kill of a previous run
+Assumptions: The stale-lock design that landed unreviewed in checkpoint 5577f21
+  is the right one; this task reviews and completes it rather than replacing it
+Decisions: Kept the reclaimable pidfile and the path-matched worker sweep as
+  built. Three changes. (1) The record is now written before anything is built
+  or spawned instead of after StartMountedThread returned: the coordinator runs
+  in this process so its PID is known from the start, and the worker's build
+  path is fixed by root before the worker exists, so the earlier placement
+  costs nothing and covers the build-and-drive window the later one left blind.
+  The file's own doc comment already described the earlier placement, so the
+  code was the thing that disagreed with the design. (2) writeSeedServeLock
+  creates its sibling directory, which does not exist on a clean checkout.
+  (3) A record naming the current process is skipped rather than killed
+Files-or-schemas: cmd/codeflux-dev/seed_stale_lock.go, cmd/codeflux-dev/devtools.go,
+  cmd/codeflux-dev/seed_stale_lock_record_test.go (new),
+  cmd/codeflux-dev/seed_stale_lock_windows_test.go
+Validation: The whole ./cmd/codeflux-dev package is green.
+  TestSweepStaleSeedLockLetsTheNextRunRemoveTheRoot is the ticket's claim end to
+  end with no coordinator: a live process holding an executable under root makes
+  os.RemoveAll fail, ASSERTED rather than assumed, and the sweep turns that into
+  a success. TestSeedServeLockIsWritableBeforeAnythingCreatesTheRoot covers the
+  directory fix and doubles as the self-PID discrimination. A call-order guard
+  over devtools.go covers the placement, because that defect lives at the call
+  site and is invisible to a test of the function itself
+Failures-or-discarded-approaches: The self-kill was found by a test, not by
+  reading: the first version of the record test wrote a record naming the test
+  process and the sweep taskkilled the test binary, which reported a bare FAIL
+  with no output at all. That is the exact shape the guard now prevents
+Known-limitations: The sweep cannot distinguish a previous run's orphan from a
+  concurrent live `seed --serve` on the same root and would reclaim the latter;
+  isolate with --root. Not re-run end to end as two real `seed --serve`
+  invocations here, because another lane is holding the shared frontend assets
+  and port 47311 and a seed run rebuilds those assets in place. That
+  reproduction was already performed by hand when the mechanism landed
+Next-safe-step: REPO-035, which needs no server, then the browser suite for
+  REPO-041/041a/041b once the other lane's frontend session is finished
+
 Dev-Log: DL-20260808-009
 Date: 2026-08-08
 Status: REPO-049 complete

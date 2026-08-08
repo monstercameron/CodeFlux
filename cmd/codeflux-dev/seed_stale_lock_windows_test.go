@@ -183,3 +183,46 @@ func TestKillProcessesByExecutablePathIgnoresUnrelatedPaths(t *testing.T) {
 		t.Fatal("an unrelated running process was killed by a non-matching path")
 	}
 }
+
+// TestSweepStaleSeedLockLetsTheNextRunRemoveTheRoot is the ticket's own claim,
+// end to end and without a coordinator: a live process holding an executable
+// under root makes os.RemoveAll(root) fail with the exact "Access is denied"
+// REPO-041c reports, and the sweep is what turns that failure into a success.
+//
+// This is the integration the two mechanism tests above do not cover. They
+// prove a process can be killed; this proves killing it is sufficient for the
+// thing the next `seed --serve` actually needs to do, in the order runSeed
+// does it.
+func TestSweepStaleSeedLockLetsTheNextRunRemoveTheRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "seed")
+	workerPath := deterministicSeedWorkerPath(root, seedWorkerExecutableName())
+	if err := os.MkdirAll(filepath.Dir(workerPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "sleeper.go")
+	if err := os.WriteFile(source, []byte(
+		"package main\n\nimport \"time\"\n\nfunc main() { time.Sleep(5 * time.Minute) }\n"),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("go", "build", "-o", workerPath, source).CombinedOutput(); err != nil {
+		t.Fatalf("build the orphan fixture at the worker path: %v\n%s", err, output)
+	}
+	orphan := startSleeper(t, workerPath)
+
+	// The unswept state, asserted rather than assumed: Windows refuses to
+	// delete the image file of a running process, which is the whole defect.
+	if err := os.RemoveAll(root); err == nil {
+		t.Fatal("root was removable while a process still ran from inside it")
+	}
+
+	if err := writeSeedServeLock(root, workerPath); err != nil {
+		t.Fatal(err)
+	}
+	sweepStaleSeedLock(io.Discard, root)
+	waitForProcessGone(t, orphan.Process.Pid)
+
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatalf("root is still not removable after the sweep: %v", err)
+	}
+}

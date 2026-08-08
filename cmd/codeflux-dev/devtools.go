@@ -172,6 +172,15 @@ func runSeedServe(
 		fmt.Fprintf(stderr, "%s: clear %s: %v\n", label, root, err)
 		return exitFailure
 	}
+	// Recorded before anything is built or spawned, not after the run is up.
+	// The coordinator runs inside this process, so its PID is known from the
+	// start, and the worker's build path is fixed by root before the worker
+	// exists -- while a record written only once StartMountedThread returned
+	// left the whole build-and-drive window, the longest part of the command
+	// and the likeliest moment for a hard kill, with nothing to reclaim.
+	if err := writeSeedServeLock(root, workerExecutablePath); err != nil {
+		fmt.Fprintf(stderr, "%s: record stale-lock pidfile: %v\n", label, err)
+	}
 
 	buildCtx, cancelBuild := context.WithTimeout(context.Background(), 3*time.Minute)
 	workerPath, err := buildSeedWorkerExecutable(buildCtx, repository, root)
@@ -227,13 +236,6 @@ func runSeedServe(
 		fmt.Fprintf(stderr, "%s: drive the seeded requirement: %v\n", label, err)
 		return exitFailure
 	}
-	// Written only now, once the coordinator (and, inside it, the worker) is
-	// actually up: a lock recorded before StartMountedThread could name a PID
-	// that never became this run's coordinator at all.
-	if err := writeSeedServeLock(root, workerExecutablePath); err != nil {
-		fmt.Fprintf(stderr, "%s: record stale-lock pidfile: %v\n", label, err)
-	}
-
 	seconds := defaultSeedServeSeconds
 	if raw := os.Getenv(seedServeSecondsEnvironment); raw != "" {
 		if parsed, parseErr := strconv.Atoi(raw); parseErr == nil && parsed > 0 {

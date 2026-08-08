@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260808-001
+Change-ID: CL-20260808-002
 Commit: pending
+Date: 2026-08-08
+Type: Fix -- the seed server's stale-lock record covered the wrong window
+Request-or-TODO: REPO-041c
+Outcome: `codeflux-dev seed --serve` records its reclaimable pidfile before it
+  builds or spawns anything, instead of after the run was already driven, so a
+  hard kill during the build-and-drive window now leaves a record the next run
+  can act on. The record's directory is created rather than assumed, and a
+  record naming the running process is skipped instead of killed.
+Affected-behavior: `codeflux-dev seed --serve` only. The stale-lock sweep, the
+  exact-executable-path verification, and the worker path match are unchanged.
+Compatibility-or-migration: None. The record's on-disk shape is unchanged.
+Verification: New end-to-end test proves os.RemoveAll(root) fails while a
+  process runs from inside root and succeeds after the sweep; new record and
+  call-order tests; the four pre-existing kill tests and the whole
+  ./cmd/codeflux-dev package pass.
+Dev-Log: DL-20260808-011
+
+Change-ID: CL-20260808-001
+Commit: 8ba64a8
 Date: 2026-08-08
 Type: Fix -- startup reported a missing directory as a rival coordinator
 Request-or-TODO: REPO-049

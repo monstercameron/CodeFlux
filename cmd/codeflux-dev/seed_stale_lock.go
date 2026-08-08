@@ -62,6 +62,14 @@ func writeSeedServeLock(root, workerExecutablePath string) error {
 	if err != nil {
 		executable = ""
 	}
+	// The record is a sibling of root, so its directory survives
+	// os.RemoveAll(root) -- but on a clean checkout that directory may not
+	// exist yet at all, and the record is written before anything else creates
+	// it. A run that could not record its own PID is exactly the run whose
+	// orphans nothing can reclaim.
+	if err := os.MkdirAll(filepath.Dir(seedServeLockPath(root)), 0o755); err != nil {
+		return fmt.Errorf("create seed-serve lock directory: %w", err)
+	}
 	record := seedServeLockRecord{
 		CoordinatorPID:            os.Getpid(),
 		CoordinatorExecutablePath: executable,
@@ -114,6 +122,13 @@ func sweepStaleSeedLock(stdout io.Writer, root string) {
 		// reclaim by PID; remove it so it does not keep confusing every
 		// future invocation, and fall through to the path-matched worker
 		// sweep below, which does not depend on it.
+		_ = os.Remove(lockPath)
+	} else if record.CoordinatorPID == os.Getpid() {
+		// A record naming this very process is never a stale orphan, and the
+		// executable-path check cannot tell the two apart -- it matches most
+		// exactly when the caller is the process it would kill. The record is
+		// written before the run is driven, so this is reachable, and reaching
+		// it once would terminate the run mid-sweep with no output at all.
 		_ = os.Remove(lockPath)
 	} else if record.CoordinatorPID > 0 && record.CoordinatorExecutablePath != "" {
 		killed, killErr := killProcessByPID(record.CoordinatorPID, record.CoordinatorExecutablePath)
