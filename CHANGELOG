@@ -50,8 +50,30 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260808-003
+Change-ID: CL-20260808-004
 Commit: pending
+Date: 2026-08-08
+Type: Fix -- TODOS.md declared four task identifiers twice
+Request-or-TODO: REPO-050
+Outcome: REPO-024, REPO-027a and REPO-037 were each declared twice, once open
+  with the diagnosis and once closed with the resolution, so the same work read
+  as both finished and not started and any count of open tickets overstated by
+  three. REPO-031 named two unrelated tickets, so cross-references to it could
+  not be resolved to a single piece of work. Each duplicate pair is merged into
+  the entry carrying the resolution; the colliding worktree ticket is renumbered
+  to REPO-051, leaving 031 with the atom-comment rule that every released ledger
+  entry means. REPO-024 is now a standing unchecked item carrying its last
+  verification, because a recurring check is never complete.
+Affected-behavior: TODOS.md only. No source, schema, or gate behaviour changes.
+Compatibility-or-migration: References to REPO-031 meaning the worktree
+  prohibition now read REPO-051. No released ledger entry was rewritten.
+Verification: New TestREPO050_EveryTaskIdentifierIsDeclaredExactlyOnce guards
+  it, and discriminates -- run against TODOS.md at the previous commit it
+  reports all four collisions.
+Dev-Log: DL-20260808-014
+
+Change-ID: CL-20260808-003
+Commit: 50ea686
 Date: 2026-08-08
 Type: Fix -- the browser packages' wasm-only source was never vetted
 Request-or-TODO: REPO-035

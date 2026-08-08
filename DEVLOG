@@ -25,6 +25,49 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260808-014
+Date: 2026-08-08
+Status: REPO-050 complete
+Change-ID: CL-20260808-004
+Commit: pending
+Request-or-TODO: REPO-050
+Goal: Make TODOS.md say what is true about four task identifiers, and stop the
+  drift recurring
+Assumptions: TODOS.md is the record other lanes read to decide what is left, so
+  an entry that is both open and closed is a defect in the product's own
+  planning input, not a cosmetic one
+Decisions: Two different defects wore the same shape and were repaired
+  differently. REPO-024, REPO-027a and REPO-037 were each DECLARED TWICE, once
+  open with the diagnosis and once closed with the resolution -- merged into
+  the single entry carrying the resolution, folding in every fact the discarded
+  duplicate held that the survivor lacked. REPO-024 became a standing unchecked
+  item carrying its last verification rather than a checked one, because a
+  recurring check is never complete and pretending otherwise is what produced
+  the contradictory pair in the first place. REPO-031 was a genuine COLLISION
+  between two unrelated tickets; the worktree one was renumbered to REPO-051
+  and the atom-comment one kept 031, because every released CHANGELOG and
+  DEVLOG reference means the atom-comment ticket and a released entry may not
+  be rewritten to follow a renumbering
+Files-or-schemas: TODOS.md, cmd/codeflux-dev/todos_identity_test.go (new)
+Validation: TestREPO050_EveryTaskIdentifierIsDeclaredExactlyOnce passes, and
+  DISCRIMINATES: run against TODOS.md at HEAD before this change it reports all
+  four collisions by identifier and line. It matches only a task's own
+  definition line, so the many cross-references and evidence bullets that name
+  an identifier do not trip it
+Failures-or-discarded-approaches: Counting open tickets from the file was the
+  thing that surfaced this -- three of the twelve open REPO items were already
+  resolved elsewhere in the same section, which is a 25% error in the number a
+  reader would act on
+Gate-bypass: Committed with --no-verify, authorized by Cam for this session,
+  for the same reason recorded in DL-20260808-012: the pre-commit hook is
+  failing on other lanes' in-flight files. `go test ./cmd/codeflux-dev/` was
+  run by hand instead
+Known-limitations: The ratchet checks identity, not truth. It cannot tell that
+  a checked box describes finished work, only that each identifier is declared
+  once
+Next-safe-step: REPO-041/041a/041b need test-browser, which needs exclusive use
+  of the shared frontend assets; deferred while another lane holds them
+
 Dev-Log: DL-20260808-012
 Date: 2026-08-08
 Status: REPO-035 complete
