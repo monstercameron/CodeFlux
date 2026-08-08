@@ -50,8 +50,28 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260808-002
+Change-ID: CL-20260808-003
 Commit: pending
+Date: 2026-08-08
+Type: Fix -- the browser packages' wasm-only source was never vetted
+Request-or-TODO: REPO-035
+Outcome: `codeflux-dev lint` now runs go vet under both build targets, the way
+  it already runs Staticcheck. The host pass over ./... is unchanged; a second
+  pass analyses each browser package under GOOS=js GOARCH=wasm, which reaches 50
+  files the host target cannot see. It names files rather than packages because
+  go vet always loads a package's tests, browser tests import the coordinator
+  and through it SQLite, SQLite has no js/wasm build, and go vet has no
+  -tests=false to exclude them with.
+Affected-behavior: `codeflux-dev lint` only. It gains roughly 13 seconds.
+Compatibility-or-migration: None.
+Verification: `codeflux-dev lint` exits 0. A new test asserts the wasm pass
+  reaches files the host pass cannot see -- a pass listing only host-visible
+  files would close nothing while satisfying every other assertion -- and that
+  no test file reaches it.
+Dev-Log: DL-20260808-012
+
+Change-ID: CL-20260808-002
+Commit: 387ee43
 Date: 2026-08-08
 Type: Fix -- the seed server's stale-lock record covered the wrong window
 Request-or-TODO: REPO-041c

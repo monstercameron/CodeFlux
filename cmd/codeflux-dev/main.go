@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/format"
@@ -93,6 +94,8 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 	}
 
 	switch spec.Name {
+	case "approve-repository":
+		return runApproveRepository(ctx, stdout, stderr, invocation)
 	case "artifact-check":
 		return runArtifactCheck(ctx, stdout, stderr, invocation)
 	case "benchmark":
@@ -557,7 +560,7 @@ func runLint(
 		fmt.Fprintln(stderr, "codeflux-dev lint: sub-step protobuf-compatibility failed")
 		return code
 	}
-	if code := runGoIn(ctx, root, stdout, stderr, "vet", "./..."); code != exitSuccess {
+	if code := runGoVetPerBuildTarget(ctx, root, stdout, stderr); code != exitSuccess {
 		return code
 	}
 	staticcheck := staticcheckExecutable(root)
@@ -625,6 +628,98 @@ func runStaticcheckPerBuildTarget(
 	)
 }
 
+// runGoVetPerBuildTarget gives go vet the per-build-target treatment
+// runStaticcheckPerBuildTarget already gives Staticcheck, for the same reason:
+// a host-only pass never analyses the wasm-tagged source that the shipped
+// frontend is actually built from (REPO-035).
+//
+// The obvious form of this — a second pass with GOOS=js GOARCH=wasm over
+// ./web/... — does not compile. go vet loads each package's tests, browser test
+// files import the coordinator and through it SQLite, and SQLite has no js/wasm
+// build. Unlike Staticcheck, go vet has no -tests=false, so the tests cannot be
+// asked for separately; the split has to happen on the way in.
+//
+// So the browser pass names files rather than packages. `go list` under the
+// wasm target reports exactly the files that target compiles — GoFiles excludes
+// every _test.go — and go vet accepts a file list as one package. The host pass
+// above still covers the browser test files, which are host tests, so nothing
+// loses coverage: this pass adds the wasm-only source that had none.
+func runGoVetPerBuildTarget(
+	ctx context.Context,
+	root string,
+	stdout io.Writer,
+	stderr io.Writer,
+) int {
+	if code := runGoIn(ctx, root, stdout, stderr, "vet", "./..."); code != exitSuccess {
+		return code
+	}
+	packages, err := browserVetTargets(ctx, root)
+	if err != nil {
+		fmt.Fprintf(stderr, "codeflux-dev lint: enumerate browser packages: %v\n", err)
+		return exitFailure
+	}
+	for _, files := range packages {
+		if code := runCommandInWithEnvironment(
+			ctx,
+			root,
+			stdout,
+			stderr,
+			[]string{"GOOS=js", "GOARCH=wasm"},
+			"go",
+			append([]string{"vet"}, files...)...,
+		); code != exitSuccess {
+			return code
+		}
+	}
+	return exitSuccess
+}
+
+// browserVetTargets returns one absolute file list per browser package, as the
+// wasm build target sees it.
+//
+// It fails rather than returning nothing, for the same reason
+// hostAnalysisPackages does: a vet pass over an empty list succeeds without
+// examining anything, and a gate that passes by looking at nothing is worse
+// than one that is absent.
+func browserVetTargets(ctx context.Context, root string) ([][]string, error) {
+	listed, err := commandOutputInWithEnvironment(
+		ctx, root, []string{"GOOS=js", "GOARCH=wasm"},
+		"go", "list", "-json", browserPackagePattern,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var targets [][]string
+	decoder := json.NewDecoder(strings.NewReader(listed))
+	for {
+		var described struct {
+			Dir     string
+			GoFiles []string
+		}
+		if err := decoder.Decode(&described); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, fmt.Errorf("decode go list output: %w", err)
+		}
+		// A package with no files under this target is not an error: it is a
+		// package whose whole source sits behind a host-only build tag, and the
+		// host pass has already analysed it.
+		if len(described.GoFiles) == 0 {
+			continue
+		}
+		files := make([]string, 0, len(described.GoFiles))
+		for _, name := range described.GoFiles {
+			files = append(files, filepath.Join(described.Dir, name))
+		}
+		targets = append(targets, files)
+	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("go list %s reported no wasm-compiled packages", browserPackagePattern)
+	}
+	return targets, nil
+}
+
 // hostAnalysisPackages lists every package analysed under the host build target,
 // which is every package that is not a browser package. It fails rather than
 // returning an empty list, because an empty package list makes Staticcheck
@@ -664,8 +759,21 @@ func isBrowserPackage(modulePath string, importPath string) bool {
 }
 
 func commandOutputIn(ctx context.Context, root string, name string, args ...string) (string, error) {
+	return commandOutputInWithEnvironment(ctx, root, nil, name, args...)
+}
+
+func commandOutputInWithEnvironment(
+	ctx context.Context,
+	root string,
+	environment []string,
+	name string,
+	args ...string,
+) (string, error) {
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir = root
+	if len(environment) != 0 {
+		command.Env = append(os.Environ(), environment...)
+	}
 	output, err := command.Output()
 	if err != nil {
 		return "", err

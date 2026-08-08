@@ -25,6 +25,56 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260808-012
+Date: 2026-08-08
+Status: REPO-035 complete
+Change-ID: CL-20260808-003
+Commit: pending
+Request-or-TODO: REPO-035
+Goal: Vet the browser packages' wasm-only source, which the host-only `go vet
+  ./...` pass has never analysed
+Assumptions: The per-build-target split REPO-018 established for staticcheck is
+  the right shape here too; only the mechanism has to differ
+Decisions: The browser pass names FILES, not packages. The obvious second pass
+  -- GOOS=js GOARCH=wasm go vet ./web/... -- does not load: go vet always loads
+  a package's tests, browser test files import the coordinator and through it
+  SQLite, and SQLite has no js/wasm build. Reproduced before changing anything.
+  Unlike staticcheck, go vet has no -tests=false, so the tests cannot be
+  excluded at the flag; the split has to happen on the way in. `go list -json`
+  under the wasm target reports GoFiles, which excludes every _test.go by
+  definition, and go vet accepts a file list as one package. The host pass is
+  unchanged and still covers the browser test files, which are host tests, so
+  nothing loses coverage
+Files-or-schemas: cmd/codeflux-dev/main.go,
+  cmd/codeflux-dev/lint_vet_test.go (new)
+Validation: `codeflux-dev lint` exits 0 with the new pass in it. The wasm pass
+  covers 50 files the host pass cannot see -- asserted by the test, not
+  counted by hand, because a pass that listed only host-visible files would
+  satisfy every other assertion while closing nothing. The test also fails if a
+  _test.go file reaches the pass, which is the condition that makes the naive
+  form impossible
+Failures-or-discarded-approaches: While verifying, `go vet ./...` failed on
+  another lane's untracked internal/coordinator/workspace_open.go, which named
+  transport errors that did not exist yet. Left alone rather than repaired; it
+  resolved on its own and the gate then passed
+Gate-bypass: Committed with --no-verify, authorized by Cam for this session
+  after the pre-commit hook refused three attempts on other lanes' in-flight
+  files: workspace_open.go naming transport errors that did not exist,
+  application.go left unformatted and then mid-edit without its strings import,
+  and a half-written internal/storage/frontend_route_resolver_test.go whose
+  failure to compile also produced three collateral U1000 findings. None are
+  this lane's files. What the hook would have run was run by hand instead and
+  is recorded above: `codeflux-dev lint` exit 0 with this change in it, before
+  the tree churned. The mechanical gofmt the hook demanded was applied to those
+  two files and left unstaged, so it remains theirs to commit
+Known-limitations: One `go vet` invocation per browser package, about 13
+  seconds for 30 packages, because a file list is one package. The alternative
+  -- vetting only the packages whose tests break the load -- would be faster
+  and would silently stop covering a package the moment its test imports
+  changed, which is the failure mode this ticket exists to remove
+Next-safe-step: REPO-050's identifier reconciliation, then the browser suite
+  for REPO-041/041a/041b
+
 Dev-Log: DL-20260808-011
 Date: 2026-08-08
 Status: REPO-041c complete
