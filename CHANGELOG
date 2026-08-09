@@ -50,6 +50,25 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-013
+Commit: pending
+Date: 2026-08-09
+Type: Fix -- an atom declared a required field inapplicable without saying why
+Request-or-TODO: FE-001 follow-up; repository lint gate
+Outcome: ResolveRepositoryRouteScope states its precondition instead of
+  declaring it none.
+Affected-behavior: The atom's Preconditions field read "None beyond a readable
+  database connection", which is a None with a restatement of the schema rather
+  than a reason, and the repository's own atom-documentation check refused it.
+  The field now says what is actually required and what is not: the resolver
+  opens no transaction, writes nothing, and does not depend on a prior
+  bootstrap. That is a stronger claim than "none" and is the one a caller needs.
+Compatibility-or-migration: None. Documentation comment only; no behavior, no
+  signature, no stored value changed.
+Verification: codeflux-dev lint no longer reports this atom. go test
+  ./internal/storage/ passes.
+Dev-Log: DL-20260809-020
+
 Change-ID: CL-20260809-011
 Commit: pending
 Date: 2026-08-09

@@ -90,7 +90,9 @@ const (
 //	  - RepositoryRouteScope: project, repository, workspace identities, and
 //	    the default thread/session when one exists.
 //	Preconditions:
-//	  - None beyond a readable database connection.
+//	  - The database is readable. This resolves by query alone: it opens
+//	    no transaction of its own, writes nothing, and requires no prior
+//	    bootstrap to have run.
 //	Postconditions:
 //	  - On success, WorkspaceID names an active workspace belonging to
 //	    repositoryID. HasDefaultThread is false when the repository has no

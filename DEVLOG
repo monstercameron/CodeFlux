@@ -25,6 +25,27 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-020
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-013
+Goal: Clear this lane's only outstanding repository-lint failure.
+Request: Surfaced by codeflux-dev lint after the checkpoint commit, once the
+  failures ahead of it in the gate were resolved by their own lane.
+Assumptions: The check is right to refuse it. A required field answered "None"
+  is only honest when the reason is substantive, and "none beyond a readable
+  database connection" restates the schema rather than telling a caller
+  anything they could act on.
+Decisions: The field states real preconditions rather than a better-worded
+  None, because there are some worth naming -- no transaction, no write, no
+  prior bootstrap. Writing a reason for the None would have satisfied the
+  checker while leaving the caller with less.
+Files: internal/storage/frontend_route_resolver.go.
+Validation: codeflux-dev lint, go test ./internal/storage/.
+Limitations: Two staticcheck U1000 failures remain in another lane's in-flight
+  files, so the gate as a whole still does not pass.
+Next safe step: None for this lane.
+
 Dev-Log: DL-20260809-016
 Date: 2026-08-09
 Status: Complete; checkpoint, not a feature
