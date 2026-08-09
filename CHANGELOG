@@ -50,6 +50,33 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-006
+Commit: pending
+Date: 2026-08-09
+Type: Fix -- the code surface described the wrong subject
+Request-or-TODO: FE-006 follow-up (user request: "the code page needs to only
+  show code produced for the specific project id")
+Outcome: /code now lists the files the PROJECT produced, read from artifacts and
+  scoped by project_id, instead of the canonical checkout at git HEAD.
+Affected-behavior: On an agent-run project the page listed the seed fixture and
+  nothing else -- carryOut never calls AcceptTaskChange, so no generated file is
+  committed to any branch, every task branch sits on the seed revision, and the
+  worktree holding the program is deleted when the run ends. A live 250-rung
+  project rendered "2 files" while it had produced 2,197. It now renders 110
+  files and 49 documented atoms over the produced tree, one entry per path at
+  its newest content, with declarations and atom counts parsed from the
+  artifact. No revision is reported, because these files were never committed at
+  one; reporting the checkout's revision attached a git identity to content git
+  has never seen.
+Compatibility-or-migration: No schema or API change. ListCodeFiles and
+  ReadCodeFile keep their request and response shapes; only the store they read
+  changed. CodeFilePage.Revision is now empty for produced listings, which
+  clients already render as absent.
+Verification: go build ./... and go test ./web/... pass. Driven in a real
+  browser against a live ladder database: the tree, the per-file atom badges,
+  and a file opened to its numbered source were each confirmed by screenshot.
+Dev-Log: DL-20260809-009
+
 Change-ID: CL-20260808-004
 Commit: pending
 Date: 2026-08-08

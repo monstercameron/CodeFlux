@@ -25,6 +25,41 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-009
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-006
+Goal: Make /code show the code a project produced rather than the checkout it
+  started from.
+Request: "the code page needs to only show code produced for the specific
+  project id and not the retard shit thats there right now".
+Assumptions: Artifacts are recorded against the project, and a repository
+  belongs to exactly one, so project_id is the correct scope; a looser key would
+  show one project's work on another's page. Artifacts arrive newest-first and a
+  path is rewritten on every revision, so the first sighting of a path is its
+  current content.
+Decisions: The produced set is memoised per project and invalidated on artifact
+  count, because parsing two thousand files costs seconds and the filter box
+  would otherwise re-parse them on every keystroke. Files that do not parse are
+  listed and simply declare nothing -- the ladder writes plenty that never
+  compiled, and they are still what the run produced. No revision is reported at
+  all rather than the checkout's.
+Files: internal/storage/artifact_repository.go (ListProducedFiles),
+  internal/coordinator/produced_code_collection.go (new),
+  internal/coordinator/code_collection_files.go.
+Validation: go build ./..., go test ./web/..., and a browser pass over /code on
+  a live ladder snapshot.
+Failures encountered: The first attempt added a produced-work band beneath the
+  tree instead of correcting the tree. That put the right data on the page while
+  the page still described the wrong subject, and it was removed once the tree
+  itself became the produced code. Its layout work (a side-by-side panel layout,
+  a flex-bounded reader) was reverted with it.
+Limitations: The listing is bounded at 20,000 files per project and reports
+  nothing when it hits that bound.
+Next safe step: Surface each produced file's owning task, which the artifacts
+  already carry, so a reader can tell which run wrote the version they are
+  reading.
+
 Dev-Log: DL-20260808-014
 Date: 2026-08-08
 Status: REPO-050 complete

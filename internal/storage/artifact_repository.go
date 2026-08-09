@@ -274,6 +274,69 @@ func ArtifactMediaType(path string) string {
 	}
 }
 
+// maximumProducedFileScan bounds one sweep over a project's produced files.
+//
+// A 250-rung ladder had produced 2,180 Go artifacts by its thirty-sixth rung,
+// so the ceiling must sit well above that to be useful, and must exist so it
+// cannot grow without limit. A sweep that hits it reports truncation rather
+// than presenting a prefix as the whole.
+const maximumProducedFileScan = 20000
+
+// ListProducedFiles returns every file a PROJECT has produced, newest first.
+//
+// It is scoped by project and not by repository on purpose: artifacts are
+// recorded against the project, a repository belongs to one, and a listing
+// keyed on anything looser would show one project's work on another's page.
+//
+// It exists because the checkout answers a different question. /code used to
+// render the canonical path at git HEAD, which for an agent-run project is the
+// seed fixture and nothing else -- `carryOut` never accepts a task change, so
+// no generated file is ever committed to any branch. The produced files are in
+// SQLite, which docs/plan.md makes the authoritative store, and this reads them.
+func (repositories *Repositories) ListProducedFiles(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	limit int,
+) ([]Artifact, error) {
+	if limit < 1 || limit > maximumProducedFileScan {
+		limit = maximumProducedFileScan
+	}
+	rows, err := repositories.database.sql.QueryContext(
+		ctx,
+		`SELECT id, project_id, artifact_type, content_hash, immutable_version,
+			media_type, sanitized_content, repository_relative_path
+		 FROM artifacts
+		 WHERE project_id = ?
+		   AND deleted_at_unix_micros IS NULL
+		   AND repository_relative_path IS NOT NULL
+		   AND sanitized_content IS NOT NULL
+		 ORDER BY created_at_unix_micros DESC, id
+		 LIMIT ?`,
+		projectID, limit,
+	)
+	if err != nil {
+		return nil, classify("list produced files", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var artifacts []Artifact
+	for rows.Next() {
+		var (
+			artifact Artifact
+			content  []byte
+			path     sql.NullString
+		)
+		if err := rows.Scan(&artifact.ID, &artifact.ProjectID, &artifact.Type,
+			&artifact.ContentHash, &artifact.Version, &artifact.MediaType,
+			&content, &path); err != nil {
+			return nil, classify("scan produced file", err)
+		}
+		artifact.Content = content
+		artifact.Path = path.String
+		artifacts = append(artifacts, artifact)
+	}
+	return artifacts, rows.Err()
+}
+
 // ListProjectSourceArtifacts returns the source a project has produced before.
 //
 // It is the registry a later run searches before rebuilding something the

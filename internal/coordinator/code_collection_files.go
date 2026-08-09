@@ -2,8 +2,6 @@ package coordinator
 
 import (
 	"context"
-	"path/filepath"
-	"sort"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/transport"
@@ -17,22 +15,35 @@ import (
 // reader knows the file continues past what they were shown.
 const maximumFileLines = 4000
 
-// ListCodeFiles returns every file the repository map recorded.
+// ListCodeFiles returns every file THIS PROJECT has produced.
+//
+// It reads the artifacts and not the checkout, and the change of subject is the
+// point. The checkout at git HEAD is the seed a project started from: carryOut
+// starts a task and returns a worktree without ever calling AcceptTaskChange,
+// so no generated file is committed to any branch, every task branch sits on
+// the seed revision, and the working tree that held the program is deleted when
+// the run ends. Listing that told somebody their project contained two files
+// while it had produced thousands -- not an imprecision but the wrong answer.
+//
+// The listing is scoped to the project that produced the files, so one
+// project's page can never show another's work.
 func (application *codeCollectionApplication) ListCodeFiles(
 	ctx context.Context,
 	query transport.CodeCollectionQuery,
 ) (transport.CodeFilePage, error) {
-	collected, err := application.collect(ctx, query.RepositoryID)
+	produced, err := application.producedCode(ctx, query.RepositoryID)
 	if err != nil {
 		return transport.CodeFilePage{}, err
 	}
 	limit := boundedCodeFileLimit(query.Limit)
 	search := strings.ToLower(strings.TrimSpace(query.Search))
 	page := transport.CodeFilePage{
-		Revision:   collected.revisionView(),
-		TotalFiles: uint32(len(collected.files)),
+		// No revision: these files were never committed at one, and reporting
+		// the checkout's revision would attach a git identity to content git
+		// has never seen.
+		TotalFiles: uint32(len(produced.files)),
 	}
-	for _, file := range collected.files {
+	for _, file := range produced.files {
 		if search != "" && !strings.Contains(strings.ToLower(file.Path), search) {
 			continue
 		}
@@ -53,56 +64,38 @@ func boundedCodeFileLimit(limit int) int {
 	return limit
 }
 
-// ReadCodeFile returns one file's text and what it declares.
+// ReadCodeFile returns one produced file's text and what it declares.
+//
+// The content comes from the artifact rather than from disk, because there is
+// no disk to read: the worktree the file was written in is removed when its run
+// ends, and nothing was ever committed. The artifact is the file.
 func (application *codeCollectionApplication) ReadCodeFile(
 	ctx context.Context,
 	read transport.CodeFileRead,
 ) (transport.CodeFileContent, error) {
-	collected, err := application.collect(ctx, read.RepositoryID)
+	produced, err := application.producedCode(ctx, read.RepositoryID)
 	if err != nil {
 		return transport.CodeFileContent{}, err
 	}
 	relative := strings.TrimSpace(read.Path)
-	record, present := collected.fileByPath[relative]
+	file, present := produced.fileByPath[relative]
 	if !present {
-		// Only a file the map recorded can be read. Resolving an arbitrary
-		// path against the repository root would turn a directory listing into
-		// a way to read anything the coordinator can reach.
+		// Only a path the project actually produced can be read. Resolving an
+		// arbitrary path would turn a listing into a way to read anything the
+		// coordinator can reach.
 		return transport.CodeFileContent{}, transport.ErrCodeSymbolNotFound
 	}
-	text, err := readBoundedSource(filepath.Join(collected.root, filepath.FromSlash(relative)))
-	if err != nil {
-		return transport.CodeFileContent{}, err
-	}
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized := strings.ReplaceAll(string(file.content), "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	content := transport.CodeFileContent{
-		Revision: collected.revisionView(),
-		File:     record,
-		Lines:    uint32(len(lines)),
+		File:  file.record,
+		Lines: uint32(len(lines)),
 	}
 	if len(lines) > maximumFileLines {
 		lines = lines[:maximumFileLines]
 		content.Truncated = true
 	}
 	content.Text = strings.Join(lines, "\n")
-	content.Declarations = collected.declarationsIn(relative)
+	content.Declarations = producedDeclarations(relative, file.content)
 	return content, nil
-}
-
-// declarationsIn returns what one file declares, in the order it declares it.
-//
-// Source order rather than name order: a reader scrolling a file expects the
-// list beside it to run the same way the file does.
-func (collected *collectedRepository) declarationsIn(path string) []transport.CodeSymbolRecord {
-	var declared []transport.CodeSymbolRecord
-	for _, symbol := range collected.symbols {
-		if symbol.Path == path {
-			declared = append(declared, symbol)
-		}
-	}
-	sort.SliceStable(declared, func(first, second int) bool {
-		return declared[first].Line < declared[second].Line
-	})
-	return declared
 }
