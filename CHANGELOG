@@ -50,6 +50,33 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-009
+Commit: pending
+Date: 2026-08-09
+Type: Feature -- the atom surface shows an atom's own code and says what it is
+Request-or-TODO: FE-006 follow-up (user requests: "the atom code and metadata
+  doesnt exist", "for the atom code add a copy to keybpard button", "you are
+  showing their ids instead of their names in the list")
+Outcome: The atom detail pane renders the declaration source with a control that
+  copies it, distinguishes a declared name from no name at all, and carries the
+  provenance a registered atom has instead of a file and a line.
+Affected-behavior: A registered atom has no declaration in the checkout, so the
+  ordinary "where it lives" answer was three empty labels. The pane now shows
+  the repository revision the comment was read at, how it was authored, and the
+  hashes that make it addressable. A row whose atom was never named is badged
+  "Declared name" when it is titled by its declaration and "Unnamed" when even
+  that is unknown; neither is allowed to read as a name the atom was given,
+  because the declared name belongs to the revision -- the same atom is declared
+  resultText in one program and formatDistance in another. The code block gained
+  a copy control, because selecting numbered lines by hand drags the line
+  numbers with them.
+Compatibility-or-migration: None. Rendering only; the fields consumed here are
+  supplied by the client and default to empty.
+Verification: go test ./web/frontend/... passes. The pane, the badge, the row
+  titles and the copy control were each driven in a real browser against a live
+  ladder database; the copy control's label was observed flipping to "Copied".
+Dev-Log: DL-20260809-012
+
 Change-ID: CL-20260809-008
 Commit: pending
 Date: 2026-08-09

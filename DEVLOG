@@ -25,6 +25,31 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-012
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-009
+Goal: Make an atom's own code and metadata readable on the atom surface.
+Request: "why does the atom have no name nor code?", then "add a copy to
+  keybpard button", then "you are showing their ids instead of their names".
+Assumptions: The declared name is a property of the documentation REVISION and
+  not of the atom, so it is labelled rather than presented as the atom's name.
+Decisions: An unnamed registered atom gets its own notice block rather than
+  reusing the refusal block -- a registered atom is admitted by definition, and
+  telling somebody their working atom was refused is a worse error than the one
+  being corrected. The copy control reuses the existing OnCopy/CopiedQuery pair
+  the SQL blocks use, so "Copied" comes from one state machine rather than two.
+Files: web/frontend/atomcollection/component.go.
+Validation: go test ./web/frontend/..., plus browser passes over /atoms
+  confirming the rendered code, the badge text, and the copy control.
+Failures encountered: The first version reused refusalBlock for an unnamed atom,
+  which printed "This directive was refused" over an admitted one. The notice
+  block was extracted from it to fix that.
+Limitations: The declared name reaches this package only when the client
+  supplies it; without it the row still falls back to the atom identity.
+Next safe step: Show which revision a declared name came from, so an atom
+  declared under two names in two programs reads as one atom with a history.
+
 Dev-Log: DL-20260809-011
 Date: 2026-08-09
 Status: Complete

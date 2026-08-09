@@ -52,6 +52,21 @@ type AtomRow struct {
 	// it, which is correct and reads exactly like a search that did nothing.
 	MatchedName    bool
 	MatchedPromise string
+	// Identity is the atom's own identifier, published so a row can be told
+	// apart from another row that happens to render the same text.
+	Identity string
+	// Unnamed marks a registered atom that carries documentation and has never
+	// been named. Name then holds the identity so the row has something to
+	// show, and this is what stops that identity reading as a name.
+	//
+	// It is a field of its own rather than Problem, which the detail pane
+	// renders only for a REFUSED declaration: a registered atom is admitted by
+	// definition, so a note written into Problem could never be displayed.
+	Unnamed bool
+	// RevisionCount is how many admitted documentation revisions a registered
+	// atom has. The listing shows the current one; this is what says there are
+	// others, rather than letting the earlier ones disappear silently.
+	RevisionCount uint32
 }
 
 // AtomField is one documented field of an admitted atom, as written.
@@ -107,6 +122,14 @@ type AtomDetail struct {
 	// coordinator itself executes.
 	AccessQuery string
 	IndexSchema string
+	// Provenance is where a REGISTERED atom's documentation came from: the
+	// repository revision its comment was read at, how it was authored, and the
+	// hashes that make it addressable.
+	//
+	// It exists because such an atom has no file, no package and no declaration
+	// to name, so the ordinary "where it lives" answer is three empty labels.
+	// This is the location it actually has.
+	Provenance []AtomField
 }
 
 // Structure is one declaration's measured shape.
@@ -630,7 +653,15 @@ func atomRow(props Props, row AtomRow, mode primitives.Mode) ui.Node {
 		// asserting which atoms a search returned reads the declaration rather
 		// than guessing at which line of the row's text is the name.
 		"atom-name": row.Name,
-		"admitted":  pressedValue(row.Admitted), "selected": pressedValue(selected),
+		// The identity and the kind are published for the same reason, and
+		// because the name is NOT an identity: an unnamed atom borrows its
+		// identity to have something to show, so two rows can render the same
+		// text and be different atoms -- or, as they once did, render as
+		// different atoms and be one.
+		"atom-identity": row.Identity,
+		"atom-kind":     row.Kind,
+		"unnamed":       pressedValue(row.Unnamed),
+		"admitted":      pressedValue(row.Admitted), "selected": pressedValue(selected),
 	}
 	buttonProps.Class = css.New(rules...).String()
 	marks := []ui.Node{
@@ -641,6 +672,18 @@ func atomRow(props Props, row AtomRow, mode primitives.Mode) ui.Node {
 	if !row.Admitted {
 		marks = append(marks, primitives.Badge(primitives.BadgeProps{
 			Label: "Refused", Status: design.StatusWarning, Mode: mode,
+		}))
+	}
+	if row.Unnamed {
+		// The heading is the name the declaration was written under, or the
+		// identity when even that is unknown. Neither is a NAME in the sense
+		// the naming lane means, and without this badge both read as one.
+		label := "Declared name"
+		if row.Name == row.Identity {
+			label = "Unnamed"
+		}
+		marks = append(marks, primitives.Badge(primitives.BadgeProps{
+			Label: label, Status: design.StatusNeutral, Mode: mode,
 		}))
 	}
 	return html.Div(html.Props{Role: "listitem"},
@@ -723,7 +766,7 @@ func qualifiedName(row AtomRow) string {
 }
 
 func rowMetaLine(row AtomRow) string {
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if importPath := strings.TrimSpace(row.ImportPath); importPath != "" {
 		parts = append(parts, importPath)
 	}
@@ -733,6 +776,13 @@ func rowMetaLine(row AtomRow) string {
 			location += ":" + strconv.FormatUint(uint64(row.Line), 10)
 		}
 		parts = append(parts, location)
+	}
+	// A registered atom has neither: no file declares a catalog entry, and a
+	// row whose meta line is empty gives a reader nothing to tell it apart
+	// from the next one. What it does have is its documentation history.
+	if row.RevisionCount > 1 {
+		parts = append(parts, "documented "+
+			strconv.FormatUint(uint64(row.RevisionCount), 10)+" times")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -816,13 +866,30 @@ func detailContent(props Props, mode primitives.Mode) []ui.Node {
 		// the left and a cramped paragraph on the right.
 		children = append(children, refusalBlock(detail.Row.Problem, tokens))
 	}
+	if detail.Row.Unnamed {
+		// The heading above is the atom's identity, because there is no name to
+		// put there. Saying so is the whole point: an identity sitting silently
+		// where a name belongs reads as though the atom were called that.
+		//
+		// Its own title, not the refusal's: this atom was admitted, and telling
+		// somebody their perfectly good atom was refused is a worse error than
+		// the one being corrected.
+		heading := "The heading above is what this atom was declared as, not a " +
+			"name it was given."
+		if detail.Row.Name == detail.Row.Identity {
+			heading = "The heading above is its identifier, not a name."
+		}
+		children = append(children, noticeBlock(
+			"This atom has no name",
+			"It carries documentation and the naming lane never recorded a name "+
+				"for it. "+heading,
+			tokens))
+	}
 	if signature := strings.TrimSpace(detail.Signature); signature != "" {
 		children = append(children, section("Signature", codeBlock(signature, tokens), tokens))
 	}
 	if source := strings.TrimSpace(detail.Source); source != "" {
-		children = append(children, section(
-			sourceHeading(detail), sourceBlock(detail, tokens), tokens,
-		))
+		children = append(children, sourceSection(props, detail, mode, tokens))
 	}
 	if len(detail.Fields) > 0 {
 		children = append(children, section(
@@ -860,9 +927,19 @@ func detailContent(props Props, mode primitives.Mode) []ui.Node {
 	if relations := relationSection(detail, tokens); relations != nil {
 		children = append(children, relations)
 	}
-	children = append(children, section(
-		"Where it lives", locationList(detail, tokens), tokens,
-	))
+	if location := locationList(detail, tokens); location != nil {
+		children = append(children, section("Where it lives", location, tokens))
+	}
+	if len(detail.Provenance) > 0 {
+		// A registered atom's real location. It is a separate section from
+		// "Where it lives" because it answers a different question: not which
+		// file declares this, but which revision of which repository this
+		// documentation was read out of.
+		children = append(children, section(
+			"Where this documentation came from",
+			fieldList(detail.Provenance, tokens), tokens,
+		))
+	}
 	if query := querySection(props, detail, mode, tokens); query != nil {
 		children = append(children, query)
 	}
@@ -870,8 +947,22 @@ func detailContent(props Props, mode primitives.Mode) []ui.Node {
 }
 
 func refusalBlock(problem string, tokens design.Tokens) ui.Node {
+	return noticeBlock(refusedNoticeTitle, refusalMessage(problem), tokens)
+}
+
+// refusedNoticeTitle is the one notice that means the directive did not admit.
+const refusedNoticeTitle = "This directive was refused"
+
+// noticeBlock states one thing about the selected atom that its documentation
+// does not.
+//
+// The title is a parameter because there is more than one such thing and they
+// are not the same claim. An unnamed atom is not a refused one -- it was
+// admitted, and merely never named -- and reusing the refusal block for it
+// printed "This directive was refused" over a perfectly good atom.
+func noticeBlock(title, message string, tokens design.Tokens) ui.Node {
 	return html.Div(html.Props{
-		Data: map[string]string{"component": "atom-refusal"},
+		Data: map[string]string{"component": "atom-notice", "notice": title},
 		Class: css.New(
 			u.Flex, u.FlexCol, css.Gap(css.Px(2)),
 			css.Padding(css.RawLength("8px 10px")),
@@ -887,7 +978,7 @@ func refusalBlock(problem string, tokens design.Tokens) ui.Node {
 				css.FontWeight.Semibold,
 				css.TextColor(css.Hex(string(tokens.Colors.Warning))),
 			).String(),
-			Text: "This directive was refused",
+			Text: title,
 		}),
 		html.Span(html.Props{
 			Class: css.New(
@@ -896,7 +987,7 @@ func refusalBlock(problem string, tokens design.Tokens) ui.Node {
 				css.LineHeightLen(css.Px(tokens.Typography.Body.LineHeight)),
 				css.TextColor(css.Hex(string(tokens.Colors.TextSecondary))),
 			).String(),
-			Text: refusalMessage(problem),
+			Text: message,
 		}),
 	)
 }
@@ -1298,8 +1389,18 @@ func referenceLines(references []Reference) string {
 	return strings.Join(lines, "\n")
 }
 
+// locationList places a declaration in the checkout, or reports nothing at all.
+//
+// A REGISTERED atom has no package, no file and no declaration kind worth
+// printing: no file in the repository need declare it, and for a catalog entry
+// none ever will. This drew three labels with nothing beside them, which reads
+// as a surface that failed to load rather than one with nothing to say. Where
+// such an atom did come from is its own section.
 func locationList(detail AtomDetail, tokens design.Tokens) ui.Node {
 	row := detail.Row
+	if strings.TrimSpace(row.ImportPath) == "" && strings.TrimSpace(row.Path) == "" {
+		return nil
+	}
 	rows := []ui.Node{definition("Package", row.ImportPath, tokens)}
 	location := row.Path
 	if row.Line > 0 {
@@ -1390,6 +1491,46 @@ func commentBlock(lines []string, tokens design.Tokens) ui.Node {
 		).String(),
 		Text: strings.Join(lines, "\n"),
 	})
+}
+
+// sourceSection is the declaration with a control that copies it.
+//
+// The code is the one thing on this surface somebody wants OUT of the browser:
+// to paste into an editor, a review, or a message. Selecting forty numbered
+// lines by hand drags the line numbers along with them, so the button copies
+// the source alone.
+func sourceSection(
+	props Props,
+	detail AtomDetail,
+	mode primitives.Mode,
+	tokens design.Tokens,
+) ui.Node {
+	title := sourceHeading(detail)
+	head := []ui.Node{eyebrowLabel(title, tokens)}
+	if props.OnCopy != nil {
+		head = append(head, html.Div(html.Props{
+			Class: css.New(css.Margin(css.RawLength("0 0 0 auto"))).String(),
+		}, primitives.Button(primitives.ButtonProps{
+			Label:           copyLabel(props, detail.Source),
+			AccessibleLabel: "Copy this atom's code",
+			Quiet:           true, Mode: mode, LeadingIcon: primitives.IconCopy,
+			OnClick: func() { props.OnCopy(detail.Source) },
+		})))
+	}
+	return html.Section(html.Props{
+		Aria: map[string]string{"label": title},
+		Data: map[string]string{
+			"component": "atom-detail-section", "section": "code",
+		},
+		Class: css.New(u.Flex, u.FlexCol, css.Gap(css.Px(tokens.Spacing.XS))).String(),
+	},
+		html.Div(html.Props{
+			Class: css.New(
+				u.Flex, u.ItemsCenter, css.Gap(css.Px(tokens.Spacing.XS)),
+			).String(),
+		}, head...),
+		sourceBlock(detail, tokens),
+	)
 }
 
 func section(title string, content ui.Node, tokens design.Tokens) ui.Node {
