@@ -25,6 +25,33 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-010
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-007
+Goal: Stop the application bar printing a row of the word Unknown.
+Request: Found by sweeping every route of the running console rather than by
+  reading markup.
+Assumptions: A group with no reading carries no information, so omitting it
+  costs a reader nothing; a group with one reading of two still says something
+  and is kept.
+Decisions: The group is omitted rather than hidden. `hidden` is a user-agent
+  rule of display:none and this group's class sets display:flex, so the author
+  rule wins and the element was drawn regardless of the flag beside it -- the
+  spend group only ever vanished because its wrapper happens to carry no display
+  rule of its own. Building nothing is the only gate that cannot be overridden
+  by a stylesheet.
+Files: web/frontend/shell/reference_chrome.go,
+  web/frontend/shell/instrument_strip_test.go.
+Validation: go test ./web/frontend/shell/, and the corrected header confirmed by
+  screenshot on /code and /atoms.
+Failures encountered: The first fix gated on TaskState, which is non-empty on
+  routes that carry no task, so it changed nothing on exactly the pages where
+  the defect appeared.
+Limitations: The gate asks whether a value is measured, not whether it is
+  current; a stale reading still counts as a reading.
+Next safe step: None required.
+
 Dev-Log: DL-20260809-009
 Date: 2026-08-09
 Status: Complete

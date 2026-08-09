@@ -50,8 +50,30 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260809-006
+Change-ID: CL-20260809-007
 Commit: pending
+Date: 2026-08-09
+Type: Fix -- the header reported readings it did not have
+Request-or-TODO: FE route sweep
+Outcome: An instrument group in the application bar is drawn only when at least
+  one of its instruments actually reports something.
+Affected-behavior: /projects, /repositories, /settings and /code each drew
+  "MODEL - UNKNOWN / Unknown - Unknown", and on the settings page that sat
+  inches above the real configured model, one page contradicting itself. Two
+  separate defects produced it. The group was gated on TaskState alone, which is
+  non-empty on routes carrying no task; and the gate was the `hidden` attribute,
+  which cannot hide an element whose class sets `display: flex`, because
+  `hidden` is a user-agent rule and the class is an author rule. A node that
+  must not appear is now not built.
+Compatibility-or-migration: None. Presentation only; no request, response, or
+  stored value changed.
+Verification: Four tests in web/frontend/shell covering an unmeasured group, a
+  measured one, a half-measured one, and a route with no task at all. Each was
+  confirmed to fail with the gate removed.
+Dev-Log: DL-20260809-010
+
+Change-ID: CL-20260809-006
+Commit: 0f435f5
 Date: 2026-08-09
 Type: Fix -- the code surface described the wrong subject
 Request-or-TODO: FE-006 follow-up (user request: "the code page needs to only

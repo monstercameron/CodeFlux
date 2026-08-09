@@ -132,7 +132,27 @@ func ApplicationBar(props ApplicationBarProps) ui.Node {
 	// A task is what gives the model and cost controls a subject. Without one
 	// they are five copies of the word Unknown taking the width the repository
 	// and branch need, so they are not drawn at all.
+	//
+	// TaskState alone was the wrong signal for that. It is non-empty on every
+	// route that carries no task at all, so /projects, /repositories, /settings
+	// and /code each drew "MODEL · UNKNOWN / Unknown · Unknown" -- and on the
+	// settings page that sat two inches above the real configured model, which
+	// is one page contradicting itself. The strip is drawn when there is a task
+	// AND at least one of its instruments actually reports something: an
+	// instrument panel none of whose instruments have a reading is not a panel,
+	// it is a row of the word Unknown.
 	taskSelected := strings.TrimSpace(props.View.TaskState) != ""
+	// Each instrument group also hides itself when IT has nothing to report.
+	//
+	// One shared "is a task selected" gate was the wrong shape: TaskState is
+	// non-empty on routes that carry no task at all, so /projects,
+	// /repositories, /settings and /code each drew "MODEL · UNKNOWN /
+	// Unknown · Unknown" -- and on the settings page that sat inches above the
+	// real configured model, one page contradicting itself. A group whose every
+	// value is Unknown is not an instrument panel, it is the word Unknown
+	// taking the width the repository and branch need.
+	modelKnown := measured(props.View.Model) || measured(props.View.Provider)
+	spendKnown := measured(props.View.ActualCost) || measured(props.View.HardBudget)
 	connection := string(props.View.Connection)
 	if connection == "" {
 		connection = string(props.Session.Connection)
@@ -197,16 +217,18 @@ func ApplicationBar(props ApplicationBarProps) ui.Node {
 					contextControl("worktree", worktree, "/settings", props.Mode, props.OnNavigatePath),
 				),
 			),
-			html.Div(html.Props{
-				Class:  instrumentGroupClass(tokens, false),
-				Hidden: !taskSelected,
-			},
-				instrumentEyebrow("Model · "+provider, tokens),
-				contextControl("model", model+" · "+effort, "/settings", props.Mode, props.OnNavigatePath),
-			),
+			// Omitted entirely rather than marked hidden.
+			//
+			// The `hidden` attribute is a UA rule of `display: none`, and this
+			// group's class sets `display: flex`, which wins. So the group was
+			// drawn on every route regardless of the flag beside it -- the
+			// SPEND group below only ever vanished because its wrapper carries
+			// no display rule of its own. A node that must not appear is not
+			// built.
+			modelInstrument(props, tokens, taskSelected && modelKnown, provider, model, effort),
 			html.Div(html.Props{
 				Class:  wideOnlyClass(),
-				Hidden: !taskSelected,
+				Hidden: !taskSelected || !spendKnown,
 			},
 				html.Div(html.Props{Class: instrumentGroupClass(tokens, false)},
 					instrumentEyebrow("Spend against cap", tokens),
@@ -299,6 +321,40 @@ func manualReconnectControl(props ApplicationBarProps, connection string) ui.Nod
 // The number sits above every layer inside the frame and below the skip link's
 // 100, which must stay reachable from the very first Tab.
 const applicationBarLayer = 50
+
+// measured reports whether one header value is a reading rather than its
+// absence.
+//
+// "Unknown" is a real and useful answer ABOUT A RUNNING TASK -- it means the
+// run did not report that figure -- but a group whose every value is Unknown
+// has no subject at all, which is a different claim, and one the repository and
+// branch fields beside it already make better.
+// modelInstrument draws the model group, or nothing.
+//
+// It returns a node rather than taking a Hidden flag because `hidden` cannot
+// hide an element whose class sets a display mode: the attribute is a UA rule
+// and the class is an author rule, and the author rule wins.
+func modelInstrument(
+	props ApplicationBarProps,
+	tokens design.Tokens,
+	show bool,
+	provider, model, effort string,
+) ui.Node {
+	if !show {
+		return nil
+	}
+	return html.Div(html.Props{
+		Class: instrumentGroupClass(tokens, false),
+	},
+		instrumentEyebrow("Model · "+provider, tokens),
+		contextControl("model", model+" · "+effort, "/settings", props.Mode, props.OnNavigatePath),
+	)
+}
+
+func measured(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return trimmed != "" && trimmed != "Unknown"
+}
 
 func applicationBarClass(tracks []css.Track, tokens design.Tokens) string {
 	rules := []css.Rule{
