@@ -25,6 +25,26 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-013
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-010
+Goal: Leave the FE series readable by somebody who was not here.
+Request: "complete all the FE todos, mark them completed when done".
+Decisions: Each closure records the mechanism, not the symptom -- why the defect
+  was possible and why the fix is the shape it is -- so a later reader can tell
+  a deliberate limitation from an oversight. Two entries record decisions the
+  ticket asked for and their cost: repository routes stay repository-scoped
+  rather than nesting under a project, and a URL therefore still cannot name its
+  project.
+Files: TODOS.md.
+Validation: Cross-read against CL-20260809-006 through CL-20260809-009.
+Limitations: Several closures describe work that is committed and one -- the
+  declaration-name wire-through -- that is not yet, because it cannot be
+  separated from another lane's concurrent proto change.
+Next safe step: Commit the declaration-name wire-through once the shared
+  generated artifact is free.
+
 Dev-Log: DL-20260809-012
 Date: 2026-08-09
 Status: Complete

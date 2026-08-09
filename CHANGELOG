@@ -50,6 +50,20 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-010
+Commit: pending
+Date: 2026-08-09
+Type: Documentation -- close the FE series and record what each fix actually was
+Request-or-TODO: FE-001 through FE-011a
+Outcome: TODOS.md records the thirteen FE tickets as closed, each with the
+  mechanism that made the defect possible rather than a restatement of the
+  ticket.
+Affected-behavior: None. Task ledger only.
+Compatibility-or-migration: None.
+Verification: Read against the commits it describes; every closure names the
+  file it changed and the test that pins it.
+Dev-Log: DL-20260809-013
+
 Change-ID: CL-20260809-009
 Commit: pending
 Date: 2026-08-09
