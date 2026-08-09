@@ -2,7 +2,12 @@
 
 # CodeFlux
 
-**An experimental coding agent that builds programs out of verified atoms.**
+**Verified atoms. Better software.**
+
+An experimental coding agent that assembles programs out of separately verified atoms
+instead of writing them in one pass.
+
+**[Read the case study →](https://www.earlcameron.com/projects/codeflux)**
 
 [![Main gate](https://github.com/monstercameron/codeflux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/monstercameron/codeflux/actions/workflows/ci.yml?query=branch%3Amain)
 [![Dev pass](https://github.com/monstercameron/codeflux/actions/workflows/dev-pass.yml/badge.svg?branch=dev)](https://github.com/monstercameron/codeflux/actions/workflows/dev-pass.yml?query=branch%3Adev)

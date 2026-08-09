@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260809-014
+Change-ID: CL-20260809-015
 Commit: pending
+Date: 2026-08-09
+Type: DOCUMENTATION -- README only
+Request-or-TODO: User instruction on the earlcameron.com portfolio: give each
+  Flux project a dedicated page, then "refine the gh readme to both point to the
+  page and readjust the copy to match the page a little more".
+Outcome: README.md now leads with the brand line from CodeFlux's own poster art
+  ("Verified atoms. Better software."), restates the one-sentence description in
+  the same words the portfolio page uses, and links the case study at
+  https://www.earlcameron.com/projects/codeflux. No other file changed; the
+  CHANGELOG hash backfill for CL-20260809-014 is swept up here as the convention
+  above prescribes.
+Affected-behavior: None. Documentation only -- no code, no build, no schema.
+Compatibility-or-migration: None.
+Verification: Text change only; no build or test surface. The linked page is
+  served by the portfolio's dev branch and reaches the public site when that
+  branch is promoted, which is the site owner's call.
+
+Change-ID: CL-20260809-014
+Commit: 734b31c
 Date: 2026-08-09
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", continuing "commit everything".

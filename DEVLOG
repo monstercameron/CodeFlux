@@ -25,6 +25,33 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-022
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-015
+Goal: Point the README at CodeFlux's new case-study page on earlcameron.com and
+  bring its opening copy into line with that page.
+Request: Portfolio work on earlcameron.com produced a dedicated page per Flux
+  project; the instruction was to "refine the gh readme to both point to the
+  page and readjust the copy to match the page a little more".
+Decisions: Added the poster's own line ("Verified atoms. Better software.") above
+  the existing description rather than replacing it -- the description is the
+  accurate one and the brand line is the hook, so both earn their place. The
+  existing nav row, badges and "The idea" section were left untouched: the ask
+  was alignment, not a rewrite, and that section is the strongest copy in the
+  repository.
+Files: 2 (README.md, CHANGELOG). The CHANGELOG diff also carries the
+  CL-20260809-014 hash backfill, swept up per the ledger convention.
+Validation: Documentation only. No Go files staged, so the pre-commit gate
+  skipped format, lint and tests by design.
+Failures encountered: The commit was rejected twice by the commit-msg hook, once
+  for the missing Change-Log trailer and once for the missing Dev-Log trailer.
+  Both were the hook doing its job; the entries above are the fix.
+Limitations: The linked page is live on the portfolio's dev branch only. It
+  reaches www.earlcameron.com when that branch is promoted, which is the site
+  owner's decision, so until then the link resolves to the portfolio home page
+  rather than the case study.
+
 Dev-Log: DL-20260809-021
 Date: 2026-08-09
 Status: Complete; checkpoint, not a feature
@@ -91,6 +118,12 @@ Decisions: Begin in observation/shadow mode where calibration is absent. Reuse
   primitive breadth before changing escalation thresholds. First production
   corrections are cost-adaptive planning, structured semantic-frontier scoring,
   category-level lesson extraction, and episode exposure/influence accounting.
+  Evaluate routing with bounded decision-to-convergence horizons. Production
+  telemetry may classify observed lower-rung sufficiency, observed repeated-
+  frontier under-escalation, agreement, changed-frontier uncertainty, and
+  counterfactual unknown; it may not infer the unexecuted route's success or
+  call a nominal price delta savings. Only the plan's frozen paired calibration
+  subset can estimate causal regret or escalation value.
   Performance is a coupled evidence loop: mutation must establish semantic
   sensitivity before optimization; optimization acts only on mechanically
   demonstrated invariant hot-loop work; complexity then measures the shipped
@@ -108,15 +141,137 @@ Validation: Focused coordinator/storage/migration/inspection cohorts pass;
   passed in 139.28s/three attempts after all four rung-1 preventive lessons
   were presented; the second send-back produced the first live shadow
   disagreement (Sol-low recommended, Terra-low actual and sufficient).
+  Performance-focused rung 1 `r1-performance-1` passed in 44.33s with explicit
+  no-change/not-applicable performance decisions recorded satisfied. Empty-root
+  rung 2 `r2-performance-isolated-1`, task
+  `tsk_019fe7d3-b6cf-7f98-b372-2a413d7fcbd4`, passed in 169.23s/five attempts;
+  SQLite retains 12 package-scoped samples from sizes 1 through 512, time-growth
+  exponent 0.940 against structural O(n), time-fit R² 0.998, and zero allocation
+  growth. A resumed-root rung-2 control failed before performance checks because
+  selected context contained no existing `main.go`; retained as a separate
+  context-selection defect, not counted against the performance validation.
 Failures-or-discarded-approaches: Calling another model with repair prose and
   trusting its rung choice was rejected as the first step: it adds correlated
   judgement and cost before the structured signals are calibrated. A shadow
   recommendation and deterministic authority boundary are retained instead.
+  The first rung-3 retry stopped before provider use in 2.26s: its 219-character
+  generated task-worktree path made Git for Windows report `$GIT_DIR too big`
+  despite `core.longpaths=true`. A 186-character control succeeded and the
+  219-character shape reproduced the failure. Future retained-root leaves are
+  bounded while old roots remain untouched; diagnostic worktrees were removed.
+  The successful rung-3 retry then exposed an open routing horizon despite a
+  clean awaiting-review result: a model that used its last round returned
+  `limit-reached`, while transition convergence was written only for explicit
+  implementation/validation-complete outcomes. Clean final evidence plus
+  verified output now records the same idempotent convergence transition.
+  Rung 3 also showed stage 16 declaring `writeFizzBuzz(io.Writer, int)` non-
+  scalable despite its loop being O(n). Numeric parameters now count as a
+  scalable domain only when the function actually contains a loop, and the
+  generation instruction names numeric loop bounds; fixed integer arithmetic
+  is not burdened with a benchmark.
+  Rung 4 passed in 170.89s/three attempts and produced a correctly closed
+  lower-rung-sufficient observation: Sol-low was the shadow recommendation,
+  Terra-low ran and cleared the unchanged frontier. Its mutation stage also
+  showed why score and breadth alone are insufficient: 85.7% over seven viable
+  mutants coexisted with one survivor and five planned mutations left unrun.
+  Strong mutation assurance now additionally requires no survivors and no
+  unrun planned mutations; both counts remain visible in evidence breadth.
+  Rung 5 `r5-assurance-observe-1` passed in 153.68s/three attempts. Planning
+  used Luna-low; semantic repair used Terra-low; attempt 2's Sol-low shadow
+  recommendation was again unnecessary for observed convergence and is labelled
+  lower-rung-sufficient rather than assigned a causal saving. One scalable atom
+  retained 12 benchmark samples (sizes 1..512), measured time exponent 0.630,
+  allocation exponent 1.051, and strong fit. Mutation killed all three executed
+  viable mutants but left two planned mutants unrun, so the tightened classifier
+  retains supporting rather than strong assurance.
+  The rung-5 verifier-refinement cohort passes: decoder-boundary detection now
+  covers lower-case names and imported decoder construction; used io.Reader and
+  io.Writer parameters are observable capabilities; sort calls contribute to
+  composite structural complexity; the skip audit independently rejects a fuzz
+  skip when a decoder boundary exists; unchecked int accumulation is both an
+  early repair and final invariant; structured-text probes expose newline record
+  injection and reserved-prefix collision; contract/obligation telemetry states
+  its incomplete scope. Coordinator vet passes. The package-wide coordinator
+  suite was also attempted with a 10-minute outer bound; it exposed numerous
+  pre-existing/shared-worktree failures and long-running fixtures, so it is not
+  counted as validation for this change.
+  Dependency-ready scheduler work now launches immediately rather than waiting
+  for an unrelated slow sibling at a wave barrier; exclusive mutation work
+  still drains readers and runs alone. The scheduler cohort passed twenty
+  repetitions. A versioned five-item coding-policy seed pack now traverses the
+  governed project-memory upsert, evidence, revision, and invalidation path.
+  LLM delivery is surface-specific: planning and clean implementation receive
+  requirement-ranked mechanical preseeds, repairs rerank all admitted lessons
+  against the active gate/send-back, routing consumes structured facts only,
+  and independent verification remains memory-blind. Context-manifest paths
+  retain the exposure surface and the stage evidence retains the policy table.
+  Retained rung `r5-verifier-refine-1` passed in 726.32s/eight attempts but
+  exposed two correlated detector holes: int64 accumulation was still unchecked
+  and one combined hostile probe let newline rejection mask TOTAL collision.
+  Separate arithmetic-width analysis and independent hostile probes closed both.
+  `r5-eager-refine-2` then passed in 268.51s/four attempts with checked int64,
+  field/name validation, fuzz evidence, and the eager scheduler. Retained rung
+  `r5-preseed-contract-3` failed honestly in 480.79s/five attempts: four of five
+  contracts were declared, but stage 16 rejected missing 1/8/64/512 benchmarks
+  for aggregate and writeOutput. Performance preflight now parses benchmark
+  bodies and refuses shallow name-only benchmarks before finalization.
+  A local Codex CLI transport now supports ladder execution through the
+  operator's existing ChatGPT/Codex login. Each turn runs ephemerally in an
+  empty read-only directory, ignores repository rules, strips all recognized
+  API-key variables, accepts a schema-bound decision only, and leaves tool
+  authorization and execution inside CodeFlux. A live Luna-low adapter test
+  completed in 4.55s with provider token usage and a known zero metered-API
+  charge; subscription quota is explicitly not represented as unlimited use.
 Known-limitations: Current semantic distance is unknown; compiler/dependency
   and sandbox bindings are incomplete; no general differential oracle or
-  domain-aware mutation generator exists yet.
-Next-safe-step: Add adaptive planning and a versioned structured frontier,
-  then prove lesson categories/exposure persist before changing live routing.
+  domain-aware mutation generator exists yet. Performance evidence currently
+  measures one numeric size axis for slice/string/map cores and does not retain
+  a pre-repair benchmark, so it cannot claim a direct before/after speedup;
+  recursive, multidimensional, throughput, and domain-specific bounds remain
+  unknown rather than inferred from the scalar fit. The capability model is
+  intentionally bounded to declared io interfaces rather than full Go type/data
+  flow. Arithmetic analysis presently proves the compound-accumulation shapes it
+  reports, not every possible arithmetic expression. Contract and obligation
+  completeness remain explicitly unknown rather than falsely certified. Retained
+  rung `r5-complexity-preflight-4` was intentionally stopped after ten attempts:
+  its obsolete repair prompt repeatedly produced a 19-field atom contract with
+  three invented labels, while the validator admitted only the canonical schema.
+  Its database and worktree remain intact. Contract repair now embeds the parser's
+  exact canonical template instead of asking for facts without accepted syntax.
+  `r5-schema-memory-5` passed in 309.85s/four attempts and proved the canonical
+  repair prompt closed invalid contracts in one round, but its complexity stage
+  exposed a second scalability escape: a composed core consuming io.Reader was
+  called non-scalable because size was hidden behind the capability. Reader-
+  backed cores are now performance targets regardless of leaf/composition kind.
+  Final rung-5 qualification `r5-final-core-growth-6` passed in 468.43s/six
+  attempts. Stage 16 retained 24 samples over sizes 1, 8, 64, and 512: aggregate
+  measured time exponent 0.800 against O(n), and reader-backed process measured
+  0.942 against O(n + k log k), with respective time-fit R-squared 0.962 and
+  0.970. Memory evidence correctly reports five admitted, four presented, zero
+  quarantined, and one context-limit omission. Its repeated two-line path debt
+  escalated Terra-low to Sol-low and remains routing/repair-efficiency evidence.
+  After that frozen qualification binary launched, mutation was further changed
+  to execute its complete bounded plan instead of stopping once a 50% worst-case
+  lower bound became conclusive. Operator-class breadth and the absence of
+  domain-specific mutation proof are explicit. Successful adversarial details
+  now name all classes and execution count. A limit-reached model result gains a
+  formal post-terminal coherence record containing the exact tree digest,
+  compilation, plan-bound verification, and clean hard-gate decision; the model
+  terminal signal alone can never imply completion.
+  The first rung-6 run was intentionally stopped with its database and worktree
+  retained after four transitions. The verifier was forcing a cohesive pure RPN
+  interpreter into six micro-functions, multiplying contracts, direct tests,
+  and performance ceremony without improving the requested design. Cohesion
+  now distinguishes complex mixed-effect orchestration from a compact pure
+  interpreter, constant operator tokens no longer create false scalable input
+  domains, and hidden standard-library traversals such as JSON decoding and
+  io.ReadAll contribute to structural complexity. Focused cohesion and
+  performance regressions pass.
+Next-safe-step: Advance to rung 6 with full-plan mutation and the new evidence-
+  breadth/coherence telemetry through the Codex-auth transport; continue
+  treating contract/obligation completeness, verifier self-correction,
+  domain-aware mutation, and runtime platform breadth as open research rather
+  than inferred successes.
 
 Dev-Log: DL-20260809-018
 Date: 2026-08-09
