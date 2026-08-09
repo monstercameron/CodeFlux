@@ -67,8 +67,36 @@ type StartTaskCommand struct {
 // delegate to.
 type TaskLifecycleApplication interface {
 	CreateTaskFromRequirement(context.Context, CreateTaskCommand) (CreatedTaskView, error)
+	BuildTaskPlan(context.Context, BuildPlanCommand) (PlanRevisionView, error)
+	ReviseTaskPlan(context.Context, RevisePlanCommand) (PlanRevisionView, error)
 	ApproveTaskPlan(context.Context, ApprovePlanCommand) (ApprovedPlanView, error)
 	StartPreparedTask(context.Context, StartTaskCommand) (TaskControlView, error)
+}
+
+// BuildPlanCommand binds initial planning to the task revision the caller saw.
+type BuildPlanCommand struct {
+	TaskID           domain.TaskID
+	ExpectedRevision uint64
+	IdempotencyKey   string
+}
+
+// RevisePlanCommand binds a redirection message to the exact current plan.
+type RevisePlanCommand struct {
+	TaskID               domain.TaskID
+	ExpectedTaskRevision uint64
+	ExpectedPlanRevision uint64
+	SourceMessageID      domain.MessageID
+	IdempotencyKey       string
+}
+
+// PlanRevisionView is the bounded immutable plan projection returned to a client.
+type PlanRevisionView struct {
+	TaskControlView
+	PlanRevision        uint64
+	RequirementRevision uint64
+	SummaryRedacted     string
+	ApprovalRequired    bool
+	SupersedesRevision  *uint64
 }
 
 // ApprovePlanCommand records one person's decision to run a created task.
@@ -146,6 +174,85 @@ func (service *TaskService) CreateTask(
 		return nil, err
 	}
 	return &codefluxv1.CreateTaskResponse{Task: task}, nil
+}
+
+// BuildPlan commits the first immutable plan for a forecasted task.
+func (service *TaskService) BuildPlan(
+	ctx context.Context,
+	request *codefluxv1.BuildPlanRequest,
+) (*codefluxv1.BuildPlanResponse, error) {
+	if service.lifecycle == nil {
+		return nil, unavailableLifecycleError()
+	}
+	command, err := taskControlCommand(request.GetControl(), request.GetTaskId(), "task plan build", true)
+	if err != nil {
+		return nil, err
+	}
+	view, err := service.lifecycle.BuildTaskPlan(ctx, BuildPlanCommand{
+		TaskID: command.TaskID, ExpectedRevision: command.ExpectedRevision,
+		IdempotencyKey: command.IdempotencyKey,
+	})
+	if err != nil {
+		return nil, mapTaskControlError(err, command.TaskID)
+	}
+	return planRevisionResponse(view)
+}
+
+// RevisePlan commits a superseding plan bound to explicit user feedback.
+func (service *TaskService) RevisePlan(
+	ctx context.Context,
+	request *codefluxv1.RevisePlanRequest,
+) (*codefluxv1.RevisePlanResponse, error) {
+	if service.lifecycle == nil {
+		return nil, unavailableLifecycleError()
+	}
+	command, err := taskControlCommand(request.GetControl(), request.GetTaskId(), "task plan revision", true)
+	if err != nil {
+		return nil, err
+	}
+	if request.GetExpectedPlanRevision() == 0 {
+		return nil, &RequestValidationError{Field: "expected_plan_revision", Reason: "is required"}
+	}
+	messageID, err := MessageIDFromProto(request.GetSourceMessageId())
+	if err != nil {
+		return nil, err
+	}
+	view, err := service.lifecycle.ReviseTaskPlan(ctx, RevisePlanCommand{
+		TaskID: command.TaskID, ExpectedTaskRevision: command.ExpectedRevision,
+		ExpectedPlanRevision: request.GetExpectedPlanRevision(), SourceMessageID: messageID,
+		IdempotencyKey: command.IdempotencyKey,
+	})
+	if err != nil {
+		return nil, mapTaskControlError(err, command.TaskID)
+	}
+	task, plan, err := planRevisionProtos(view)
+	if err != nil {
+		return nil, err
+	}
+	return &codefluxv1.RevisePlanResponse{Task: task, Plan: plan}, nil
+}
+
+func planRevisionResponse(view PlanRevisionView) (*codefluxv1.BuildPlanResponse, error) {
+	task, plan, err := planRevisionProtos(view)
+	if err != nil {
+		return nil, err
+	}
+	return &codefluxv1.BuildPlanResponse{Task: task, Plan: plan}, nil
+}
+
+func planRevisionProtos(view PlanRevisionView) (*codefluxv1.TaskView, *codefluxv1.PlanRevisionView, error) {
+	task, err := taskControlViewToProto(view.TaskControlView)
+	if err != nil {
+		return nil, nil, err
+	}
+	task.PlanRevision = view.PlanRevision
+	return task, &codefluxv1.PlanRevisionView{
+		TaskId: task.TaskId, Revision: view.PlanRevision,
+		RequirementRevision: view.RequirementRevision,
+		Summary:             &codefluxv1.RedactedText{Value: view.SummaryRedacted},
+		ApprovalRequired:    view.ApprovalRequired,
+		SupersedesRevision:  view.SupersedesRevision,
+	}, nil
 }
 
 // ApprovePlan records the decision to run a created task and binds what was

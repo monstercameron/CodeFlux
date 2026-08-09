@@ -64,6 +64,28 @@ type convergence struct {
 	// refunded counts attempts given back because the machinery failed rather
 	// than the work. Bounded so a provider that stays down cannot loop.
 	refunded int
+	// acceptanceAlternation counts a direct cycle between copying an example's
+	// answer and then no longer satisfying that example. The ordinary failure
+	// fingerprint remains exact; this is a separate signal because the two
+	// halves necessarily have different gates and instructions.
+	acceptanceAlternation int
+	lastAcceptanceGate    string
+	// gateVisits bounds broad struggle at selected hard gates independently of
+	// exact failures. Different red tests are different information, but after
+	// the configured threshold they are also evidence this model is not closing
+	// the suite quickly enough.
+	gateVisits              map[string]int
+	verificationAlternation int
+	lastVerificationGate    string
+	// familyRungs remembers capability earned independently by each kind, so a
+	// cheap localized repair can follow semantic work without throwing away the
+	// evidence that moved the semantic work higher.
+	familyRungs map[string]string
+	// routeFrom/routeTo retain the immediately preceding non-escalation move so
+	// an unavailable routed provider falls back to where this run actually was,
+	// rather than consuming unrelated monotonic escalation history.
+	routeFrom string
+	routeTo   string
 }
 
 // regressionProneGates are the ones whose second failure means a property was
@@ -91,8 +113,29 @@ var escalationWouldNotHelp = map[string]bool{
 
 var regressionProneGates = map[string]bool{
 	"assembly":          true,
+	"adversarial":       true,
 	"integration-tests": true,
 	"acceptance":        true,
+}
+
+// intensiveNoProgressGates already represent a complete bounded repair loop,
+// not one small check. Seeing the exact same combined batch twice means the
+// model spent two whole loop allowances without closing any of it.
+var intensiveNoProgressGates = map[string]bool{
+	"deterministic-refinement": true,
+	// One path-coverage verdict is already a complete scan of the attributed
+	// source. If the normalized batch is identical after a repair, another
+	// cheap rewrite is not incremental discovery; it is one whole repair that
+	// made no progress.
+	"path-coverage": true,
+}
+
+func exactFailureThreshold(gate string, configured int) int {
+	if (regressionProneGates[gate] || intensiveNoProgressGates[gate]) &&
+		configured > 2 {
+		return 2
+	}
+	return configured
 }
 
 // newConvergence starts a run at the bottom of its ladder.
@@ -209,9 +252,8 @@ func (tracker *convergence) converging() bool {
 	// is the trade TestARunThatConvergesCostsWhatItAlwaysDid exists to refuse.
 	for print, count := range tracker.seen {
 		threshold := tracker.settings.StallBeforeEscalation
-		if gate, _, found := strings.Cut(print, fingerprintSeparator); found &&
-			regressionProneGates[gate] && threshold > 2 {
-			threshold = 2
+		if gate, _, found := strings.Cut(print, fingerprintSeparator); found {
+			threshold = exactFailureThreshold(gate, threshold)
 		}
 		if count >= threshold {
 			return false
@@ -291,10 +333,18 @@ func (tracker *convergence) grant() {
 	// tallies of the rung below would escalate again on its first failure,
 	// before the new approach had one chance to do anything differently.
 	tracker.seen = map[string]int{}
+	tracker.acceptanceAlternation = 0
+	tracker.lastAcceptanceGate = ""
+	tracker.gateVisits = map[string]int{}
+	tracker.verificationAlternation = 0
+	tracker.lastVerificationGate = ""
 }
 
 // verdict is what the tracker says to do after one failed attempt.
 type verdict struct {
+	// Routed is the model selected for the next gate, empty when the gate keeps
+	// the current rung. Routing does not grant attempts or erase stall evidence.
+	Routed string
 	// Escalated is the model to move to, empty when the rung is unchanged.
 	Escalated string
 	// Decompose is true when the ladder is spent and the request should be
@@ -312,6 +362,7 @@ type verdict struct {
 func (tracker *convergence) record(
 	gate string, failure string, asked string,
 ) verdict {
+	routed := tracker.routeForGate(gate)
 	if tracker.seen == nil {
 		tracker.seen = map[string]int{}
 	}
@@ -337,6 +388,12 @@ func (tracker *convergence) record(
 		fingerprintSeparator + failureFingerprint(asked)
 	tracker.seen[print]++
 	tracker.repeats = tracker.seen[print]
+	acceptanceCycle := tracker.recordAcceptanceAlternation(gate)
+	wideIntegration := tracker.recordGateBreadth(gate)
+	verificationCycle := tracker.recordVerificationAlternation(gate)
+	if acceptanceCycle || wideIntegration || verificationCycle {
+		tracker.repeats = tracker.settings.StallBeforeEscalation
+	}
 	// Losing a property twice is a cycle, not a coincidence.
 	//
 	// The stall threshold is three, which is right for a gate a run is grinding
@@ -351,11 +408,11 @@ func (tracker *convergence) record(
 	// cycle is by definition not consecutive: the failures alternate with the
 	// fixes, which is what makes it a cycle and what made it invisible.
 	threshold := tracker.settings.StallBeforeEscalation
-	if regressionProneGates[gate] && threshold > 2 {
-		threshold = 2
+	if !acceptanceCycle && !wideIntegration && !verificationCycle {
+		threshold = exactFailureThreshold(gate, threshold)
 	}
 	if tracker.repeats < threshold {
-		return verdict{}
+		return routed
 	}
 	// A stronger model is not the remedy for a missing comment.
 	//
@@ -370,11 +427,12 @@ func (tracker *convergence) record(
 	// work at this rung it will not do it at a dearer one, and the gate is
 	// advisory anyway.
 	if escalationWouldNotHelp[gate] {
-		return verdict{Why: "the " + gate + " gate is asking for text rather " +
+		routed.Why = "the " + gate + " gate is asking for text rather " +
 			"than for judgement, so a stronger model would not help; the run " +
-			"stays where it is"}
+			"stays where it is"
+		return routed
 	}
-	if next, more := tracker.settings.NextRung(tracker.rung); more {
+	if next, more := tracker.nextRungForGate(gate); more {
 		// A rung that is known to be down is not an escalation.
 		//
 		// Escalating onto it spends the run: the request fails at the
@@ -394,16 +452,18 @@ func (tracker *convergence) record(
 		}
 		from := tracker.rung
 		tracker.rung = next
+		tracker.routeFrom, tracker.routeTo = "", ""
+		tracker.rememberFamilyRung(gate, next)
 		tracker.escalations = append(tracker.escalations, from+" → "+next)
 		// A fresh allowance, because the attempts just spent were spent
 		// establishing that the previous model could not do this.
 		tracker.grant()
 		return verdict{
 			Escalated: next,
-			Why: "the same check failed the same way " +
-				counted(tracker.settings.StallBeforeEscalation, "time") +
-				" in a row on " + from + ", so this is a ceiling rather than " +
-				"bad luck; moving to " + next,
+			Why: convergenceEscalationReason(
+				acceptanceCycle, wideIntegration, verificationCycle,
+				threshold,
+				from, next),
 		}
 	}
 	if tracker.decomposed || !tracker.settings.DecomposeWhenExhausted {
@@ -424,6 +484,173 @@ func (tracker *convergence) record(
 	}
 }
 
+const (
+	mechanicalRepair = "mechanical"
+	semanticRepair   = "semantic"
+)
+
+// routeForGate selects the cheapest rung suited to a new kind of repair.
+// Repeated failures at the same family stay on the rung they earned; changing
+// families may move in either direction without manufacturing a fresh budget.
+func (tracker *convergence) routeForGate(gate string) verdict {
+	family := refinementGateFamily(gate)
+	if tracker.familyRungs == nil {
+		tracker.familyRungs = map[string]string{}
+	}
+	target := tracker.preferredRung(family)
+	if earned := tracker.familyRungs[family]; tracker.rungIndex(earned) > tracker.rungIndex(target) {
+		target = earned
+	}
+	if tracker.rungIndex(target) > tracker.maxRungIndex(family) {
+		target = tracker.settings.ModelLadder[tracker.maxRungIndex(family)]
+	}
+	if target == "" || target == tracker.rung {
+		tracker.rememberFamilyRung(gate, tracker.rung)
+		return verdict{}
+	}
+	if why, down := tracker.rungIsDown(target); down {
+		return verdict{Why: target + " is unavailable (" + why +
+			"), so the " + family + " repair stays on " + tracker.rung}
+	}
+	from := tracker.rung
+	tracker.rung = target
+	tracker.routeFrom, tracker.routeTo = from, target
+	tracker.rememberFamilyRung(gate, target)
+	return verdict{
+		Routed: target,
+		Why: "the " + gate + " gate starts " + family + " repair on " +
+			target + " instead of inheriting " + from,
+	}
+}
+
+func refinementGateFamily(gate string) string {
+	switch gate {
+	case "adversarial", "adversarial-review", "deterministic-refinement",
+		"failure-handling", "global-invariants", "anti-patterns",
+		"acceptance-overfit", "atom-mutation", "path-coverage":
+		return semanticRepair
+	default:
+		return mechanicalRepair
+	}
+}
+
+func (tracker *convergence) preferredRung(family string) string {
+	if len(tracker.settings.ModelLadder) == 0 {
+		return tracker.rung
+	}
+	index := 0
+	if family == semanticRepair && len(tracker.settings.ModelLadder) > 1 {
+		index = 1
+	}
+	return tracker.settings.ModelLadder[index]
+}
+
+func (tracker *convergence) maxRungIndex(family string) int {
+	last := len(tracker.settings.ModelLadder) - 1
+	if last < 0 {
+		return 0
+	}
+	if family == mechanicalRepair && last > 1 {
+		return 1
+	}
+	return last
+}
+
+func (tracker *convergence) nextRungForGate(gate string) (string, bool) {
+	next, more := tracker.settings.NextRung(tracker.rung)
+	if !more || tracker.rungIndex(next) > tracker.maxRungIndex(refinementGateFamily(gate)) {
+		return "", false
+	}
+	return next, true
+}
+
+func (tracker *convergence) rememberFamilyRung(gate, rung string) {
+	if tracker.familyRungs == nil {
+		tracker.familyRungs = map[string]string{}
+	}
+	family := refinementGateFamily(gate)
+	if tracker.rungIndex(rung) > tracker.rungIndex(tracker.familyRungs[family]) {
+		tracker.familyRungs[family] = rung
+	}
+}
+
+func (tracker *convergence) rungIndex(rung string) int {
+	for index, candidate := range tracker.settings.ModelLadder {
+		if candidate == rung {
+			return index
+		}
+	}
+	return -1
+}
+
+func (tracker *convergence) recordVerificationAlternation(gate string) bool {
+	if gate != "integration-tests" && gate != "path-coverage" {
+		tracker.verificationAlternation = 0
+		tracker.lastVerificationGate = ""
+		return false
+	}
+	if tracker.lastVerificationGate == "" || tracker.lastVerificationGate == gate {
+		tracker.verificationAlternation = 1
+	} else {
+		tracker.verificationAlternation++
+	}
+	tracker.lastVerificationGate = gate
+	return tracker.verificationAlternation >=
+		tracker.settings.StallBeforeEscalation
+}
+
+func (tracker *convergence) recordGateBreadth(gate string) bool {
+	if tracker.gateVisits == nil {
+		tracker.gateVisits = map[string]int{}
+	}
+	if gate != "integration-tests" {
+		return false
+	}
+	tracker.gateVisits[gate]++
+	return tracker.gateVisits[gate] >= tracker.settings.StallBeforeEscalation
+}
+
+func (tracker *convergence) recordAcceptanceAlternation(gate string) bool {
+	if gate != "acceptance" && gate != "acceptance-overfit" {
+		tracker.acceptanceAlternation = 0
+		tracker.lastAcceptanceGate = ""
+		return false
+	}
+	if tracker.lastAcceptanceGate == "" || tracker.lastAcceptanceGate == gate {
+		tracker.acceptanceAlternation = 1
+	} else {
+		tracker.acceptanceAlternation++
+	}
+	tracker.lastAcceptanceGate = gate
+	return tracker.acceptanceAlternation >=
+		tracker.settings.StallBeforeEscalation
+}
+
+func convergenceEscalationReason(
+	acceptanceCycle, wideIntegration, verificationCycle bool,
+	threshold int, from, next string,
+) string {
+	if acceptanceCycle {
+		return "acceptance correctness and acceptance-overfit alternated " +
+			counted(threshold, "time") + " on " + from +
+			", so fixing either keeps breaking the other; moving to " + next
+	}
+	if wideIntegration {
+		return "the integration suite returned with a different failure " +
+			counted(threshold, "time") + " on " + from +
+			", so the work is broadening faster than this model closes it; moving to " +
+			next
+	}
+	if verificationCycle {
+		return "integration correctness and changed-line coverage alternated " +
+			counted(threshold, "time") + " on " + from +
+			", so each repair keeps restoring the other debt; moving to " + next
+	}
+	return "the same check failed the same way " + counted(threshold, "time") +
+		" in a row on " + from + ", so this is a ceiling rather than bad luck; " +
+		"moving to " + next
+}
+
 // stepDown moves the run back to the rung it escalated from, and says whether
 // there was one.
 //
@@ -439,6 +666,12 @@ func (tracker *convergence) record(
 // establishing it, and the run is now going to have to work within that ceiling
 // after all.
 func (tracker *convergence) stepDown() (bool, string) {
+	if tracker.routeFrom != "" && tracker.routeTo == tracker.rung {
+		unreachable := tracker.rung
+		tracker.rung = tracker.routeFrom
+		tracker.routeFrom, tracker.routeTo = "", ""
+		return true, unreachable + " did not answer"
+	}
 	if len(tracker.escalations) == 0 {
 		return false, ""
 	}

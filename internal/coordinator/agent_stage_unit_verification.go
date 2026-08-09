@@ -143,10 +143,15 @@ func verifyEachUnit(
 		// is the checking apparatus, not the program, and demanding a test for
 		// it made this stage accuse work no gate could ask about — which is
 		// exactly the shape of failure the ledger exists to make impossible.
-		if !needsVerification(unit) {
+		tests := naming[unit.Name]
+		// Private helpers do not owe a direct unit test, but when one exists it
+		// is real per-atom evidence and must not be discarded. Discarding it
+		// made StageAtoms report atoms while StageAtomVerification claimed the
+		// same run produced none, starving registration even for a directly
+		// tested reusable leaf.
+		if !needsVerification(unit) && len(tests) == 0 {
 			continue
 		}
-		tests := naming[unit.Name]
 		if len(tests) == 0 {
 			verdicts = append(verdicts, unitVerdict{
 				Name: unit.Name,

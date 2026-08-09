@@ -253,7 +253,7 @@ func checkControlTests(worktree string) stageOutcome {
 		branches  int
 	)
 	for _, function := range functions {
-		if isTestScaffolding(function) || function.Branches == 0 {
+		if !needsOwnTest(function) || function.Branches == 0 {
 			continue
 		}
 		// main is exercised by running the built program, not by naming it in
@@ -268,9 +268,6 @@ func checkControlTests(worktree string) stageOutcome {
 		// core, and end-to-end-tests already runs the built executable against
 		// every acceptance example, which is the only way those paths can be
 		// reached at all.
-		if function.Name == "main" {
-			continue
-		}
 		branches += function.Branches
 		declaring = append(declaring, function.Name)
 		if referenced[function.Name] {
@@ -317,30 +314,36 @@ func checkMoleculeTests(worktree string) stageOutcome {
 		return broke("the produced tests could not be read: "+err.Error(), nil)
 	}
 	_, molecules := atomsAndMolecules(functions)
-	if len(molecules) == 0 {
-		return skipped("the run composed nothing, so there is no composition to test")
-	}
 	// The same rule as the molecules stage, deliberately. These two asked the
 	// same question with different thresholds — one passed if any composition
 	// was tested, the other failed unless all were — so a single run could
 	// report both that its compositions were tested and that they were not.
 	// This stage asks whether the tests exist; the molecules stage asks whether
 	// they hold. Both count a composition as covered on the same terms.
+	boundaryMolecules := make([]producedFunction, 0, len(molecules))
 	var untested []string
 	for _, molecule := range molecules {
-		if molecule.Name == "main" || referenced[molecule.Name] {
+		if !needsOwnTest(molecule) {
+			continue
+		}
+		boundaryMolecules = append(boundaryMolecules, molecule)
+		if referenced[molecule.Name] {
 			continue
 		}
 		untested = append(untested, molecule.Name)
 	}
+	if len(boundaryMolecules) == 0 {
+		return skipped("the run produced no boundary composition that owes a direct test")
+	}
 	sort.Strings(untested)
 	evidence := map[string]any{
-		"molecules": len(molecules), "untested": untested,
+		"molecules": len(molecules), "boundary_molecules": len(boundaryMolecules),
+		"untested": untested,
 	}
 	if len(untested) > 0 {
 		return broke("no test names "+strings.Join(untested, ", ")+
 			", so the composition it performs is unexamined", evidence)
 	}
 	return held(fmt.Sprintf("all %d composition(s) are named by a test",
-		len(molecules)), evidence)
+		len(boundaryMolecules)), evidence)
 }

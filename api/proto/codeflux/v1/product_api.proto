@@ -21,6 +21,13 @@ service WorkspaceService {
 message OpenWorkspaceRequest {
   MutationControl control = 1;
   string selected_path = 2;
+  // The project the caller is opening into. Required (AUDIT-016a).
+  //
+  // Named explicitly rather than inferred from the session, because the
+  // durable approval this open consumes is bound to a project, and a grant
+  // that applied to whichever project the server guessed would be a grant
+  // whose reach nobody read.
+  StableIdentity project_id = 3;
 }
 
 message OpenWorkspaceResponse {
@@ -56,6 +63,126 @@ message InspectRepositoryResponse {
   // as a summary with dirty unset, and "clean" is the claim somebody starts an
   // agent on the strength of.
   bool working_tree_read = 3;
+}
+
+// ProjectService makes the top of the hierarchy addressable (FE-004).
+//
+// `projects` existed in the schema and nowhere in the product: no service
+// listed them, no route named one, and every repository-scoped surface reached
+// a project only by joining through a repository. A database holding many
+// projects is already producible -- the storage layer keys bootstrap on
+// canonical path, so distinct paths give distinct projects -- and the frontend
+// could show only the oldest one.
+//
+// The reads are bounded and cursor-paged. SetProjectDescription is the one
+// mutation, and it exists because FE-005's column is otherwise unreachable: a
+// listing whose only distinguishing field can never be written renders N rows
+// of a directory name, which is the defect FE-005 filed. Creating a project
+// from the browser is NOT here -- that is FE-011, decided as
+// `codeflux-dev approve-repository` plus WorkspaceService.OpenWorkspace, and
+// no RPC mints a grant.
+service ProjectService {
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
+  rpc SetProjectDescription(SetProjectDescriptionRequest) returns (SetProjectDescriptionResponse);
+}
+
+message ListProjectsRequest {
+  PageRequest page = 1;
+}
+
+message ListProjectsResponse {
+  repeated ProjectSummary projects = 1;
+  PageInfo page = 2;
+}
+
+message GetProjectRequest {
+  StableIdentity project_id = 1;
+}
+
+message GetProjectResponse {
+  ProjectSummary project = 1;
+}
+
+message SetProjectDescriptionRequest {
+  MutationControl control = 1;
+  StableIdentity project_id = 2;
+  // description carries the new text. Absent CLEARS the description back to
+  // "nobody has said what this project is"; present -- including an empty
+  // string -- records that somebody set one. The two are different states in
+  // the column and must stay different on the wire, or a person who
+  // deliberately saved an empty description becomes indistinguishable from one
+  // who never opened the field.
+  optional string description = 3;
+}
+
+message SetProjectDescriptionResponse {
+  ProjectSummary project = 1;
+}
+
+// FrontendRouteService answers the route-scoped resolver question a browser
+// needs for the repository it is currently on, without embedding every
+// repository, thread, and session identity in the database into the served
+// document (FE-001, FE-009).
+service FrontendRouteService {
+  rpc ResolveRouteScope(ResolveRouteScopeRequest) returns (ResolveRouteScopeResponse);
+}
+
+message ResolveRouteScopeRequest {
+  // repository_id names the repository to resolve, as its canonical stable
+  // identity string (e.g. "repo_..."). Empty resolves the coordinator's
+  // bound repository -- the one it was started against -- so the front door
+  // can ask this same RPC for its own scope rather than reading it out of a
+  // document assembled at process start.
+  //
+  // This is a plain string rather than a StableIdentity message: the
+  // boundary's generic request validator requires every StableIdentity
+  // field whose name ends in "_id" to be present, which would make "resolve
+  // my own bound repository" inexpressible.
+  string repository_id = 1;
+  // thread_id asks whether one thread of that repository may be routed to.
+  //
+  // It is here rather than in a second RPC because a browser restoring a deep
+  // link needs both answers before it can render anything, and two calls would
+  // make route restoration wait on two round trips instead of one. Empty asks
+  // nothing and the response reports THREAD_ADMISSION_UNSPECIFIED.
+  //
+  // A plain string for the same reason repository_id is one.
+  string thread_id = 2;
+}
+
+// ThreadAdmission is what a route may do with a thread.
+//
+// ARCHIVED and UNAVAILABLE are separate answers because a person acts on them
+// differently: an archived thread still exists and can be unarchived, where an
+// unavailable one is gone or was never theirs. Collapsing them would make the
+// interface say "not found" about a conversation the person can see in their
+// own archive.
+enum ThreadAdmission {
+  THREAD_ADMISSION_UNSPECIFIED = 0;
+  THREAD_ADMISSION_ACCESSIBLE = 1;
+  THREAD_ADMISSION_ARCHIVED = 2;
+  THREAD_ADMISSION_UNAVAILABLE = 3;
+}
+
+message ResolveRouteScopeResponse {
+  StableIdentity project_id = 1;
+  StableIdentity repository_id = 2;
+  StableIdentity workspace_id = 3;
+  // default_thread_id and default_session_id are unset when the repository
+  // has no thread yet, which is a normal state for a freshly bootstrapped
+  // repository, not an error.
+  StableIdentity default_thread_id = 4;
+  StableIdentity default_session_id = 5;
+  // thread reports what may be done with the thread the request named, and is
+  // THREAD_ADMISSION_UNSPECIFIED when it named none. This is the per-route
+  // replacement for the accessible-thread allowlist the served document used
+  // to embed, which grew with the database (FE-001, FE-009).
+  ThreadAdmission thread = 6;
+  // thread_session_id is the session that thread streams, present only when
+  // thread is ACCESSIBLE. A browser restoring a deep link needs it to subscribe
+  // without first loading the whole rail (FE-003).
+  StableIdentity thread_session_id = 7;
 }
 
 service ThreadService {
@@ -138,6 +265,8 @@ message ArchiveThreadResponse {
 service TaskService {
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc BuildPlan(BuildPlanRequest) returns (BuildPlanResponse);
+  rpc RevisePlan(RevisePlanRequest) returns (RevisePlanResponse);
   rpc ApprovePlan(ApprovePlanRequest) returns (ApprovePlanResponse);
   rpc StartTask(StartTaskRequest) returns (StartTaskResponse);
   rpc PauseTask(PauseTaskRequest) returns (PauseTaskResponse);
@@ -193,6 +322,34 @@ message GetTaskRequest {
 
 message GetTaskResponse {
   TaskView task = 1;
+}
+
+// BuildPlan constructs and commits the first immutable plan for a forecasted
+// task. MutationControl.expected_revision binds the request to the task state
+// the caller reviewed; the idempotency key owns the provider-backed effect.
+message BuildPlanRequest {
+  MutationControl control = 1;
+  StableIdentity task_id = 2;
+}
+
+message BuildPlanResponse {
+  TaskView task = 1;
+  PlanRevisionView plan = 2;
+}
+
+// RevisePlan creates a new immutable plan from explicit user redirection.
+// expected_plan_revision prevents feedback for an older plan from silently
+// changing the current plan, while source_message_id preserves its authority.
+message RevisePlanRequest {
+  MutationControl control = 1;
+  StableIdentity task_id = 2;
+  uint64 expected_plan_revision = 3;
+  StableIdentity source_message_id = 4;
+}
+
+message RevisePlanResponse {
+  TaskView task = 1;
+  PlanRevisionView plan = 2;
 }
 
 // ApprovePlanRequest records the person's decision to run a created task.
@@ -481,6 +638,16 @@ service ReviewService {
   rpc GetDiffSummary(GetDiffSummaryRequest) returns (GetDiffSummaryResponse);
   rpc GetValidationReport(GetValidationReportRequest) returns (GetValidationReportResponse);
   rpc GetEvidenceReport(GetEvidenceReportRequest) returns (GetEvidenceReportResponse);
+  // ListTaskArtifacts lists the metadata for everything one task's runs wrote,
+  // bounded and paged like the collection reads elsewhere in this file.
+  // Content is never returned here -- only GetTaskArtifact returns content --
+  // so a listing scoped to one task cannot become an unbounded content dump.
+  rpc ListTaskArtifacts(ListTaskArtifactsRequest) returns (ListTaskArtifactsResponse);
+  // GetTaskArtifact reads one artifact's sanitized content, identified by task
+  // and artifact together. An artifact that exists but belongs to a different
+  // task is refused identically to one that does not exist at all, so this
+  // cannot be used to enumerate another task's output by guessing IDs.
+  rpc GetTaskArtifact(GetTaskArtifactRequest) returns (GetTaskArtifactResponse);
   rpc AcceptChange(AcceptChangeRequest) returns (AcceptChangeResponse);
   rpc RequestRepair(ReviewServiceRequestRepairRequest) returns (ReviewServiceRequestRepairResponse);
   rpc RejectChange(RejectChangeRequest) returns (RejectChangeResponse);
@@ -490,6 +657,46 @@ service ReviewService {
 
 message GetDiffSummaryRequest {
   StableIdentity task_id = 1;
+}
+
+// TaskArtifactSummary is one produced artifact's descriptive row without its
+// content: identity, what kind of content it is, how it is stored, how big it
+// is, its content hash, where in the repository it was written, and when it
+// was recorded. repository_relative_path.exists and .directory describe the
+// working tree at read time, not at record time; a path recorded before
+// migration 000038 or for a non-file artifact carries an empty path.
+message TaskArtifactSummary {
+  StableIdentity artifact_id = 1;
+  string artifact_type = 2;
+  string media_type = 3;
+  string storage_class = 4;
+  int64 size_bytes = 5;
+  string content_hash = 6;
+  SafePath repository_relative_path = 7;
+  google.protobuf.Timestamp created_at = 8;
+}
+
+message ListTaskArtifactsRequest {
+  StableIdentity task_id = 1;
+  PageRequest page = 2;
+}
+
+message ListTaskArtifactsResponse {
+  repeated TaskArtifactSummary artifacts = 1;
+  PageInfo page = 2;
+}
+
+message GetTaskArtifactRequest {
+  StableIdentity task_id = 1;
+  StableIdentity artifact_id = 2;
+}
+
+message GetTaskArtifactResponse {
+  TaskArtifactSummary summary = 1;
+  // content is the artifact's already-sanitized bytes, redacted the same way
+  // ReadCodeFile's file text is: a listing never carries this field, only a
+  // single-artifact read does.
+  RedactedText content = 2;
 }
 
 message ReviewServiceRequestRepairRequest {
@@ -1173,9 +1380,97 @@ service CodeCollectionService {
   // declares it. Without this the persisted catalog has no reader outside the
   // coordinator, and every surface reports the collection as empty.
   rpc ListRegisteredAtoms(ListRegisteredAtomsRequest) returns (ListRegisteredAtomsResponse);
+  // InspectRegisteredAtom reads ONE registered atom's full documentation.
+  //
+  // The listing carries a purpose and nothing else, because a listing that
+  // shipped nineteen fields per row would ship a project's whole documentation
+  // corpus to draw a list of names. The other eighteen fields are persisted and
+  // were reachable from no surface at all: selecting an atom showed one field of
+  // nineteen and three empty labels where a file location would go, for an atom
+  // that has no file.
+  rpc InspectRegisteredAtom(InspectRegisteredAtomRequest) returns (InspectRegisteredAtomResponse);
 }
 
 // RegisteredAtomView is one persisted atom-documentation revision.
+message InspectRegisteredAtomRequest {
+  StableIdentity repository_id = 1;
+  // atom_id is the atom's own identity, as a plain string: a registered atom
+  // is addressed by identity and not by declaration, because the declaration
+  // it came from may no longer exist and may never have been named.
+  string atom_id = 2;
+}
+
+message InspectRegisteredAtomResponse {
+  RegisteredAtomView atom = 1;
+  // fields is the documentation in canonical schema order, omitting only what
+  // the document never carried. A field the author declared inapplicable is
+  // KEPT with its stated reason: "Effects: none, this atom is pure" is a claim,
+  // and dropping it would leave a pure atom indistinguishable from an
+  // undocumented one.
+  repeated AtomDocumentationFieldView fields = 2;
+  // provenance is what is known about where this documentation came from. A
+  // registered atom has no file and no line -- nothing in the checkout need
+  // declare it -- so this is the location it actually has.
+  AtomDocumentationProvenance documentation = 3;
+  // implementation is the exact sanitized declaration stored when this
+  // documentation revision was admitted. It remains readable after the
+  // originating worktree disappears.
+  AtomImplementationView implementation = 4;
+  // semantic_contract is the schema-v2 behavioral contract mechanically
+  // evaluated from primitive facts and bound to implementation above.
+  AtomSemanticContractView semantic_contract = 5;
+}
+
+message AtomImplementationView {
+  string implementation_id = 1;
+  string source_artifact_id = 2;
+  string declaration_name = 3;
+  string language = 4;
+  string implementation_hash = 5;
+  RedactedText source = 6;
+}
+
+message AtomSemanticContractView {
+  uint32 schema_version = 1;
+  string facts_hash = 2;
+  string derived_properties_hash = 3;
+  uint32 derivation_algorithm_version = 4;
+  // JSON preserves the complete typed contract without flattening primitive
+  // facts and derived permissions into one contradictory field namespace.
+  RedactedText facts_json = 5;
+  RedactedText derived_properties_json = 6;
+}
+
+message AtomDocumentationFieldView {
+  string label = 1;
+  // none and reason carry a field the author declared inapplicable and said
+  // why, which is a different state from an unwritten field.
+  bool none = 2;
+  string reason = 3;
+  string text = 4;
+  repeated string items = 5;
+}
+
+// AtomDocumentationProvenance is where one documentation revision came from.
+//
+// It is the metadata the database already holds and no surface showed: which
+// revision of which repository the comment was read at, how it was authored,
+// which schema version it satisfies, and the hashes that make it addressable.
+message AtomDocumentationProvenance {
+  string revision_id = 1;
+  string atom_version = 2;
+  uint32 schema_version = 3;
+  string authoring = 4;
+  string source_repository_revision = 5;
+  string source_comment_hash = 6;
+  string contract_hash = 7;
+  string validation_status = 8;
+  google.protobuf.Timestamp created_at = 9;
+  // revision_count is how many admitted revisions this atom has, so a reader
+  // knows the documentation above is the current one of several.
+  uint32 revision_count = 10;
+}
+
 message RegisteredAtomView {
   string atom_id = 1;
   // name is the canonical name the naming lane recorded. It is empty when an
@@ -1188,7 +1483,37 @@ message RegisteredAtomView {
   string authoring = 4;
   uint32 schema_version = 5;
   string source_repository_revision = 6;
+  // revision_id names the CURRENT documentation revision -- the newest
+  // admitted one. An atom is re-documented every time a run refines its own
+  // output, and every earlier revision stays in the database.
   string revision_id = 7;
+  // provenance says whether this row is one of the control-flow entries the
+  // catalog seeds into every project, or an atom this project's own admission
+  // pipeline accepted. Without it every project's atoms page presents the same
+  // fifteen shipped rows as its own work, which is a claim the data does not
+  // support (FE-012). It is computed by identity rather than by name or
+  // documentation text, so a project atom whose content duplicates a catalog
+  // entry is still reported as the project's own.
+  string provenance = 8;
+  // revision_count is how many admitted documentation revisions this atom has,
+  // the current one included. It exists so collapsing the listing to the
+  // current revision does not make the others vanish without trace: a project
+  // that recorded seven revisions across four atoms should be able to show that
+  // its atoms were re-documented, rather than leave somebody wondering where
+  // three rows went.
+  uint32 revision_count = 9;
+  // declaration_name is what the CURRENT revision's implementation was declared
+  // as -- countReachable, sortedWordCounts -- which is not the same claim as
+  // `name` above. `name` is the canonical name the naming lane assigns, and an
+  // atom can be admitted, implemented and useful without ever having been
+  // named. Without this a listing had nothing to title an unnamed atom with but
+  // its identity, so every row read `atm_019fe608-4c57-7fe2-883d-e04d01f9d9c8`
+  // and the page was a wall of UUIDs.
+  //
+  // It is per REVISION and not per atom, which is why it is stated as "declared
+  // as" rather than offered as a name: the same atom is declared `resultText`
+  // in one program and `formatDistance` in another, and both are true of it.
+  string declaration_name = 10;
 }
 
 message ListRegisteredAtomsRequest {

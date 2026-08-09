@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
 )
@@ -97,12 +96,28 @@ func (repositories *Repositories) EnsureProviderRegistration(
 	}
 
 	pricingID := "provider-pricing-" + providerPricingDigest(input)[:32]
+	// Content identity is the idempotency boundary. Resolve it before choosing
+	// an effective time: a clock value chosen again on restart would make an
+	// otherwise identical immutable revision conflict with itself.
+	if _, found, findErr := findProviderPricingRevision(
+		ctx, repositories.database.sql, pricingID,
+	); findErr != nil {
+		return RegisteredProvider{}, fmt.Errorf(
+			"read the provider prices: %w", findErr)
+	} else if found {
+		return RegisteredProvider{
+			ProviderID:              providerID,
+			ConfigurationRevisionID: configurationID,
+			PricingRevisionID:       pricingID,
+		}, nil
+	}
 	known := len(input.Prices) > 0
 	var currency *domain.CurrencyCode
 	if known {
 		declared := input.Currency
 		currency = &declared
 	}
+	effectiveAt, _ := repositories.timestamp()
 	if _, err := repositories.CreateProviderPricingRevision(
 		ctx, CreateProviderPricingRevision{
 			ID: pricingID, ProviderID: providerID,
@@ -110,10 +125,10 @@ func (repositories *Repositories) EnsureProviderRegistration(
 			ModelVersion:    input.ModelVersion,
 			PricingKnown:    known,
 			Currency:        currency,
-			// The rates are effective from the epoch rather than from now: a
-			// time that moves every boot would make the same declared price a
-			// different revision on every start.
-			EffectiveAt: time.Unix(0, 0).UTC(),
+			// A changed declaration is a new historical fact for this same
+			// model/version and therefore needs its own effective time. Exact
+			// restarts returned above before consulting the clock.
+			EffectiveAt: effectiveAt,
 			Components:  input.Prices,
 		},
 	); err != nil {

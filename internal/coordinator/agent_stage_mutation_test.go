@@ -343,4 +343,15 @@ func TestPIPE130_TheSameFixtureWithAThoroughTestPassesMutation(t *testing.T) {
 	if score != 100 {
 		t.Errorf("score_percent = %v, want 100", score)
 	}
+	if conclusive, _ := outcome.Evidence["conclusive_pass"].(bool); !conclusive {
+		t.Errorf("thorough fixture did not stop after its pass became conclusive: %+v",
+			outcome.Evidence)
+	}
+	content, err := os.ReadFile(filepath.Join(worktree, "lib.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "value <= limit") {
+		t.Fatalf("source was not restored before the conclusive stop:\n%s", content)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -119,10 +120,11 @@ func (loop *ExecutionLoop) Run(
 	// context was last read, so it is re-read exactly when it has gone stale.
 	writesSinceContextRead := 0
 	var (
-		rounds          uint32
-		toolCalls       uint32
-		tokens          domain.TokenCount
-		previousResults []ToolFeedback
+		rounds               uint32
+		toolCalls            uint32
+		tokens               domain.TokenCount
+		previousResults      []ToolFeedback
+		patchRoutingReminder bool
 	)
 	// writesSinceLastTest is whether a material edit has landed that no test run
 	// has seen since, and lastTestFailed what the most recent run of the suite
@@ -141,6 +143,8 @@ func (loop *ExecutionLoop) Run(
 	failureCounts := make(map[string]uint32)
 	callIDs := make(map[string]struct{})
 	modelRequestIDs := make(map[domain.ModelRequestID]struct{})
+	completedThisAttempt := make(map[string]bool)
+	var patchRepairFailures patchRepairFailureStreak
 
 	control, err := loop.readControl(ctx, input)
 	if err != nil {
@@ -245,6 +249,7 @@ func (loop *ExecutionLoop) Run(
 			ModelInput{
 				TaskID: input.TaskID, RunID: input.RunID,
 				Model: modelIdentity, Round: rounds,
+				TaskGoal: input.TaskGoal,
 				RepositoryContext: append(
 					[]RepositoryContextItem(nil),
 					contextItems...,
@@ -252,9 +257,8 @@ func (loop *ExecutionLoop) Run(
 				Plan:          clonePlan(plan),
 				FactualEvents: append([]FactualEvent(nil), factualEvents...),
 				ApprovedTools: cloneToolDeclarations(declarations),
-				PreviousResults: append(
-					[]ToolFeedback(nil),
-					previousResults...,
+				PreviousResults: feedbackForObservation(
+					previousResults, patchRoutingReminder,
 				),
 			},
 		)
@@ -462,7 +466,7 @@ func (loop *ExecutionLoop) Run(
 				}}
 				continue
 			}
-			return completionOutcome(
+			outcome := completionOutcome(
 				turn.Completion,
 				control,
 				rounds,
@@ -470,7 +474,9 @@ func (loop *ExecutionLoop) Run(
 				tokens,
 				cost.amount(),
 				plan,
-			), nil
+			)
+			outcome.CompletionMessageRedacted = turn.MessageRedacted
+			return outcome, nil
 		}
 
 		currentResults := make([]ToolFeedback, 0, len(turn.ToolCalls))
@@ -513,6 +519,19 @@ func (loop *ExecutionLoop) Run(
 				plan.Steps[stepIndex],
 				tool,
 			); err != nil {
+				if completedStepIncompatibleCallIsFeedback(
+					completedThisAttempt, plan.Steps[stepIndex].ID,
+				) {
+					callIDs[proposed.Call.ID] = struct{}{}
+					toolCalls++
+					currentResults = append(currentResults, ToolFeedback{
+						CallID: proposed.Call.ID, Tool: proposed.Call.Name,
+						State: "failed", IsError: true,
+						SummaryRedacted: "the plan step was already completed by a successful call in this turn",
+						StdoutRedacted:  "Nothing was written. This step already succeeded; move to the next pending step instead of changing tools on the completed step.",
+					})
+					continue
+				}
 				return LoopOutcome{}, err
 			}
 			decoded, err := decodeModelToolCall(
@@ -747,12 +766,18 @@ func (loop *ExecutionLoop) Run(
 			actionContextErr := toolContext.Err()
 			cancelTool()
 			cancelToolDeadline()
-			result = classifyToolExecutionResult(
+			result = ClassifyToolExecutionResult(
 				result,
 				executeErr,
 				actionContextErr,
 				decoded.request.ID,
 			)
+			result = contextualizePatchFailure(
+				result, decoded.request.Name, plan.Steps[stepIndex], plan,
+			)
+			if isMultiFilePatchFailure(result, decoded.request.Name) {
+				patchRoutingReminder = true
+			}
 			result, err = boundedToolResult(
 				result,
 				decoded.request.ID,
@@ -780,6 +805,9 @@ func (loop *ExecutionLoop) Run(
 				return LoopOutcome{}, err
 			}
 			succeeded := result.State == "succeeded"
+			if succeeded {
+				completedThisAttempt[boundStepID] = true
+			}
 			if executor.ToolName(decoded.request.Name) == executor.ToolTest {
 				writesSinceLastTest = !succeeded && writesSinceLastTest
 				lastTestFailed = !succeeded
@@ -852,6 +880,17 @@ func (loop *ExecutionLoop) Run(
 				), nil
 			}
 			if !succeeded {
+				if patchRepairFailures.observe(
+					decoded.request.Name,
+					strings.Join(plan.Steps[stepIndex].ExpectedFiles, "\x00"),
+					result,
+				) {
+					return finishLoopOutcome(
+						OutcomeLimitReached,
+						"three consecutive patch-shape failures for one file; coordinator validation required",
+						rounds, toolCalls, tokens, cost.amount(), plan, true,
+					), nil
+				}
 				fingerprint := failedActionFingerprint(
 					decoded.request,
 					result,
@@ -887,6 +926,12 @@ func (loop *ExecutionLoop) Run(
 						rounds, toolCalls, tokens, cost.amount(), plan, true,
 					), nil
 				}
+			} else {
+				patchRepairFailures.observe(
+					decoded.request.Name,
+					strings.Join(plan.Steps[stepIndex].ExpectedFiles, "\x00"),
+					result,
+				)
 			}
 			control, err = loop.readControl(ctx, input)
 			if err != nil {
@@ -905,6 +950,142 @@ func (loop *ExecutionLoop) Run(
 		"agent round limit reached",
 		rounds, toolCalls, tokens, cost.amount(), plan, true,
 	), nil
+}
+
+// contextualizePatchFailure turns a generic parser refusal into the exact
+// next calls this plan can accept. The malformed transaction still writes
+// nothing; this only removes the model's need to infer which step owns which
+// file before retrying as separate calls.
+func contextualizePatchFailure(
+	result executor.ToolResult,
+	tool executor.ToolName,
+	bound PlanStep,
+	plan PlanProjection,
+) executor.ToolResult {
+	if !isMultiFilePatchFailure(result, tool) {
+		return result
+	}
+	owned := strings.Join(bound.ExpectedFiles, " and ")
+	if owned == "" {
+		return result
+	}
+	var routes []string
+	for _, step := range plan.Steps {
+		if step.ID == bound.ID || !StepMayAcceptAnotherCall(step.State) ||
+			!slices.Contains(step.CompletionTools, executor.ToolApplyPatch) {
+			continue
+		}
+		for _, file := range step.ExpectedFiles {
+			routes = append(routes, step.ID+" for "+file)
+		}
+	}
+	result.StdoutRedacted += "\n\nNothing was written. This call was bound to " +
+		"plan step " + bound.ID + ", which owns only " + owned + ". Retry " +
+		"with one apply-patch call whose path and sole file header are " + owned + "."
+	if len(routes) > 0 {
+		result.StdoutRedacted += " Send every other file as a later, separate " +
+			"call under its own step: " + strings.Join(routes, "; ") + "."
+	}
+	return result
+}
+
+func isMultiFilePatchFailure(
+	result executor.ToolResult,
+	tool executor.ToolName,
+) bool {
+	return result.State != "succeeded" && tool == executor.ToolApplyPatch &&
+		strings.Contains(result.StdoutRedacted,
+			"this patch changes more than one file")
+}
+
+// feedbackForObservation keeps the protocol correction visible after an
+// intervening successful call. Ordinary tool output remains last-round-only;
+// only an invariant the model has already violated is repeated for the rest
+// of this attempt.
+func feedbackForObservation(
+	previous []ToolFeedback,
+	patchRoutingReminder bool,
+) []ToolFeedback {
+	feedback := append([]ToolFeedback(nil), previous...)
+	if !patchRoutingReminder {
+		return feedback
+	}
+	for _, result := range previous {
+		if strings.Contains(result.StdoutRedacted,
+			"this patch changes more than one file") {
+			return feedback
+		}
+	}
+	return append(feedback, ToolFeedback{
+		Tool: string(executor.ToolApplyPatch), State: "failed", IsError: true,
+		SummaryRedacted: "one file is permitted per apply-patch call",
+		StdoutRedacted: "A prior apply-patch call in this attempt named more " +
+			"than one file. For every remaining apply-patch call, send exactly " +
+			"one file: the path argument and sole patch file header must name " +
+			"that same file under its owning plan step. Never combine source " +
+			"and test changes in one call. Nothing is written for a call that " +
+			"breaks this rule.",
+	})
+}
+
+const maximumConsecutivePatchRepairFailures = 3
+
+type patchRepairFailureStreak struct {
+	path  string
+	count uint32
+}
+
+// observe groups deterministic localisation, syntax, and parse-validation
+// refusals by the file the model is trying to repair. Their patch bodies may
+// all differ, but after three consecutive unusable descriptions the useful
+// next action is outer validation and a fresh observation, not another guess
+// against the same stale turn context.
+func (streak *patchRepairFailureStreak) observe(
+	tool executor.ToolName,
+	path string,
+	result executor.ToolResult,
+) bool {
+	if tool != executor.ToolApplyPatch ||
+		!isDeterministicPatchShapeFailure(result) {
+		streak.path = ""
+		streak.count = 0
+		return false
+	}
+	if path != streak.path {
+		streak.path = path
+		streak.count = 0
+	}
+	streak.count++
+	return streak.count >= maximumConsecutivePatchRepairFailures
+}
+
+func isDeterministicPatchShapeFailure(result executor.ToolResult) bool {
+	if result.State == "succeeded" || result.TimedOut || result.Cancelled {
+		return false
+	}
+	output := result.StdoutRedacted + "\n" + result.StderrRedacted
+	if strings.Contains(output, "hunk ") &&
+		strings.Contains(output, " matches ") {
+		return true
+	}
+	for _, fragment := range []string{
+		"this patch changes more than one file",
+		"does not match anything in",
+		"carries no context",
+		"every hunk in this patch is context",
+		"the patch applies but the result is broken",
+	} {
+		if strings.Contains(output, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+func completedStepIncompatibleCallIsFeedback(
+	completedThisAttempt map[string]bool, stepID string,
+) bool {
+	return completedThisAttempt[stepID]
 }
 
 func validateLoopInput(input LoopInput) error {
@@ -1552,7 +1733,9 @@ func planStepContract(kind StepKind) (planStepKindContract, bool) {
 	}
 }
 
-func classifyToolExecutionResult(
+// ClassifyToolExecutionResult normalizes executor errors into the durable
+// closed tool-result vocabulary used by the loop and recovery journal.
+func ClassifyToolExecutionResult(
 	result executor.ToolResult,
 	executeErr error,
 	actionContextErr error,

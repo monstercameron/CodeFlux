@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -71,6 +72,8 @@ import (
 //
 // How the rungs relate to each other is chosen with CODEFLUX_LADDER; see
 // startLadder for what the two modes are for.
+const ladderOnlyRungEnvironment = "CODEFLUX_LADDER_ONLY"
+
 func TestTheEngineProducesProgramsThatBuildAndRun(t *testing.T) {
 	// Asked for explicitly, or not at all.
 	//
@@ -86,17 +89,60 @@ func TestTheEngineProducesProgramsThatBuildAndRun(t *testing.T) {
 			"money: set CODEFLUX_LADDER=isolated or CODEFLUX_LADDER=shared to " +
 			"run it")
 	}
+	requireLadderOuterDeadline(t)
 	key := ReadProviderKey(repositoryRootForTest(t))
 	if key == "" {
 		t.Skip("no provider key: set OPENAI_API_KEY or put it in .env")
 	}
 	ladder := startLadder(t, key)
 
-	for _, program := range ladderRungs() {
+	programs := ladderRungs()
+	onlyRung, selected, selectErr := parseLadderOnlyRung(
+		os.Getenv(ladderOnlyRungEnvironment), len(programs))
+	if selectErr != nil {
+		t.Fatal(selectErr)
+	}
+	for index, program := range programs {
+		if selected && index+1 != onlyRung {
+			continue
+		}
 		t.Run(program.name, func(t *testing.T) {
 			program.buildAndRun(t, ladder)
 		})
 	}
+}
+
+func parseLadderOnlyRung(raw string, total int) (int, bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false, nil
+	}
+	rung, err := strconv.Atoi(raw)
+	if err != nil || rung < 1 || rung > total {
+		return 0, false, fmt.Errorf(
+			"%s must be an exact rung number from 1 through %d",
+			ladderOnlyRungEnvironment, total)
+	}
+	return rung, true, nil
+}
+
+const ladderMinimumOuterDeadline = 30 * time.Minute
+
+// requireLadderOuterDeadline runs before provider-key lookup. The cmd/go
+// parent enforces -timeout as well as passing it to the binary, so a live test
+// cannot safely lengthen Go's default from inside its own process.
+func requireLadderOuterDeadline(t *testing.T) {
+	t.Helper()
+	deadline, present := t.Deadline()
+	if ladderOuterDeadlineSufficient(present, time.Until(deadline)) {
+		return
+	}
+	t.Fatal("the paid ladder needs an outer Go test deadline longer than its " +
+		"30-minute internal wait; rerun this command with: go test -timeout 40m")
+}
+
+func ladderOuterDeadlineSufficient(present bool, remaining time.Duration) bool {
+	return !present || remaining > ladderMinimumOuterDeadline
 }
 
 // ladderRungs is the ladder itself, in order.
@@ -730,7 +776,7 @@ func ladderRungs() []generatedProgram {
 				"two arguments except abs which takes one. Print the value of the " +
 				"last statement on one line, and nothing else.",
 			stdin:    "x = 3; y = -4; max(x * x + abs(y), 20)\n",
-			expected: "25",
+			expected: "20",
 		},
 		{
 			name: "48 divides numbers larger than any machine word",
@@ -5616,12 +5662,18 @@ func ladderRungs() []generatedProgram {
 // Set CODEFLUX_LADDER=shared for the second. CODEFLUX_LADDER_STRICT=1 then
 // fails a rung that searched nothing after the first, which is how a
 // regression in the reuse path would be caught rather than merely logged.
+const ladderResumeRootEnvironment = "CODEFLUX_LADDER_RESUME_ROOT"
+
 type ladder struct {
 	key    string
 	shared bool
 	strict bool
 	// engine is the one project every rung runs against, in shared mode.
 	engine *engineFixture
+	// observable is the browser-interface request, read once for the whole
+	// ladder rather than per fixture, so every rung announces itself against
+	// the same decision (CODEFLUX_ENGINE_FRONTEND).
+	observable engineFrontendRequest
 	// What the ladder accumulated, for the account at the end.
 	rungs    int
 	searched int
@@ -5637,14 +5689,41 @@ func startLadder(t *testing.T, key string) *ladder {
 		shared: strings.EqualFold(strings.TrimSpace(os.Getenv("CODEFLUX_LADDER")), "shared"),
 		strict: os.Getenv("CODEFLUX_LADDER_STRICT") != "",
 	}
+	// The whole ladder is watchable in a browser, not only its log lines
+	// (CODEFLUX_ENGINE_FRONTEND). The claim is taken here, before any fixture
+	// exists, so every fixture the ladder builds knows to leave the hold alone
+	// -- otherwise the isolated mode would hold after each of two hundred and
+	// fifty rungs.
+	run.observable = engineFrontendFromEnvironment(t)
+	if run.observable.Requested {
+		beginObservableLadder("")
+		t.Cleanup(func() { holdObservableLadder(t) })
+	}
 	if !run.shared {
+		if strings.TrimSpace(os.Getenv(ladderResumeRootEnvironment)) != "" {
+			t.Fatal("CODEFLUX_LADDER_RESUME_ROOT is valid only with CODEFLUX_LADDER=shared")
+		}
 		t.Log("ladder: isolated. Every rung gets its own database, repository " +
 			"and project, so nothing any rung produces is visible to another " +
 			"and the recall stage has nothing to search. Set " +
 			"CODEFLUX_LADDER=shared to run them against one project instead.")
+		if run.observable.Requested {
+			t.Logf("ladder: the browser interface is bound per rung in this "+
+				"mode, because each rung is its own coordinator over its own "+
+				"database. The origin stays %s and the conversation changes "+
+				"with every rung; each one prints its own link as it starts. "+
+				"To watch one long conversation instead, run "+
+				"CODEFLUX_LADDER=shared.", run.observable.Address)
+		}
 		return run
 	}
-	engine := startEscalatingEngineFixture(t, run.models())
+	root, resume := sharedLadderEngineRoot(t)
+	var engine engineFixture
+	if resume {
+		engine = resumeEscalatingEngineFixtureAt(t, run.models(), root)
+	} else {
+		engine = startEscalatingEngineFixtureAt(t, run.models(), root)
+	}
 	run.engine = &engine
 	t.Log("ladder: shared. Every rung runs against one project, so what each " +
 		"produces is there for the ones after it and the recall stage has a " +
@@ -5653,25 +5732,116 @@ func startLadder(t *testing.T, key string) *ladder {
 	return run
 }
 
+func sharedLadderEngineRoot(t *testing.T) (string, bool) {
+	t.Helper()
+	named := strings.TrimSpace(os.Getenv(ladderResumeRootEnvironment))
+	if named == "" {
+		return retainedLadderEngineRoot(t, "shared"), false
+	}
+	root, err := validateRetainedLadderRoot(
+		filepath.Join(repositoryRootForTest(t), ".artifacts", "ladder"), named)
+	if err != nil {
+		t.Fatalf("resume retained ladder root: %v", err)
+	}
+	fmt.Fprintf(os.Stderr, "[ladder] resuming retained artifacts at %s\n", root)
+	return root, true
+}
+
+func validateRetainedLadderRoot(base, named string) (string, error) {
+	if !filepath.IsAbs(named) {
+		return "", fmt.Errorf("resume root must be absolute")
+	}
+	resolvedBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", fmt.Errorf("resolve ladder artifact root: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(named))
+	if err != nil {
+		return "", fmt.Errorf("resolve resume root: %w", err)
+	}
+	relative, err := filepath.Rel(resolvedBase, resolved)
+	if err != nil || relative == "." || relative == ".." ||
+		strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("resume root must be a named child of %s", resolvedBase)
+	}
+	for _, required := range []string{
+		filepath.Join(resolved, "codeflux.sqlite3"),
+		filepath.Join(resolved, "repo", ".git"),
+	} {
+		if _, err := os.Stat(required); err != nil {
+			return "", fmt.Errorf("resume root is incomplete: %s: %w", required, err)
+		}
+	}
+	return resolved, nil
+}
+
 // models builds the model factory both modes use.
 //
 // A factory rather than one model, so the ladder runs the escalation path the
 // product runs, and the default style, because judging the pipeline under a
 // setting nobody ships says nothing about what a person gets.
+const ladderModelRequestTimeout = 90 * time.Second
+
 func (run *ladder) models() func(string) (agentloop.FixedModel, error) {
 	style := pipeline.DefaultSettings().CodeStyle
 	return func(named string) (agentloop.FixedModel, error) {
-		return newDefaultAgentModel(run.key, named, style)
+		return newDefaultAgentModelWithTimeout(
+			run.key, named, style, ladderModelRequestTimeout)
 	}
 }
 
 // engineFor returns the project this rung runs against.
-func (run *ladder) engineFor(t *testing.T) engineFixture {
+func (run *ladder) engineFor(t *testing.T, ticket string) engineFixture {
 	t.Helper()
 	if run.engine != nil {
 		return *run.engine
 	}
-	return startEscalatingEngineFixture(t, run.models())
+	root := retainedLadderEngineRoot(t, "isolated-"+ticket)
+	return startEscalatingEngineFixtureAt(t, run.models(), root)
+}
+
+// retainedLadderEngineRoot allocates one never-reused root for a paid run.
+// There is deliberately no t.Cleanup: the database, backups, repository and
+// worktrees are the evidence needed to debug the run after go test exits.
+func retainedLadderEngineRoot(t *testing.T, label string) string {
+	t.Helper()
+	if strings.TrimSpace(os.Getenv(durableEngineRootEnvironment)) != "" {
+		root := durableEngineRoot(t)
+		fmt.Fprintf(os.Stderr, "[ladder] artifacts retained at %s\n", root)
+		return root
+	}
+	root, err := allocateRetainedLadderRoot(
+		filepath.Join(repositoryRootForTest(t), ".artifacts", "ladder"), label)
+	if err != nil {
+		t.Fatalf("allocate retained ladder root: %v", err)
+	}
+	fmt.Fprintf(os.Stderr, "[ladder] artifacts retained at %s\n", root)
+	return root
+}
+
+func allocateRetainedLadderRoot(base, label string) (string, error) {
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", err
+	}
+	label = strings.Map(func(character rune) rune {
+		switch {
+		case character >= 'a' && character <= 'z':
+			return character
+		case character >= 'A' && character <= 'Z':
+			return character
+		case character >= '0' && character <= '9':
+			return character
+		case character == '-', character == '_':
+			return character
+		default:
+			return '-'
+		}
+	}, strings.TrimSpace(label))
+	if label == "" {
+		label = "run"
+	}
+	prefix := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + label + "-"
+	return os.MkdirTemp(base, prefix)
 }
 
 // report accounts for what the shared ladder accumulated.
@@ -5719,6 +5889,8 @@ var artifactTables = []string{
 	"episode_fact_references",
 	"atom_names",
 	"atom_documentation_revisions",
+	"atom_implementations",
+	"atom_semantic_contracts",
 	"memory_artifacts",
 	"memory_artifact_revisions",
 	"final_evidence_reports",
@@ -5781,8 +5953,8 @@ func (run *ladder) noteReuse(
 ) {
 	t.Helper()
 	run.rungs++
-	recorded, err := engine.repositories.ListPipelineStages(
-		context.Background(), taskID, 1)
+	_, recorded, err := ladderFinishingStages(
+		context.Background(), engine.repositories, taskID)
 	if err != nil {
 		t.Logf("reuse: the flow ledger could not be read: %v", err)
 		return
@@ -5795,6 +5967,12 @@ func (run *ladder) noteReuse(
 			Searched int      `json:"artifacts_searched"`
 			Needed   int      `json:"functions_needed"`
 			Existing []string `json:"already_in_project"`
+			Prework  struct {
+				Considered int `json:"candidates_considered"`
+				Presented  int `json:"candidates_presented"`
+				Refused    int `json:"candidates_refused"`
+				Advisory   int `json:"advisory_presented"`
+			} `json:"prework_reuse"`
 		}
 		if record.EvidenceJSON != "" {
 			if err := json.Unmarshal(
@@ -5807,6 +5985,10 @@ func (run *ladder) noteReuse(
 		run.searched += evidence.Searched
 		run.offered += len(evidence.Existing)
 		run.names = append(run.names, evidence.Existing...)
+		t.Logf("pre-work reuse: %d candidate(s) considered; %d presented; "+
+			"%d refused; %d advisory item(s) presented",
+			evidence.Prework.Considered, evidence.Prework.Presented,
+			evidence.Prework.Refused, evidence.Prework.Advisory)
 		t.Logf("reuse: %d function(s) needed; %d earlier artifact(s) searched; "+
 			"%s", evidence.Needed, evidence.Searched,
 			describeReused(evidence.Existing))
@@ -5907,16 +6089,31 @@ type containment struct {
 // buildAndRun drives the engine, then compiles and runs what it wrote.
 func (program generatedProgram) buildAndRun(t *testing.T, run *ladder) {
 	t.Helper()
+	ticket, err := ladderTicket(
+		program.ticket(), strings.TrimSpace(os.Getenv("CODEFLUX_LADDER_RUN_SUFFIX")))
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The project this rung runs against: its own in the isolated mode, the
 	// ladder's one project in the shared one.
-	engine := run.engineFor(t)
+	engine := run.engineFor(t, ticket)
+	// Printed as the rung STARTS, not when it finishes. In the shared mode the
+	// URL never changes -- every rung is a task in one conversation -- so this
+	// line is the only thing telling a person which of the two hundred and
+	// fifty they are watching; a line printed afterwards would tell them where
+	// they could have been looking.
+	if run.observable.Requested {
+		announceLadderRung(
+			t, ticket, program.name, engine.application.Address(),
+			engine.repositoryID, engine.threadID)
+	}
 	before := engine.census()
 	// The engine is shown the same example the test will judge it by. Judging
 	// a run against a criterion it was never told is not a test of the run: it
 	// cannot refine toward something it cannot see, and every failure of that
 	// kind was unfixable by any number of attempts.
 	worktree, taskID := engine.carryOut(
-		t, program.requirement+program.acceptanceBlock(), program.ticket())
+		t, program.requirement+program.acceptanceBlock(), ticket)
 
 	// What this rung added to the project, and what it could reuse from the
 	// ones before it. In the isolated mode both are answers about one run; in
@@ -6026,6 +6223,26 @@ func (program generatedProgram) buildAndRun(t *testing.T, run *ladder) {
 	program.probeAdversarially(t, binary)
 }
 
+func ladderTicket(base, suffix string) (string, error) {
+	if suffix == "" {
+		return base, nil
+	}
+	if len(suffix) > 40 {
+		return "", errors.New("CODEFLUX_LADDER_RUN_SUFFIX exceeds 40 characters")
+	}
+	for _, character := range suffix {
+		if (character >= 'a' && character <= 'z') ||
+			(character >= 'A' && character <= 'Z') ||
+			(character >= '0' && character <= '9') ||
+			character == '-' || character == '_' {
+			continue
+		}
+		return "", errors.New(
+			"CODEFLUX_LADDER_RUN_SUFFIX accepts only letters, digits, '-' and '_'")
+	}
+	return base + "-" + suffix, nil
+}
+
 // runOnce runs the built program in a directory of its own.
 func (program generatedProgram) runOnce(
 	t *testing.T,
@@ -6102,7 +6319,7 @@ func (engine engineFixture) carryOut(
 ) (string, domain.TaskID) {
 	t.Helper()
 	ctx := context.Background()
-	requestID := engine.request(t, requirement)
+	requestID := engine.request(t, requirement, ticket)
 	created, err := engine.lifecycle.CreateTaskFromRequirement(ctx, transport.CreateTaskCommand{
 		ThreadID:                 engine.threadID,
 		RequestMessageID:         &requestID,
@@ -6145,6 +6362,8 @@ func (engine engineFixture) carryOut(
 	}); err != nil {
 		t.Fatalf("starting the approved task failed: %v", err)
 	}
+	stopProgress := engine.startLadderProgress(created.TaskID, ticket)
+	defer stopProgress()
 	binding, err := engine.repositories.GetWorktreeBinding(ctx, created.TaskID)
 	if err != nil {
 		t.Fatalf("starting a task must create its worktree: %v", err)
@@ -6207,6 +6426,107 @@ func (engine engineFixture) carryOut(
 		}
 	}
 	return binding.WorktreePath, created.TaskID
+}
+
+const ladderProgressInterval = 15 * time.Second
+
+type ladderProgressSnapshot struct {
+	ticket      string
+	elapsed     time.Duration
+	taskState   domain.TaskState
+	revision    uint64
+	attempt     uint64
+	stageCount  int
+	latestStage *storage.PipelineStageRecord
+}
+
+// startLadderProgress writes outside testing.T because go test buffers T.Log
+// until a subtest returns. It reads only bounded durable projections and never
+// includes conversation text, source, provider output, or credentials.
+func (engine engineFixture) startLadderProgress(
+	taskID domain.TaskID,
+	ticket string,
+) func() {
+	started := time.Now()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	write := func() {
+		snapshot, ok := engine.readLadderProgress(taskID, ticket, time.Since(started))
+		if !ok {
+			fmt.Fprintf(os.Stderr, "[ladder progress] ticket=%s elapsed=%s status=unavailable\n",
+				ticket, time.Since(started).Round(time.Second))
+			return
+		}
+		fmt.Fprintln(os.Stderr, formatLadderProgress(snapshot))
+	}
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(ladderProgressInterval)
+		defer ticker.Stop()
+		write()
+		for {
+			select {
+			case <-ticker.C:
+				write()
+			case <-done:
+				write()
+				return
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
+func (engine engineFixture) readLadderProgress(
+	taskID domain.TaskID,
+	ticket string,
+	elapsed time.Duration,
+) (ladderProgressSnapshot, bool) {
+	ctx := context.Background()
+	task, err := engine.repositories.GetTask(ctx, taskID)
+	if err != nil {
+		return ladderProgressSnapshot{}, false
+	}
+	snapshot := ladderProgressSnapshot{
+		ticket: ticket, elapsed: elapsed, taskState: task.State, revision: task.Revision,
+	}
+	next, err := engine.repositories.NextPipelineAttempt(ctx, taskID)
+	if err != nil || next <= 1 {
+		return snapshot, err == nil
+	}
+	snapshot.attempt = next - 1
+	recorded, err := engine.repositories.ListPipelineStages(ctx, taskID, snapshot.attempt)
+	if err != nil {
+		return ladderProgressSnapshot{}, false
+	}
+	snapshot.stageCount = len(recorded)
+	snapshot.latestStage = latestLadderStage(recorded)
+	return snapshot, true
+}
+
+func latestLadderStage(recorded []storage.PipelineStageRecord) *storage.PipelineStageRecord {
+	var latest *storage.PipelineStageRecord
+	for index := range recorded {
+		if latest == nil || recorded[index].FinishedAt.After(latest.FinishedAt) {
+			latest = &recorded[index]
+		}
+	}
+	return latest
+}
+
+func formatLadderProgress(snapshot ladderProgressSnapshot) string {
+	latest := "none"
+	if snapshot.latestStage != nil {
+		latest = fmt.Sprintf("%d:%s=%s", snapshot.latestStage.Stage,
+			snapshot.latestStage.Name, snapshot.latestStage.State)
+	}
+	return fmt.Sprintf("[ladder progress] ticket=%s elapsed=%s state=%s revision=%d "+
+		"attempt=%d stages=%d latest=%s", snapshot.ticket,
+		snapshot.elapsed.Round(time.Second), snapshot.taskState, snapshot.revision,
+		snapshot.attempt, snapshot.stageCount, latest)
 }
 
 // normalizeProgramOutput compares what a program printed, not how the platform
@@ -6817,8 +7137,8 @@ func (program generatedProgram) verifyFragments(t *testing.T, work producedWork)
 // claims from being read as one.
 func (engine engineFixture) reportFlow(t *testing.T, taskID domain.TaskID) {
 	t.Helper()
-	recorded, err := engine.repositories.ListPipelineStages(
-		context.Background(), taskID, 1)
+	attempt, recorded, err := ladderFinishingStages(
+		context.Background(), engine.repositories, taskID)
 	if err != nil || len(recorded) == 0 {
 		t.Logf("the run left no flow ledger: %v", err)
 		return
@@ -6832,8 +7152,8 @@ func (engine engineFixture) reportFlow(t *testing.T, taskID domain.TaskID) {
 				fmt.Sprintf("%d:%s=%s", record.Stage, record.Name, record.State))
 		}
 	}
-	t.Logf("flow: %d/%d stages performed [%s]; %d not implemented",
-		len(performed), len(recorded), strings.Join(performed, " "),
+	t.Logf("flow attempt %d: %d/%d stages performed [%s]; %d not implemented",
+		attempt, len(performed), len(recorded), strings.Join(performed, " "),
 		counts[pipeline.StateNotImplemented])
 
 	// A failed gate fails the rung.
@@ -6868,14 +7188,46 @@ func (engine engineFixture) reportFlow(t *testing.T, taskID domain.TaskID) {
 	// should be.
 	var table strings.Builder
 	for _, record := range recorded {
-		fmt.Fprintf(&table, "\n%2d %-22s %-16s %s",
-			record.Stage, record.Name, record.State, record.DetailRedacted)
+		elapsed := "not measured"
+		if record.ElapsedMeasured {
+			elapsed = record.Duration().Round(time.Millisecond).String()
+		}
+		fmt.Fprintf(&table, "\n%2d %-22s %-16s %12s  %s",
+			record.Stage, record.Name, record.State, elapsed,
+			record.DetailRedacted)
 		if record.EvidenceJSON != "{}" {
 			fmt.Fprintf(&table, "\n      evidence: %s", record.EvidenceJSON)
 		}
 		fmt.Fprintf(&table, "\n      gate: %s", record.Gate)
 	}
 	t.Logf("the full flow ledger:%s", table.String())
+}
+
+// ladderFinishingStages reads the last attempt written by a terminal ladder
+// task. The ladder calls this only after carryOut has observed a terminal task
+// state, so NextPipelineAttempt cannot race a still-writing attempt here.
+//
+// Attempt one is not synonymous with the run: refinement moves each later
+// draft onto another attempt, and judging attempt one can therefore hide the
+// verdict that actually allowed or refused delivery.
+func ladderFinishingStages(
+	ctx context.Context,
+	repositories *storage.Repositories,
+	taskID domain.TaskID,
+) (uint64, []storage.PipelineStageRecord, error) {
+	next, err := repositories.NextPipelineAttempt(ctx, taskID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if next <= 1 {
+		return 0, nil, fmt.Errorf("task %s has no recorded pipeline attempt", taskID)
+	}
+	attempt := next - 1
+	recorded, err := repositories.ListPipelineStages(ctx, taskID, attempt)
+	if err != nil {
+		return 0, nil, err
+	}
+	return attempt, recorded, nil
 }
 
 // describeStoredMismatch says how the record differs from the file.

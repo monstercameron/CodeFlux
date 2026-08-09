@@ -81,20 +81,15 @@ func KnownRungs() []string {
 
 // DefaultLadder is the four rungs a run climbs, and what each one costs.
 //
-// Effort is exhausted on the cheap model before the expensive one is touched,
-// because raising effort bills more tokens at the current rate while changing
-// model raises the rate on every token. Reaching the second rung costs
-// nothing extra per token; reaching the third multiplies the rate fivefold.
-//
-// Medium is skipped on each model on purpose. Every rung costs a full stall to
-// detect — three attempts failing identically — so a rung that is only
-// marginally different from the one below it is paid for in attempts and
-// returns nothing. Low to max is a real change; low to medium to max is the
-// same change with an extra stall in the middle.
+// The first three rungs climb model capability at low effort: high-volume
+// Luna, balanced Terra, then frontier Sol. A stalled run therefore gets a
+// qualitatively stronger model without first buying a long maximum-effort
+// Luna attempt. The fourth raises Sol to high effort for work that survives
+// all three low-effort models. Sol max remains approval-only below.
 func DefaultLadder() []string {
 	return []string{
 		Rung{Model: ModelLuna, Effort: EffortLow}.String(),
-		Rung{Model: ModelLuna, Effort: EffortMax}.String(),
+		Rung{Model: ModelTerra, Effort: EffortLow}.String(),
 		Rung{Model: ModelSol, Effort: EffortLow}.String(),
 		Rung{Model: ModelSol, Effort: EffortHigh}.String(),
 	}

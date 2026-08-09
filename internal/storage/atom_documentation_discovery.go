@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"codeflux.dev/codeflux/internal/atomdoc"
 	"codeflux.dev/codeflux/internal/domain"
 )
 
@@ -43,11 +44,13 @@ var atomDocumentationDiscoveryFields = []string{
 // construction, so a caller cannot mistake "this atom is well documented"
 // for "this atom is eligible".
 type AtomDocumentationDiscoveryText struct {
-	RevisionID   string
-	AtomID       domain.AtomID
-	AtomVersion  uint32
-	ContractHash string
-	Fields       map[string]string
+	RevisionID          string
+	AtomID              domain.AtomID
+	AtomVersion         uint32
+	ContractHash        string
+	NormalizedInputHash string
+	DependencyBindings  []atomdoc.DependencyBinding
+	Fields              map[string]string
 }
 
 // ListAtomDocumentationDiscoveryTextByProject returns the retrieval-bearing
@@ -66,6 +69,8 @@ func (repositories *Repositories) ListAtomDocumentationDiscoveryTextByProject(
 	rows, err := repositories.database.sql.QueryContext(
 		ctx,
 		`SELECT r.id, r.atom_id, r.atom_version_number, r.contract_hash,
+		        r.normalized_input_hash,
+		        r.dependency_bindings_json,
 		        f.field_label, f.field_kind, f.is_none, f.field_text, f.field_items_json
 		 FROM atom_documentation_revisions AS r
 		 JOIN atom_documentation_fields AS f ON f.revision_id = r.id
@@ -89,18 +94,22 @@ func (repositories *Repositories) ListAtomDocumentationDiscoveryTextByProject(
 	byRevision := map[string]*AtomDocumentationDiscoveryText{}
 	for rows.Next() {
 		var (
-			revisionID   string
-			atomID       domain.AtomID
-			atomVersion  uint32
-			contractHash string
-			label        string
-			kind         string
-			isNone       int
-			text         *string
-			itemsJSON    *string
+			revisionID             string
+			atomID                 domain.AtomID
+			atomVersion            uint32
+			contractHash           string
+			normalizedInputHash    string
+			dependencyBindingsJSON string
+			label                  string
+			kind                   string
+			isNone                 int
+			text                   *string
+			itemsJSON              *string
 		)
 		if err := rows.Scan(
 			&revisionID, &atomID, &atomVersion, &contractHash,
+			&normalizedInputHash,
+			&dependencyBindingsJSON,
 			&label, &kind, &isNone, &text, &itemsJSON,
 		); err != nil {
 			return nil, classify("scan atom documentation discovery text", err)
@@ -114,12 +123,18 @@ func (repositories *Repositories) ListAtomDocumentationDiscoveryTextByProject(
 		}
 		entry, seen := byRevision[revisionID]
 		if !seen {
+			var dependencies []atomdoc.DependencyBinding
+			if err := json.Unmarshal([]byte(dependencyBindingsJSON), &dependencies); err != nil {
+				return nil, classify("decode atom documentation dependencies", err)
+			}
 			entry = &AtomDocumentationDiscoveryText{
-				RevisionID:   revisionID,
-				AtomID:       atomID,
-				AtomVersion:  atomVersion,
-				ContractHash: contractHash,
-				Fields:       map[string]string{},
+				RevisionID:          revisionID,
+				AtomID:              atomID,
+				AtomVersion:         atomVersion,
+				ContractHash:        contractHash,
+				NormalizedInputHash: normalizedInputHash,
+				DependencyBindings:  dependencies,
+				Fields:              map[string]string{},
 			}
 			byRevision[revisionID] = entry
 			order = append(order, revisionID)

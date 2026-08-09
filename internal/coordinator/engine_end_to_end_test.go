@@ -247,6 +247,11 @@ type engineFixture struct {
 	repositories *storage.Repositories
 	lifecycle    *TaskLifecycleAdapter
 	threadID     domain.ThreadID
+	// repositoryID is the opened repository's identity, kept beside its path
+	// because a browser link is addressed by identity and a worktree by path.
+	// Re-reading it from the store to build a link would be a query for
+	// something this fixture already had.
+	repositoryID domain.RepositoryID
 	repository   string
 }
 
@@ -270,6 +275,30 @@ func startEscalatingEngineFixture(
 ) engineFixture {
 	t.Helper()
 	return startEngineWith(t, ApplicationOptions{AgentModelFactory: factory})
+}
+
+// startEscalatingEngineFixtureAt is the durable-root form used by paid ladder
+// runs. Keeping the root decision outside the generic fixture lets ordinary
+// deterministic tests retain t.TempDir cleanup while live evidence survives
+// the test process that produced it.
+func startEscalatingEngineFixtureAt(
+	t *testing.T,
+	factory func(named string) (agentloop.FixedModel, error),
+	root string,
+) engineFixture {
+	t.Helper()
+	return startEngineWithRoot(
+		t, ApplicationOptions{AgentModelFactory: factory}, root)
+}
+
+func resumeEscalatingEngineFixtureAt(
+	t *testing.T,
+	factory func(named string) (agentloop.FixedModel, error),
+	root string,
+) engineFixture {
+	t.Helper()
+	return startEngineWithExistingRoot(
+		t, ApplicationOptions{AgentModelFactory: factory}, root)
 }
 
 // durableEngineRootEnvironment names a directory the engine fixture should
@@ -316,20 +345,61 @@ func durableEngineRoot(t *testing.T) string {
 // startEngineWith is the shared body, given whichever model arrangement.
 func startEngineWith(t *testing.T, agent ApplicationOptions) engineFixture {
 	t.Helper()
-	root := durableEngineRoot(t)
+	return startEngineWithRoot(t, agent, durableEngineRoot(t))
+}
+
+func startEngineWithRoot(
+	t *testing.T,
+	agent ApplicationOptions,
+	root string,
+) engineFixture {
+	t.Helper()
+	return startEngineAt(t, agent, root, false)
+}
+
+func startEngineWithExistingRoot(
+	t *testing.T,
+	agent ApplicationOptions,
+	root string,
+) engineFixture {
+	t.Helper()
+	return startEngineAt(t, agent, root, true)
+}
+
+func startEngineAt(
+	t *testing.T,
+	agent ApplicationOptions,
+	root string,
+	existing bool,
+) engineFixture {
+	t.Helper()
 	repositoryPath := filepath.Join(root, "repo")
-	initializeCoordinatorGitRepository(t, repositoryPath)
+	if !existing {
+		initializeCoordinatorGitRepository(t, repositoryPath)
+	}
+
+	// An engine run is the only place the whole flow happens for real, and it
+	// has been observable only as log lines. Asking for the browser interface
+	// binds a fixed address and mounts the already-built client so the run can
+	// be watched while it happens; unasked, this is exactly the ephemeral,
+	// headless fixture it has always been.
+	observable := engineFrontendFromEnvironment(t)
+	listenAddress := "127.0.0.1:0"
+	if observable.Requested {
+		listenAddress = observable.Address
+	}
 
 	application, err := StartApplication(t.Context(), ApplicationOptions{
 		DatabasePath:    filepath.Join(root, "codeflux.sqlite3"),
 		BackupDirectory: filepath.Join(root, "backups"),
-		ListenAddress:   "127.0.0.1:0", TaskListenAddress: "127.0.0.1:0",
-		WorktreeRoot:      filepath.Join(root, "worktrees"),
-		WorkerExecutable:  buildCoordinatorWorkerExecutable(t),
-		TaskControls:      &applicationTaskControlStub{},
-		AgentModel:        agent.AgentModel,
-		AgentModelFactory: agent.AgentModelFactory,
-		CredentialStore:   agent.CredentialStore,
+		ListenAddress:   listenAddress, TaskListenAddress: "127.0.0.1:0",
+		WorktreeRoot:            filepath.Join(root, "worktrees"),
+		WorkerExecutable:        buildCoordinatorWorkerExecutable(t),
+		TaskControls:            &applicationTaskControlStub{},
+		AgentModel:              agent.AgentModel,
+		AgentModelFactory:       agent.AgentModelFactory,
+		CredentialStore:         agent.CredentialStore,
+		FrontendAssetsDirectory: observable.Assets,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -345,10 +415,31 @@ func startEngineWith(t *testing.T, agent ApplicationOptions) engineFixture {
 	if err != nil {
 		t.Fatalf("opening the repository failed: %v", err)
 	}
+	if observable.Requested {
+		// Announced only once the scope exists, so the link names the exact
+		// repository and thread this run will happen in rather than an origin
+		// a person then has to navigate from.
+		announceEngineFrontend(
+			t, application.Address(), scope.RepositoryID, scope.ThreadID)
+		// A ladder takes ONE hold at the end of the whole run and this fixture
+		// takes none. Without that, the isolated mode -- which builds a fixture
+		// per rung and shuts it down when that rung's subtest ends -- would
+		// hold after every one of two hundred and fifty rungs, turning a
+		// fifteen-minute hold into sixty-two hours of waiting.
+		noteObservableLadderAddress(application.Address())
+		if !observableLadderOwnsTheHold() {
+			// Registered after the shutdown cleanup so it runs before it:
+			// t.Cleanup is last-in-first-out, and holding an application that
+			// has already been shut down would hold an interface answering
+			// nothing.
+			t.Cleanup(func() { holdEngineFrontend(t, application.Address()) })
+		}
+	}
 	return engineFixture{
 		application: application, repositories: application.repos,
 		lifecycle: application.TaskLifecycleApplication(),
-		threadID:  scope.ThreadID, repository: repositoryPath,
+		threadID:  scope.ThreadID, repositoryID: scope.RepositoryID,
+		repository: repositoryPath,
 	}
 }
 
@@ -357,13 +448,21 @@ func startEngineWith(t *testing.T, agent ApplicationOptions) engineFixture {
 // A task carries the identity of the message it came from, and the run reads
 // its requirement back out of that message. A task created without one runs
 // against an empty requirement, plans nothing, and reports success.
-func (engine engineFixture) request(t *testing.T, body string) domain.MessageID {
+func (engine engineFixture) request(
+	t *testing.T,
+	body string,
+	ticket ...string,
+) domain.MessageID {
 	t.Helper()
 	messageID, err := domain.NewMessageID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.repositories.AppendMessage(
+	messageKey := "engine-request:" + shortDigest(body)
+	if len(ticket) > 0 && strings.TrimSpace(ticket[0]) != "" {
+		messageKey += ":" + ticket[0]
+	}
+	stored, err := engine.repositories.AppendMessage(
 		context.Background(), storage.AppendMessage{
 			ID: messageID, ThreadID: engine.threadID, Role: storage.MessageRoleUser,
 			BodyRedacted: body,
@@ -381,12 +480,16 @@ func (engine engineFixture) request(t *testing.T, body string) domain.MessageID 
 			// Hashing the body gives idempotency its actual meaning here: the
 			// same request twice is one message, and two different requests
 			// are two.
-			IdempotencyKey: "engine-request:" + shortDigest(body),
+			IdempotencyKey: messageKey,
 		},
-	); err != nil {
+	)
+	if err != nil {
 		t.Fatalf("recording the request failed: %v", err)
 	}
-	return messageID
+	// An idempotent replay returns the message already stored. Returning the
+	// newly minted proposal would hand intake an identity that does not exist,
+	// which only shows up when a retained ladder reruns the same requirement.
+	return stored.ID
 }
 
 // rows reports how many rows one table holds, reporting none on error.

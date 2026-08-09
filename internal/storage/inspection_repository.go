@@ -18,14 +18,16 @@ import (
 type InspectionEntity string
 
 const (
-	InspectTask       InspectionEntity = "task"
-	InspectRun        InspectionEntity = "run"
-	InspectEvent      InspectionEntity = "event"
-	InspectApproval   InspectionEntity = "approval"
-	InspectCheckpoint InspectionEntity = "checkpoint"
-	InspectPlan       InspectionEntity = "plan"
-	InspectMemory     InspectionEntity = "memory-artifact"
-	InspectGraph      InspectionEntity = "graph-revision"
+	InspectTask                 InspectionEntity = "task"
+	InspectRun                  InspectionEntity = "run"
+	InspectEvent                InspectionEntity = "event"
+	InspectApproval             InspectionEntity = "approval"
+	InspectCheckpoint           InspectionEntity = "checkpoint"
+	InspectPlan                 InspectionEntity = "plan"
+	InspectMemory               InspectionEntity = "memory-artifact"
+	InspectGraph                InspectionEntity = "graph-revision"
+	InspectAtomImplementation   InspectionEntity = "atom-implementation"
+	InspectAtomSemanticContract InspectionEntity = "atom-semantic-contract"
 )
 
 // AllInspectionEntities returns every inspectable entity.
@@ -33,6 +35,7 @@ func AllInspectionEntities() []InspectionEntity {
 	return []InspectionEntity{
 		InspectTask, InspectRun, InspectEvent, InspectApproval,
 		InspectCheckpoint, InspectPlan, InspectMemory, InspectGraph,
+		InspectAtomImplementation, InspectAtomSemanticContract,
 	}
 }
 
@@ -269,6 +272,36 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 		return statement, []any{
 			query.ID, query.ID, query.AtRevision, query.AtRevision,
 		}, columns, nil
+
+	case InspectAtomImplementation:
+		columns := []string{
+			"id", "project_id", "documentation_revision_id", "atom_id",
+			"atom_version_number", "source_artifact_id", "declaration_name",
+			"language", "implementation_hash", "created_at_unix_micros",
+		}
+		statement := `SELECT id, project_id, documentation_revision_id, atom_id,
+			atom_version_number, source_artifact_id, declaration_name, language,
+			implementation_hash, created_at_unix_micros
+			FROM atom_implementations
+			WHERE (? = '' OR id = ? OR documentation_revision_id = ?)
+			ORDER BY created_at_unix_micros DESC, id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.ID}, columns, nil
+
+	case InspectAtomSemanticContract:
+		columns := []string{
+			"documentation_revision_id", "project_id", "source_artifact_id",
+			"implementation_hash", "schema_version", "facts_hash",
+			"derived_properties_hash", "derivation_algorithm_version",
+			"created_at_unix_micros",
+		}
+		statement := `SELECT documentation_revision_id, project_id,
+			source_artifact_id, implementation_hash, schema_version, facts_hash,
+			derived_properties_hash, derivation_algorithm_version,
+			created_at_unix_micros
+			FROM atom_semantic_contracts
+			WHERE (? = '' OR documentation_revision_id = ?)
+			ORDER BY created_at_unix_micros DESC, documentation_revision_id LIMIT ?`
+		return statement, []any{query.ID, query.ID}, columns, nil
 	}
 	return "", nil, nil, fmt.Errorf("entity %q has no inspection statement", query.Entity)
 }

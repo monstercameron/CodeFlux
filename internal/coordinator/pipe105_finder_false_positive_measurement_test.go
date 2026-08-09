@@ -58,8 +58,8 @@ func TestPIPE105_SwallowedErrorFinderFalsePositiveRateOnCleanFixtures(t *testing
 			name: "reaches for a non-fallible effect only",
 			files: map[string]string{
 				"go.mod": "module codeflux.test/pipe105/clean2\n\ngo 1.26.0\n",
-				"lib.go": "package lib\n\nimport \"fmt\"\n\n" +
-					"func Announce(name string) {\n\tfmt.Println(\"hi\", name)\n}\n",
+				"lib.go": "package lib\n\nimport \"log\"\n\n" +
+					"func Announce(name string) {\n\tlog.Print(\"hi\", name)\n}\n",
 			},
 			wantClean: true, mustName: "Announce",
 		},

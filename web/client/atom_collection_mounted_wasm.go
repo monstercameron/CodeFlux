@@ -123,11 +123,33 @@ func useMountedAtoms(repositoryID string, tokens design.Tokens) *atomcollection.
 			return atomcollection.AtomDetail{}, errAtomScopeUnavailable
 		}
 		if isRegisteredAtomKey(selected.Get()) {
-			// A registered atom has no declaration to inspect. Asking the code
-			// collection about it would return not-found and the surface would
-			// report a missing symbol for an atom that is present, so what is
-			// known about it is returned directly instead.
-			return registeredAtomDetail(listing.Get().Value, selected.Get()), nil
+			// A registered atom has no declaration to inspect, so the code
+			// collection is the wrong thing to ask: it would answer not-found
+			// and the surface would report a missing symbol for an atom that is
+			// present and correct. It has its OWN read.
+			//
+			// This used to return what the listing already held, which was one
+			// documented field of nineteen -- the other eighteen were persisted
+			// and reachable from nowhere. The row's purpose remains the fallback
+			// when the read fails, because a detail pane showing one true field
+			// beats one showing an error.
+			ctx, cancel := context.WithTimeout(parent, mountedAtomTimeout)
+			defer cancel()
+			connection, err := openBrowserCollectionConnection(ctx)
+			if err != nil {
+				return registeredAtomDetail(listing.Get().Value, selected.Get()), nil
+			}
+			defer func() { _ = connection.Close() }()
+			inspected, err := codefluxv1.NewCodeCollectionServiceClient(connection).
+				InspectRegisteredAtom(ctx, &codefluxv1.InspectRegisteredAtomRequest{
+					RepositoryId: repositoryIdentityFor(repositoryID),
+					AtomId:       registeredAtomIdentity(selected.Get()),
+				})
+			if err != nil {
+				return registeredAtomDetail(listing.Get().Value, selected.Get()), nil
+			}
+			return inspectedRegisteredAtomDetail(
+				listing.Get().Value, selected.Get(), inspected), nil
 		}
 		ctx, cancel := context.WithTimeout(parent, mountedAtomTimeout)
 		defer cancel()
@@ -223,8 +245,15 @@ func useMountedAtoms(repositoryID string, tokens design.Tokens) *atomcollection.
 		}
 		props.SearchPending = search.Get() != submitted || !current.Ready
 		props.Packages = answer.Packages
-		props.Revision = answer.Revision
-		props.Dirty = answer.Dirty
+		// The revision belongs to the checkout, and it is only true of atoms
+		// the checkout declares. A page listing REGISTERED atoms -- documented
+		// in SQLite, declared in produced files that were never committed --
+		// reported "54 documented atoms · at 5888e3d", which reads as though
+		// that commit contained them. It contains none of them.
+		if answer.MappedAtoms > 0 {
+			props.Revision = answer.Revision
+			props.Dirty = answer.Dirty
+		}
 		props.Warnings = answer.Warnings
 		props.TotalAtoms = answer.Admitted
 		props.TotalRefused = answer.Refused

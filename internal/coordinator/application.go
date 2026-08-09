@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -111,6 +112,22 @@ type ApplicationOptions struct {
 	// store leaves no way to put a known canary on the resolving side of that
 	// boundary. A gate that cannot be exercised is a gate nobody has checked.
 	CredentialStore credentials.Store
+	// RepositoryPath, RepositoryGitIdentity and RepositoryProjectName name
+	// the repository this coordinator is started against (FE-001). When
+	// RepositoryPath is set, StartApplication binds it through
+	// EnsureLocalBootstrap before the frontend handler is built, so the
+	// front door lands on this repository rather than on whichever
+	// bootstrap row happened to sort first in the database.
+	//
+	// Git-root resolution runs in the caller (cmd/codeflux/start.go),
+	// ahead of this call, because it needs `git rev-parse` against a
+	// filesystem path -- a concern StartApplication itself does not
+	// otherwise have. RepositoryPath must already be the resolved,
+	// absolute repository root, and RepositoryGitIdentity its head
+	// revision.
+	RepositoryPath        string
+	RepositoryGitIdentity string
+	RepositoryProjectName string
 }
 
 type OrphanedWorkerCandidate struct {
@@ -151,10 +168,17 @@ type Application struct {
 	recoveryAssessments []storage.RecoveryAssessmentRecord
 	recoveryDecisions   *RecoveryDecisionService
 	orphans             []OrphanedWorkerCandidate
-	heartbeat           time.Duration
-	now                 func() time.Time
-	monitorStop         context.CancelFunc
-	monitorDone         chan struct{}
+	// boundRepository is the scope EnsureLocalBootstrap resolved for
+	// options.RepositoryPath, if one was given. The frontend's Selected*
+	// fields are read from it directly (FE-001) rather than from a scan
+	// over every bootstrap in the database, which picked whichever row
+	// happened to sort first -- nondeterministically, since newUUIDv7 has
+	// no intra-millisecond monotonic counter.
+	boundRepository storage.LocalBootstrap
+	heartbeat       time.Duration
+	now             func() time.Time
+	monitorStop     context.CancelFunc
+	monitorDone     chan struct{}
 	// dispatchSignal asks the dispatch pump to look for startable work.
 	// dispatchStop and dispatchDone give that goroutine an owner and a
 	// cancellation path, matching the heartbeat monitor beside it.
@@ -249,6 +273,26 @@ func StartApplication(
 	if err != nil {
 		return nil, err
 	}
+	var boundRepository storage.LocalBootstrap
+	if strings.TrimSpace(options.RepositoryPath) != "" {
+		// This runs here, before the frontend handler is built below, and
+		// before any other service is constructed, so nothing downstream can
+		// observe a bootstrap that has not been made yet. Running it after
+		// StartApplication returned (the previous behaviour) meant the
+		// repository named by --repository might not exist as a row when
+		// the served document was first assembled.
+		projectName := options.RepositoryProjectName
+		if strings.TrimSpace(projectName) == "" {
+			projectName = filepath.Base(options.RepositoryPath)
+		}
+		boundRepository, err = repositories.EnsureLocalBootstrap(
+			ctx, options.RepositoryPath, options.RepositoryGitIdentity, projectName,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("bind coordinator to repository %s: %w",
+				options.RepositoryPath, err)
+		}
+	}
 	retrievalService, err := retrieval.NewService(repositories)
 	if err != nil {
 		return nil, err
@@ -303,9 +347,10 @@ func StartApplication(
 		secret:    base64.RawURLEncoding.EncodeToString(secretBytes),
 		serveDone: make(chan error, 1),
 		heartbeat: options.HeartbeatTimeout, now: options.Now,
-		monitorDone:    make(chan struct{}),
-		dispatchSignal: make(chan struct{}, 1),
-		dispatchDone:   make(chan struct{}),
+		monitorDone:     make(chan struct{}),
+		dispatchSignal:  make(chan struct{}, 1),
+		dispatchDone:    make(chan struct{}),
+		boundRepository: boundRepository,
 	}
 	cleanupTaskListener := true
 	cleanupCheckpointing := true
@@ -634,6 +679,17 @@ func StartApplication(
 	if err != nil {
 		return nil, err
 	}
+	// What a run produced was durable in SQLite and reachable by no RPC at
+	// all, so the interface could render every surface the plan describes and
+	// none of the work (FE-006). The reads are task-scoped, and they share the
+	// coordinator secret so a page cursor cannot be forged across tasks.
+	taskArtifacts, err := newTaskArtifactApplication(repositories, application.secret)
+	if err != nil {
+		return nil, err
+	}
+	if err := reviewService.ConfigureTaskArtifacts(taskArtifacts); err != nil {
+		return nil, err
+	}
 	// The pipeline stage ledger was written by every run and readable by
 	// nothing outside internal/coordinator: no RPC and no session-event kind
 	// exposed a stage's number, name, state, or timing, so the flow's
@@ -678,6 +734,19 @@ func StartApplication(
 		return nil, err
 	}
 	codefluxv1.RegisterWorkspaceServiceServer(application.taskServer, workspaceService)
+	// `projects` existed in the schema and nowhere in the product: no service
+	// listed them, no route named one, and every repository-scoped surface
+	// reached a project only by joining through a repository, so a database
+	// holding several was serving whichever one sorted first (FE-004).
+	projectApplication, err := newProjectApplication(repositories, application.secret)
+	if err != nil {
+		return nil, err
+	}
+	projectService, err := transport.NewProjectService(projectApplication)
+	if err != nil {
+		return nil, err
+	}
+	codefluxv1.RegisterProjectServiceServer(application.taskServer, projectService)
 	// The repository map was built and tested and never called: nothing in the
 	// product read a package, a declaration, or a call, so there was no way to
 	// see what code a repository actually contains or which of its declarations
@@ -693,6 +762,17 @@ func StartApplication(
 		return nil, err
 	}
 	codefluxv1.RegisterCodeCollectionServiceServer(application.taskServer, codeCollectionService)
+	frontendRouteApplication, err := newFrontendRouteApplication(
+		repositories, boundRepository.RepositoryID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	frontendRouteService, err := transport.NewFrontendRouteService(frontendRouteApplication)
+	if err != nil {
+		return nil, err
+	}
+	codefluxv1.RegisterFrontendRouteServiceServer(application.taskServer, frontendRouteService)
 	application.taskServeDone = make(chan error, 1)
 	go func() {
 		application.taskServeDone <- application.taskServer.Serve(
@@ -758,70 +838,30 @@ func StartApplication(
 		application.gateway.Handler(),
 	)
 	if options.FrontendAssetsDirectory != "" || options.FrontendAssets != nil {
-		routeAccess, routeAccessErr := repositories.ReadFrontendRouteAccess(ctx)
-		if routeAccessErr != nil {
-			return nil, routeAccessErr
-		}
-		accessibleRepositories := make(
-			[]*codefluxv1.StableIdentity,
-			0,
-			len(routeAccess.AccessibleRepositories),
-		)
-		for _, repositoryID := range routeAccess.AccessibleRepositories {
-			accessibleRepositories = append(accessibleRepositories, &codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_REPOSITORY,
-				Value: repositoryID.String(),
-			})
-		}
-		accessibleThreads := make(
-			[]*codefluxv1.StableIdentity,
-			0,
-			len(routeAccess.AccessibleThreads),
-		)
-		for _, threadID := range routeAccess.AccessibleThreads {
-			accessibleThreads = append(accessibleThreads, &codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_THREAD,
-				Value: threadID.String(),
-			})
-		}
-		archivedThreads := make(
-			[]*codefluxv1.StableIdentity,
-			0,
-			len(routeAccess.ArchivedThreads),
-		)
-		for _, threadID := range routeAccess.ArchivedThreads {
-			archivedThreads = append(archivedThreads, &codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_THREAD,
-				Value: threadID.String(),
-			})
-		}
-		var selectedWorkspaceID *codefluxv1.StableIdentity
-		if !routeAccess.SelectedWorkspaceID.IsZero() {
-			selectedWorkspaceID = &codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_WORKSPACE,
-				Value: routeAccess.SelectedWorkspaceID.String(),
-			}
-		}
 		info := buildinfo.Current()
+		// The construction-time payload is built by the SAME function that
+		// answers each request, rather than by a second copy of the assembly
+		// (FE-001). Two copies is how the served document and the per-request
+		// document drifted: the shrink that made the payload constant-size had
+		// to be applied twice, and applying it once was indistinguishable from
+		// applying it at all.
+		//
+		// A failure here is fatal rather than falling back, because this value
+		// IS the fallback: serving a document nobody could build would leave a
+		// browser with nothing to mount against and no error saying why.
+		staticBootstrap, staticErr := currentFrontendBootstrap(
+			ctx, repositories, info, boundRepository.RepositoryID,
+		)
+		if staticErr != nil {
+			return nil, staticErr
+		}
 		frontend, frontendErr := frontendserver.NewHandler(
 			frontendserver.Options{
 				Assets:          options.FrontendAssets,
 				AssetsDirectory: options.FrontendAssetsDirectory,
 				GRPCServer:      application.taskServer,
 				SessionToken:    application.secret,
-				Bootstrap: frontendserver.Bootstrap{
-					ApplicationVersion:  info.Version,
-					APIVersion:          "codeflux.v1",
-					SchemaVersion:       int(info.SchemaVersion),
-					FrontendVersion:     info.FrontendVersion,
-					SelectedWorkspaceID: selectedWorkspaceID,
-					RouteAccess: frontendserver.RouteAccess{
-						FirstRunComplete:       routeAccess.FirstRunComplete,
-						AccessibleRepositories: accessibleRepositories,
-						AccessibleThreads:      accessibleThreads,
-						ArchivedThreads:        archivedThreads,
-					},
-				},
+				Bootstrap:       staticBootstrap,
 				// The payload is recomputed per request. Captured once, it
 				// described the database as it was when the coordinator
 				// started, so a browser reloading after a repository was
@@ -829,7 +869,9 @@ func StartApplication(
 				BootstrapProvider: func(requestContext context.Context) (
 					frontendserver.Bootstrap, error,
 				) {
-					return currentFrontendBootstrap(requestContext, repositories, info)
+					return currentFrontendBootstrap(
+						requestContext, repositories, info, boundRepository.RepositoryID,
+					)
 				},
 			},
 		)
@@ -880,6 +922,13 @@ func (application *Application) EventHub() *events.Hub {
 // repositories is the only way to read what the application actually sees.
 func (application *Application) Repositories() *storage.Repositories {
 	return application.repos
+}
+
+// BoundRepository exposes the scope StartApplication bound through
+// ApplicationOptions.RepositoryPath, if one was given. Its RepositoryID is
+// zero when no repository was named at start (FE-001).
+func (application *Application) BoundRepository() storage.LocalBootstrap {
+	return application.boundRepository
 }
 
 // GraphProjectionService exposes the durable task-event projection hook to
@@ -1201,10 +1250,44 @@ func currentFrontendBootstrap(
 	ctx context.Context,
 	repositories *storage.Repositories,
 	info buildinfo.Info,
+	boundRepositoryID domain.RepositoryID,
 ) (frontendserver.Bootstrap, error) {
 	access, err := repositories.ReadFrontendRouteAccess(ctx)
 	if err != nil {
+		if errors.Is(err, storage.ErrFrontendRouteAccessBoundExceeded) {
+			// Wrapped with frontendserver's own sentinel (FE-009) so the
+			// handler can distinguish this from an ordinary transient read
+			// failure without importing the storage package to do it.
+			return frontendserver.Bootstrap{}, fmt.Errorf(
+				"%w: %v", frontendserver.ErrRouteAccessBoundExceeded, err)
+		}
 		return frontendserver.Bootstrap{}, err
+	}
+	// The bound repository's own scope is resolved directly, rather than
+	// trusting ReadFrontendRouteAccess's identity-order scan for which
+	// session/thread/workspace to select: that scan does not merely pick
+	// "the oldest row" -- it is nondeterministic across runs on identical
+	// data whenever two bootstraps share a millisecond, because newUUIDv7
+	// carries no intra-millisecond monotonic counter.
+	if !boundRepositoryID.IsZero() {
+		if scope, scopeErr := repositories.ResolveRepositoryRouteScope(
+			ctx, boundRepositoryID,
+		); scopeErr == nil {
+			access.SelectedRepositoryID = scope.RepositoryID
+			access.SelectedWorkspaceID = scope.WorkspaceID
+			if scope.HasDefaultThread {
+				access.SelectedThreadID = scope.DefaultThread
+				access.SelectedSessionID = scope.DefaultSession
+			} else {
+				access.SelectedThreadID = domain.ThreadID{}
+				access.SelectedSessionID = domain.SessionID{}
+			}
+		}
+		// A resolve failure (the bound repository was deleted mid-session,
+		// for instance) falls back to the scan result above rather than
+		// failing the whole document -- the same "a stale answer still
+		// lets the interface mount" reasoning the caller already applies
+		// to a provider failure.
 	}
 	bootstrap := frontendserver.Bootstrap{
 		ApplicationVersion: info.Version,
@@ -1215,30 +1298,38 @@ func currentFrontendBootstrap(
 			FirstRunComplete: access.FirstRunComplete,
 		},
 	}
-	for _, repositoryID := range access.AccessibleRepositories {
-		bootstrap.RouteAccess.AccessibleRepositories = append(
-			bootstrap.RouteAccess.AccessibleRepositories,
-			&codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_REPOSITORY,
-				Value: repositoryID.String(),
-			})
+	// The document carries the BOUND scope and nothing else (FE-001).
+	//
+	// It used to embed every accessible repository and thread identity in the
+	// database. At the 10,000-identity bound that is roughly 605 KiB of
+	// identifiers served on every page load, growing with use, and past the
+	// bound the read fails outright and the browser is served a frozen document
+	// forever. Thread count, not project count, was the dominant term.
+	//
+	// A browser now asks FrontendRouteService about the one route it is on, and
+	// merges that answer into the same allowlists route restoration has always
+	// checked. Keeping the bound repository and its default thread here is what
+	// makes the common case -- an ordinary single-repository install, and the
+	// front door of any install -- decidable with no round trip at all.
+	//
+	// The size is constant: at most one repository identity and one thread
+	// identity regardless of how many the database holds.
+	if !access.SelectedRepositoryID.IsZero() {
+		bootstrap.RouteAccess.AccessibleRepositories = []*codefluxv1.StableIdentity{{
+			Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_REPOSITORY,
+			Value: access.SelectedRepositoryID.String(),
+		}}
 	}
-	for _, threadID := range access.AccessibleThreads {
-		bootstrap.RouteAccess.AccessibleThreads = append(
-			bootstrap.RouteAccess.AccessibleThreads,
-			&codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_THREAD,
-				Value: threadID.String(),
-			})
+	if !access.SelectedThreadID.IsZero() {
+		bootstrap.RouteAccess.AccessibleThreads = []*codefluxv1.StableIdentity{{
+			Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_THREAD,
+			Value: access.SelectedThreadID.String(),
+		}}
 	}
-	for _, threadID := range access.ArchivedThreads {
-		bootstrap.RouteAccess.ArchivedThreads = append(
-			bootstrap.RouteAccess.ArchivedThreads,
-			&codefluxv1.StableIdentity{
-				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_THREAD,
-				Value: threadID.String(),
-			})
-	}
+	// ArchivedThreads is deliberately left empty. The bound thread is never
+	// archived -- ResolveRepositoryRouteScope selects a non-archived one -- so
+	// there is nothing constant-size to put here, and an archived thread a
+	// person deep-links to is classified by the resolver on its own route.
 	if !access.SelectedWorkspaceID.IsZero() {
 		bootstrap.SelectedWorkspaceID = &codefluxv1.StableIdentity{
 			Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_WORKSPACE,

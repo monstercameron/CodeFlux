@@ -138,6 +138,8 @@ type RunLauncher interface {
 // beyond the preflight service itself.
 type taskLifecycleStore interface {
 	GetTask(context.Context, domain.TaskID) (storage.Task, error)
+	GetMessage(context.Context, domain.MessageID) (storage.Message, error)
+	GetRepository(context.Context, domain.RepositoryID) (storage.Repository, error)
 	GetTaskExecutionPreflight(context.Context, domain.TaskID, uint64) (storage.ExecutionPreflight, error)
 	GetTaskExecutionPolicy(context.Context, domain.TaskID, uint64) (storage.ExecutionPolicyRevision, error)
 	// Approving a plan walks the task to Ready and binds the exact forecast
@@ -145,6 +147,15 @@ type taskLifecycleStore interface {
 	// type assertion, so a store that cannot do it fails to compile instead of
 	// failing at the moment somebody presses the button.
 	GetCurrentTaskForecast(context.Context, domain.TaskID) (storage.TaskForecastRevisions, error)
+	GetBudgetSnapshot(context.Context, domain.TaskID) (storage.BudgetSnapshot, error)
+	RecordTaskRequirement(context.Context, storage.RecordTaskRequirement) (storage.TaskRequirementRevision, error)
+	GetTaskRequirement(context.Context, domain.TaskID, uint64) (storage.TaskRequirementRevision, error)
+	RecordContextManifest(context.Context, storage.RecordContextManifest) (storage.ContextManifest, error)
+	RecordPlanRevision(context.Context, storage.RecordPlanRevision) (storage.PlanRevision, error)
+	GetCurrentPlanRevision(context.Context, domain.TaskID) (storage.PlanRevision, error)
+	CreateApproval(context.Context, storage.CreateApproval) (storage.Approval, error)
+	ResolveApproval(context.Context, storage.ResolveApproval) (storage.Approval, error)
+	ApprovePlanRevision(context.Context, storage.ApprovePlanRevision) (storage.PlanApprovalBinding, error)
 	TransitionTask(context.Context, storage.TransitionTask) (storage.TransitionedTask, error)
 }
 
@@ -229,6 +240,22 @@ func (adapter *TaskLifecycleAdapter) StartPreparedTask(
 	ctx context.Context,
 	command transport.StartTaskCommand,
 ) (transport.TaskControlView, error) {
+	plan, planErr := adapter.store.GetCurrentPlanRevision(ctx, command.TaskID)
+	if planErr != nil && !errors.Is(planErr, storage.ErrNotFound) {
+		return transport.TaskControlView{}, planErr
+	}
+	if planErr == nil {
+		if command.ApprovedPlanRevision == 0 || command.ApprovedPlanRevision != plan.Revision {
+			return transport.TaskControlView{}, fmt.Errorf(
+				"%w: approved plan revision is %d, current revision is %d",
+				storage.ErrConflict, command.ApprovedPlanRevision, plan.Revision)
+		}
+		if plan.ApprovalID == nil {
+			return transport.TaskControlView{}, fmt.Errorf(
+				"%w: current plan revision has no exact granted approval",
+				storage.ErrConstraint)
+		}
+	}
 	preflight, err := adapter.store.GetTaskExecutionPreflight(ctx, command.TaskID, command.PreflightRevision)
 	if err != nil {
 		return transport.TaskControlView{}, err

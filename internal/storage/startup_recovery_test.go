@@ -293,6 +293,16 @@ func TestRecoverUnownedTaskRunsExcludesSafeAndOwnedStates(t *testing.T) {
 			taskState: domain.TaskStateCompleted,
 			runState:  domain.RunStateRunning,
 		},
+		{
+			name:      "review candidate has no active execution owner",
+			taskState: domain.TaskStateAwaitingReview,
+			runState:  domain.RunStateValidating,
+		},
+		{
+			name:      "failed task has no active execution owner",
+			taskState: domain.TaskStateFailed,
+			runState:  domain.RunStateRunning,
+		},
 	}
 	for index, test := range tests {
 		test := test

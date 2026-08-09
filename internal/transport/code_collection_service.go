@@ -6,8 +6,11 @@ import (
 	"strings"
 
 	codefluxv1 "codeflux.dev/codeflux/api/gen/codeflux/v1"
+	"codeflux.dev/codeflux/internal/atomcatalog"
+	"codeflux.dev/codeflux/internal/domain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // CodeCollectionService serves the directory of a repository's code.
@@ -318,7 +321,65 @@ func (service *CodeCollectionService) ReadCodeFile(
 	}, nil
 }
 
+// AtomProvenance labels where a registered-atom row actually originates, so a
+// caller can tell a catalog-shipped example apart from an atom this project
+// admitted on its own. See registeredAtomProvenance.
+type AtomProvenance string
+
+const (
+	// AtomProvenanceCatalogSeeded marks a row atomcatalog seeds into every
+	// project (internal/atomcatalog/seed.go). Its identity is derived from the
+	// catalog entry's own content and a fixed epoch, never from this project's
+	// work.
+	AtomProvenanceCatalogSeeded AtomProvenance = "catalog-seeded"
+	// AtomProvenanceProjectAdmitted marks a row this project's own admission
+	// pipeline accepted, whose identity domain.NewAtomID minted at admission
+	// time.
+	AtomProvenanceProjectAdmitted AtomProvenance = "project-admitted"
+)
+
+// registeredAtomProvenance reports whether atomID belongs to the fixed set of
+// identities atomcatalog seeds into every project, or was minted by this
+// project's own admission pipeline.
+//
+// FE-012: nothing on ListRegisteredAtomsResponse today distinguishes the two
+// (RegisteredAtomView carries atom_id, name, purpose, authoring, schema
+// version, source repository revision, and revision id -- api/proto/codeflux
+// /v1/product_api.proto:1209-1222 -- and none of those is project-origin), so
+// every project's atoms page shows the same fifteen control-flow rows
+// labelled as its own work. This function is the corrected answer at the
+// layer this package owns: atomcatalog.IsSeededAtomID compares by identity,
+// not by name or documentation text, so a project atom that duplicates a
+// catalog entry's content byte for byte still reports
+// AtomProvenanceProjectAdmitted here, because ordinary admission mints a
+// random domain.NewAtomID rather than deriving an identity from content the
+// way the catalog does.
+//
+// It is carried to the browser by RegisteredAtomView.provenance, populated
+// from this function's result in ListRegisteredAtoms below.
+//
+// A malformed atomID -- which storage should never hand back, since every
+// AtomID is validated at write time -- reports AtomProvenanceProjectAdmitted
+// rather than a third state, because asserting "shipped by us" about an
+// identity this function cannot even parse would be a worse false claim than
+// the one FE-012 exists to fix.
+func registeredAtomProvenance(atomID string) AtomProvenance {
+	parsed, err := domain.ParseAtomID(atomID)
+	if err != nil {
+		return AtomProvenanceProjectAdmitted
+	}
+	if atomcatalog.IsSeededAtomID(parsed) {
+		return AtomProvenanceCatalogSeeded
+	}
+	return AtomProvenanceProjectAdmitted
+}
+
 // ListRegisteredAtoms returns the atoms the project has registered.
+//
+// FE-012: every row says whether it describes a catalog-seeded example or the
+// project's own admitted work. Without that, the fifteen control-flow entries
+// the catalog seeds into every project are presented as that project's own,
+// which is a claim the data does not support.
 func (service *CodeCollectionService) ListRegisteredAtoms(
 	ctx context.Context,
 	request *codefluxv1.ListRegisteredAtomsRequest,
@@ -340,6 +401,7 @@ func (service *CodeCollectionService) ListRegisteredAtoms(
 	views := make([]*codefluxv1.RegisteredAtomView, 0, len(page.Atoms))
 	for _, record := range page.Atoms {
 		views = append(views, &codefluxv1.RegisteredAtomView{
+			Provenance:               string(registeredAtomProvenance(record.AtomID)),
 			AtomId:                   record.AtomID,
 			Name:                     record.Name,
 			Purpose:                  record.Purpose,
@@ -347,6 +409,8 @@ func (service *CodeCollectionService) ListRegisteredAtoms(
 			SchemaVersion:            record.SchemaVersion,
 			SourceRepositoryRevision: record.SourceRepositoryRevision,
 			RevisionId:               record.RevisionID,
+			RevisionCount:            record.RevisionCount,
+			DeclarationName:          record.DeclarationName,
 		})
 	}
 	return &codefluxv1.ListRegisteredAtomsResponse{
@@ -366,4 +430,89 @@ func codeFileToProto(file CodeFileRecord) *codefluxv1.CodeFileView {
 		SymbolCount:           file.SymbolCount,
 		AtomCount:             file.AtomCount,
 	}
+}
+
+// InspectRegisteredAtom reads one registered atom's full documentation.
+//
+// The listing is deliberately thin -- one purpose per row -- so this is where
+// the other eighteen schema fields and the revision's provenance become
+// readable. Before it existed they were persisted and reachable from nowhere:
+// the browser showed one field of nineteen and three empty labels where a file
+// location would go, for an atom that has no file.
+func (service *CodeCollectionService) InspectRegisteredAtom(
+	ctx context.Context,
+	request *codefluxv1.InspectRegisteredAtomRequest,
+) (*codefluxv1.InspectRegisteredAtomResponse, error) {
+	repositoryID, err := RepositoryIDFromProto(request.GetRepositoryId())
+	if err != nil {
+		return nil, &RequestValidationError{
+			Field: "repository_id", Reason: "must be a repository identity",
+		}
+	}
+	if strings.TrimSpace(request.GetAtomId()) == "" {
+		return nil, &RequestValidationError{Field: "atom_id", Reason: "is required"}
+	}
+	inspection, err := service.application.InspectRegisteredAtom(ctx, RegisteredAtomQuery{
+		RepositoryID: repositoryID, AtomID: request.GetAtomId(),
+	})
+	if err != nil {
+		return nil, mapCodeCollectionError(err, "the registered atom could not be read")
+	}
+	fields := make([]*codefluxv1.AtomDocumentationFieldView, 0, len(inspection.Fields))
+	for _, field := range inspection.Fields {
+		fields = append(fields, &codefluxv1.AtomDocumentationFieldView{
+			Label: field.Label, None: field.None, Reason: field.Reason,
+			Text: field.Text, Items: field.Items,
+		})
+	}
+	provenance := &codefluxv1.AtomDocumentationProvenance{
+		RevisionId:               inspection.Provenance.RevisionID,
+		AtomVersion:              inspection.Provenance.AtomVersion,
+		SchemaVersion:            inspection.Provenance.SchemaVersion,
+		Authoring:                inspection.Provenance.Authoring,
+		SourceRepositoryRevision: inspection.Provenance.SourceRepositoryRevision,
+		SourceCommentHash:        inspection.Provenance.SourceCommentHash,
+		ContractHash:             inspection.Provenance.ContractHash,
+		ValidationStatus:         inspection.Provenance.ValidationStatus,
+		RevisionCount:            inspection.Provenance.RevisionCount,
+	}
+	if !inspection.Provenance.CreatedAt.IsZero() {
+		provenance.CreatedAt = timestamppb.New(inspection.Provenance.CreatedAt.UTC())
+	}
+	response := &codefluxv1.InspectRegisteredAtomResponse{
+		Atom: &codefluxv1.RegisteredAtomView{
+			Provenance:               string(registeredAtomProvenance(inspection.Atom.AtomID)),
+			AtomId:                   inspection.Atom.AtomID,
+			Name:                     inspection.Atom.Name,
+			Purpose:                  inspection.Atom.Purpose,
+			Authoring:                inspection.Atom.Authoring,
+			SchemaVersion:            inspection.Atom.SchemaVersion,
+			SourceRepositoryRevision: inspection.Atom.SourceRepositoryRevision,
+			RevisionId:               inspection.Atom.RevisionID,
+			RevisionCount:            inspection.Atom.RevisionCount,
+		},
+		Fields:        fields,
+		Documentation: provenance,
+	}
+	if implementation := inspection.Implementation; implementation != nil {
+		response.Implementation = &codefluxv1.AtomImplementationView{
+			ImplementationId:   implementation.ID,
+			SourceArtifactId:   implementation.SourceArtifactID,
+			DeclarationName:    implementation.DeclarationName,
+			Language:           implementation.Language,
+			ImplementationHash: implementation.ImplementationHash,
+			Source:             &codefluxv1.RedactedText{Value: implementation.Source},
+		}
+	}
+	if contract := inspection.SemanticContract; contract != nil {
+		response.SemanticContract = &codefluxv1.AtomSemanticContractView{
+			SchemaVersion:              contract.SchemaVersion,
+			FactsHash:                  contract.FactsHash,
+			DerivedPropertiesHash:      contract.DerivedPropertiesHash,
+			DerivationAlgorithmVersion: contract.DerivationAlgorithmVersion,
+			FactsJson:                  &codefluxv1.RedactedText{Value: contract.FactsJSON},
+			DerivedPropertiesJson:      &codefluxv1.RedactedText{Value: contract.DerivedPropertiesJSON},
+		}
+	}
+	return response, nil
 }

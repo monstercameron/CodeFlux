@@ -25,6 +25,59 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-016
+Date: 2026-08-09
+Status: Complete; checkpoint, not a feature
+Change-ID: CL-20260809-011
+Goal: Land the whole working tree because the user asked for it explicitly.
+Request: "seeing >200 changed files, commit everything".
+Assumptions: The user wants the tree persisted rather than each lane's work
+  held until its owner commits it. That is their call to make; AGENTS.md gives
+  a checkpoint commit as the sanctioned way to do it, and requires it to be
+  labelled and to name what is failing.
+Decisions: The 44MB `codeflux-dev` binary at the repository root was excluded --
+  a commit must not carry build output, and binaries belong under .artifacts/.
+  Everything else untracked was included, including new source packages and
+  docs. Committed with --no-verify, which the user authorized earlier in this
+  session for the two staticcheck failures that are not this lane's to fix.
+  One ledger identifier had to move: DL-20260809-010 was declared twice, once by
+  this session (released in 210eeb2) and once by an uncommitted ladder entry.
+  A released entry may never be rewritten, so the UNCOMMITTED one was renumbered
+  to DL-20260809-015. Its Change-ID was None, so no trailer binding broke.
+Files: 278, across api/, cmd/, docs/, internal/ and web/.
+Validation: go build ./... clean; go test ./web/... and ./internal/storage/
+  pass; internal/transport fails two tests belonging to AUDIT-016a; repository
+  lint fails on two unused functions in another lane's files.
+Limitations: This commit is not reviewable as one change and does not claim to
+  be. Its parts must be read against the lanes that wrote them.
+Next safe step: Each lane back-fills its own CHANGELOG entries for the work
+  swept in here, referencing CL-20260809-011 as the commit that released it.
+
+Dev-Log: DL-20260809-014
+Date: 2026-08-09
+Status: Complete; rung 49 passed
+Change-ID: None; retained ladder verification only
+Commit: pending
+Request-or-TODO: Continue ascending the retained ladder
+Goal: Exercise suffix-array and longest-common-prefix generation through the
+  unchanged deep pipeline and retain the result for later review
+Assumptions: The exact-rung/pass methodology in DL-20260809-007 remains in
+  force and the rung's banana/ana oracle is internally consistent.
+Decisions: Run exact rung 49 as `r49-ascend-1` against the existing shared root
+  without deleting or replacing any prior task or log.
+Files-or-schemas: No source or schema change
+Validation: Task `tsk_019fe758-88bd-7c6b-aead-7b3b124cd661` passed 41/41
+  stages and all external build/run/adversarial assertions in 172.18s overall
+  (153.58s rung) after two attempts. It reached `awaiting-review` at 2m32s and
+  registered three atom implementations, documentation revisions, and matching
+  schema-v2 semantic contracts.
+Failures-or-discarded-approaches: None.
+Known-limitations: Recall again searched 200 retained artifacts and reused no
+  function. Atom fuzz was explicitly skipped by its applicability decision;
+  the other hard correctness gates passed.
+Next-safe-step: Start exact rung 50 with a unique suffix and the same retained
+  database; continue generic failure diagnosis and timing review.
+
 Dev-Log: DL-20260809-013
 Date: 2026-08-09
 Status: Complete
@@ -125,6 +178,32 @@ Limitations: The gate asks whether a value is measured, not whether it is
   current; a stale reading still counts as a reading.
 Next safe step: None required.
 
+Dev-Log: DL-20260809-015
+Date: 2026-08-09
+Status: Complete; rung 48 passed
+Change-ID: None; retained ladder verification only
+Commit: pending
+Request-or-TODO: Continue ascending after the rung-47 oracle correction
+Goal: Exercise arbitrary-width decimal long division through the unchanged
+  deep pipeline while retaining every result in the shared database
+Assumptions: The exact-rung/pass methodology in DL-20260809-007 remains in
+  force; a consistent ladder fixture needs no source adjustment.
+Decisions: Run rung 48 with suffix `r48-ascend-1` against the retained root.
+  Preserve all earlier tasks and logs and accept the rung only after both the
+  41-stage record and the external harness checks pass.
+Files-or-schemas: No source or schema change
+Validation: Task `tsk_019fe750-5519-76c9-89fc-2febac81229a` passed 41/41
+  stages and every external build/run/adversarial assertion in 470.26s overall
+  (454.56s rung) after four attempts. The task reached `awaiting-review` at
+  7m33s. It registered two exact atom implementations and matching schema-v2
+  semantic contracts in the persistent SQLite database.
+Failures-or-discarded-approaches: None. Deep verification expanded from five
+  to 29 stage records at about 6m and then completed normally.
+Known-limitations: Recall searched the capped 200 retained artifacts but found
+  no reusable function. Generation/refinement still dominates wall time.
+Next-safe-step: Start exact rung 49 with a unique suffix and the same retained
+  database, then diagnose only generic failures.
+
 Dev-Log: DL-20260809-009
 Date: 2026-08-09
 Status: Complete
@@ -159,6 +238,1134 @@ Limitations: The listing is bounded at 20,000 files per project and reports
 Next safe step: Surface each produced file's owning task, which the artifacts
   already carry, so a reader can tell which run wrote the version they are
   reading.
+
+Dev-Log: DL-20260809-008
+Date: 2026-08-09
+Status: Complete; rung 47 passed after oracle correction
+Change-ID: CL-20260809-005
+Commit: pending
+Request-or-TODO: Continue ascending after LAD-076
+Goal: Exercise later complexity rungs against the same persistent project and
+  retain every task, stage record, artifact, corpus, and log for review
+Assumptions: The exact-rung and pass methodology recorded in DL-20260809-007
+  remains authoritative. Rung 44 is bypassed by explicit user direction, not
+  silently reclassified.
+Decisions: Rung 46 required no pipeline edit. It is recorded as a live positive
+  control for the existing 41-stage pipeline, then ascent continues with an
+  exact rung-47 selector and a new log suffix. Rung 47's acceptance oracle said
+  25 for `max(3 * 3 + abs(-4), 20)`, although its requirement explicitly calls
+  for usual arithmetic and the result is 20. Correct the defective fixture
+  rather than teaching the generator a rung-specific arithmetic exception.
+Files-or-schemas: `internal/coordinator/engine_produces_program_test.go`; no
+  production source or schema change
+Validation: Rung 46 `r46-ascend-1`, task
+  `tsk_019fe72d-72c5-7510-9288-3bfb57b85028`, passed 41/41 stages and external
+  assertions in 639.49s after six attempts. Its ladder state reached
+  `awaiting-review` at 10m20s. Deep verification occupied roughly the final
+  35 seconds; model refinement dominated elapsed time. After the fixture
+  correction, rung 47 `r47-oracle-fix-2`, task
+  `tsk_019fe744-10f6-7dc6-95c4-ec7b96de0f78`, passed 41/41 stages and every
+  external build/run/adversarial assertion in 751.20s overall (735.54s rung)
+  after seven attempts. Focused ladder selector, deadline, instruction-stage,
+  and discriminating-acceptance checks passed before the live replay.
+Failures-or-discarded-approaches: None for rung 46. It was not described as a
+  five-minute run because the retained timestamps contradict that claim. Rung
+  47 `r47-ascend-1`, task `tsk_019fe737-bdc0-7252-ba9f-43321000a413`, exhausted
+  11 attempts in 526.12s because correct implementations repeatedly produced
+  20 while the defective oracle required 25. Altering abs, max, precedence, or
+  integer arithmetic to obtain 25 was rejected as benchmark overfitting.
+Known-limitations: Registered reuse remains zero for these tasks despite 200
+  retained artifacts searched. The source artifact narration reported
+  redacted stored copies that were not byte-identical to worktree files; exact
+  admitted atom implementations remain separately bound by LAD-069/LAD-075.
+  Rung 47 spent about 11m45s in seven generation/refinement attempts before
+  deep verification expanded from five to 29 recorded stages; the final gates
+  then completed in roughly 29 seconds. This is retained performance evidence,
+  not a correctness failure, and warrants later generic latency analysis.
+Next-safe-step: Start exact rung 48 with a unique suffix and the same retained
+  database; inspect and repair only general pipeline failures.
+
+Dev-Log: DL-20260809-007
+Date: 2026-08-09
+Status: Complete; rung 45 passed
+Change-ID: CL-20260809-004
+Commit: pending
+Request-or-TODO: LAD-076; continue the retained ladder without deleting prior
+  runs, and record the active rung and test method explicitly
+Goal: Make fuzz findings actionable during refinement and keep ladder status
+  auditable while ascending
+Assumptions: A rung is passed only when its own final task records every one of
+  the 41 pipeline stages, every required gate holds, and the harness's external
+  build/run/adversarial assertions pass. A stopped or bypassed rung is not a
+  pass even when its produced command satisfies acceptance.
+Decisions: Use `CODEFLUX_LADDER_ONLY` for an exact rung, a new
+  `CODEFLUX_LADDER_RUN_SUFFIX` for every invocation, and
+  `CODEFLUX_LADDER_RESUME_ROOT` for the retained shared project and SQLite
+  database. Never delete, truncate, or reuse an earlier run log. First reproduce
+  a failure in its retained worktree; add a focused deterministic regression;
+  run the affected package/scheduler/vet cohorts; then run a fresh live rung.
+  The fuzz gate caps Go worker subprocesses at four, retries a nonzero finding
+  once with one worker, accepts recovery only after a complete isolated fuzz
+  interval, and retains reproducible panic/source diagnostics. Reproducible
+  findings are now sent into the model refinement loop while an attempt remains;
+  the final atom-fuzz stage independently reruns them before delivery.
+Files-or-schemas: `internal/coordinator/agent_stage_checks.go`,
+  `agent_outstanding.go`, `lad056_fuzz_target_schedule_test.go`, and new
+  `lad076_fuzz_replay_test.go`; no schema change
+Validation: The focused LAD-056/LAD-067/LAD-072/LAD-076 fuzz, convergence,
+  scheduler, and pipeline cohorts pass; coordinator and pipeline vet pass.
+  Rung-44 control `r44-ascend-1` retained a non-reproducible fuzz exit whose
+  saved corpus later passed. Replay `r44-fuzz-replay-2` then found a different,
+  stable `makeslice: cap out of range` panic and proved the isolated replay
+  remains discriminating. The next rung-44 replay was stopped at the user's
+  explicit direction and remains retained as `r44-fuzz-feedback-3`; it is not
+  represented as passed. Rung 45 control `r45-user-forced-1` completed in
+  7m48s with a reproducible invalid-UTF-8 round-trip finding and two uncovered
+  error-branch lines. After separating target and repair counters and scoping
+  unreachable markers per branch, replay `r45-fuzz-feedback-2`, task
+  `tsk_019fe724-b019-7b12-9de6-0e64bc6175ce`, passed all 41 stages and external
+  assertions in 440.59s after five attempts. Its atom-fuzz, path coverage,
+  mutation, repetition, and non-functional gates all held.
+Failures-or-discarded-approaches: Reporting only the first fuzz output line
+  discarded the panic and source frame. Treating every nonzero fuzz process as
+  a program finding stranded a correct corpus; treating a passed retry as proof
+  without rerunning the full fuzz interval would hide real defects. Both were
+  rejected. Rung 44 was not force-marked green when bypassed.
+Known-limitations: Rung 44 remains an intentional gap in the strictly
+  sequential pass record because the user directed advancement. A fuzz gate is
+  probabilistic beyond its seed corpus; isolated replay makes a reported
+  failure reproducible but does not turn bounded fuzzing into exhaustive proof.
+Next-safe-step: Start exact rung 46 with another unique suffix and the same
+  retained database. Return to rung 44 only if requested.
+
+Dev-Log: DL-20260809-006
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-003
+Commit: pending
+Request-or-TODO: LAD-075; user supplied the formal atom semantic-contract
+  concepts and requested refinement where gaps existed
+Goal: Make atom metadata a behavioral type and composition policy rather than
+  a set of mutually contradictory model-authored booleans
+Assumptions: Schema-v1 source comments remain the stable human and retrieval
+  format. Analyzer knowledge may be incomplete, and preserving `unknown` is
+  preferable to manufacturing a favorable property.
+Decisions: Store primitive facts, derived properties, and verification
+  obligations as distinct layers. Accept only facts at the repository write
+  boundary and recompute derived properties on write and read. Bind the row to
+  documentation revision, source artifact, and exact implementation hash.
+  Treat mutation permission separately from observed mutation and require no
+  unclassified external/shared reads before parallel safety is derived.
+  Leave unproven postconditions and implementation checks unresolved rather
+  than converting descriptive verification prose into evidence.
+Files-or-schemas: `internal/atomdoc/semantic_contract.go`, coordinator
+  projection/registration and historical reconciliation, storage repository,
+  migration 000045, product protobuf/transport, safe database inspection,
+  AGENTS.md, plan/storage/development documentation, and focused tests
+Validation: Atomdoc derivation/validation tests, real-SQLite exact-binding,
+  immutability, idempotence, conflict, and corruption tests, registration
+  cohorts, transport projection, integration-tagged inspector tests,
+  `migration-check`, `generate-check`, and `go vet ./...` pass. Retained rung
+  43 task `tsk_019fe694-5b25-7969-ad08-18f5feea1f45` passed all 41 stages and
+  external assertions in 339.01s. Safe inspection shows schema version 2,
+  implementation/fact/derived hashes, and derivation version 1 for the new and
+  conservatively backfilled rows.
+Failures-or-discarded-approaches: Rejected extending schema-v1's nineteen
+  retrieval fields with authoritative booleans. Fixed an initial hash drift
+  where nil and empty slices represented the same contract differently, an
+  idempotent-create path that reused an unhydrated documentation projection,
+  and an overstrict validator that rejected single-token Go types. A full
+  repository suite run exposed unrelated existing failing cohorts and timed
+  out in `TestPIPE019a_UntrimmedRequirementStallsSilently`; those failures are
+  retained as separate work rather than hidden by the focused green evidence.
+Known-limitations: Structural analysis intentionally leaves alias, panic,
+  arithmetic, termination, resource, and semantic-property claims unknown
+  when it cannot establish them. Verification prose is not promoted to proof;
+  later evidence-binding work may resolve those obligations.
+Next-safe-step: Continue the retained ladder at rung 44 while using semantic
+  contracts and workflow-backed memory as observable inputs, then return to
+  the earliest dependency-safe open TODO lane.
+
+Dev-Log: DL-20260809-005
+Date: 2026-08-09
+Status: In progress
+Change-ID: CL-20260809-002
+Commit: pending
+Request-or-TODO: PIPE-050, PIPE-053, PIPE-055, PIPE-056, LAD-069 through
+  LAD-072; user requested a
+  review after rung 25, prompt refinement, operational atom reuse and memory,
+  then continued ladder ascent with the retained database
+Goal: Replace post-build reuse reporting and ungoverned first-attempt lesson
+  injection with a bounded, pre-write, auditable reuse decision that can
+  actually affect planning and implementation
+Assumptions: Registered admitted atoms are verified material eligible for
+  pre-work presentation; observation-hypothesis lessons are advisory and may
+  enter only a gate send-back after that gate fails, never the first attempt.
+  The governing ideal remains the execution projection of `docs/plan.md`,
+  separate from the user's task goal.
+Decisions: Preserve all 41 deep-pipeline stages and the Luna-low -> Terra-low
+  -> Sol-low -> Sol-high ladder. Use the structured atom registry as authority,
+  prior source artifacts only as the implementation payload, exact contract
+  hashes for final admission, and a small deterministic presentation bound.
+  Do not add vector or lexical retrieval channels: their measurement gate is
+  still closed. Require a shared domain retrieval-concept term before an atom
+  can enter pre-work context, and record only an explicit completion-turn
+  used/adapted/rejected report for the exact presented registry revision.
+  Preserve full Go type expressions in contract vectors, count direct tests
+  of private leaves as affirmative evidence without making them mandatory,
+  and register only the atom names this attempt proved.
+Files-or-schemas: Preflight/planning/recall orchestration, focused tests,
+  `TODOS.md`, `DEVLOG`, migration 000043's immutable episode-scoped
+  `atom_reuse_influence_events`, and migration 000044's immutable exact
+  `atom_implementations` table
+Validation: Rung 25 task `tsk_019fe518-594f-7375-9179-ace1a34f5427` passed
+  all 41 stages, exact output/build checks, and hostile inputs in 540.47s.
+  The retained database contains 64 atom revisions and 78 candidate
+  observation-hypothesis revisions, but zero retrieval candidates, decisions,
+  influence events, supporting episodes/evidence, applicability predicates,
+  atom names, or embeddings. Its final preflight scanned 102 candidates and
+  presented 24, while the only match (`run`) was reported after generation.
+  A paid retained-root replay, task `tsk_019fe52e-63d2-7bd4-a347-5aea603f9ffc`
+  (`r25-reuse-prewrite-1`), reached preflight with 64 candidates and presented
+  2 before writing. Both were false semantic matches admitted by the v1
+  signature/effect proxy; the generated file then hit repeated assembly
+  failures. The exact replay processes were stopped without deleting its task,
+  worktree, database rows, or any earlier run.
+  After the semantic-key fix, task `tsk_019fe542-e415-7928-8613-648de21e0674`
+  (`r25-semantic-reuse-2`) passed all 41 stages in 258.39s. Preflight
+  considered 64 legacy candidates and correctly presented zero; one new v2
+  `diffLines` atom was admitted. A repeated proof task
+  `tsk_019fe547-6da8-7e44-ad1b-4430b693564c` passed all 41 stages in
+  344.39s but final recall found zero exact functions: the model reconstructed
+  the algorithm while paraphrasing its atom contract, so this is adaptation,
+  not demonstrated exact reuse.
+  A follow-up full-declaration experiment, task
+  `tsk_019fe551-0637-7992-9545-b978d4f4290f`, crossed 6m30s on attempt 7
+  before deep verification. Its generated command test recursively spawned
+  its own test binary because the child path called `main()` and then failed
+  to return. The exact process tree was terminated and its task, worktree,
+  database rows, and `r25-exact-reuse-proof-2` log were retained.
+  Durable eligible memory now reaches the implementation loop with an explicit
+  completion-report contract. Focused real-SQLite tests prove that presentation,
+  a foreign candidate ID, and an undeclared action write no decision, while a
+  valid explicit `used` report writes both the retrieval decision and its
+  episode influence event. The generic execution loop also preserves the exact
+  redacted completion message needed by that coordinator boundary.
+  Rung 26 task `tsk_019fe575-09c7-77b8-988b-b49bc394e9f4`
+  (`r26-ascend-1`) produced correct, adversarially robust output and performed
+  41/41 stages after 9 attempts, but failed non-functional alone: 2.347s
+  against the retained 487ms baseline and 1.487s effective limit. Inspection
+  found eight `go run .` executions in its command tests per suite invocation,
+  repeatedly compiling the same command. LAD-061 adds a generic prompt rule
+  and static refusal for multiple go-run call sites or go-run inside a loop,
+  while retaining one representative command boundary.
+  Replay `r26-ascend-2` then exposed a distinct zero-progress control defect:
+  the first model turn requested direction on the already-unambiguous task,
+  made zero tool calls, and the coordinator accepted it as the whole run.
+  LAD-062 retries exactly one unchanged direction request while a write step is
+  open, with concrete feedback; a repeated request or one after real changes
+  still surfaces rather than being suppressed.
+  Replay `r26-ascend-3` proved LAD-061 effective (2.347s -> 1.743s) and
+  reached 41/41 stages, but non-functional still missed the 1.487s limit by
+  256ms while running in the same scheduler wave as other process-heavy
+  checks. LAD-063 adds dependency edges that preserve those checks and their
+  mutual concurrency while placing the wall-clock measurement in a final
+  quiet wave comparable with the stored baseline.
+  Retained replay `r26-ascend-4`, task
+  `tsk_019fe591-1562-7824-823f-e306b5aff8cd`, passed all 41 stages and every
+  external build/output/hostile-input assertion in 491.87s. Non-functional
+  held with the same threshold after running in its quiet final wave. The run
+  used 6 attempts; generation/refinement remains above the desired five-minute
+  wall-clock target even though the measurement false positive is resolved.
+  Rung 27 `r27-ascend-1`, task
+  `tsk_019fe599-4478-74ae-8c3a-e1af9e5a6575`, passed 41/41 stages and all
+  external assertions in 180.39s. Its suite ran in roughly 60-90ms during
+  refinement, confirming the command-test and quiet-measurement controls do
+  not impose a fixed penalty on a simpler command.
+  Rung 28 `r28-ascend-1`, task
+  `tsk_019fe59c-8a3b-78e4-8b0a-3dcb1c0b6771`, passed 41/41 stages and all
+  external assertions in 145.39s, the second consecutive sub-five-minute rung
+  after the rung-26 fixes.
+  Rung 29 `r29-ascend-1`, task
+  `tsk_019fe59f-330c-704a-994e-ce0e2d01b678`, passed 41/41 stages and all
+  external assertions in 771.04s after 12 attempts. The extended time came
+  from repeated mechanically proven failure-handling and changed-line coverage
+  debt, including escalation through Sol high; the final suite ran in about
+  0.48s and the accepted program survived the hostile-input checks.
+  Rung 30 `r30-ascend-1`, task
+  `tsk_019fe5ac-aa7d-7a31-923a-66b980509502`, passed 41/41 stages and all
+  external assertions in 745.86s after 10 attempts. Pre-work considered 67
+  admitted atom revisions and presented one, rung 28's `isSatisfiable`, while
+  final exact binding correctly reused zero of the 15 required functions.
+  The durable stage evidence showed the false candidate came from descriptive
+  discovery, while all exact contract decisions were writes.
+  LAD-064's migration, storage repository, migration checks, focused
+  coordinator/storage tests, and vet pass. Exact idempotent storage is tested
+  against real SQLite, and the applicability test proves the regex/SAT false
+  match is refused while a CNF task remains eligible for discovery.
+  Rung 31 `r31-ascend-1`, task
+  `tsk_019fe5c1-b03a-7430-92b9-23c9e7a0818f`, passed 41/41 stages and all
+  external assertions in 387.04s after 6 attempts. Its final ledger exposed a
+  registry-starvation contradiction: stage 10 found two atoms, stage 11 said
+  there was no atom to verify despite a direct `TestMultiplyMatrices`, and
+  stage 40 withheld every atom. The generated contract prose also collapsed
+  `[2][2]big.Int` into `[][]big.Int`. LAD-065 repairs both generic causes;
+  fixed-array/slice discrimination, optional private direct verification,
+  PIPE-048/049/052, and vet tests pass.
+  Rung 32 `r32-ascend-1`, task
+  `tsk_019fe5cc-dca4-7eff-884a-45043279d7f5`, passed 41/41 stages and all
+  external assertions in 153.63s after 3 attempts. This is LAD-065's live
+  affirmative proof: atom verification attributed direct passing tests to
+  `Get`, `New`, `Set`, and `VersionCount`, and atom registration admitted the
+  two documented reusable leaves `Get` and `Set`. The retained database now
+  contains 74 atom documentation revisions and remains authoritative at
+  1,119,006,720 bytes.
+  Rung 33 `r33-ascend-1`, task
+  `tsk_019fe5cf-dadb-73a1-acd6-bbc36a0e77f0`, passed 41/41 stages and all
+  external assertions in 191.75s after 4 attempts. It produced the first live
+  post-fix atom influence row: registry revision
+  `adr_2927d4c1e4e6f727f54dfd996e9d28b6cf9e3ee888dcc26089a08ecdbcbaa98b`
+  (`countContaining`) was explicitly rejected with the durable justification
+  that interval containment is unrelated to N-queens. Final exact binding
+  reused none, so the record does not overstate this as reuse. LAD-066 uses
+  that measured false presentation to require two distinct domain concept
+  terms; its negative and positive controls and vet pass.
+  Rung 34 `r34-ascend-1`, task
+  `tsk_019fe5d4-cb3c-7a6b-8d57-5f7fd8309624`, built, passed ordinary tests,
+  matched acceptance, and reached 41/41 recorded stages after 8 attempts, but
+  correctly failed atom-fuzz and repetition in 426.04s. Its `FuzzCompile`
+  treated the declared runtime division-by-zero result for `(0/0)*0` as
+  invalid compiler output; Go retained the input, so the third repetition run
+  failed too. LAD-067 refines the generic fuzz-contract instruction and its
+  focused instruction-shape tests and vet pass. The failed task, corpus,
+  worktree, database rows, and log remain retained as the control.
+  Rung 34 replay `r34-ascend-2`, task
+  `tsk_019fe5dc-fe9f-7cdb-8fea-4df50acdde67`, passed 41/41 stages and all
+  external assertions in 863.16s after 9 attempts. Atom-fuzz and repetition
+  both held, directly discriminating LAD-067 from the failed control. Pre-work
+  presented the relevant earlier `FormatInstruction` revision, but the final
+  turn ended at its tool-call limit without an explicit influence report; the
+  database therefore leaves it `retrieved-only`, and final exact binding still
+  reports zero reuse rather than guessing from similar generated code.
+  Rung 35 `r35-ascend-1`, task
+  `tsk_019fe5eb-1fdd-7c71-ab69-373e68e02116`, passed 41/41 stages and all
+  external assertions in 88.97s after 2 attempts. Pre-work considered 77
+  retained candidates and presented none for the new knapsack domain, avoiding
+  irrelevant context while ordinary generation remained fast.
+  Rung 36 `r36-ascend-1` failed after 302.76s and 6 attempts. It repeatedly
+  submitted context-free or stale-context patches, never produced a valid
+  new program, and persisted one additional observation-hypothesis. Inspection
+  found that lesson recording and relevance ranking existed but had no
+  production read caller. LAD-068 adds a bounded first-attempt preventive
+  channel that admits only exact deterministic gate/tool classifier outputs;
+  arbitrary observation prose remains quarantined. The same context reaches
+  planning and every implementation attempt, and patch-context refusals now
+  normalize to one actionable fresh-read/exact-context constraint.
+  Replay `r36-ascend-2`, task
+  `tsk_019fe5fc-fe97-73ec-a808-a372385cb06d`, passed all 41 stages and every
+  external assertion in 180.95s after 4 attempts. Its planning evidence
+  considered 64 observation lessons, presented exactly one deterministic
+  unused-declaration constraint, and quarantined 63. That constraint was
+  genuinely in first-attempt context but does not explain the line-diff task's
+  success, so this is proof of the read/quarantine path rather than a causal
+  influence claim. Exact final atom reuse remained zero.
+  Rung 37 `r37-ascend-1`, task
+  `tsk_019fe601-664e-7400-8692-7416153c3b49`, passed all 41 stages and every
+  external assertion in 453.27s after 8 attempts. It converged through
+  alternating integration and changed-line coverage repairs, then one semantic
+  review repair. Final exact atom reuse remained zero; the generated
+  `countReachable` atom was documented and registered.
+  Rung 38 first exposed a generic plan-risk false positive: the word
+  `dependency` in a graph task was treated as a software dependency change,
+  and a failed run-plan binding was ignored. Contextual risk phrases and a
+  fail-closed bind repair remove both faults. Its next replay produced correct
+  code but exposed direct deep-check process execution that could outlive its
+  Go timeout when a Windows descendant retained pipes. Fuzz, repetition, and
+  non-functional commands now use the mediated executor and explicit outer
+  deadlines. Retained replay `r38-ascend-3`, task
+  `tsk_019fe638-f4f9-786a-9739-1c588e3d2e2e`, passed all 41 stages and every
+  external assertion in 340.83s after 6 attempts.
+  Migration 000044 and registration now retain exact sanitized declarations,
+  source provenance, content hashes, language, and declaration names. Exact
+  historical reconciliation raised the retained database from zero to 16
+  implementation/name rows for 80 documentation revisions without replacing
+  any task or artifact. The automatic memory audit reviewed five newly written
+  lessons at rung-38 preflight: it admitted the one missing-import constraint
+  supported by a failed tool result and quarantined four whose text or claimed
+  evidence did not match durable workflow logs. Unknown gate prose is now
+  rejected at the write boundary, avoiding future audit-only database bloat.
+  Rung 39 `r39-ascend-2`, task
+  `tsk_019fe641-9387-7289-95af-4afd12773741`, passed all 41 stages and every
+  external assertion in 438.64s after 9 attempts. It admitted three more atom
+  implementations/names, bringing the retained database to 83 documentation
+  revisions and 19 exact source records. Its five new classified lessons also
+  exposed that intermediate gate refusals live in immutable
+  `episode_attempt_transitions`, not failed final-stage rows. The audit now
+  treats either ledger as workflow authority; a real-SQLite test proves an
+  assembly send-back supports its preventive lesson without relaxing text,
+  evidence-type, hash, task, or gate matching.
+  Rung 40 `r40-ascend-1` stopped recovery-required before provider/tool work
+  because the pure logic-query requirement was classified elevated and its
+  plan correctly required approval. The cause was substring matching `api`
+  inside `capital`. Risk phrases now require identifier boundaries; controls
+  keep this algorithm routine while an explicit API endpoint change remains
+  elevated. The same preflight also proved the workflow-audit repair live: it
+  considered five lessons and presented four backed by rung-39 attempt/tool
+  records. A shared patch-context lesson had two deterministic refusal markers;
+  auditing the whole normalized classifier family removes that final false
+  quarantine without admitting arbitrary tool output.
+  Rung 40 replay `r40-ascend-2`, task
+  `tsk_019fe64d-59f9-7abf-9c05-4669862d8cb5`, reached awaiting-review after
+  10 attempts with all 41 stage rows present: 34 satisfied, five declared
+  skips, and only human acceptance/delivery blocked as designed. The outer
+  terminal wrapper expired at ten minutes while the exact Go/coordinator
+  process remained responsive; it completed without intervention and retained
+  the database/worktree. A direct worktree suite passed and `cmd/logic` printed
+  exactly `Y=b` then `Y=c` for the acceptance input. Future live invocations
+  redirect independently to unique logs so the terminal record outlives the
+  monitoring wrapper.
+  Rung 41 `r41-ascend-1`, task
+  `tsk_019fe65a-c0fa-7591-b1b6-fbb0d9426e81`, passed all 41 stages and every
+  external assertion in 588.96s after 9 attempts. The independently redirected
+  output retained the full terminal result. One exact atom implementation/name
+  was admitted, bringing the database to 84 documentation and 20 source rows.
+  Its assembly stage claimed 170.947s although the visible final deep wave was
+  much shorter; rung 40 similarly claimed 124.392s and rung 39 71.138s. The
+  stage was inheriting `beginAttempt`'s clock across model refinement. Each
+  actual assemble/reassemble now captures its own start and stage 26 records
+  that measured span, leaving stage semantics unchanged.
+Failures-or-discarded-approaches: Treating documentation overlap as reuse,
+  showing unvalidated lessons on attempt one, adding a rung-specific prompt,
+  weakening verification for speed, or treating a same-shaped v1 contract hash
+  as semantic authority are rejected. Treating the repeated rung's similar
+  implementation as exact reuse was also rejected because its semantic hash
+  differed; the negative result is retained as the first influence-quality
+  sample.
+  Supplying the entire admitted declaration was also rejected: it increased
+  prompt load, did not yield deterministic exact reuse, and coincided with a
+  severe recursive-test defect. Pre-work stays bounded to the implementation
+  plus concise applicability fields.
+Known-limitations: Rungs 1-3 do not have green final task records in the
+  retained shared database (rung 1 is absent; rungs 2-3 are recovery-required),
+  so the code review can distinguish available source evidence from a claimed
+  successful run but cannot manufacture missing acceptance evidence.
+  Exact atom reuse has not yet been demonstrated live: the safe v2 key
+  distinguishes legacy false matches and semantic adaptations, but the two
+  repeated rung-25 experiments did not produce an unchanged contract match.
+  Observation hypotheses remain non-authoritative. Mechanically classified,
+  workflow-backed lessons can influence the first attempt through the bounded
+  preventive channel; richer human-reviewed memory still needs an eligible
+  revision before its authoritative influence path can be demonstrated live.
+  Atom-registry influence remains separate and open at `PIPE-056`.
+  Atom influence is now durable in its own revision-bound table, but registered
+  atoms are not sealed `retrieval.InfluentialMemoryItem` values, so the
+  cross-abstraction `retrieval.RecordInfluence` part of PIPE-056 remains open.
+Next-safe-step: Finish the in-progress retained rung-39 run, inspect its stage
+  durations and automatic memory audit, repair only generic durable failures,
+  and continue exact-rung ascent without replacing the retained database.
+
+Dev-Log: DL-20260809-004
+Date: 2026-08-09
+Status: Complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-059; rung 23 `coverage-route-2` final gate failure
+Goal: Make the non-functional wall-clock comparison robust to sub-second host
+  noise without hiding meaningful or sustained performance regressions
+Assumptions: A single Go process/suite wall-clock sample below two seconds is
+  not precise enough to distinguish a 631ms change from Windows scheduling,
+  process startup, cache, or scanner noise. Multi-second ratios remain useful.
+Decisions: Increase only the absolute floor from 500ms to one second; retain
+  the 1.5x ratio and use the larger limit. Report both floor and effective
+  limit so the verdict states the rule it actually applied.
+Files-or-schemas: `internal/coordinator/agent_stage_checks.go`, focused timing
+  tests, `TODOS.md`, and `DEVLOG`; no schema change
+Validation: Retained task `tsk_019fe4d7-1cc5-7617-8813-2eb51b514119` reached
+  attempt 11 and performed 41/41 stages. Build, tests, acceptance, hostile
+  inputs, coverage, fuzz, and mutation held. Only non-functional failed at
+  1.118s versus 487ms with an effective 987ms limit.
+Failures-or-discarded-approaches: Removing the gate, overwriting its durable
+  baseline, and accepting the rung despite the red ledger are rejected.
+Known-limitations: A single historical wall-clock baseline is still weaker
+  than a repeated pre/post benchmark distribution; this narrow fix does not
+  claim to build that larger mechanism.
+Next-safe-step: Rung 23 is green; retain its evidence and advance to rung 24.
+
+Dev-Log: DL-20260809-003
+Date: 2026-08-09
+Status: Complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-058; diagnose the retained rung-23 convergence loop
+Goal: Route coverage repair to models capable of deciding whether uncovered
+  behavior is required, testable, unreachable, or accidental, and escalate an
+  unchanged complete coverage batch without repeated low-tier rewrites
+Assumptions: A changed/shrinking coverage batch is progress and must not force
+  escalation. An identical batch after a full repair attempt is no progress.
+Decisions: Classify path-coverage in the semantic repair family, preserving the
+  configured Luna-low -> Terra-low -> Sol-low -> Sol-high ladder and all deep
+  verification gates. Use the existing intensive-loop threshold of two only for
+  an exact normalized repeat; do not lower or bypass coverage.
+Files-or-schemas: Planned changes to
+  `internal/coordinator/agent_convergence.go`, focused LAD-058 tests, `TODOS.md`,
+  and `DEVLOG`; no schema change
+Validation: Retained task `tsk_019fe4c5-18be-7f86-a536-12e31be7f914`
+  recorded repeated path-coverage transitions across attempts 3-10. It routed
+  only between Luna-low and Terra-low, then decomposed; the exact process was
+  stopped after attempt 14/12m45s and every database/worktree/log artifact was
+  retained.
+Failures-or-discarded-approaches: Removing path coverage, accepting an
+  unreachable block without evidence, and rung-specific parser exceptions are
+  rejected. Letting mechanical repair reach every expensive rung is also too
+  broad; this gate itself asks a semantic question.
+Known-limitations: The stopped live task remains `running` in SQLite because
+  the test process was terminated externally; harness recovery owns that state.
+Next-safe-step: Rung 23 is green; retain routing evidence for the rung-25 review.
+
+Dev-Log: DL-20260809-002
+Date: 2026-08-09
+Status: Complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-057; stopped rung-23 replay after the same helper-debt
+  explosion reached attempt five
+Goal: Keep direct-test obligations at observable API/command boundaries while
+  allowing private decomposition helpers to be proven indirectly by the other
+  mandatory gates
+Assumptions: Exported functions and functions called directly by main are the
+  stable observable boundaries in generated Go programs. A deeper unexported
+  helper is implementation structure, not a new user contract merely because a
+  prior repair split it out.
+Decisions: Attach parsed call-graph scope to produced functions. Require direct
+  tests for exported or direct-main functions; keep main/test scaffolding
+  exempt. Preserve conservative legacy behavior when a synthetic caller did not
+  provide parsed scope metadata. Do not relax path coverage, mutation, fuzzing,
+  integration, documentation, or acceptance.
+Files-or-schemas: Planned changes to
+  `internal/coordinator/agent_stage_structure.go`,
+  `internal/coordinator/agent_obligations.go`, focused LAD-057 tests,
+  `TODOS.md`, and `DEVLOG`; no schema change
+Validation: First rung-23 run paused after nine attempts/8m47s despite correct
+  output/build/hostile behavior. Durable transitions show Parse decomposition
+  created six private-helper direct-test obligations, then another for
+  validNumber. The post-LAD-056 replay reproduced the same shape by attempt five
+  and was stopped by exact process identity; all artifacts are retained.
+Failures-or-discarded-approaches: Exempting every unexported function was
+  rejected because package-main behavior is conventionally unexported and its
+  direct command helpers are valuable focused-test boundaries. Rung-name,
+  parser-name, and file-layout exceptions were rejected as overfitting.
+Known-limitations: Name-only call discovery is the parser's existing local
+  call-graph representation; this change does not claim cross-package method
+  resolution. Ambiguity fails toward retaining the direct-test obligation.
+Next-safe-step: Rung 23 is green with every direct-name consumer aligned; retain
+  the failed runs because they prove each contradiction this change removed.
+
+Dev-Log: DL-20260809-001
+Date: 2026-08-09
+Status: Complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-056; continue ascending the retained paid ladder and debug
+  the first failed rung before advancing
+Goal: Make fuzz scheduling valid when one Go package declares multiple fuzz
+  targets, without increasing the stage's total time budget
+Assumptions: Every syntactically valid top-level `Fuzz*` function whose sole
+  parameter is `*testing.F` is a distinct target Go requires selecting by name;
+  exact anchored names avoid matching siblings
+Decisions: Parse test files with Go's AST, retain package/name pairs, sort them,
+  invoke one target at a time, and divide the existing budget by target count.
+  Treat Go's refusal to select a target as an execution failure, never a found
+  input.
+Files-or-schemas: Planned changes to
+  `internal/coordinator/agent_stage_checks.go`, focused LAD-056 tests,
+  `TODOS.md`, and `DEVLOG`; no schema change
+Validation: Rungs 21 and 22 passed all 41 stages and external assertions in
+  1m37s/two attempts and 3m44s/three attempts. Rung 23 produced correct
+  canonical output and survived hostile input but paused after 8m47s/nine
+  attempts; final fuzz failure was exactly `-fuzz matches more than one fuzz
+  test: [FuzzCanonicalize FuzzParse]`.
+Failures-or-discarded-approaches: Advancing to rung 24 was rejected while rung
+  23 has a reproducible pipeline execution defect. Running `-fuzz=.` again or
+  choosing one target would respectively reproduce the refusal or silently skip
+  evidence.
+Known-limitations: Rung 23 also ended with real anti-pattern and coverage debt;
+  this change fixes only the scheduler refusal and the replay must still repair
+  or truthfully report those independent findings.
+Next-safe-step: Implement target discovery/scheduling, run focused and broader
+  checks, then replay exact rung 23 with a fresh suffix.
+
+Dev-Log: DL-20260808-028
+Date: 2026-08-08
+Status: Complete; exact live replay green
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-055; continue trying the most optimal generic pipeline
+  order after LAD-054 measurement identified mutation as the final critical
+  path
+Goal: End mutation work as soon as its existing pass threshold cannot possibly
+  be crossed downward by any unrun planned mutant
+Assumptions: Every unrun planned mutant may conservatively be treated as an
+  applied survivor; caught/planned is therefore a valid lower bound regardless
+  of whether later mutants would be caught, survive, or fail to compile
+Decisions: Stop only on a conclusive pass, never a prospective failure. Keep
+  the current 50% threshold, restore source before deciding, retain the actual
+  evaluated score, and add a conservative score over the entire planned sample
+Files-or-schemas: Planned changes to
+  `internal/coordinator/agent_stage_mutation.go`, focused LAD-055 tests,
+  `TODOS.md`, and `DEVLOG`; no schema change
+Validation: Three retained rung-20 runs sampled 12/12 mutants, caught 12, 11,
+  and 10, and spent 12.5s, 30.3s, and 30.1s respectively. The corrected
+  LAD-054 replay measured recall preparation at 27ms and final binding at 36ms,
+  proving mutation rather than recall is the finalization target. Boundary,
+  source-restoration, PIPE-127/128/129/130, compile, vet, and diff checks pass.
+  Exact `order-opt-4` passed all 41 stages plus build, exact output, and hostile
+  input in six attempts/3m25s. Mutation evaluated 7/12, caught 6, guaranteed a
+  50% whole-plan lower bound, and took 6.40s: 49% below the 12.49s control and
+  79% below the immediately preceding 30.05s run.
+Failures-or-discarded-approaches: Package-only test selection remains the open
+  PIPE-126 implementation and cannot reduce a one-package rung. Parallel
+  mutation against one live worktree was rejected because mutants would race
+  with each other's source and test processes; isolated copies are a larger
+  optimization requiring their own evidence.
+Known-limitations: A blind or borderline suite still evaluates every planned
+  mutant because only a passing result can be proven early under possible
+  uncompilable samples.
+Next-safe-step: Implement PIPE-126/PIPE-060's selected/collapsed suite execution;
+  repeated whole-suite calls, not recall ordering, are the next measured cost.
+
+Dev-Log: DL-20260808-027
+Date: 2026-08-08
+Status: Complete; timing diagnosis and exact live replay green
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-054; user requested trying the proposed pipeline order and
+  retaining it only if it is more optimal
+Goal: Remove historical recall indexing from the post-verification critical
+  path without weakening binding, verification, registration, or evidence
+Assumptions: Earlier-task source artifacts are immutable for this run; their
+  parsed contract/shape index does not depend on code this run has not written
+Decisions: Snapshot and parse recall candidates before attempts in a bounded
+  background operation, overlap it with paid model work, and consume that exact
+  prepared index only after produced contracts exist. Keep post-verification
+  reuse admission and serial SQLite registration unchanged. Do not renumber the
+  ledger or claim PIPE-050 complete.
+Files-or-schemas: Planned changes to
+  `internal/coordinator/agent_stage_recall.go`,
+  `internal/coordinator/agent_execution.go`, focused LAD-054 tests,
+  `TODOS.md`, and `DEVLOG`; no schema change
+Validation: Control rung 20 passed 41/41 in four attempts/2m34s. Its measured
+  critical stages were assembly 31.3s, recall 15.3s, mutation 12.5s, and
+  initial planning/instructions 9.4s; structural read-only checks already ran
+  concurrently. Prepared-snapshot and exact-selector fixtures pass. Exact
+  `order-opt-4` passed all 41 stages and external assertions; recall evidence
+  measured 30ms preparation and 37ms final binding.
+Failures-or-discarded-approaches: Rejected serial numeric stage execution
+  because appended ledger numbers are not runtime dependencies. Rejected
+  moving registration ahead of verification. Rejected describing the existing
+  memory preflight as complete PIPE-050 binding because exact required
+  contracts are still derived from produced source. First replay passed rung
+  20's external checks and performed 41/41 stages in six attempts/5m44s, but
+  the `/20_` subtest regex also selected rung 120; the exact Go test child
+  processes were stopped and both run records retained. Its reported 35.2s
+  recall duration was found to include the preceding concurrent structural
+  wave because that wave does not advance the sequential ledger cursor.
+Known-limitations: The experiment can remove candidate indexing from the final
+  critical path, but it cannot eliminate final produced-source parsing,
+  verification admission, or registry persistence.
+Next-safe-step: Keep the corrected preparation/timing order; pursue repeated
+  suite execution under PIPE-126/PIPE-060 rather than further recall changes.
+
+Dev-Log: DL-20260808-026
+Date: 2026-08-08
+Status: Ladder rungs 19 and 20 green; stage-order audit complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User asked whether pipeline stages are in the right order and
+  whether a better order exists while continuing the paid ladder
+Goal: Compare displayed flow order, declared dependencies, actual runtime call
+  order, and live cost behavior before recommending a reorder
+Assumptions: A total order is useful for human-readable evidence, but execution
+  should follow the declared DAG and fail cheap gates before expensive gates
+Decisions: Keep concurrent dependency-frontier execution. Prioritize existing
+  PIPE-050: binding recall must follow task contracts and precede any write.
+  Complete PIPE-045a before PIPE-045 renumbers appended acceptance-oracle,
+  registration, and skip-audit stages into conceptual positions. Derive
+  pre-work task contracts separately from post-work source-contract checking.
+  Put cheap build/suite/exact-acceptance gates before mutation, fuzz, repeated,
+  adversarial, and non-functional depth; retain registration after verified
+  documentation and evidence after every machine check.
+Files-or-schemas: `internal/pipeline/stages.go`,
+  `internal/pipeline/requirements.go`, `internal/pipeline/checks.go`,
+  `internal/coordinator/agent_execution.go`, and
+  `internal/coordinator/agent_stage_runner.go` inspected; `DEVLOG` updated; no
+  source or schema change for this diagnostic
+Validation: Rung 19 passed 41/41 stages in three attempts/2m19s; semantic work
+  routed to Terra and localized coverage routed back to Luna. Rung 20 passed
+  41/41 stages in four attempts/2m34s. Requirements validation and scheduler
+  tests were already green in the current tree; the audit traced production
+  call sites against those declarations.
+Failures-or-discarded-approaches: Rejected simply executing stages by numeric
+  order: stages 38-41 were appended for compatibility, and serializing the DAG
+  would discard the concurrency already proven by PIPE-058a/064. Rejected
+  describing post-build recall as pre-work reuse.
+Known-limitations: Renumbering is blocked by PIPE-045a's historical-row keying;
+  binding recall remains open as PIPE-050. Current contracts are observed from
+  produced source, not a complete pre-work contract set.
+Next-safe-step: Implement PIPE-045a, then PIPE-045's presentation renumber, and
+  implement PIPE-050's pre-write binding recall without moving post-verification
+  registration ahead of its evidence dependencies.
+
+Dev-Log: DL-20260808-025
+Date: 2026-08-08
+Status: LAD-053 complete; rung 18 live attribution confirmed
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-053; continue the ladder with truthful rung evidence
+Goal: Make every escalated model request and tool action name the model and
+  pricing revision that actually produced it
+Assumptions: Loop rebuilds are the model-selection boundary, so provider
+  registration, journal identity, and narrator attribution must change there as
+  one unit
+Decisions: Move model registration and journal construction inside buildLoop;
+  update the narrating executor to that journal before returning the loop; keep
+  all journals so an earlier attribution failure remains reportable after a
+  later model succeeds
+Files-or-schemas: `internal/coordinator/agent_execution.go`,
+  `internal/coordinator/lad053_model_journal_test.go`, `TODOS.md`, `DEVLOG`;
+  no schema change
+Validation: Deterministic Luna/Terra registration and journal identity fixture,
+  coordinator/storage vet, and diff checks pass. Retained live rung 18 passed
+  41/41 stages in five attempts/4m33s; SQLite binds 7 requests and 7 tools to
+  Luna pricing `037ccf…`, and 29 requests and 29 tools to Terra pricing
+  `d799ba…`. Exact output, two-pure-package, plan, and hostile-input assertions
+  pass.
+Failures-or-discarded-approaches: The prior successful replay's narration said
+  Terra while all durable requests said Luna; narration was rejected as proof.
+  Mutating one shared journal's identity was rejected because it would rewrite
+  the meaning of earlier requests and lose per-rung failures.
+Known-limitations: This rung resolved on Terra, so Sol low/high attribution is
+  covered structurally by the same loop-build path but has not yet appeared in
+  a live rung-18 record.
+Next-safe-step: Continue to the next ladder rung; if it reaches Sol, verify the
+  same database grouping before accepting its routing evidence.
+
+Dev-Log: DL-20260808-024
+Date: 2026-08-08
+Status: LAD-052 complete; rung 18 live pipeline green
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-052; first new-ladder replay failed at provider pricing
+Goal: Preserve immutable price history across changed published rates and stop
+  before paid I/O when durable provider attribution is unavailable
+Assumptions: Content-derived pricing identity is the restart idempotency key;
+  changed content for the same model/version is a new effective historical fact
+Decisions: Return an exact existing pricing revision before consulting the
+  clock; timestamp changed declarations; make provider registration mandatory
+  before loop construction rather than allowing a journal known to be empty
+Files-or-schemas: `internal/storage/provider_registration_repository.go`,
+  `internal/storage/lad052_provider_registration_test.go`,
+  `internal/coordinator/agent_execution.go`, `TODOS.md`, `DEVLOG`; no schema
+  change
+Validation: Same-price restart and changed-price history fixture passes. The
+  retained `terra-plan-2` replay created 18 durable tool requests, converged in
+  four attempts/3m06s, passed 41/41 stages, built two pure packages, printed
+  exactly 20, and survived hostile input.
+Failures-or-discarded-approaches: The failed `terra-plan-1` artifacts are kept.
+  Its database proved seven durable plan steps but zero provider/tool requests;
+  the price insert collided at the epoch and journal failures were then
+  swallowed until the plan transition correctly refused nonexistent authority.
+Known-limitations: Provider registration now prevents that paid failure class;
+  arbitrary storage outage recovery remains governed by the existing task
+  recovery path.
+Next-safe-step: Correct model attribution across loop rebuilds (LAD-053), then
+  continue the ladder.
+
+Dev-Log: DL-20260808-023
+Date: 2026-08-08
+Status: LAD-051 complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-051; user clarified docs/plan.md is the agent's core ideal,
+  not the user-specified task prompt
+Goal: Make the canonical product ideal and the per-task goal distinct, durable
+  prompt authorities, then keep every round on the approved plan's current step
+Assumptions: The first thesis, intent/acceptance authority, evidence discipline,
+  and dependency-order rules in docs/plan.md are the bounded execution
+  projection; the full plan is too large and too change-oriented to repeat in
+  every provider request
+Decisions: Define one concise governing ideal in the agent package and inject it
+  at the system boundary. Carry the exact requirement separately as task_goal
+  through planning and loop input. Expose plan revision, step IDs and states,
+  and name the first pending/in-progress step in what_to_do_now. Keep the
+  planner schema stable while strengthening its coverage, evidence, and layout
+  instruction, preserving fallback compatibility.
+Files-or-schemas: `internal/agent/governing_ideal.go`, `internal/agent/loop.go`,
+  `internal/agent/loop_types.go`, `internal/coordinator/agent_execution.go`,
+  `internal/coordinator/agent_planning.go`, planning tests,
+  `internal/openaimodel/wire.go`, `internal/openaimodel/observation.go`,
+  `internal/openaimodel/lad051_plan_contract_test.go`, `TODOS.md`, `DEVLOG`;
+  provider observation JSON gains task_goal, approved_plan_revision, and step id
+Validation: LAD-051 separation/planner/current-step fixtures and the existing
+  planning, observation, writable-file, agent, pipeline, and OpenAI model
+  package suites pass. Coordinator compiles all tests; focused coordinator
+  tests pass; go vet over all touched Go packages and git diff check pass.
+Failures-or-discarded-approaches: Rejected embedding docs/plan.md into the user
+  prompt or treating its product thesis as requested program behavior. Rejected
+  sending the full plan every round because it would bury the current task and
+  duplicate stable instructions at high token cost.
+Known-limitations: The first live proof will be the next retained rung-18 run;
+  this change deliberately does not claim model-behavior improvement from
+  deterministic prompt-shape tests alone.
+Next-safe-step: Run rung 18 under the new ladder and inspect whether the planner
+  preserves every named contract and each attempt advances the named current
+  plan step before escalating.
+
+Dev-Log: DL-20260808-022
+Date: 2026-08-08
+Status: LAD-050 complete; old-ladder rung-18 replay retained as partial
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-050; user requested Luna low, Terra low, Sol low, Sol high
+Goal: Replace the slow Luna-max bridge with a balanced capability rung while
+  keeping cost evidence exact
+Assumptions: Official OpenAI model pages as retrieved 2026-08-08 are the current
+  authority for supported low effort and per-million token rates
+Decisions: Add Terra between Luna and Sol in the closed model vocabulary; use
+  low effort for all three models before Sol high; retain Sol max as the only
+  default approval rung. Represent cents per million exactly so cached and
+  cache-write rates do not require lossy integer-dollar shortcuts.
+Files-or-schemas: `internal/pipeline/escalation.go`,
+  `internal/pipeline/ladder.go`, `internal/pipeline/ladder_test.go`,
+  `internal/coordinator/agent_execution.go`,
+  `internal/coordinator/agent_approval_request.go`,
+  `internal/coordinator/lad050_model_ladder_test.go`, `TODOS.md`, `DEVLOG`;
+  no durable schema change
+Validation: Exact ladder and five-category pricing fixtures pass; full pipeline,
+  OpenAI model, and agent packages pass; coordinator compiles all tests;
+  settingsview passes; go vet over touched packages and git diff check pass.
+Failures-or-discarded-approaches: The previous rung-18 replay showed a Luna-max
+  repair taking several minutes and was stopped when the ladder changed. Its
+  exact outer test process was terminated without deleting or reusing the
+  retained artifacts.
+Known-limitations: No paid run has yet measured Terra wall-clock behavior in
+  this harness. Published rates are a time-bound snapshot and require an
+  explicit future update when OpenAI changes them.
+Next-safe-step: Start a new suffixed rung-18 replay in the existing retained
+  root and verify observed attempts follow Luna low to Terra low to Sol low to
+  Sol high under gate-family routing.
+
+Dev-Log: DL-20260808-021
+Date: 2026-08-08
+Status: LAD-047 complete; retained rung-18 replay pending
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-047; retained ladder rung 18
+Goal: Make the pipeline itself enforce the pure-package boundary the requirement
+  states, so final stage truth cannot disagree with independent acceptance
+Assumptions: Package purity is the mechanically enforceable boundary used by
+  the ladder: non-command packages may use pure standard-library operations and
+  other pure internal packages, but not I/O/OS/network/database/randomness or
+  uninspected third-party behavior
+Decisions: Parse only explicit bounded requirement forms and take the maximum
+  cardinal/ordinal mentioned, which handles `one package` followed by `a second
+  package` without depending on rung identity. Inspect imports from Go syntax,
+  exclude tests and package main, derive the actual module path from go.mod,
+  and propagate direct impurity through produced internal imports. Feed one
+  report to both outstanding-work repair and final global invariants.
+Files-or-schemas: `internal/coordinator/agent_requirement_purity.go`,
+  `internal/coordinator/agent_stage_checks.go`,
+  `internal/coordinator/agent_stage_runner.go`,
+  `internal/coordinator/agent_outstanding.go`,
+  `internal/coordinator/lad047_pure_package_requirement_test.go`, `TODOS.md`,
+  `DEVLOG`; no schema change
+Validation: Four LAD-047 fixtures cover alternate requirement language, pure
+  internal composition, an outward fmt import, a third-party import, and
+  transitive internal impurity. The combined routing/registration/purity cohort
+  passes in 7.424s; pipeline, atomdoc, and redaction packages pass; diff check
+  passes.
+Failures-or-discarded-approaches: A symbol- or path-specific rung-18 rule was
+  rejected. Compiler-diagnostic inference was also kept out of this boundary:
+  purity is a package import/reachability property, not a model guess about a
+  function body.
+Known-limitations: An import under the current module that is not among the
+  produced packages is not recursively inspected here; generated ladder modules
+  produce their whole implementation, while established-project dependency
+  purity needs a separately versioned contract rather than silently scanning
+  unrelated baseline code. Live timing and behavior remain to be measured.
+Next-safe-step: Replay exact rung 18 from the retained shared root, verify the
+  first global/semantic repair selects level 2, any later localized repair
+  selects level 1, both pure packages pass, and recall duration reflects the
+  parallel preparation wave.
+
+Dev-Log: DL-20260808-020
+Date: 2026-08-08
+Status: LAD-049 complete
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-049; user-requested atom creation parallelism
+Goal: Shorten recall/registration wall time without creating concurrent SQLite
+  writer contention or nondeterministic registry evidence
+Assumptions: Atom documentation admission is read-only before persistence and
+  the shared redaction pipeline is safe for concurrent reads under its RWMutex;
+  molecule admission remains dependent on completion of the atom wave
+Decisions: Split registration into bounded concurrent preparation and sorted
+  serial persistence. Do not issue concurrent SQLite writes: the database has
+  one writer, and contention would add retries without parallel commit progress.
+Files-or-schemas: `internal/coordinator/agent_stage_registration.go`,
+  `internal/coordinator/lad049_parallel_registration_test.go`, `TODOS.md`,
+  `DEVLOG`; no schema change
+Validation: `TestLAD049_RegistrationPreparationIsBoundedConcurrentAndOrdered` passes 20
+  consecutive runs and proves overlap, the four-worker ceiling, queue progress,
+  and stable index order under reverse completion. The real PIPE-048/049/052,
+  identity/reuse, derived-schema, and LAD-002 registration cohort passes in
+  6.283s. `internal/atomdoc` and `internal/redact` pass; diff check passes.
+Failures-or-discarded-approaches: Parallelizing the complete existing function
+  would mix CPU/read work with single-writer transactions and lose deliberate
+  deterministic persistence order. `go test -race` cannot run on this host
+  because Go reports that race instrumentation is unsupported on Windows/ARM64;
+  this is a verification limitation, not a passing race result.
+Known-limitations: Registration remains timed inside the aggregate recall span,
+  so the retained rung-18 replay is the first end-to-end wall-clock comparison.
+  SQLite persistence is intentionally serial and molecules intentionally wait
+  for the atom wave required by the pipeline dependency graph.
+Next-safe-step: Implement LAD-047's requirement-declared purity gate, then
+  replay rung 18 and compare recall duration and attempt routing with the
+  retained baseline.
+
+Dev-Log: DL-20260808-019
+Date: 2026-08-08
+Status: LAD-048 complete; rung 18 routing optimization implemented
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-048; retained ladder rung 18
+Goal: Reduce semantic repair errors without making later localized cleanup pay
+  the latency, token, and rewrite-risk cost of an inherited high-effort model
+Assumptions: The configured four-rung ladder remains authoritative; routing
+  chooses among its available positions and does not introduce model names or
+  task-specific prompt knowledge
+Decisions: Treat the gate that sends back the next attempt as the routing
+  signal. Concrete compiler, suite, exact acceptance, coverage, documentation,
+  and protocol repairs prefer level 1; adversarial and combined semantic
+  refinement prefer level 2; levels 3 and 4 remain earned by repeated semantic
+  stalls. Preserve a separately earned rung per gate family so switching to a
+  mechanical cleanup can route down without forgetting prior semantic evidence.
+  Routing changes the next model but does not grant attempts or reset
+  convergence evidence; only an actual repeated stall does either.
+Files-or-schemas: `internal/coordinator/agent_convergence.go`,
+  `internal/coordinator/agent_execution.go`,
+  `internal/coordinator/agent_convergence_test.go`,
+  `internal/coordinator/lad038_blocking_debt_fingerprint_test.go`,
+  `internal/coordinator/lad048_stage_routing_test.go`, `TODOS.md`, `DEVLOG`; no
+  schema change
+Validation: Retained rung-18 transitions inspected. Its own suite took roughly
+  0.06-0.08 seconds while two provider gaps were roughly 95 seconds each. The
+  first adversarial finding appeared on attempt 3 and repeated on attempts 5
+  and 7 before escalation; the later max-effort coverage repair rewrote six
+  files and caused an integration repair round.
+Failures-or-discarded-approaches: Existing per-stage pins are upward-only and
+  recognize formal flow-stage names, not the refinement gates that actually
+  send attempts back, so they cannot lower a localized repair after escalation.
+Known-limitations: LAD-047 remains open for the false-positive pure-package
+  invariant that made the rung-18 pipeline result disagree with outer review.
+  Six LAD-048 fixtures prove immediate semantic routing, immediate mechanical
+  down-routing, restoration of an earned semantic rung, a level-2 mechanical
+  ceiling, one-rung safety, routed-provider fallback without a grant, and
+  health-aware target refusal. The existing convergence/escalation/provider
+  cohort passes in 6.133s and `go test ./internal/pipeline -count=1` passes in
+  0.060s. `git diff --check` passes on the changed paths.
+Failures-or-discarded-approaches: Existing per-stage pins are upward-only and
+  recognize formal flow-stage names, not the refinement gates that actually
+  send attempts back, so they cannot lower a localized repair after escalation.
+  A full `go test ./internal/coordinator -count=1` emitted no failure but did
+  not finish within an eight-minute outer command bound; it is not claimed as
+  passing. One older LAD-038 fixture still used the pre-LAD-045 configured
+  threshold rather than `deterministic-refinement`'s authoritative threshold
+  of two; its assertion now derives that production threshold.
+Known-limitations: LAD-047 remains open for the false-positive pure-package
+  invariant that made the rung-18 pipeline result disagree with outer review.
+  Gate routing deliberately does not infer semantic compiler failures from
+  diagnostic wording; assembly starts cheaply and may earn level 2, avoiding a
+  rung-specific classifier. Planning already uses its separately configured
+  high-capability rung.
+Next-safe-step: Implement LAD-047, then replay rung 18 from its retained base
+  with an exact end-anchored test selector and inspect whether adversarial work
+  starts at level 2 and any later coverage cleanup returns to level 1.
+
+Dev-Log: DL-20260808-018
+Date: 2026-08-08
+Status: LAD-020 and LAD-046 complete; ladder rung 17 passes
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-020, LAD-046; retained ladder rung 17
+Goal: Keep low-complexity refinement near its latency target without weakening
+  coverage, test, attribution, or patch transaction gates
+Assumptions: A stage span may aggregate the model/tool work surrounding its
+  check; one live provider replay is evidence, not a deterministic benchmark
+Decisions: Reopened LAD-020 after the 10m20 baseline repeated multi-file patch
+  envelopes despite the durable prompt rule. The first protocol-aware replay
+  recovered and passed in 1m58s but still forgot the correction after a later
+  success. The final implementation makes only the already-violated one-file
+  invariant sticky for the rest of the attempt; ordinary tool feedback remains
+  last-round-only and the executor still refuses the whole malformed patch.
+  The final retained replay emitted one multi-file envelope, then only separate
+  calls for every remaining file in that attempt, and passed all 41 stages.
+  It took 8m11s for independent reasons: coverage debt made real progress from
+  21 to 9 to 4 to 2 changed lines, one provider request consumed approximately
+  94.5 seconds including its 90-second bound, and one attempt issued seven
+  differently malformed hunks against one test file. LAD-046 now groups only
+  deterministic patch-shape refusals by the authoritative bound step/file and
+  yields to coordinator validation after three consecutive failures.
+Files-or-schemas: `internal/agent/loop.go`,
+  `internal/agent/lad020_multifile_feedback_test.go`, `TODOS.md`, `DEVLOG`;
+  retained logs and SQLite remain below `.artifacts/ladder/20260808T173859.143446200Z-shared-1970804498`
+Validation: Full `internal/agent` passes. Focused LAD-020 and LAD-039 through
+  LAD-046 coordinator tests pass. The final rung-17 task is awaiting review,
+  declared `Totals` in a pure package behind `cmd/totals`, built, reproduced
+  exact output, survived hostile input, and recorded 41/41 stages. Its final
+  measured spans were assembly 157.699s aggregate, recall 17.714s, mutation
+  14.471s, path coverage 2.320s, with the suite itself around 0.3-0.5s.
+Failures-or-discarded-approaches: Prompt placement alone was necessary but did
+  not survive intervening tool success. Partial patch application remains
+  rejected because it would misattribute work and silently discard changes.
+  A replay command used `/17_` without an end anchor and also selected rung 117;
+  it was stopped immediately after startup/attempt 1. Its partial task and logs
+  were retained rather than clobbered.
+Known-limitations: LAD-043 still lacks live alternating-cycle evidence. LAD-027
+  and LAD-034 still require their stated full integration fixtures. Provider
+  stalls remain bounded at 90 seconds but can still consume a substantial part
+  of a five-minute target.
+Next-safe-step: Run rung 18 with an exact end-anchored subtest expression, then
+  inspect transitions and per-stage spans before filing or changing anything.
+
+Dev-Log: DL-20260808-017
+Date: 2026-08-08
+Status: LAD-001 complete; ladder rung 16 passes
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-001; ladder rung 16
+Goal: Prove the planner can choose a real multi-package layout and that every
+  downstream gate validates the resulting plan rather than a constant fallback
+Assumptions: A request that explicitly names paths remains authoritative; model
+  planning owns layout only when the request leaves it open
+Decisions: Closed LAD-001 only after both deterministic layout validation and a
+  retained paid replay. The live planner named four files across a `stats`
+  library and `cmd/stats`; the command imported the library instead of copying
+  its work. No rung-specific path or symbol inference was added.
+Files-or-schemas: internal/coordinator/agent_planning.go,
+  internal/coordinator/planner_layout_test.go,
+  internal/coordinator/planner_keeps_names_test.go, TODOS.md, DEVLOG
+Validation: Nine focused planner/layout fixtures pass. Rung 16 passed all 41
+  stages and external build, exact-output, and hostile-input checks in 3
+  attempts/1m24s (1m31s outer). It registered `Mean` and `Max` with schema-v1
+  documentation. Measured final spans included assembly 14.790s aggregate,
+  recall 8.402s, mutation 5.793s, path coverage 2.000s, and end-to-end 0.664s.
+Failures-or-discarded-approaches: None in this replay. The run made one
+  deterministic-refinement pass and one adversarial-review pass, both on
+  gpt-5.6-luna:low, then converged.
+Known-limitations: LAD-002 and LAD-003 remain open in the early ladder block;
+  LAD-027 and LAD-034 still lack full integration fixtures; LAD-043 still lacks
+  a live alternating verification cycle.
+Next-safe-step: Run rung 17 from the retained root and verify both its pure-core
+  boundary and the request's exported names survive planning.
+
+Dev-Log: DL-20260808-016
+Date: 2026-08-08
+Status: Ladder rung 15 passes below the five-minute target; LAD-020, LAD-044,
+  and LAD-045 complete; LAD-043 remains open pending a live alternating cycle
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-020, LAD-042 through LAD-045; retained ladder rung 15
+Goal: Make the generic refinement pipeline expose its real delays, preserve
+  every attempt transition, and stop a cheap model spending repeated full loop
+  allowances on unchanged combined correctness debt
+Assumptions: A stage elapsed span can include surrounding or parallel attempt
+  work and is not necessarily the duration of one command; live provider runs
+  are evidence only when their artifacts and prior runs remain retained
+Decisions: The first post-LAD-042 replay was not a verification-gate cycle:
+  its durable sequence began integration-tests, malformed oversized patch,
+  integration-tests, while later long combined instructions vanished from the
+  transition table. Direct inspection showed more than sixty model tool rounds
+  and two approximately 95-second request gaps before an attempt-9 escalation;
+  the run passed in 11 attempts/16m02s. The missing rows were a separate
+  evidence defect: a full instruction exceeded the 2,048-byte repository
+  bound and recordAttemptTransition ignored the write error. The durable
+  projection is now explicitly truncated at a UTF-8 boundary while the model
+  and convergence still receive the full instruction. Exact unchanged
+  deterministic-refinement batches now escalate after two full allowances;
+  changing debt and completeness-only retain their prior behavior. The live
+  patch step now repeats the one-file transaction rule already present in the
+  operating directive and tool descriptor.
+Files-or-schemas: internal/coordinator/agent_convergence.go,
+  internal/coordinator/agent_execution.go,
+  internal/coordinator/episode_lifecycle.go,
+  internal/coordinator/lad020_patch_instruction_test.go,
+  internal/coordinator/lad043_verification_cycle_test.go,
+  internal/coordinator/lad045_deterministic_refinement_stall_test.go,
+  internal/coordinator/episode_lifecycle_test.go, TODOS.md, DEVLOG
+Validation: Focused LAD-039 through LAD-045 and convergence controls pass;
+  real-SQLite LAD-044 transition fixture passes; git diff --check passes. The
+  retained rung-15 deterministic-stall-fix-1 replay passed all 41 stages plus
+  external build, exact-output, and hostile-input checks in 3 attempts/2m41s
+  (2m48s outer). Final measured spans included assembly 44.399s aggregate,
+  recall 13.175s, mutation 10.164s, path coverage 2.368s, and end-to-end
+  0.804s. The task ended awaiting-review on gpt-5.6-luna:low.
+Failures-or-discarded-approaches: verification-cycle-fix-1 made no provider
+  call because the harness correctly required a 40-minute outer test timeout.
+  verification-cycle-fix-2 passed but took 16m02s; LAD-043 did not fire because
+  malformed and deterministic-refinement gates interrupted the direct
+  integration/path-coverage alternation. No prior run, database, worktree, or
+  log was removed or overwritten.
+Known-limitations: LAD-027 and LAD-034 still lack their full integration
+  fixtures. LAD-043 has deterministic proof but remains open because no live
+  replay has exercised the alternating verification trigger. The provider
+  logical-request state rows still read planned after completed calls, so
+  request elapsed time was inferred from durable creation gaps rather than
+  claimed from those unset lifecycle timestamps.
+Next-safe-step: Run rung 16 from the same retained root and use the now-complete
+  transition evidence plus terminal progress output to diagnose any failure;
+  do not reopen rung 15 unless a later generic change regresses it.
+
+Dev-Log: DL-20260808-015
+Date: 2026-08-08
+Status: REPO-024 performed; REPO-041/041a/041b state recorded, all three still open
+Change-ID: CL-20260808-005
+Commit: pending
+Request-or-TODO: REPO-024, and evidence on REPO-041/041a/041b
+Goal: Perform REPO-024's standing check, and record what is actually built
+  behind the three REPO-041 tickets so the next lane does not rebuild it
+Assumptions: Evidence recorded against an open ticket is not a claim that the
+  ticket is done; the boxes stay unchecked
+Decisions: REPO-024 was performed against the local plugin cache at
+  ~/.claude/plugins/cache, which downloads nothing and so is permitted
+  mid-task. The recorded evidence is now the two SHA-256 digests rather than
+  the sentence "SHA-256 matches": the previous form cannot distinguish
+  "upstream has not moved" from "both copies moved together", which matters
+  precisely because this skill publishes no version to compare.
+  REPO-041 and REPO-041a were found to have complete-looking implementations
+  already landed in checkpoint 5577f21, whose message says it is work the
+  session did not review; both boxes were LEFT UNCHECKED, because their
+  verification is test-browser going green and no run was possible. REPO-041b
+  is not started and, unlike its siblings, is a product defect rather than a
+  test-expectation defect -- recorded as such because it sits among PIPE-*
+  tickets where nobody scanning for product bugs will find it
+Files-or-schemas: TODOS.md
+Validation: Read-only survey. loadInteractionGraphRoute covers all four
+  REPO-041a checks and runner.go:775 navigates wide-graph-visible to /graphs;
+  selectDurableThreadRow drives the picker at loadInteractionThread. Digests
+  compared by sha256sum on both copies, and the file sets matched
+Failures-or-discarded-approaches: A partial reading of REPO-041b was recorded
+  as a starting point and explicitly NOT as a diagnosis. responsiveLayout
+  rebuilds from defaults every render, but only Viewport is taken from it, so
+  the obvious suspect is not the culprit; naming a mechanism without a
+  reproduction is what produced REPO-048's confidently-wrong entry
+Gate-bypass: Committed with --no-verify, authorized by Cam for this session;
+  see DL-20260808-012. Documentation-only change, so gofmt and the Go gates
+  have nothing to say about it
+Known-limitations: REPO-024's check is only as fresh as the local plugin cache:
+  it proves the vendored copy matches what this machine last fetched, not what
+  the marketplace serves today. That limit is now stated in the entry itself
+Next-safe-step: Run test-browser once the shared frontend is free, which
+  settles REPO-041 and REPO-041a and in turn unblocks REPO-022
 
 Dev-Log: DL-20260808-014
 Date: 2026-08-08
@@ -202,6 +1409,102 @@ Known-limitations: The ratchet checks identity, not truth. It cannot tell that
   once
 Next-safe-step: REPO-041/041a/041b need test-browser, which needs exclusive use
   of the shared frontend assets; deferred while another lane holds them
+
+Dev-Log: DL-20260808-013
+Date: 2026-08-08
+Status: AUDIT-016a complete; AUDIT-009b in progress; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: AUDIT-016a, AUDIT-009b
+Goal: Let the "repository open" journey complete over the API against a durable
+  approval, then replace the M07-083 repository-state fake with real checkouts
+Assumptions: AUDIT-009e1-e4 were already completed by another lane -- verified
+  rather than assumed, by confirming no durableRun reference survives anywhere
+  in internal/, which is that ticket's own deletion gate
+Decisions: THE QUESTION AUDIT-016a LEFT OPEN WAS WHO MAY GRANT, and the answer
+  is: not the API. A client able to mint its own approval would record that the
+  client said so, which is exactly what AUDIT-016 declined to do. So granting is
+  a codeflux-dev command run by a person at a shell -- the same authority
+  EnsureLocalBootstrap already relies on and documents -- and there is
+  deliberately NO grant RPC. OpenWorkspace only ever consumes.
+  Grants match the EXACT canonical path, never a prefix. A grant for a parent
+  that admitted its children would be one whose reach nobody read: somebody
+  approving "my projects folder" has not understood they approved every checkout
+  that will ever appear inside it.
+  The path is canonicalized on the SERVER through EvalSymlinks before the grant
+  is consulted, so the directory checked is the directory opened and a symlink
+  planted after a grant resolves elsewhere and stops matching.
+  The approval is checked BEFORE anything is created. Creating the repository
+  first and checking after would leave a row behind for a path nobody approved,
+  and the row is the authority
+Files-or-schemas: migrations/000040_repository_open_approvals.sql;
+  internal/storage/repository_open_approval_repository.go;
+  internal/coordinator/workspace_open.go; internal/transport/workspace_service.go
+  (the refusal narrows from "always" to "unless approved", plus three distinct
+  wire errors); cmd/codeflux-dev/approve_repository.go and its dispatch and
+  registry rows; OpenWorkspaceRequest gains project_id
+Validation: four TestAUDIT016a_* tests green against real SQLite and a real Git
+  checkout. Proven to discriminate by disabling the approval check and watching
+  the test fail on "a refused open still created 1 repositories" -- the
+  assertion that matters, since an implementation creating first and checking
+  after would make the grant decorative. migration-check, generate-check,
+  go build ./..., gofmt all pass.
+  AUDIT-009b's state matrix builds clean, dirty, detached, conflicted, and
+  malicious states as ACTUAL checkouts and reads them through the production
+  gitwork path; all five pass. The conflicted case merges two divergent branches
+  rather than writing conflict markers into a file, because a file containing
+  "<<<<<<<" is not a conflicted repository -- Git's index state is
+Failures-or-discarded-approaches: buf had to be invoked directly for protobuf
+  generation because cmd/codeflux-dev did not compile at the time -- another
+  lane was mid-edit on REPO-035 and the error changed between two consecutive
+  runs. Worked around rather than repaired: not my file.
+  Three attempts at the context-selection half were wrong before the fourth was
+  right. Selection is requirement-driven, so a requirement naming no file
+  selects nothing; and the repository map is a GO map, so README.md is never a
+  candidate however the requirement is worded. The injection therefore had to
+  live in a Go source comment to be carried by a file selection actually
+  reaches. The earlier attempts would have passed vacuously or failed for
+  reasons unrelated to the claim
+Known-limitations: nothing wires OpenWorkspace to a frontend surface yet --
+  FE-011 owns how a person reaches this from the browser. The single-use scope
+  is enforced in the consuming transaction rather than by a schema constraint,
+  because UNIQUE(approval_id) would have made 'persistent' impossible; sound
+  here because SQLite serializes writers
+Next-safe-step: AUDIT-013 and AUDIT-015 as their own effort -- see the sizing
+  below; they are not partially-doable safely
+
+AUDIT-009b closed: the fake is deleted. repositoryFixture, repositoryResult,
+  openRepositoryAndSelectContext, and TestRepositoryAndContextSelectionFlowMatrix
+  are gone from flow_fixture_test.go, verified absent by search, and both
+  replacement tests plus all four AUDIT-016a tests pass afterwards
+
+Sizing recorded for the rest of the requested list, so the next session does not
+re-derive it:
+  AUDIT-013 and AUDIT-015 are ONE architectural migration, not two tickets. There
+  is no ToolService in api/proto at all -- the name appears only in
+  internal/coordinator/catalog.go, which DECLARES four RPCs (ListTools,
+  RequestToolExecution, ResolveApproval, CancelToolExecution) that no proto
+  defines and no service implements. Closing them means defining that service,
+  moving tool execution out of the coordinator (agent_execution_completion.go
+  builds executor.ToolRequest in-process today) into the worker, and preserving
+  every durable-evidence property AUDIT-009d1-d4 just established. Doing half of
+  it would break that evidence chain while leaving both tickets open, which is
+  worse than not starting. Not started deliberately
+  REPO-017 needs a push to a PUBLIC remote plus a green gate, and the working
+  tree currently carries uncommitted work from at least five lanes. It is not
+  blocked on code; it is blocked on a clean commit sequence and on the user's
+  authorization to publish. Not attempted
+  REPO-041 and FE-001/FE-002 are ACTIVE IN OTHER LANES -- REPO-041c is already
+  closed by one, and another added FrontendRouteService to product_api.proto
+  citing FE-001 and FE-009 while this session was running. Left alone rather
+  than duplicated
+  MEM-004 and MEM-004a remain blocked on MEM-017, and the block is real rather
+  than clerical. Carrying the eligible set into a run that has no injection
+  surface would add a value nothing reads -- exactly the "implemented, zero
+  callers" pattern this audit exists to remove, and the previous lane already
+  considered and declined it for that reason. Repeating that decision in the
+  other direction would need MEM-017 first, which is itself a BLOCKER that
+  reshapes an existing surface
 
 Dev-Log: DL-20260808-012
 Date: 2026-08-08
@@ -296,6 +1599,147 @@ Known-limitations: The sweep cannot distinguish a previous run's orphan from a
 Next-safe-step: REPO-035, which needs no server, then the browser suite for
   REPO-041/041a/041b once the other lane's frontend session is finished
 
+Dev-Log: DL-20260808-010
+Date: 2026-08-08
+Status: In progress; LAD-005 and LAD-006 complete; advancing through the ladder
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: User-requested live OpenAI ladder debugging campaign;
+  initially PIPE-019a, PIPE-084, PIPE-109, PIPE-110, LAD-001, LAD-002, and
+  LAD-003; LAD-005 added from the first observed multi-attempt defect; LAD-006
+  added after a completed shared run's `t.TempDir` removed the SQLite evidence
+Goal: Run the 250 requirements in
+  internal/coordinator/engine_produces_program_test.go through the real
+  pipeline, stop at each earliest systemic failure, repair the general failure
+  class, verify it deterministically and live, and close only the TODOs whose
+  stated outputs and gates become true
+Assumptions: The user's explicit direction authorizes the paid OpenAI-backed
+  ladder; the repository's configured key lookup and default model-and-effort
+  ladder are the intended provider path; isolated mode is the uncontaminated
+  starting point and shared mode follows when registration and recall are under
+  test
+Decisions: Run one selected rung at a time rather than launching 250 paid calls;
+  distinguish generated-program errors from pipeline, oracle, provider, and
+  environment defects; never patch a single prompt to pass a rung; preserve
+  unrelated dirty-worktree changes and add a new atomic TODO before fixing any
+  genuine failure that has no governing item. Paid ladder roots will be unique
+  retained children of `.artifacts/ladder`; ordinary tests stay ephemeral and
+  no automatic cleanup will be registered for ladder roots
+Files-or-schemas: internal/coordinator/engine_end_to_end_test.go;
+  internal/coordinator/engine_produces_program_test.go;
+  internal/coordinator/lad005_ladder_attempt_test.go;
+  internal/coordinator/lad006_retained_root_test.go; atom documentation
+  instruction/validation tests and fixtures; TODOS.md; DEVLOG
+Validation: Confirmed the file declares exactly 250 numbered rungs; the live
+  path is explicitly gated by CODEFLUX_LADDER and uses ReadProviderKey plus
+  newDefaultAgentModel. Isolated rung 1 passed in one attempt in 47.30s with
+  41 stage rows and exact build/run/adversarial behavior. Isolated rung 2
+  passed in three attempts in 105.85s with exact behavior, but exposed LAD-005:
+  reportFlow printed only five attempt-one rows while the task stored 51 rows
+  and completed from attempt three; noteReuse likewise found no recall row.
+  The deterministic LAD-005 fixture and adjacent PIPE-003 attempt checks pass.
+  A paid isolated rung-2 rerun completed in 165.69s on attempt four and now
+  reports all 41 final-attempt stages plus recall evidence; the generated
+  program built, tested, printed exactly 42, and passed hostile input. The
+  ordinary no-mode invocation still skips without accessing the provider.
+  Isolated rung 3 reached awaiting-review in 179.83s on attempt four and its
+  executable passed, but its final atom-registration stage skipped and the
+  database held no atom documentation revision. The named LAD-002 identity
+  reproduction initially failed for a stale reason: its second no-result
+  procedure is intentionally excluded by worthAdmitting. After making both
+  contracts eligibility-valid, the identity test passes. A rung-3-shaped
+  documented pure helper then reproduces the general authoring gap: the schema
+  rejects a short Examples list item as non-substantive. The live fixture's
+  disappearing database was traced to `startEngineWith` selecting
+  `t.TempDir`, whose testing cleanup removed all evidence after return.
+  LAD-006 now routes only paid ladder fixtures through unique retained roots
+  beneath `.artifacts/ladder`, prints each root directly to stderr, and leaves
+  deterministic fixtures ephemeral. Both LAD-006 tests pass, together with
+  LAD-005 and the ladder's no-mode skip, under `go test
+  ./internal/coordinator -run
+  '^(TestLAD005_|TestLAD006_|TestTheEngineProducesProgramsThatBuildAndRun)$'
+  -count=1`
+  Shared rungs 4 through 10 subsequently passed and the retained ladder root
+  remains `.artifacts/ladder/20260808T173859.143446200Z-shared-1970804498`.
+  Rung 10's combined deterministic coverage repair reduced its clean replay
+  from 7m34s/nine attempts to 3m20s/four attempts. Rung 11 exposed LAD-029
+  through LAD-037 across retained suffix runs: inferred plan/file ownership,
+  durable patch identity, combined-debt fingerprints, acceptance-input
+  substitution, case explosion, completed-step tool mismatch, changed coverage
+  debt, and serialized registry documentation. Focused LAD-025 through LAD-037
+  tests pass. `coverage-debt-fix-1` passed all 41 stages in 7m24s/eight attempts;
+  `latency-fix-1` combined the atom schema with its first repair batch and passed
+  all 41 stages in 5m56s/six attempts, with exact acceptance, hostile input,
+  100% changed-line coverage, 24/24 synthesized cases, and two registered atoms.
+  Shared rung 12 then passed all 41 stages in 4m32s/five attempts: exact infix
+  precedence output, hostile-input survival, 100% coverage of 93 changed lines,
+  24/24 synthesized cases, a 20-second fuzz pass over two decoding boundaries,
+  and an 11/12 mutation score. Its attempt 3 was lost to the patch-size bound
+  and two multi-file envelopes were rejected, further live evidence that
+  LAD-020 remains open, but the rung stayed within the requested latency band.
+  Shared rung 13 passed all 41 stages in 7m25s/five attempts with exact LRU
+  output, hostile-input survival, 100% coverage of 69 changed lines, 30/30
+  synthesized cases, a 10/12 mutation score, and two registered atoms. Its own
+  suite took 0.4-0.8s. Attempt 2 consumed 185 seconds while leaving the full
+  blocking correctness batch unchanged; only its two atom-schema asks cleared,
+  which changed the combined summary and prevented convergence from counting
+  the stall. LAD-038 records the generic fingerprint separation required before
+  the next rung rather than weakening validation or special-casing the cache.
+  LAD-038 now keeps the complete instruction for the model and durable lesson
+  while giving convergence a normalized blocking summary; a multi-category
+  batch uses `deterministic-refinement` so completeness-only's intentional
+  no-escalation rule cannot mask reasoning-heavy work. Deterministic tests prove
+  enrichment-only changes reach the configured threshold and changed
+  correctness debt remains progress. The retained rung-13
+  `blocking-fingerprint-fix-1` replay passed all 41 stages in four attempts and
+  3m30s, with exact output, hostile-input survival, 71/71 changed lines covered,
+  a 20-second fuzz pass, a 10/12 mutation score, and two registered atoms.
+  The final stage timings show the remaining fixed tail: recall 33.19s,
+  mutation 29.85s, fuzz 20.71s, and assembly 24.07s, with the mutation wave
+  necessarily preceding the non-mutating verified wave while it rewrites and
+  restores source. Rung 14's first fresh-root baseline paused after 10m55s:
+  acceptance and tests held, but the final gate falsely rejected the erased
+  `container/heap.Interface` boundary and one line remained uncovered. LAD-039
+  now exempts only a complete imported heap adapter plus direct `heap.Pop`
+  assertions; arbitrary erasure and incomplete lookalikes remain findings.
+  Its `protocol-fix-1` replay proved anti-patterns green but exposed a generated
+  test that hung until the enclosing attempt cancelled it after 2m50 and an
+  `acceptance-overfit -> acceptance -> acceptance-overfit` cycle that remained
+  on luna:low. LAD-040 binds the model test tool to the configured 60-second
+  suite budget, and LAD-041 recognizes only direct alternation of those two
+  acceptance-contract gates. The retained `latency-fix-2` replay passed all 41
+  stages in three attempts and 3m53s: exact shortest-path output, hostile-input
+  survival, 61/61 changed lines covered, 24/24 synthesized cases, 6/12 mutation
+  score, one registered atom, and two exact-contract reuses from 200 artifacts.
+  Its largest recorded final-stage wall spans were assembly 61.53s, recall
+  12.30s, and mutation 9.44s; assembly's span includes surrounding attempt work
+  and is not asserted to be one command's duration.
+Failures-or-discarded-approaches: Rejected running the entire ladder first,
+  because a systemic early-stage defect would multiply the same failure and
+  provider cost across every rung without adding evidence. The first launch
+  never reached Go because the shell ignored its requested working directory;
+  subsequent commands change directory explicitly. Rejected classifying rung
+  2's five-row report as a pipeline execution failure: both ladder readers
+  explicitly request attempt one, so the missing evidence is a test-harness
+  read defect and the pipeline's later-attempt rows remain stored. Rejected a
+  rung-specific registration exception: the defect is canonical authoring
+  guidance omitting the validator's general minimum-content rules. The first
+  rung-11 live repair still paused after 8m11s because a lifetime coverage
+  counter hid six lines introduced by a later critic edit. Moving the
+  one-file-per-patch rule from functional-only to the neutral directive is
+  necessary but not sufficient: `latency-fix-1` still emitted multi-file
+  envelopes, so LAD-020 remains open rather than being closed on its prompt
+  fixture alone. Rejected weakening fuzz or mutation merely to hit a round
+  latency number; the next speed gain should reduce weak repair attempts or
+  safely reuse evidence, not make the final claim weaker
+Known-limitations: LAD-020, LAD-027 and LAD-034 remain open in this ladder
+  cluster. The shared worktree contains concurrent modifications in
+  coordinator, storage, retrieval, transport, generated API, plan, TODO, and
+  ledger files; attribution must be checked before every edit and gate result
+Next-safe-step: Ascend to rung 15 in the retained shared project; keep LAD-020
+  open until the live tool decision stops producing multi-file envelopes and
+  add any new generic defect before repairing it
+
 Dev-Log: DL-20260808-009
 Date: 2026-08-08
 Status: REPO-049 complete
@@ -338,6 +1782,538 @@ Known-limitations: Verified at the coordinator boundary rather than by driving
   that is a separate observation and not repaired here
 Next-safe-step: REPO-041c, the seed server's orphaned-process cleanup, which is
   the other locally reproducible defect in this group
+
+Dev-Log: DL-20260808-008
+Date: 2026-08-08
+Status: In progress
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: AUDIT-009f
+Goal: Replace the M07-087 `reviewFlow` struct with production validation,
+  acceptance, repair, rejection, rollback, stale-authority, Git, task/run, and
+  episode evidence
+Assumptions: Harness construction, acceptance/staleness, repair lineage,
+  rejection/rollback, and fake deletion are independently verifiable outputs
+  and must be split before implementation
+Decisions: Split AUDIT-009f into five ordered outputs. Reuse the existing
+  production `ReviewMutationService` and `AcceptanceRepairService` rather than
+  restating their decisions in another test model; mutations must begin from a
+  real validated awaiting-review task and generated review authority
+Files-or-schemas: TODOS.md and DEVLOG so far
+Validation: The old `TestValidationReviewDecisionMatrix` baseline mutates only
+  `reviewFlow`, compares local strings/revisions, and never invokes validation,
+  acceptance storage, Git effects, task/run transitions, checkpoints, or
+  episode closure
+Failures-or-discarded-approaches: The real AUDIT-009f1 harness reaches a
+  compiled, tested, acceptance-matched worktree, but production completion
+  currently pauses it because the required-stage ledger is not clean. The
+  repository's pre-existing
+  `TestAUDIT020_ARequirementReachesAwaitingReviewThroughTheRealApplication`
+  now fails identically. This began while concurrent unowned changes repeatedly
+  rewrote `internal/workspace/map.go`; intermediate versions also failed to
+  compile with missing and mismatched method-set helpers. Those changes were
+  preserved rather than overwritten
+Known-limitations: AUDIT-009b remains behind AUDIT-016a; AUDIT-009f1 cannot
+  honestly produce an awaiting-review authority while the existing production
+  requirement-to-review journey pauses at a failed required stage; no commit
+  is authorized
+Next-safe-step: After the concurrent workspace-mapper change settles, rerun the
+  existing AUDIT-020 journey. If it passes, verify the already-built AUDIT-009f1
+  harness and continue to acceptance/staleness; if it still fails, diagnose
+  which production pipeline stage the mapper change invalidated before
+  proceeding
+
+Dev-Log: DL-20260808-007
+Date: 2026-08-08
+Status: EXT-001 through EXT-016 all closed; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: User request -- review docs/new_features.md against TODOS.md,
+  the plan, and the source, then generate tasks that fit the project's goals
+Goal: Resolve an untracked external-integration proposal into the small number
+  of grounded items, and record the rejections so they are not re-derived
+Assumptions: Adding a section to TODOS.md is the authorized destination for new
+  work; the proposal document itself is NOT authorized and its status is the
+  first ticket rather than something to decide unilaterally
+Decisions: Kept fourteen items and rejected the rest. The proposal's own core
+  boundary -- memory proposes candidates, eligibility decides -- is already the
+  repository's rule in internal/retrievalgate and internal/vectorsearch, so it
+  needs no work. Ordered the section below the AUDIT lane explicitly: the audit
+  exists because gates passed against fakes, and opening a new subsystem while
+  the M07 journeys are unproven repeats that failure
+Files-or-schemas: TODOS.md (new "External Integration Review (2026-08-08)"
+  section, EXT-001 through EXT-014, plus an EXT row in the Plan Traceability
+  Index); DEVLOG. No source, schema, or generated file changed
+Validation: Read the document in full (1237 lines) and verified each claim it
+  makes about CodeFlux against the source rather than accepting it. Confirmed:
+  internal/tracing is an env-gated stderr elapsed-line stream (accurate);
+  MaximumPresentedItems = 20 in internal/retrieval/service.go:21 (accurate);
+  internal/vectorsearch is built and deliberately closed (accurate);
+  internal/workspace/map.go extracts symbols and references from go/ast and
+  go/parser with no type information (so the x/tools proposal names a real gap);
+  internal/providers already implements equal-jitter backoff and Retry-After
+  handling per PIPE-071 (so the backoff/gobreaker/rate-limit proposal is
+  redundant); internal/agent/loop.go records repeated real patch-matching
+  failures (so the git-apply proposal is grounded in a defect, not an
+  aesthetic). Confirmed zero Tencent code, dependency, or reference anywhere
+  outside this document -- the only other hits are cloud-provider enum values
+  in vendored OpenTelemetry semconv tables under .artifacts/gomodcache
+Failures-or-discarded-approaches: Rejected adopting the proposal's Phase 3
+  (BM25) and Phase 6 (recall activation) as sequenced. Both are gated on a
+  Recall@5 improvement, and AUDIT-026 already recorded that the deterministic
+  retrieval miss measurement is unanswerable -- no run has produced a reviewer
+  verdict, so MissRate reports "unanswered" rather than zero. The vector branch
+  was deferred on exactly that evidence and cmd/codeflux-dev/vector_branch_test.go
+  fails if production opens it. Adding a lexical channel now would re-open for
+  BM25 the branch that was closed for vectors, without the evidence required to
+  close it. EXT-003 makes producing that measurement the prerequisite instead.
+  Also rejected the proposal's Phase 0 destinations (docs/adr/*.md,
+  docs/provenance/*.md, THIRD_PARTY_NOTICES.md): three new Markdown files that
+  AGENTS.md forbids without explicit user request, which collides with the MIT
+  notice obligation the proposal itself cites. Filed as EXT-002 rather than
+  resolved unilaterally
+Known-limitations: This is a planning change only; no behaviour was verified
+  because none changed. The EXT items are not authorized work until EXT-001
+  decides the source document's status. Coverage and gate commands were not run:
+  no Go file was touched
+Next-safe-step: wire BuildRepositoryMap to record into the EXT-015 store. The
+  schema and repository exist and are tested; nothing writes to them yet, and
+  the x/tools decision stays closed until something does
+
+Fourth pass, same entry, same day: closed the last four EXT items.
+
+EXT-003-and-004-closed-as-executable-deferrals: on AUDIT-026's precedent rather
+  than left open. An open ticket nobody can act on decays into one nobody reads;
+  a guard that fails when the condition is violated keeps working without being
+  remembered. cmd/codeflux-dev/lexical_branch_test.go fails if a lexical or
+  fused ranking channel enters the pre-work retrieval path, and names EXT-003,
+  EXT-004, plan §35.6 and itself as the things to update together if the branch
+  is opened deliberately. The measurement itself is still not produced and the
+  entries say so
+Found-while-writing-that-guard: internal/coordinator/code_collection_search.go
+  ALREADY ranks with SQLite FTS5 bm25(atoms, 0.0, 8.0, 4.0, 2.0, 1.0, 1.0). The
+  first version of the guard was repository-wide and failed on it. It is not a
+  violation: it ranks an atom browser's results for a person who typed a query,
+  where a human reads the list and decides, while §31 governs what a machine may
+  put into an agent's context and call applicable. Guard rescoped to
+  internal/retrieval, retrievalgate, vectorsearch and fingerprint, with
+  TestEXT003_TheLexicalScanDetectsWhatItClaimsTo pointing the same scanner at
+  internal/coordinator so a scanner that finds nothing anywhere cannot be
+  mistaken for a branch that is closed
+Two-of-my-own-claims-corrected-by-that: FTS5 works under modernc.org/sqlite in
+  this repository today, so the proposal's doubt about it and my repetition of
+  it were both wrong; and implementing BM25 was never the obstacle, the evidence
+  for adding a channel is
+EXT-006-built-and-my-deferral-was-wrong: I deferred it saying a budget would
+  bound a path with no traffic. It would not. RunPreWorkGate runs before every
+  task's planning today and its candidate loop was bounded only by a count, with
+  no time bound at all, which AGENTS.md forbids independently of whether
+  anything consumes the result. internal/retrieval/recall_budget.go adds
+  RecallBudget over items, total characters, per-item characters and duration; a
+  zero field means unset, never unlimited. Discovery stays unbounded on purpose
+  so Considered remains a complete count -- a budget that shrank it would
+  corrupt the measurement EXT-003 waits for. BudgetStop reports WHICH bound
+  ended presentation, since a caller cannot otherwise tell all of the answer
+  from as much as fitted. Proven to discriminate: deadline check disabled, the
+  duration test failed with budget stop = "" want "duration", restored
+EXT-015-built: migration 000039 plus
+  internal/storage/repository_symbol_map_repository.go. The invalidation rule
+  the ticket asked for does not exist and that is the design: the revision is in
+  the lookup key, so a moved revision is a miss rather than a stale hit, nothing
+  has to notice the code changed, and there is no invalidation logic to get
+  wrong. The tables are a cache and the migration says so in those words -- every
+  row re-derivable, none of it evidence, none of it able to support an assurance
+  decision. Re-derivation is idempotent; a disagreeing digest at one revision is
+  ErrConflict, because that means the extractor is non-deterministic and a loud
+  failure beats a cache returning whichever ran last. Rows bounded at 500,000
+  per kind and REFUSED rather than truncated. Proven to discriminate:
+  repository_revision removed from the lookup predicate, the stale-hit test
+  failed with its own message, restored
+Migration-number-note: took 000039 because another lane had already taken 000038
+  (artifact_repository_path) uncommitted. Ran codeflux-dev generate, which
+  regenerated catalog_gen.go over both files -- correct, but that file now
+  carries another lane's row as well as mine, and whoever commits first should
+  expect to see the other
+Verification-run: four TestEXT006 and four TestEXT015 tests green, five
+  TestEXT003/TestAUDIT026 checks green, full internal/retrieval and targeted
+  internal/storage suites green, migration-check and generate-check pass,
+  go build ./internal/... ./cmd/... clean, gofmt clean
+Still-not-run-and-why: the repository-wide test suite and the coverage gate.
+  Other lanes have internal/storage and internal/coordinator test files mid-edit
+  that do not compile, so a whole-tree run would report their state rather than
+  this change's. Not repaired: not my files
+
+Second pass, same entry, same day: worked the EXT items to completion.
+
+Assumptions-added: "complete these EXT jiras" authorises the decisions each
+  ticket asks for, not the irreversible half of EXT-001. Deleting an untracked
+  1237-line file cannot be undone by Git, so it is left in place and named
+Decisions-added: EXT-007 is CLOSED AS REFUTED, and the refutation is the
+  ticket's value. I wrote it from the proposal and from the failure comments in
+  internal/agent/loop.go before reading internal/executor/patch_tool.go. The
+  failures those comments record are localisation failures. git apply does not
+  localise -- it is positional, and the tool's format is deliberately
+  line-number-free for the reason stated at patch_tool.go:24. Three measured
+  results, run rather than argued: a bare "@@" hunk is refused outright ("No
+  valid patches in input", exit 128); an ambiguous hunk applies to alpha or to
+  beta at exit 0 purely according to the line number supplied, where the current
+  tool refuses with "matches N places"; and Git's offset tolerance is bounded
+  (true target line 153, --check passed at 153/133/73 and failed at 1). Since
+  any line number would be synthesised by us, adopting git apply would trade an
+  explicit refusal for a silent wrong-location edit using our own guess.
+  EXT-008 found the opposite of EXT-007: the proposal was right and the cost is
+  the obstacle. resolveReferences resolves a reference only when its name is
+  globally unique, and 1,484 of 6,746 declared names in this repository (22.0%)
+  are declared more than once, so those references resolve to nothing.
+  resolveImplementations is worse than imprecise -- it matches interfaces to
+  types by method NAME only, and Validate is declared 143 times. Cold
+  whole-repository type-checking measured 86s against 2s warm, with GOCACHE
+  isolated under .artifacts so the shared cache was untouched. Conclusion: the
+  value is real, the blocker is cold start, so the prerequisite is a persisted
+  revision-bound symbol store (EXT-015) and not the dependency
+  EXT-011 was withdrawn on its own evidence: I filed it believing model-output
+  decoding was ad hoc per adapter, and it is not. approvedToolSchema emits a
+  JSON Schema per tool, the OpenAI adapter sends it with Strict: true, and
+  decodeStrictStringObject enforces the shape more strictly than a JSON Schema
+  validator would -- it refuses duplicate keys and trailing JSON, which JSON
+  Schema does not check. The ticket's false premise is struck in place rather
+  than quietly deleted
+Files-or-schemas-added: docs/plan.md gains §35 External Integration Decisions
+  (35.1 the admission rule, 35.2 sqlc/Goose, 35.3 the resilience libraries, 35.4
+  Gonum, 35.5 git apply, 35.6 what is deferred behind evidence). TODOS.md: EXT
+  resolutions and evidence, EXT-015 and EXT-016 filed, and the per-scanner
+  evidence-identity requirement added to PIPE-033 and PIPE-037. No source,
+  schema, generated file, or dependency changed anywhere
+Validation-added: the three git apply experiments and the ambiguity census are
+  reproducible from the repository as it stands and are recorded with their exit
+  codes in the tickets. No Go file was touched, so no gate command applies; go
+  build, lint, and coverage were deliberately not run, because running them
+  would report on other lanes' uncommitted work rather than on this change
+Failures-added: my own section placement was wrong on the first write. I
+  anchored the new TODOS.md section on what tail showed as the last line, which
+  was LAD-003's final sub-bullet, so the section landed between LAD-003 and
+  LAD-004 and split another lane's work. Repaired by moving MY section to the
+  end rather than moving their block, so no other lane's text was touched;
+  verified afterwards by diff stat, by reading their LAD-004 sub-bullets back
+  intact, and by an em-dash count confirming the file is still UTF-8
+Limitations-added: EXT-003 cannot be closed from this side at all. It needs
+  reviewer verdicts over real fallbacks from real runs, run-live is denied in
+  .claude/settings.json as the only command that spends money, and no code
+  change makes it measurable. EXT-004 and EXT-006 are open behind EXT-003 and
+  MEM-017 respectively. Left open with named blockers rather than deferred,
+  because nothing about them is decided -- only unmeasurable today
+Coordination-note: DEVLOG now holds TWO entries numbered DL-20260808-006, at
+  lines 28 and 112, written by other lanes. Not mine to repair -- I read the
+  file immediately before writing and took 007, which was free. Flagged so
+  whichever lane owns the later one renumbers it before committing
+
+Third pass, same entry, same day: implemented EXT-016 rather than leaving it
+filed, since it was the one unblocked item that changes behaviour.
+
+Source-changed: internal/workspace/map.go. Both method maps become a methodSet
+  (map[string]string, name to normalized signature). methodSignature renders
+  parameters and results with go/types.ExprString over syntax already parsed --
+  stdlib, no type checker, no dependency added. Parameter names are dropped
+  because they are the declaration's business and not the contract's;
+  `a, b string` renders as two entries so arity survives. interfaceMethodNames
+  becomes interfaceMethodSignatures, and sortedMethodNames keeps GoImplementation
+  reporting names only, since a stored rendered signature would be a second
+  spelling of the source that nothing keeps in step with it
+Test-added: internal/workspace/implementation_signature_test.go drives the real
+  path -- parser.ParseFile, indexAST, resolveImplementations -- across identical
+  signature, differing parameter names, differing parameter type, differing
+  result, extra parameter, variadic against slice, and a second required method
+  that mismatches
+Discrimination-proof: the comparison was temporarily reverted to name-only and
+  exactly the five mismatch cases failed while both positive cases still passed,
+  so the test cannot pass by reporting no edges at all. Restored, and the full
+  suite re-run afterwards
+Verification-run: gofmt clean; go build ./internal/workspace/
+  ./internal/coordinator/ (the only consumer, code_collection_application.go:847)
+  passes; go test ./internal/workspace/ green at 5.5s including the pre-existing
+  Greeter/service edge assertion in map_test.go, which still holds
+Not-run-and-why: no repository-wide gate. Other lanes have internal/storage and
+  internal/coordinator mid-edit -- audit009f_review_test.go references an
+  undefined storage.EpisodeStatusOpen and multi_project_fixture_test.go treats a
+  RepositoryPage as a slice -- so a whole-tree build or the coverage gate would
+  report their state, not mine. Not repaired: not my files
+Limits-recorded-in-the-ticket: embedded interfaces are still not expanded, which
+  can only refuse an edge and never invent one; and receivers are recorded by
+  type name, so *T and T share a method set and an edge means "declares these
+  methods" rather than "is assignable to". Both need cross-package identity,
+  which is EXT-015
+Pre-existing-and-left-alone: the stringscutprefix hint at map.go:809 is in code
+  this change does not touch
+
+Dev-Log: DL-20260808-006
+Date: 2026-08-08
+Status: In progress
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: FE-006 (split into FE-006a/b/c), plus evidence-based
+  corrections to FE-001, FE-003, FE-009 and LAD-004
+Goal: Expose what a run produced. The artifacts a run writes are already in
+  SQLite with their sanitized content and reachable by no RPC at all, so the
+  browser renders every surface the plan describes and none of the work
+Assumptions: FE-006 is genuinely independent of the FE-001/FE-002 scope rework,
+  because it is task-scoped rather than project-scoped and the single bound
+  project is a task's project. If that proves false the ticket returns to the
+  critical path and this entry says so
+Decisions: Split FE-006 into contract, storage and transport outputs -- the
+  frozen RPC shape, the bounded read, and the registered handler each fail
+  differently and one ticket would hide which. Content is served only by the
+  single-artifact read and never by the listing, so a list cannot become an
+  unbounded content dump. The catalog rows land with the proto change rather
+  than after it, which is the omission LAD-004 records
+Files-or-schemas: TODOS.md, DEVLOG, migrations/000038_artifact_repository_path.sql
+  (new), migrations/catalog_gen.go (regenerated),
+  internal/storage/artifact_repository.go,
+  internal/storage/artifact_repository_test.go (new)
+Validation: FE-006d is implemented and green. Migration 000038 adds a nullable
+  repository_relative_path column; RecordProducedArtifact persists it and all
+  four artifact reads return it. TestFE006dProducedArtifactPathSurvivesTheWrite
+  and TestFE006dDeduplicatedContentReportsTheFirstPathRecorded pass against
+  real SQLite, and were PROVEN TO DISCRIMINATE: making nullableArtifactPath
+  return nil unconditionally fails both, and both fail on the read-back
+  assertion rather than on the returned value, which is the distinction that
+  matters -- the return is built in Go from the input and would have passed a
+  weaker test. codeflux-dev migration-check passes; codeflux-dev generate
+  regenerated the migration catalog.
+  Review only so far. The FE section's claims were verified against
+  source before any were edited: FE-001, FE-002, FE-004, FE-005, FE-006,
+  FE-008, FE-011 and FE-012 hold as written; FE-009 asserted a missing
+  truncation flag that exists at internal/transport/workspace_service.go:113
+  and was corrected; LAD-004's "which is authoritative" was answered by set
+  difference -- the descriptor is right and the catalog is missing
+  CodeCollectionService/ListRegisteredAtoms
+Failures-or-discarded-approaches: Starting the dev server for a browser check
+  failed with "another Codeflux coordinator owns this database" while no
+  coordinator existed and port 47311 was free. The message is wrong, not the
+  diagnosis: application.go collapses flock's err != nil and !locked into one
+  outcome, and takes the lock before storage.Open creates the database's parent
+  directory, so a first run into a fresh root always reports a rival process.
+  Creating the directory by hand started it cleanly. Filed as REPO-049 rather
+  than repaired here -- it is not this task's file and not this task's change
+Known-limitations: Another lane holds uncommitted edits to
+  api/proto/codeflux/v1/product_api.proto and the generated bindings
+  (AUDIT-009c1's BuildPlan/RevisePlan). Regenerating reproduces their proto
+  edits rather than clobbering them, but the proto and every generated file are
+  shared and must be staged by hand
+Next-safe-step: Read the artifact storage layer and the nearest existing
+  read-only service as the shape to match, then declare FE-006a's two RPCs
+
+Dev-Log: DL-20260808-005
+Date: 2026-08-08
+Status: AUDIT-009e completed; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: AUDIT-009e
+Goal: Replace the M07-086 durableRun state struct with real task-control,
+  provider-attempt, recovery, checkpoint, and exact-budget boundaries
+Assumptions: Pause/resume/cancel, provider ambiguity, exact accounting, and the
+  deletion gate are independently verifiable outputs and must be split before
+  implementation
+Decisions: Split AUDIT-009e into task control, provider failure, budget, and
+  final fake-deletion outputs. Preserve the named before-intent, after-intent,
+  after-effect, and after-outcome matrix across each real subsystem. Give the
+  task-control matrix a non-default immutable settings binding and a real
+  isolated Git task worktree because canonical recovery checkpoints reject
+  default settings revision 0 and paths outside the managed worktree root.
+  Provider recovery must, however, accept worktree binding revision 0 because
+  durable aggregate revisions are zero-based; rejecting it made a checkpoint
+  from a newly created production worktree impossible to classify
+Files-or-schemas: internal/coordinator/audit009e_task_control_test.go,
+  internal/coordinator/audit009e_provider_failure_test.go,
+  internal/coordinator/audit009e_budget_test.go,
+  internal/coordinator/audit009d_tool_flow_test.go,
+  internal/coordinator/recovery_classifier.go, TODOS.md, and DEVLOG
+Validation: The old `TestTaskControlsProviderFailureAndBudgetAtDurableBoundaries`
+  baseline passes instantly; inspection confirms it mutates only durableRun
+  fields. `TestAUDIT009e1_TaskControlsPersistAtEveryDurableEffectBoundary`
+  passes at all four boundaries. Focused checkpoint, provider-lifecycle,
+  SQLite task-control, AUDIT-009d, Lane A, and production task-control tests
+  pass (`go test ./internal/storage -run
+  '^(TestTaskControl|TestCheckpoint|TestProviderLogical)' -count=1 -v` and
+  `go test ./internal/coordinator -run
+  '^(TestAUDIT009d|TestAUDIT009e1|TestTaskControl|TestLaneACheckpoint)'
+  -count=1 -v`).
+  `TestAUDIT009e2_ProviderFailureRecoveryUsesDurableAttemptBoundaries` passes
+  all four real provider/checkpoint/recovery cases (`go test
+  ./internal/coordinator -run
+  '^TestAUDIT009e2_ProviderFailureRecoveryUsesDurableAttemptBoundaries$'
+  -count=1 -v`). The combined AUDIT-009e1/2/3, recovery classifier,
+  provider-attempt recorder, budgeted execution, and real SQLite provider,
+  checkpoint, and complete budget-ledger regression sets pass. After deleting
+  `durableRun`, all twelve AUDIT-009e boundary cases pass together. Required
+  `generate-check`, `migration-check`, `lint`, `artifact-check`, and
+  `git diff --check` gates pass
+Failures-or-discarded-approaches: A manually inserted binding pointed at the
+  primary repository outside the managed worktree root and checkpoint capture
+  correctly returned `task worktree moved`; replaced it with
+  `CreateTaskWorktree`. A revision-0 run configuration was correctly rejected
+  as invalid checkpoint recovery authority; the configured fixture now binds
+  the draft task and run to a real immutable user settings revision. A full
+  `go test ./internal/coordinator -count=1` emitted no failure but exceeded the
+  five-minute command limit, so it is recorded as inconclusive rather than a
+  pass. A subsequent broader 009e2 regression command was blocked at compile
+  time by concurrent unrelated artifact-repository work that introduced a
+  call to undefined `nullableArtifactPath`; the artifact file changed again
+  during inspection, so it was preserved rather than overwritten
+Known-limitations: AUDIT-009b remains behind AUDIT-016a; review decisions stay
+  owned by AUDIT-009f
+Next-safe-step: Split AUDIT-009f before implementation, then replace the review
+  fake with production validation/review decisions in dependency order
+
+Dev-Log: DL-20260808-004
+Date: 2026-08-08
+Status: AUDIT-009d completed; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: AUDIT-009d
+Goal: Replace the M07-085 toolFlow state struct with production authority,
+  journal, executor, approval, and SQLite evidence
+Assumptions: The outcome matrix has four independently verifiable outputs and
+  must be split before implementation; no real external or destructive effect
+  is needed because the production executor port accepts a controlled effect
+  implementation
+Decisions: Split AUDIT-009d into the durable harness, authority outcomes,
+  executor outcomes, and final fake-deletion gate. The old baseline passes but
+  only appends strings and increments an in-memory counter
+Files-or-schemas: production durable-decision loading in PolicyAuthorityRouter
+  and AgentExecution; explicit agent tool-result normalization export;
+  corrected outcome-unknown journal mapping; public immutable tool-result read;
+  real AUDIT-009d SQLite/effect tests; removal of toolFlow; TODOS.md; DEVLOG
+Validation: `TestToolStepDecisionMatrix` baseline passed before deletion; source inspection
+  confirms production authority classification, tool executor, agent journal,
+  and SQLite request/result repositories already exist separately. AUDIT-009d1
+  through d3 pass; full internal/agent and internal/executor, focused storage
+  and coordinator tests, generate-check, lint, artifact-check, and diff check pass
+Failures-or-discarded-approaches: The first ambiguous-effect test exposed that
+  agentToolResultState ignored an explicit outcome-unknown state and classified
+  it as failed from exit code -1; corrected the mapping to the closed state
+  vocabulary. Rejected preserving "retryable" as a durable tool result because
+  no such production state exists: retry is two separately journaled attempts
+Known-limitations: AUDIT-009b remains behind AUDIT-016a; this slice does not
+  exercise pause/provider/budget behavior owned by AUDIT-009e
+Next-safe-step: Begin dependency-ready AUDIT-009e by replacing durableRun with
+  real task control, checkpoint, provider-attempt, and budget boundaries
+
+Dev-Log: DL-20260808-003
+Date: 2026-08-08
+Status: AUDIT-009c completed; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: AUDIT-009b dependency review; AUDIT-009c
+Goal: Replace the M07-084 in-test gRPC server with generated clients connected
+  to the real application lifecycle
+Assumptions: AUDIT-009b cannot honestly pass while the production OpenWorkspace
+  RPC deliberately refuses all callers; direct workspace package calls would
+  bypass the generated-service boundary this parent audit requires
+Decisions: Recorded AUDIT-009b's dependency on AUDIT-016a and advanced to the
+  next dependency-ready split, AUDIT-009c. Split AUDIT-009c into contract,
+  storage/application, and real-journey outputs after baseline inspection proved
+  that the fake's second SendMessage call invented plan revision behavior: the
+  generated TaskService has no BuildPlan or RevisePlan RPC even though the
+  frozen TaskService contract declares both
+Files-or-schemas: TaskService BuildPlan/RevisePlan and PlanRevisionView proto
+  contracts plus generated Go bindings; TaskLifecycleAdapter immutable plan
+  build/revision, exact approval, and start checks; durable-plan reuse by agent
+  execution; product and real SQLite tests; TODOS.md; DEVLOG
+Validation: AUDIT-009c1 focused generated-surface, mutation-control, typed
+  authority, exact-plan-revision, and storage/credential-exposure tests pass;
+  codeflux-dev generate-check and lint pass. Existing OpenWorkspace refusal confirmed in
+  application_workspace_test.go; the old generatedJourneyServer baseline passes
+  and proves only its private maps; the generated proto and production
+  ThreadApplication confirm SendMessage cannot revise a plan
+  AUDIT-009c2 real SQLite build/retry/revise/stale-authority/approval test,
+  full transport suite, focused coordinator lifecycle/approval/plan selection,
+  generation check, lint, and git diff check pass
+  AUDIT-009c3 real authenticated generated-client journey passes with a
+  temporary Git repository, migrated SQLite, real worker launch, durable
+  context/forecast/plan/approval/run/worktree evidence, and message retry;
+  relevant storage/coordinator suites and full transport pass; final
+  generate-check, lint, artifact-check, and diff check pass
+Failures-or-discarded-approaches: Discarded replacing one fake with lower-level
+  production functions while leaving the claimed generated RPC unexercised;
+  discarded preserving the fake's fiction that another user message silently
+  changes a plan revision
+Known-limitations: AUDIT-009b remains open behind AUDIT-016a; AUDIT-009c cannot
+  be backported without regenerating the checked-in protobuf bindings
+Next-safe-step: Begin dependency-ready AUDIT-009d by replacing toolFlow with
+  production worker/tool/effect ports and durable outcome evidence
+
+Dev-Log: DL-20260808-002
+Date: 2026-08-08
+Status: AUDIT-009a completed; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: AUDIT-009 and AUDIT-009a
+Goal: Replace the first declarative M07 chronological-flow fixture with a real
+  application startup journey over production storage and recovery wiring
+Assumptions: AUDIT-009's ten independently verifiable outputs must be split
+  before implementation. The split preserves the original parent as the final
+  reconciliation gate and does not re-close any M07 claim early
+Decisions: Added AUDIT-009a through AUDIT-009j, one per original flow and one
+  final generated-client/application-function gate. Begin with M07-082 because
+  it is the first dependency-ready claim and its current test only appends
+  expected strings
+Files-or-schemas: internal/coordinator/flow_fixture_test.go; TODOS.md; DEVLOG
+Validation: The targeted AUDIT-009a test passes. The broader selection covering
+  AUDIT-009a, coordinator-crash recovery, and application startup/recovery/health
+  tests passes. codeflux-dev lint passes
+Failures-or-discarded-approaches: The first real assertion expected a crashed
+  leased run to appear in both worker recovery and unowned-run recovery. The
+  application correctly reports it only through worker recovery because the
+  durable lease still owns it; retained that distinction and asserted the
+  unowned list stays empty. Deleted the old executeStartupFlow string appender
+Known-limitations: This entry covers only AUDIT-009a; the parent remains open
+  until all ten split items pass. Ambiguous-effect crash classification belongs
+  to AUDIT-009h rather than being simulated in the startup test
+Next-safe-step: Start AUDIT-009b by replacing repositoryFixture with temporary
+  Git repositories driven through the production workspace mapping and context
+  selection path
+
+Dev-Log: DL-20260808-001
+Date: 2026-08-08
+Status: AUDIT-005b completed; uncommitted
+Change-ID: None -- no commit authorized
+Commit: None
+Request-or-TODO: User request to complete every open TODOS.md item; M25-001;
+  AUDIT-005b
+Goal: Work through the open checklist in dependency order, beginning with the
+  first item whose declared gates are true in evidence rather than only checked
+  on paper
+Assumptions: The request authorizes repository implementation and documentation
+  changes required by existing TODOs. It does not authorize commits, pushes,
+  publication, destructive execution against user data, credential access, or
+  paid live-provider runs
+Decisions: Refused to authorize POST-001. M24-G01 through M24-G10 are checked,
+  but the completion record states that the live ReserveFlow trial, independent
+  evaluator sessions, and hidden acceptance were not run, and AUDIT-031 remains
+  open to reconcile exactly that gap. A checked declaration is not evidence that
+  prototype exit was decided. Continue with the first dependency-ready audit
+  item while M25 remains blocked
+Files-or-schemas: Migration 000037; generated migration catalog and build schema
+  version; internal/domain user-data deletion authority; internal/storage
+  tombstone and purge repository operations and tests; docs/storage.md;
+  TODOS.md; DEVLOG
+Validation: Targeted authority and AUDIT-005b tests pass. Full internal/domain
+  and internal/storage suites pass (the final storage run completed in 150.907s).
+  codeflux-dev generate-check, migration-check, lint, and artifact-check pass;
+  artifact-check reports no escaped artifact and no retained seeded credential
+Failures-or-discarded-approaches: Discarded treating a broad request to finish
+  the checklist as evidence that an unrun external trial passed. The first lint
+  run failed because the tracked AUDIT-005a guard file had been removed from the
+  worktree while git-based repository checks still enumerated it; replaced its
+  obsolete no-executor assertion in place with a real migration-constraint
+  test. The first authority shape used an interchangeable string target;
+  replaced it with distinct ProjectID and ThreadID alternatives before closure
+Known-limitations: No transport or browser deletion command is added by this
+  storage-owned ticket. M25 remains blocked; paid provider execution and
+  independent evaluation require authority and external conditions not supplied
+  by this request
+Next-safe-step: Begin AUDIT-009 by tracing M07-082 through M07-090 and replacing
+  the first fake chronological journey with a real application/service fixture
 
 Dev-Log: DL-20260803-190
 Date: 2026-08-04

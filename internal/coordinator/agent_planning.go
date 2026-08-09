@@ -36,6 +36,7 @@ func (execution *AgentExecution) planFromRequirement(
 	ctx context.Context,
 	worktree string,
 	requirement string,
+	additionalContext ...[]agentloop.RepositoryContextItem,
 ) ([]agentloop.PlanStep, string) {
 	parsed := agentPlanSteps(worktree, requirement)
 	if execution.escalate == nil || execution.settings.PlanningRung == "" {
@@ -47,11 +48,16 @@ func (execution *AgentExecution) planFromRequirement(
 		return parsed, "parsed from the request, because the planning model " +
 			"could not be built: " + err.Error()
 	}
+	contextItems := []agentloop.RepositoryContextItem{
+		agentContextItem("planning-request", planningInstruction()),
+	}
+	for _, items := range additionalContext {
+		contextItems = append(contextItems, items...)
+	}
 	turn, err := planner.ObserveThink(ctx, agentloop.ModelInput{
-		RepositoryContext: []agentloop.RepositoryContextItem{
-			agentContextItem("planning-request", planningInstruction(requirement)),
-		},
-		StructuredOutput: behaviourSchema(),
+		TaskGoal:          strings.TrimSpace(requirement),
+		RepositoryContext: contextItems,
+		StructuredOutput:  behaviourSchema(),
 	})
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
@@ -104,12 +110,31 @@ func requirementNamesNoFile(requirement string) bool {
 // before it starts is the list of things that can independently be got wrong,
 // since that is the list its tests have to cover and the unit at which it can
 // get feedback.
-func planningInstruction(requirement string) string {
+func planningInstruction() string {
 	var instruction strings.Builder
 	instruction.WriteString(
-		"Break this request into the distinct behaviours it asks for. A " +
+		"Plan task_goal under the governing Codeflux ideal. The ideal defines " +
+			"how the agent works; it is not a feature request and must not be " +
+			"copied into the task's behaviours or files.\n\n")
+	instruction.WriteString(
+		"Break task_goal into the distinct behaviours it asks for. A " +
 			"behaviour is distinct when it could be got right while another " +
-			"is got wrong, and so needs its own test.\n\n")
+			"is got wrong, and so needs its own observable test or check. Preserve " +
+			"every explicitly named symbol, input, output, failure, invariant, and " +
+			"acceptance example. Add no goals the task did not request.\n\n")
+	instruction.WriteString(
+		"For each behaviour, account for its normal result, important empty or " +
+			"boundary input, malformed-input or dependency failure, and observable " +
+			"output/error boundary when the task admits those cases. Do not list " +
+			"tests, documentation, coverage, or pipeline stages as task behaviours; " +
+			"use those cases to keep the behavioural decomposition complete.\n\n")
+	instruction.WriteString(
+		"Repository context may contain verified reusable atom candidates. They " +
+			"are candidates, not additions to task_goal. When one implements an exact " +
+			"requested behaviour, preserve its contract boundary in the decomposition " +
+			"so implementation can use or adapt it and current verification can decide. " +
+			"Ignore candidates that are not applicable; never invent a behaviour merely " +
+			"because a candidate was shown.\n\n")
 	instruction.WriteString(
 		"Answer with one behaviour per line and nothing else. Each line is a " +
 			"short imperative phrase naming what the program must do — not a " +
@@ -149,9 +174,10 @@ func planningInstruction(requirement string) string {
 			"import, and a package cannot import a command. Name only source " +
 			"files — a test file is added beside each one for you. If the " +
 			"request already says where the work goes, answer with no files at " +
-			"all.\n\n")
-	instruction.WriteString("The request:\n\n")
-	instruction.WriteString(strings.TrimSpace(requirement))
+			"all. Order the layout by dependency: reusable packages before their " +
+			"importing commands. Before answering, verify that every task contract " +
+			"maps to a behaviour and every behaviour has observable success " +
+			"evidence.\n")
 	return instruction.String()
 }
 

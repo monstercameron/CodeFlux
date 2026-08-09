@@ -16,14 +16,17 @@ const (
 	// ModelLuna is the cheapest, and the default first rung. Most requests do
 	// not need more, and finding out which ones do is what the ladder is for.
 	ModelLuna = "gpt-5.6-luna"
-	// ModelSol is the capable rung, reached when the cheap one has stopped
-	// making progress rather than merely failed once.
+	// ModelTerra is the balanced rung between high-volume Luna and frontier
+	// Sol. It adds capability without first buying maximum effort on Luna.
+	ModelTerra = "gpt-5.6-terra"
+	// ModelSol is the frontier rung, reached after the lower-rate models have
+	// stopped making progress rather than merely failed once.
 	ModelSol = "gpt-5.6-sol"
 )
 
 // KnownModels is every model a ladder may name, cheapest first.
 func KnownModels() []string {
-	return []string{ModelLuna, ModelSol}
+	return []string{ModelLuna, ModelTerra, ModelSol}
 }
 
 // ModelBearing reports whether a stage can choose the rung for an attempt.

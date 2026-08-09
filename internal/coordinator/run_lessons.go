@@ -2,9 +2,13 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"sort"
 	"strings"
 
+	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/storage"
 )
@@ -15,7 +19,222 @@ import (
 // skips are not the ones it judged least important — they are the ones at the
 // bottom of a long list. The same reasoning already bounds the synthesised
 // case ladder.
-const maximumLessonsInContext = 8
+const maximumLessonsInContext = 4
+
+// preventiveLessonPreflight is the deliberately narrow read side of run
+// lessons. Observation-hypothesis is an untrusted tier in general, so merely
+// having that kind never admits a row here. A statement is presented before
+// planning only when it is byte-for-byte one of the instructions produced by
+// a deterministic gate or tool-failure classifier in this binary.
+//
+// This distinction lets a mechanically observed mistake prevent its next
+// occurrence without turning arbitrary failure prose or an agent explanation
+// into authority. Unknown observations remain stored and quarantined.
+type preventiveLessonPreflight struct {
+	considered int
+	presented  []storage.ProjectLesson
+	refused    int
+	audit      []preventiveLessonAudit
+}
+
+type preventiveLessonAudit struct {
+	Revision string `json:"revision_id"`
+	State    string `json:"state"`
+	Reason   string `json:"reason"`
+}
+
+func (execution *AgentExecution) loadPreventiveLessons(
+	ctx context.Context,
+	scope agentScope,
+) preventiveLessonPreflight {
+	var flight preventiveLessonPreflight
+	if execution == nil || execution.repositories == nil || scope.projectID.IsZero() {
+		return flight
+	}
+	lessons, err := execution.repositories.ListProjectLessons(ctx, scope.projectID, 64)
+	if err != nil {
+		return flight
+	}
+	flight.considered = len(lessons)
+	trusted := preventiveLessonStatements()
+	seen := map[string]bool{}
+	var admitted []storage.ProjectLesson
+	for _, lesson := range lessons {
+		statement := strings.TrimSpace(lesson.Statement)
+		if !trusted[statement] {
+			flight.refused++
+			flight.audit = append(flight.audit, preventiveLessonAudit{
+				Revision: lesson.Revision.String(), State: "quarantined",
+				Reason: "text is not an exact deterministic classifier output",
+			})
+			execution.quarantineUnauditedLesson(ctx, lesson,
+				"the lesson text is not an exact deterministic classifier output")
+			continue
+		}
+		verified, reason := execution.lessonMatchesWorkflow(ctx, lesson)
+		if !verified {
+			flight.refused++
+			flight.audit = append(flight.audit, preventiveLessonAudit{
+				Revision: lesson.Revision.String(), State: "quarantined", Reason: reason,
+			})
+			execution.quarantineUnauditedLesson(ctx, lesson, reason)
+			continue
+		}
+		if seen[statement] {
+			flight.refused++
+			flight.audit = append(flight.audit, preventiveLessonAudit{
+				Revision: lesson.Revision.String(), State: "deduplicated",
+				Reason: "an evidence-backed lesson with identical text is already selected",
+			})
+			continue
+		}
+		seen[statement] = true
+		admitted = append(admitted, lesson)
+		flight.audit = append(flight.audit, preventiveLessonAudit{
+			Revision: lesson.Revision.String(), State: "admitted",
+			Reason: "exact classifier text is supported by its persisted workflow log",
+		})
+	}
+	admitted = rankLessonsForRequirement(admitted, scope.requirement)
+	if len(admitted) > maximumLessonsInContext {
+		flight.refused += len(admitted) - maximumLessonsInContext
+		admitted = admitted[:maximumLessonsInContext]
+	}
+	flight.presented = admitted
+	return flight
+}
+
+func (execution *AgentExecution) lessonMatchesWorkflow(
+	ctx context.Context, lesson storage.ProjectLesson,
+) (bool, string) {
+	kind, key, marker, ok := preventiveLessonOrigin(strings.TrimSpace(lesson.Statement))
+	if !ok {
+		return false, "no deterministic classifier owns this text"
+	}
+	if len(lesson.Evidence) == 0 {
+		return false, "no supporting workflow evidence is linked to this memory revision"
+	}
+	wantType := kind + "/" + key
+	for _, evidence := range lesson.Evidence {
+		if evidence.EvidenceType != wantType || len(evidence.ContentHash) != 64 {
+			continue
+		}
+		var matched bool
+		var err error
+		if kind == "pipeline-stage-refusal" {
+			matched, err = execution.repositories.HasFailedPipelineStage(ctx, evidence.TaskID, key)
+		} else {
+			for _, candidate := range toolLessonMarkers(key, marker) {
+				matched, err = execution.repositories.HasFailedToolResultContaining(ctx, evidence.TaskID, candidate)
+				if err != nil || matched {
+					break
+				}
+			}
+		}
+		if err == nil && matched {
+			return true, ""
+		}
+	}
+	return false, "linked evidence does not match the claimed failure in the persisted workflow log"
+}
+
+// toolLessonMarkers returns every refusal spelling normalized to one lesson
+// key. Several patch refusals intentionally teach the same instruction; an
+// audit must not reject evidence merely because map ownership happened to
+// select a different spelling of that same deterministic classifier family.
+func toolLessonMarkers(key, first string) []string {
+	markers := make([]string, 0, 2)
+	seen := map[string]bool{}
+	if first != "" {
+		markers = append(markers, first)
+		seen[first] = true
+	}
+	for _, lesson := range toolFailureLessons {
+		if lesson.key == key && !seen[lesson.marker] {
+			markers = append(markers, lesson.marker)
+			seen[lesson.marker] = true
+		}
+	}
+	return markers
+}
+
+func preventiveLessonOrigin(statement string) (kind, key, marker string, ok bool) {
+	for gate, candidate := range sharpLessons {
+		if strings.TrimSpace(candidate) == statement {
+			return "pipeline-stage-refusal", gate, "", true
+		}
+	}
+	for _, candidate := range toolFailureLessons {
+		if strings.TrimSpace(candidate.statement) == statement {
+			return "agent-tool-refusal", candidate.key, candidate.marker, true
+		}
+	}
+	return "", "", "", false
+}
+
+func (execution *AgentExecution) quarantineUnauditedLesson(
+	ctx context.Context, lesson storage.ProjectLesson, reason string,
+) {
+	if execution == nil || execution.repositories == nil ||
+		!lesson.Maturity.CanReachAuthority() {
+		return
+	}
+	_, _ = execution.repositories.TransitionMemoryArtifactMaturity(ctx,
+		storage.TransitionMemoryArtifactMaturity{
+			RevisionID: lesson.Revision, From: lesson.Maturity,
+			To:             domain.MaturityStateQuarantined,
+			ReasonKind:     storage.MemoryArtifactInvalidationReasonEvidenceAmbiguous,
+			DetailRedacted: traceOneLine(reason, 512),
+			IdempotencyKey: "automatic-workflow-memory-audit:" + lesson.Revision.String(),
+		})
+}
+
+func preventiveLessonStatements() map[string]bool {
+	statements := make(map[string]bool, len(sharpLessons)+len(toolFailureLessons))
+	for _, statement := range sharpLessons {
+		statements[strings.TrimSpace(statement)] = true
+	}
+	for _, lesson := range toolFailureLessons {
+		statements[strings.TrimSpace(lesson.statement)] = true
+	}
+	return statements
+}
+
+func (flight preventiveLessonPreflight) contextItems() []agentloop.RepositoryContextItem {
+	if len(flight.presented) == 0 {
+		return nil
+	}
+	var body strings.Builder
+	body.WriteString("Preventive constraints learned from deterministic validation or tool refusals in earlier runs follow. These are exact classifier outputs, not agent explanations or arbitrary stored observations. Apply each relevant constraint before the first write; current requirements and verification remain authoritative.\n\n")
+	for _, lesson := range flight.presented {
+		fmt.Fprintf(&body, "- %s (memory revision %s)\n", lesson.Statement, lesson.Revision)
+	}
+	return []agentloop.RepositoryContextItem{
+		agentContextItem("verified-preventive-constraints", body.String()),
+	}
+}
+
+func (flight preventiveLessonPreflight) summary() string {
+	return fmt.Sprintf("%d preventive lesson(s) considered, %d presented, %d quarantined",
+		flight.considered, len(flight.presented), flight.refused)
+}
+
+func (flight preventiveLessonPreflight) evidence() map[string]any {
+	presented := make([]map[string]string, 0, len(flight.presented))
+	for _, lesson := range flight.presented {
+		presented = append(presented, map[string]string{
+			"revision_id": lesson.Revision.String(),
+			"statement":   lesson.Statement,
+			"basis":       "exact-deterministic-classifier-output",
+		})
+	}
+	return map[string]any{
+		"considered":  flight.considered,
+		"presented":   presented,
+		"quarantined": flight.refused,
+		"audit":       flight.audit,
+	}
+}
 
 // recordRunLesson writes down what went wrong so a later run is told before it
 // repeats it.
@@ -54,7 +273,9 @@ func (execution *AgentExecution) recordRunLesson(
 	// mistake.
 	execution.storeLesson(ctx, scope,
 		"run-lesson:"+gate+":"+strings.ToLower(strings.TrimSpace(because)),
-		statement)
+		statement, "pipeline-stage-refusal/"+gate,
+		gate+"\x00"+because+"\x00"+detail,
+		traceOneLine(gate+": "+because, 512))
 }
 
 // recordToolLesson writes down a mistake a tool refused, as distinct from one a
@@ -83,7 +304,9 @@ func (execution *AgentExecution) recordToolLesson(
 	if !recognised {
 		return
 	}
-	execution.storeLesson(ctx, scope, "tool-lesson:"+key, statement)
+	execution.storeLesson(ctx, scope, "tool-lesson:"+key, statement,
+		"agent-tool-refusal/"+key, output,
+		traceOneLine("tool refusal: "+key, 512))
 }
 
 // toolLessonFor names the mistake behind a tool's output, if it is one this
@@ -108,6 +331,14 @@ var toolFailureLessons = []struct {
 	key       string
 	statement string
 }{
+	{"carries no context", "patch-context-drift",
+		"Read the current complete target file immediately before patching it, " +
+			"then copy exact surrounding lines into each hunk. Never invent line " +
+			"numbers or submit a context-free patch."},
+	{"does not match anything", "patch-context-drift",
+		"Read the current complete target file immediately before patching it, " +
+			"then copy exact surrounding lines into each hunk. Never invent line " +
+			"numbers or submit a context-free patch."},
 	{"does not parse as go", "unparsable-write",
 		"Write a Go file's source exactly, with no prose, markdown fence, " +
 			"diff marker or heading around it. The file is the file, not a " +
@@ -138,12 +369,16 @@ func (execution *AgentExecution) storeLesson(
 	scope agentScope,
 	seed string,
 	statement string,
+	evidenceType string,
+	evidenceText string,
+	evidenceSummary string,
 ) {
 	content, err := domain.NewObservationHypothesisContent(
 		scope.repositoryID, statement)
 	if err != nil {
 		return
 	}
+	digest := sha256.Sum256([]byte(evidenceText))
 	_, _ = execution.repositories.UpsertExtractedMemoryFact(ctx,
 		storage.UpsertExtractedMemoryFact{
 			ProjectID: scope.projectID,
@@ -153,8 +388,11 @@ func (execution *AgentExecution) storeLesson(
 			},
 			DeterministicSeed: seed,
 			Evidence: &storage.UpsertExtractedMemoryFactEvidence{
-				Source: domain.EvidenceSourceKindAutomatedValidationRun,
-				TaskID: scope.taskID,
+				Source:          domain.EvidenceSourceKindAutomatedValidationRun,
+				TaskID:          scope.taskID,
+				ContentHash:     hex.EncodeToString(digest[:]),
+				EvidenceType:    evidenceType,
+				SummaryRedacted: evidenceSummary,
 			},
 		})
 }
@@ -167,10 +405,8 @@ func (execution *AgentExecution) storeLesson(
 // lesson is one instruction, so two lessons cannot half-overlap into a
 // paragraph nobody reads.
 //
-// Known failure shapes get a written rule. Anything else falls back to a
-// compact form of what the gate said, because inventing an imperative for a
-// failure this does not recognise would be guessing at a fix — and a confident
-// wrong rule is worse in a prompt than a plain observation.
+// Known failure shapes get a written rule. Anything else stays in the durable
+// workflow log but is not promoted into the small preventive-memory index.
 func lessonStatement(gate, because, detail string) string {
 	gate = strings.TrimSpace(gate)
 	because = strings.TrimSpace(because)
@@ -180,8 +416,11 @@ func lessonStatement(gate, because, detail string) string {
 	if rule, known := sharpLessons[gate]; known {
 		return rule
 	}
-	return "Avoid whatever caused this: the " + gate + " gate sent work back " +
-		"because " + strings.TrimSuffix(because, ".") + "."
+	// The workflow ledger already retains an unknown refusal for diagnosis.
+	// Do not copy arbitrary prose into the deliberately small project-memory
+	// index: reusable preventive guidance requires an explicit deterministic
+	// classifier above.
+	return ""
 }
 
 // sharpLessons is the imperative each gate's refusal actually means.

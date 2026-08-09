@@ -191,6 +191,209 @@ func (x *RepositorySummary) GetRevision() uint64 {
 	return 0
 }
 
+// ProjectSummary is one listing row of the top of the hierarchy (FE-004).
+//
+// FE-004 requires a row to be worth reading and clickable, which means it
+// carries more than a name: the counts are what let a person tell 250 rows all
+// reading "Engine" apart, and they are the reason this is a summary rather than
+// a bare view.
+type ProjectSummary struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId *StableIdentity        `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name      *RedactedText          `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// description is unset when nobody has ever set one, and set-but-empty when
+	// somebody saved an empty one. Those are different facts about a project and
+	// collapsing them would lose the distinction migration 000042 exists to keep.
+	Description *RedactedText `protobuf:"bytes,3,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	// metadata_json is the project's structured forward-compatible record,
+	// always a well-formed JSON object (defaulting to "{}"). Nothing defines
+	// what keys are meaningful inside it yet -- FE-005 names what eventually
+	// lives here and says explicitly not to build it now.
+	MetadataJson  string                 `protobuf:"bytes,4,opt,name=metadata_json,json=metadataJson,proto3" json:"metadata_json,omitempty"`
+	Counts        *ProjectCounts         `protobuf:"bytes,5,opt,name=counts,proto3" json:"counts,omitempty"`
+	Revision      uint64                 `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectSummary) Reset() {
+	*x = ProjectSummary{}
+	mi := &file_codeflux_v1_resources_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectSummary) ProtoMessage() {}
+
+func (x *ProjectSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_codeflux_v1_resources_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectSummary.ProtoReflect.Descriptor instead.
+func (*ProjectSummary) Descriptor() ([]byte, []int) {
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ProjectSummary) GetProjectId() *StableIdentity {
+	if x != nil {
+		return x.ProjectId
+	}
+	return nil
+}
+
+func (x *ProjectSummary) GetName() *RedactedText {
+	if x != nil {
+		return x.Name
+	}
+	return nil
+}
+
+func (x *ProjectSummary) GetDescription() *RedactedText {
+	if x != nil {
+		return x.Description
+	}
+	return nil
+}
+
+func (x *ProjectSummary) GetMetadataJson() string {
+	if x != nil {
+		return x.MetadataJson
+	}
+	return ""
+}
+
+func (x *ProjectSummary) GetCounts() *ProjectCounts {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+func (x *ProjectSummary) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *ProjectSummary) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *ProjectSummary) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+// ProjectCounts is what one project holds, so a listing row says something a
+// directory name cannot.
+//
+// Every count is a bounded indexed read on the server. A zero is a real answer
+// and is reported as one -- a project with no threads is a normal, and often
+// interesting, state.
+type ProjectCounts struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Repositories    int64                  `protobuf:"varint,1,opt,name=repositories,proto3" json:"repositories,omitempty"`
+	Threads         int64                  `protobuf:"varint,2,opt,name=threads,proto3" json:"threads,omitempty"`
+	Tasks           int64                  `protobuf:"varint,3,opt,name=tasks,proto3" json:"tasks,omitempty"`
+	Artifacts       int64                  `protobuf:"varint,4,opt,name=artifacts,proto3" json:"artifacts,omitempty"`
+	RegisteredAtoms int64                  `protobuf:"varint,5,opt,name=registered_atoms,json=registeredAtoms,proto3" json:"registered_atoms,omitempty"`
+	MemoryArtifacts int64                  `protobuf:"varint,6,opt,name=memory_artifacts,json=memoryArtifacts,proto3" json:"memory_artifacts,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ProjectCounts) Reset() {
+	*x = ProjectCounts{}
+	mi := &file_codeflux_v1_resources_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectCounts) ProtoMessage() {}
+
+func (x *ProjectCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_codeflux_v1_resources_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectCounts.ProtoReflect.Descriptor instead.
+func (*ProjectCounts) Descriptor() ([]byte, []int) {
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ProjectCounts) GetRepositories() int64 {
+	if x != nil {
+		return x.Repositories
+	}
+	return 0
+}
+
+func (x *ProjectCounts) GetThreads() int64 {
+	if x != nil {
+		return x.Threads
+	}
+	return 0
+}
+
+func (x *ProjectCounts) GetTasks() int64 {
+	if x != nil {
+		return x.Tasks
+	}
+	return 0
+}
+
+func (x *ProjectCounts) GetArtifacts() int64 {
+	if x != nil {
+		return x.Artifacts
+	}
+	return 0
+}
+
+func (x *ProjectCounts) GetRegisteredAtoms() int64 {
+	if x != nil {
+		return x.RegisteredAtoms
+	}
+	return 0
+}
+
+func (x *ProjectCounts) GetMemoryArtifacts() int64 {
+	if x != nil {
+		return x.MemoryArtifacts
+	}
+	return 0
+}
+
 type ThreadView struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ThreadId    *StableIdentity        `protobuf:"bytes,1,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
@@ -213,7 +416,7 @@ type ThreadView struct {
 
 func (x *ThreadView) Reset() {
 	*x = ThreadView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[2]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -225,7 +428,7 @@ func (x *ThreadView) String() string {
 func (*ThreadView) ProtoMessage() {}
 
 func (x *ThreadView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[2]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -238,7 +441,7 @@ func (x *ThreadView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadView.ProtoReflect.Descriptor instead.
 func (*ThreadView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{2}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ThreadView) GetThreadId() *StableIdentity {
@@ -343,7 +546,7 @@ type MessageView struct {
 
 func (x *MessageView) Reset() {
 	*x = MessageView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[3]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -355,7 +558,7 @@ func (x *MessageView) String() string {
 func (*MessageView) ProtoMessage() {}
 
 func (x *MessageView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[3]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -368,7 +571,7 @@ func (x *MessageView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessageView.ProtoReflect.Descriptor instead.
 func (*MessageView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{3}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *MessageView) GetMessageId() *StableIdentity {
@@ -474,7 +677,7 @@ type TaskView struct {
 
 func (x *TaskView) Reset() {
 	*x = TaskView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[4]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -486,7 +689,7 @@ func (x *TaskView) String() string {
 func (*TaskView) ProtoMessage() {}
 
 func (x *TaskView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[4]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -499,7 +702,7 @@ func (x *TaskView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskView.ProtoReflect.Descriptor instead.
 func (*TaskView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{4}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TaskView) GetTaskId() *StableIdentity {
@@ -710,7 +913,7 @@ type TaskForecastView struct {
 
 func (x *TaskForecastView) Reset() {
 	*x = TaskForecastView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[5]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -722,7 +925,7 @@ func (x *TaskForecastView) String() string {
 func (*TaskForecastView) ProtoMessage() {}
 
 func (x *TaskForecastView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[5]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -735,7 +938,7 @@ func (x *TaskForecastView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskForecastView.ProtoReflect.Descriptor instead.
 func (*TaskForecastView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{5}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *TaskForecastView) GetAlgorithmVersion() string {
@@ -843,6 +1046,93 @@ func (x *TaskForecastView) GetRevision() uint64 {
 	return 0
 }
 
+// PlanRevisionView is the bounded approval projection of one immutable plan.
+// The detailed machine plan remains server-owned; clients receive the exact
+// revision and the redacted summary a person is being asked to approve.
+type PlanRevisionView struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	TaskId              *StableIdentity        `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Revision            uint64                 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	RequirementRevision uint64                 `protobuf:"varint,3,opt,name=requirement_revision,json=requirementRevision,proto3" json:"requirement_revision,omitempty"`
+	Summary             *RedactedText          `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	ApprovalRequired    bool                   `protobuf:"varint,5,opt,name=approval_required,json=approvalRequired,proto3" json:"approval_required,omitempty"`
+	SupersedesRevision  *uint64                `protobuf:"varint,6,opt,name=supersedes_revision,json=supersedesRevision,proto3,oneof" json:"supersedes_revision,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *PlanRevisionView) Reset() {
+	*x = PlanRevisionView{}
+	mi := &file_codeflux_v1_resources_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanRevisionView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanRevisionView) ProtoMessage() {}
+
+func (x *PlanRevisionView) ProtoReflect() protoreflect.Message {
+	mi := &file_codeflux_v1_resources_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanRevisionView.ProtoReflect.Descriptor instead.
+func (*PlanRevisionView) Descriptor() ([]byte, []int) {
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PlanRevisionView) GetTaskId() *StableIdentity {
+	if x != nil {
+		return x.TaskId
+	}
+	return nil
+}
+
+func (x *PlanRevisionView) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *PlanRevisionView) GetRequirementRevision() uint64 {
+	if x != nil {
+		return x.RequirementRevision
+	}
+	return 0
+}
+
+func (x *PlanRevisionView) GetSummary() *RedactedText {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
+func (x *PlanRevisionView) GetApprovalRequired() bool {
+	if x != nil {
+		return x.ApprovalRequired
+	}
+	return false
+}
+
+func (x *PlanRevisionView) GetSupersedesRevision() uint64 {
+	if x != nil && x.SupersedesRevision != nil {
+		return *x.SupersedesRevision
+	}
+	return 0
+}
+
 type BudgetView struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	BudgetId      *StableIdentity        `protobuf:"bytes,1,opt,name=budget_id,json=budgetId,proto3" json:"budget_id,omitempty"`
@@ -857,7 +1147,7 @@ type BudgetView struct {
 
 func (x *BudgetView) Reset() {
 	*x = BudgetView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[6]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -869,7 +1159,7 @@ func (x *BudgetView) String() string {
 func (*BudgetView) ProtoMessage() {}
 
 func (x *BudgetView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[6]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -882,7 +1172,7 @@ func (x *BudgetView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BudgetView.ProtoReflect.Descriptor instead.
 func (*BudgetView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{6}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *BudgetView) GetBudgetId() *StableIdentity {
@@ -952,7 +1242,7 @@ type GraphNodeView struct {
 
 func (x *GraphNodeView) Reset() {
 	*x = GraphNodeView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[7]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -964,7 +1254,7 @@ func (x *GraphNodeView) String() string {
 func (*GraphNodeView) ProtoMessage() {}
 
 func (x *GraphNodeView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[7]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -977,7 +1267,7 @@ func (x *GraphNodeView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphNodeView.ProtoReflect.Descriptor instead.
 func (*GraphNodeView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{7}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GraphNodeView) GetNodeId() *StableIdentity {
@@ -1114,7 +1404,7 @@ type GraphEdgeView struct {
 
 func (x *GraphEdgeView) Reset() {
 	*x = GraphEdgeView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[8]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1126,7 +1416,7 @@ func (x *GraphEdgeView) String() string {
 func (*GraphEdgeView) ProtoMessage() {}
 
 func (x *GraphEdgeView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[8]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1139,7 +1429,7 @@ func (x *GraphEdgeView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphEdgeView.ProtoReflect.Descriptor instead.
 func (*GraphEdgeView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{8}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GraphEdgeView) GetEdgeId() *StableIdentity {
@@ -1201,7 +1491,7 @@ type GraphPlanStepLinkView struct {
 
 func (x *GraphPlanStepLinkView) Reset() {
 	*x = GraphPlanStepLinkView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[9]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1213,7 +1503,7 @@ func (x *GraphPlanStepLinkView) String() string {
 func (*GraphPlanStepLinkView) ProtoMessage() {}
 
 func (x *GraphPlanStepLinkView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[9]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1226,7 +1516,7 @@ func (x *GraphPlanStepLinkView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphPlanStepLinkView.ProtoReflect.Descriptor instead.
 func (*GraphPlanStepLinkView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{9}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GraphPlanStepLinkView) GetPlanRevision() uint64 {
@@ -1258,7 +1548,7 @@ type GraphSourceLocationView struct {
 
 func (x *GraphSourceLocationView) Reset() {
 	*x = GraphSourceLocationView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[10]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1270,7 +1560,7 @@ func (x *GraphSourceLocationView) String() string {
 func (*GraphSourceLocationView) ProtoMessage() {}
 
 func (x *GraphSourceLocationView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[10]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1283,7 +1573,7 @@ func (x *GraphSourceLocationView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphSourceLocationView.ProtoReflect.Descriptor instead.
 func (*GraphSourceLocationView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{10}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GraphSourceLocationView) GetRepositoryId() *StableIdentity {
@@ -1351,7 +1641,7 @@ type GraphLayoutHintView struct {
 
 func (x *GraphLayoutHintView) Reset() {
 	*x = GraphLayoutHintView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[11]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1363,7 +1653,7 @@ func (x *GraphLayoutHintView) String() string {
 func (*GraphLayoutHintView) ProtoMessage() {}
 
 func (x *GraphLayoutHintView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[11]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1376,7 +1666,7 @@ func (x *GraphLayoutHintView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphLayoutHintView.ProtoReflect.Descriptor instead.
 func (*GraphLayoutHintView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{11}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GraphLayoutHintView) GetAlgorithm() string {
@@ -1458,7 +1748,7 @@ type GraphSliceView struct {
 
 func (x *GraphSliceView) Reset() {
 	*x = GraphSliceView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[12]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1470,7 +1760,7 @@ func (x *GraphSliceView) String() string {
 func (*GraphSliceView) ProtoMessage() {}
 
 func (x *GraphSliceView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[12]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1483,7 +1773,7 @@ func (x *GraphSliceView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphSliceView.ProtoReflect.Descriptor instead.
 func (*GraphSliceView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{12}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GraphSliceView) GetGraphId() *StableIdentity {
@@ -1606,7 +1896,7 @@ type GraphRevisionChangeView struct {
 
 func (x *GraphRevisionChangeView) Reset() {
 	*x = GraphRevisionChangeView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[13]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1618,7 +1908,7 @@ func (x *GraphRevisionChangeView) String() string {
 func (*GraphRevisionChangeView) ProtoMessage() {}
 
 func (x *GraphRevisionChangeView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[13]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1631,7 +1921,7 @@ func (x *GraphRevisionChangeView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraphRevisionChangeView.ProtoReflect.Descriptor instead.
 func (*GraphRevisionChangeView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{13}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GraphRevisionChangeView) GetEntityKind() string {
@@ -1698,7 +1988,7 @@ type DiffSummaryView struct {
 
 func (x *DiffSummaryView) Reset() {
 	*x = DiffSummaryView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[14]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1710,7 +2000,7 @@ func (x *DiffSummaryView) String() string {
 func (*DiffSummaryView) ProtoMessage() {}
 
 func (x *DiffSummaryView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[14]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1723,7 +2013,7 @@ func (x *DiffSummaryView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffSummaryView.ProtoReflect.Descriptor instead.
 func (*DiffSummaryView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{14}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DiffSummaryView) GetTaskId() *StableIdentity {
@@ -1787,7 +2077,7 @@ type ValidationItemView struct {
 
 func (x *ValidationItemView) Reset() {
 	*x = ValidationItemView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[15]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1799,7 +2089,7 @@ func (x *ValidationItemView) String() string {
 func (*ValidationItemView) ProtoMessage() {}
 
 func (x *ValidationItemView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[15]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1812,7 +2102,7 @@ func (x *ValidationItemView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidationItemView.ProtoReflect.Descriptor instead.
 func (*ValidationItemView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{15}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ValidationItemView) GetValidationId() *StableIdentity {
@@ -1856,7 +2146,7 @@ type ValidationReportView struct {
 
 func (x *ValidationReportView) Reset() {
 	*x = ValidationReportView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[16]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1868,7 +2158,7 @@ func (x *ValidationReportView) String() string {
 func (*ValidationReportView) ProtoMessage() {}
 
 func (x *ValidationReportView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[16]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1881,7 +2171,7 @@ func (x *ValidationReportView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidationReportView.ProtoReflect.Descriptor instead.
 func (*ValidationReportView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{16}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ValidationReportView) GetTaskId() *StableIdentity {
@@ -1932,7 +2222,7 @@ type ModelView struct {
 
 func (x *ModelView) Reset() {
 	*x = ModelView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[17]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1944,7 +2234,7 @@ func (x *ModelView) String() string {
 func (*ModelView) ProtoMessage() {}
 
 func (x *ModelView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[17]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1957,7 +2247,7 @@ func (x *ModelView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelView.ProtoReflect.Descriptor instead.
 func (*ModelView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{17}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ModelView) GetProviderId() *StableIdentity {
@@ -2008,7 +2298,7 @@ type PolicyView struct {
 
 func (x *PolicyView) Reset() {
 	*x = PolicyView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[18]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2020,7 +2310,7 @@ func (x *PolicyView) String() string {
 func (*PolicyView) ProtoMessage() {}
 
 func (x *PolicyView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[18]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2033,7 +2323,7 @@ func (x *PolicyView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyView.ProtoReflect.Descriptor instead.
 func (*PolicyView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{18}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PolicyView) GetPreset() string {
@@ -2084,7 +2374,7 @@ type ProviderView struct {
 
 func (x *ProviderView) Reset() {
 	*x = ProviderView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[19]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2096,7 +2386,7 @@ func (x *ProviderView) String() string {
 func (*ProviderView) ProtoMessage() {}
 
 func (x *ProviderView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[19]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2109,7 +2399,7 @@ func (x *ProviderView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderView.ProtoReflect.Descriptor instead.
 func (*ProviderView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{19}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ProviderView) GetProviderId() *StableIdentity {
@@ -2166,7 +2456,27 @@ const file_codeflux_v1_resources_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x02 \x01(\v2\x19.codeflux.v1.RedactedTextR\vdisplayName\x12)\n" +
 	"\x04root\x18\x03 \x01(\v2\x15.codeflux.v1.SafePathR\x04root\x12+\n" +
 	"\x03git\x18\x04 \x01(\v2\x19.codeflux.v1.GitStateViewR\x03git\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\x04R\brevision\"\xb8\x04\n" +
+	"\brevision\x18\x05 \x01(\x04R\brevision\"\xb8\x03\n" +
+	"\x0eProjectSummary\x12:\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\v2\x1b.codeflux.v1.StableIdentityR\tprojectId\x12-\n" +
+	"\x04name\x18\x02 \x01(\v2\x19.codeflux.v1.RedactedTextR\x04name\x12@\n" +
+	"\vdescription\x18\x03 \x01(\v2\x19.codeflux.v1.RedactedTextH\x00R\vdescription\x88\x01\x01\x12#\n" +
+	"\rmetadata_json\x18\x04 \x01(\tR\fmetadataJson\x122\n" +
+	"\x06counts\x18\x05 \x01(\v2\x1a.codeflux.v1.ProjectCountsR\x06counts\x12\x1a\n" +
+	"\brevision\x18\x06 \x01(\x04R\brevision\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtB\x0e\n" +
+	"\f_description\"\xd7\x01\n" +
+	"\rProjectCounts\x12\"\n" +
+	"\frepositories\x18\x01 \x01(\x03R\frepositories\x12\x18\n" +
+	"\athreads\x18\x02 \x01(\x03R\athreads\x12\x14\n" +
+	"\x05tasks\x18\x03 \x01(\x03R\x05tasks\x12\x1c\n" +
+	"\tartifacts\x18\x04 \x01(\x03R\tartifacts\x12)\n" +
+	"\x10registered_atoms\x18\x05 \x01(\x03R\x0fregisteredAtoms\x12)\n" +
+	"\x10memory_artifacts\x18\x06 \x01(\x03R\x0fmemoryArtifacts\"\xb8\x04\n" +
 	"\n" +
 	"ThreadView\x128\n" +
 	"\tthread_id\x18\x01 \x01(\v2\x1b.codeflux.v1.StableIdentityR\bthreadId\x12>\n" +
@@ -2250,7 +2560,15 @@ const file_codeflux_v1_resources_proto_rawDesc = "" +
 	"\fprice_source\x18\f \x01(\tR\vpriceSource\x12F\n" +
 	"\x11price_captured_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\x0fpriceCapturedAt\x12/\n" +
 	"\x13uncertainty_reasons\x18\x0e \x03(\tR\x12uncertaintyReasons\x12\x1a\n" +
-	"\brevision\x18\x0f \x01(\x04R\brevision\"\xa7\x02\n" +
+	"\brevision\x18\x0f \x01(\x04R\brevision\"\xc7\x02\n" +
+	"\x10PlanRevisionView\x124\n" +
+	"\atask_id\x18\x01 \x01(\v2\x1b.codeflux.v1.StableIdentityR\x06taskId\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x04R\brevision\x121\n" +
+	"\x14requirement_revision\x18\x03 \x01(\x04R\x13requirementRevision\x123\n" +
+	"\asummary\x18\x04 \x01(\v2\x19.codeflux.v1.RedactedTextR\asummary\x12+\n" +
+	"\x11approval_required\x18\x05 \x01(\bR\x10approvalRequired\x124\n" +
+	"\x13supersedes_revision\x18\x06 \x01(\x04H\x00R\x12supersedesRevision\x88\x01\x01B\x16\n" +
+	"\x14_supersedes_revision\"\xa7\x02\n" +
 	"\n" +
 	"BudgetView\x128\n" +
 	"\tbudget_id\x18\x01 \x01(\v2\x1b.codeflux.v1.StableIdentityR\bbudgetId\x124\n" +
@@ -2408,129 +2726,140 @@ func file_codeflux_v1_resources_proto_rawDescGZIP() []byte {
 	return file_codeflux_v1_resources_proto_rawDescData
 }
 
-var file_codeflux_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_codeflux_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_codeflux_v1_resources_proto_goTypes = []any{
 	(*WorkspaceView)(nil),           // 0: codeflux.v1.WorkspaceView
 	(*RepositorySummary)(nil),       // 1: codeflux.v1.RepositorySummary
-	(*ThreadView)(nil),              // 2: codeflux.v1.ThreadView
-	(*MessageView)(nil),             // 3: codeflux.v1.MessageView
-	(*TaskView)(nil),                // 4: codeflux.v1.TaskView
-	(*TaskForecastView)(nil),        // 5: codeflux.v1.TaskForecastView
-	(*BudgetView)(nil),              // 6: codeflux.v1.BudgetView
-	(*GraphNodeView)(nil),           // 7: codeflux.v1.GraphNodeView
-	(*GraphEdgeView)(nil),           // 8: codeflux.v1.GraphEdgeView
-	(*GraphPlanStepLinkView)(nil),   // 9: codeflux.v1.GraphPlanStepLinkView
-	(*GraphSourceLocationView)(nil), // 10: codeflux.v1.GraphSourceLocationView
-	(*GraphLayoutHintView)(nil),     // 11: codeflux.v1.GraphLayoutHintView
-	(*GraphSliceView)(nil),          // 12: codeflux.v1.GraphSliceView
-	(*GraphRevisionChangeView)(nil), // 13: codeflux.v1.GraphRevisionChangeView
-	(*DiffSummaryView)(nil),         // 14: codeflux.v1.DiffSummaryView
-	(*ValidationItemView)(nil),      // 15: codeflux.v1.ValidationItemView
-	(*ValidationReportView)(nil),    // 16: codeflux.v1.ValidationReportView
-	(*ModelView)(nil),               // 17: codeflux.v1.ModelView
-	(*PolicyView)(nil),              // 18: codeflux.v1.PolicyView
-	(*ProviderView)(nil),            // 19: codeflux.v1.ProviderView
-	(*StableIdentity)(nil),          // 20: codeflux.v1.StableIdentity
-	(*SafePath)(nil),                // 21: codeflux.v1.SafePath
-	(*GitStateView)(nil),            // 22: codeflux.v1.GitStateView
-	(*RedactedText)(nil),            // 23: codeflux.v1.RedactedText
-	(*timestamppb.Timestamp)(nil),   // 24: google.protobuf.Timestamp
-	(*Money)(nil),                   // 25: codeflux.v1.Money
-	(*TokenAmount)(nil),             // 26: codeflux.v1.TokenAmount
-	(*durationpb.Duration)(nil),     // 27: google.protobuf.Duration
+	(*ProjectSummary)(nil),          // 2: codeflux.v1.ProjectSummary
+	(*ProjectCounts)(nil),           // 3: codeflux.v1.ProjectCounts
+	(*ThreadView)(nil),              // 4: codeflux.v1.ThreadView
+	(*MessageView)(nil),             // 5: codeflux.v1.MessageView
+	(*TaskView)(nil),                // 6: codeflux.v1.TaskView
+	(*TaskForecastView)(nil),        // 7: codeflux.v1.TaskForecastView
+	(*PlanRevisionView)(nil),        // 8: codeflux.v1.PlanRevisionView
+	(*BudgetView)(nil),              // 9: codeflux.v1.BudgetView
+	(*GraphNodeView)(nil),           // 10: codeflux.v1.GraphNodeView
+	(*GraphEdgeView)(nil),           // 11: codeflux.v1.GraphEdgeView
+	(*GraphPlanStepLinkView)(nil),   // 12: codeflux.v1.GraphPlanStepLinkView
+	(*GraphSourceLocationView)(nil), // 13: codeflux.v1.GraphSourceLocationView
+	(*GraphLayoutHintView)(nil),     // 14: codeflux.v1.GraphLayoutHintView
+	(*GraphSliceView)(nil),          // 15: codeflux.v1.GraphSliceView
+	(*GraphRevisionChangeView)(nil), // 16: codeflux.v1.GraphRevisionChangeView
+	(*DiffSummaryView)(nil),         // 17: codeflux.v1.DiffSummaryView
+	(*ValidationItemView)(nil),      // 18: codeflux.v1.ValidationItemView
+	(*ValidationReportView)(nil),    // 19: codeflux.v1.ValidationReportView
+	(*ModelView)(nil),               // 20: codeflux.v1.ModelView
+	(*PolicyView)(nil),              // 21: codeflux.v1.PolicyView
+	(*ProviderView)(nil),            // 22: codeflux.v1.ProviderView
+	(*StableIdentity)(nil),          // 23: codeflux.v1.StableIdentity
+	(*SafePath)(nil),                // 24: codeflux.v1.SafePath
+	(*GitStateView)(nil),            // 25: codeflux.v1.GitStateView
+	(*RedactedText)(nil),            // 26: codeflux.v1.RedactedText
+	(*timestamppb.Timestamp)(nil),   // 27: google.protobuf.Timestamp
+	(*Money)(nil),                   // 28: codeflux.v1.Money
+	(*TokenAmount)(nil),             // 29: codeflux.v1.TokenAmount
+	(*durationpb.Duration)(nil),     // 30: google.protobuf.Duration
 }
 var file_codeflux_v1_resources_proto_depIdxs = []int32{
-	20, // 0: codeflux.v1.WorkspaceView.workspace_id:type_name -> codeflux.v1.StableIdentity
-	20, // 1: codeflux.v1.WorkspaceView.repository_id:type_name -> codeflux.v1.StableIdentity
-	21, // 2: codeflux.v1.WorkspaceView.root:type_name -> codeflux.v1.SafePath
-	22, // 3: codeflux.v1.WorkspaceView.git:type_name -> codeflux.v1.GitStateView
-	23, // 4: codeflux.v1.WorkspaceView.warnings:type_name -> codeflux.v1.RedactedText
-	24, // 5: codeflux.v1.WorkspaceView.observed_at:type_name -> google.protobuf.Timestamp
-	20, // 6: codeflux.v1.RepositorySummary.repository_id:type_name -> codeflux.v1.StableIdentity
-	23, // 7: codeflux.v1.RepositorySummary.display_name:type_name -> codeflux.v1.RedactedText
-	21, // 8: codeflux.v1.RepositorySummary.root:type_name -> codeflux.v1.SafePath
-	22, // 9: codeflux.v1.RepositorySummary.git:type_name -> codeflux.v1.GitStateView
-	20, // 10: codeflux.v1.ThreadView.thread_id:type_name -> codeflux.v1.StableIdentity
-	20, // 11: codeflux.v1.ThreadView.workspace_id:type_name -> codeflux.v1.StableIdentity
-	23, // 12: codeflux.v1.ThreadView.title:type_name -> codeflux.v1.RedactedText
-	24, // 13: codeflux.v1.ThreadView.updated_at:type_name -> google.protobuf.Timestamp
-	20, // 14: codeflux.v1.ThreadView.session_id:type_name -> codeflux.v1.StableIdentity
-	20, // 15: codeflux.v1.ThreadView.task_id:type_name -> codeflux.v1.StableIdentity
-	20, // 16: codeflux.v1.ThreadView.project_id:type_name -> codeflux.v1.StableIdentity
-	20, // 17: codeflux.v1.MessageView.message_id:type_name -> codeflux.v1.StableIdentity
-	20, // 18: codeflux.v1.MessageView.thread_id:type_name -> codeflux.v1.StableIdentity
-	23, // 19: codeflux.v1.MessageView.body:type_name -> codeflux.v1.RedactedText
-	21, // 20: codeflux.v1.MessageView.attachments:type_name -> codeflux.v1.SafePath
-	24, // 21: codeflux.v1.MessageView.created_at:type_name -> google.protobuf.Timestamp
-	20, // 22: codeflux.v1.MessageView.attachment_ids:type_name -> codeflux.v1.StableIdentity
-	20, // 23: codeflux.v1.TaskView.task_id:type_name -> codeflux.v1.StableIdentity
-	20, // 24: codeflux.v1.TaskView.thread_id:type_name -> codeflux.v1.StableIdentity
-	20, // 25: codeflux.v1.TaskView.session_id:type_name -> codeflux.v1.StableIdentity
-	23, // 26: codeflux.v1.TaskView.summary:type_name -> codeflux.v1.RedactedText
-	25, // 27: codeflux.v1.TaskView.actual_cost:type_name -> codeflux.v1.Money
-	25, // 28: codeflux.v1.TaskView.hard_budget:type_name -> codeflux.v1.Money
-	26, // 29: codeflux.v1.TaskView.actual_tokens:type_name -> codeflux.v1.TokenAmount
-	27, // 30: codeflux.v1.TaskView.elapsed:type_name -> google.protobuf.Duration
-	24, // 31: codeflux.v1.TaskView.updated_at:type_name -> google.protobuf.Timestamp
-	5,  // 32: codeflux.v1.TaskView.forecast:type_name -> codeflux.v1.TaskForecastView
-	25, // 33: codeflux.v1.TaskView.remaining_hard_budget:type_name -> codeflux.v1.Money
-	25, // 34: codeflux.v1.TaskView.warning_threshold:type_name -> codeflux.v1.Money
-	20, // 35: codeflux.v1.TaskView.latest_checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	25, // 36: codeflux.v1.TaskForecastView.cost_p50:type_name -> codeflux.v1.Money
-	25, // 37: codeflux.v1.TaskForecastView.cost_p90:type_name -> codeflux.v1.Money
-	24, // 38: codeflux.v1.TaskForecastView.price_captured_at:type_name -> google.protobuf.Timestamp
-	20, // 39: codeflux.v1.BudgetView.budget_id:type_name -> codeflux.v1.StableIdentity
-	20, // 40: codeflux.v1.BudgetView.task_id:type_name -> codeflux.v1.StableIdentity
-	25, // 41: codeflux.v1.BudgetView.hard_limit:type_name -> codeflux.v1.Money
-	25, // 42: codeflux.v1.BudgetView.reserved:type_name -> codeflux.v1.Money
-	25, // 43: codeflux.v1.BudgetView.actual:type_name -> codeflux.v1.Money
-	20, // 44: codeflux.v1.GraphNodeView.node_id:type_name -> codeflux.v1.StableIdentity
-	23, // 45: codeflux.v1.GraphNodeView.label:type_name -> codeflux.v1.RedactedText
-	21, // 46: codeflux.v1.GraphNodeView.source_path:type_name -> codeflux.v1.SafePath
-	23, // 47: codeflux.v1.GraphNodeView.contract_purpose:type_name -> codeflux.v1.RedactedText
-	23, // 48: codeflux.v1.GraphNodeView.contract_inputs:type_name -> codeflux.v1.RedactedText
-	23, // 49: codeflux.v1.GraphNodeView.contract_outputs:type_name -> codeflux.v1.RedactedText
-	23, // 50: codeflux.v1.GraphNodeView.contract_effects:type_name -> codeflux.v1.RedactedText
-	20, // 51: codeflux.v1.GraphNodeView.related_message_ids:type_name -> codeflux.v1.StableIdentity
-	20, // 52: codeflux.v1.GraphNodeView.event_ids:type_name -> codeflux.v1.StableIdentity
-	9,  // 53: codeflux.v1.GraphNodeView.plan_steps:type_name -> codeflux.v1.GraphPlanStepLinkView
-	10, // 54: codeflux.v1.GraphNodeView.source_locations:type_name -> codeflux.v1.GraphSourceLocationView
-	11, // 55: codeflux.v1.GraphNodeView.layout:type_name -> codeflux.v1.GraphLayoutHintView
-	20, // 56: codeflux.v1.GraphEdgeView.edge_id:type_name -> codeflux.v1.StableIdentity
-	20, // 57: codeflux.v1.GraphEdgeView.from_node_id:type_name -> codeflux.v1.StableIdentity
-	20, // 58: codeflux.v1.GraphEdgeView.to_node_id:type_name -> codeflux.v1.StableIdentity
-	20, // 59: codeflux.v1.GraphEdgeView.event_ids:type_name -> codeflux.v1.StableIdentity
-	9,  // 60: codeflux.v1.GraphEdgeView.plan_steps:type_name -> codeflux.v1.GraphPlanStepLinkView
-	20, // 61: codeflux.v1.GraphSourceLocationView.repository_id:type_name -> codeflux.v1.StableIdentity
-	21, // 62: codeflux.v1.GraphSourceLocationView.repository_relative_path:type_name -> codeflux.v1.SafePath
-	20, // 63: codeflux.v1.GraphSliceView.graph_id:type_name -> codeflux.v1.StableIdentity
-	20, // 64: codeflux.v1.GraphSliceView.graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	20, // 65: codeflux.v1.GraphSliceView.task_id:type_name -> codeflux.v1.StableIdentity
-	7,  // 66: codeflux.v1.GraphSliceView.nodes:type_name -> codeflux.v1.GraphNodeView
-	8,  // 67: codeflux.v1.GraphSliceView.edges:type_name -> codeflux.v1.GraphEdgeView
-	24, // 68: codeflux.v1.GraphSliceView.created_at:type_name -> google.protobuf.Timestamp
-	20, // 69: codeflux.v1.GraphSliceView.parent_graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	7,  // 70: codeflux.v1.GraphRevisionChangeView.before_node:type_name -> codeflux.v1.GraphNodeView
-	7,  // 71: codeflux.v1.GraphRevisionChangeView.after_node:type_name -> codeflux.v1.GraphNodeView
-	8,  // 72: codeflux.v1.GraphRevisionChangeView.before_edge:type_name -> codeflux.v1.GraphEdgeView
-	8,  // 73: codeflux.v1.GraphRevisionChangeView.after_edge:type_name -> codeflux.v1.GraphEdgeView
-	20, // 74: codeflux.v1.DiffSummaryView.task_id:type_name -> codeflux.v1.StableIdentity
-	23, // 75: codeflux.v1.DiffSummaryView.summary:type_name -> codeflux.v1.RedactedText
-	20, // 76: codeflux.v1.ValidationItemView.validation_id:type_name -> codeflux.v1.StableIdentity
-	23, // 77: codeflux.v1.ValidationItemView.summary:type_name -> codeflux.v1.RedactedText
-	20, // 78: codeflux.v1.ValidationReportView.task_id:type_name -> codeflux.v1.StableIdentity
-	15, // 79: codeflux.v1.ValidationReportView.items:type_name -> codeflux.v1.ValidationItemView
-	23, // 80: codeflux.v1.ValidationReportView.summary:type_name -> codeflux.v1.RedactedText
-	20, // 81: codeflux.v1.ModelView.provider_id:type_name -> codeflux.v1.StableIdentity
-	23, // 82: codeflux.v1.ModelView.display_name:type_name -> codeflux.v1.RedactedText
-	27, // 83: codeflux.v1.ModelView.default_timeout:type_name -> google.protobuf.Duration
-	20, // 84: codeflux.v1.ProviderView.provider_id:type_name -> codeflux.v1.StableIdentity
-	23, // 85: codeflux.v1.ProviderView.display_name:type_name -> codeflux.v1.RedactedText
-	86, // [86:86] is the sub-list for method output_type
-	86, // [86:86] is the sub-list for method input_type
-	86, // [86:86] is the sub-list for extension type_name
-	86, // [86:86] is the sub-list for extension extendee
-	0,  // [0:86] is the sub-list for field type_name
+	23, // 0: codeflux.v1.WorkspaceView.workspace_id:type_name -> codeflux.v1.StableIdentity
+	23, // 1: codeflux.v1.WorkspaceView.repository_id:type_name -> codeflux.v1.StableIdentity
+	24, // 2: codeflux.v1.WorkspaceView.root:type_name -> codeflux.v1.SafePath
+	25, // 3: codeflux.v1.WorkspaceView.git:type_name -> codeflux.v1.GitStateView
+	26, // 4: codeflux.v1.WorkspaceView.warnings:type_name -> codeflux.v1.RedactedText
+	27, // 5: codeflux.v1.WorkspaceView.observed_at:type_name -> google.protobuf.Timestamp
+	23, // 6: codeflux.v1.RepositorySummary.repository_id:type_name -> codeflux.v1.StableIdentity
+	26, // 7: codeflux.v1.RepositorySummary.display_name:type_name -> codeflux.v1.RedactedText
+	24, // 8: codeflux.v1.RepositorySummary.root:type_name -> codeflux.v1.SafePath
+	25, // 9: codeflux.v1.RepositorySummary.git:type_name -> codeflux.v1.GitStateView
+	23, // 10: codeflux.v1.ProjectSummary.project_id:type_name -> codeflux.v1.StableIdentity
+	26, // 11: codeflux.v1.ProjectSummary.name:type_name -> codeflux.v1.RedactedText
+	26, // 12: codeflux.v1.ProjectSummary.description:type_name -> codeflux.v1.RedactedText
+	3,  // 13: codeflux.v1.ProjectSummary.counts:type_name -> codeflux.v1.ProjectCounts
+	27, // 14: codeflux.v1.ProjectSummary.created_at:type_name -> google.protobuf.Timestamp
+	27, // 15: codeflux.v1.ProjectSummary.updated_at:type_name -> google.protobuf.Timestamp
+	23, // 16: codeflux.v1.ThreadView.thread_id:type_name -> codeflux.v1.StableIdentity
+	23, // 17: codeflux.v1.ThreadView.workspace_id:type_name -> codeflux.v1.StableIdentity
+	26, // 18: codeflux.v1.ThreadView.title:type_name -> codeflux.v1.RedactedText
+	27, // 19: codeflux.v1.ThreadView.updated_at:type_name -> google.protobuf.Timestamp
+	23, // 20: codeflux.v1.ThreadView.session_id:type_name -> codeflux.v1.StableIdentity
+	23, // 21: codeflux.v1.ThreadView.task_id:type_name -> codeflux.v1.StableIdentity
+	23, // 22: codeflux.v1.ThreadView.project_id:type_name -> codeflux.v1.StableIdentity
+	23, // 23: codeflux.v1.MessageView.message_id:type_name -> codeflux.v1.StableIdentity
+	23, // 24: codeflux.v1.MessageView.thread_id:type_name -> codeflux.v1.StableIdentity
+	26, // 25: codeflux.v1.MessageView.body:type_name -> codeflux.v1.RedactedText
+	24, // 26: codeflux.v1.MessageView.attachments:type_name -> codeflux.v1.SafePath
+	27, // 27: codeflux.v1.MessageView.created_at:type_name -> google.protobuf.Timestamp
+	23, // 28: codeflux.v1.MessageView.attachment_ids:type_name -> codeflux.v1.StableIdentity
+	23, // 29: codeflux.v1.TaskView.task_id:type_name -> codeflux.v1.StableIdentity
+	23, // 30: codeflux.v1.TaskView.thread_id:type_name -> codeflux.v1.StableIdentity
+	23, // 31: codeflux.v1.TaskView.session_id:type_name -> codeflux.v1.StableIdentity
+	26, // 32: codeflux.v1.TaskView.summary:type_name -> codeflux.v1.RedactedText
+	28, // 33: codeflux.v1.TaskView.actual_cost:type_name -> codeflux.v1.Money
+	28, // 34: codeflux.v1.TaskView.hard_budget:type_name -> codeflux.v1.Money
+	29, // 35: codeflux.v1.TaskView.actual_tokens:type_name -> codeflux.v1.TokenAmount
+	30, // 36: codeflux.v1.TaskView.elapsed:type_name -> google.protobuf.Duration
+	27, // 37: codeflux.v1.TaskView.updated_at:type_name -> google.protobuf.Timestamp
+	7,  // 38: codeflux.v1.TaskView.forecast:type_name -> codeflux.v1.TaskForecastView
+	28, // 39: codeflux.v1.TaskView.remaining_hard_budget:type_name -> codeflux.v1.Money
+	28, // 40: codeflux.v1.TaskView.warning_threshold:type_name -> codeflux.v1.Money
+	23, // 41: codeflux.v1.TaskView.latest_checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	28, // 42: codeflux.v1.TaskForecastView.cost_p50:type_name -> codeflux.v1.Money
+	28, // 43: codeflux.v1.TaskForecastView.cost_p90:type_name -> codeflux.v1.Money
+	27, // 44: codeflux.v1.TaskForecastView.price_captured_at:type_name -> google.protobuf.Timestamp
+	23, // 45: codeflux.v1.PlanRevisionView.task_id:type_name -> codeflux.v1.StableIdentity
+	26, // 46: codeflux.v1.PlanRevisionView.summary:type_name -> codeflux.v1.RedactedText
+	23, // 47: codeflux.v1.BudgetView.budget_id:type_name -> codeflux.v1.StableIdentity
+	23, // 48: codeflux.v1.BudgetView.task_id:type_name -> codeflux.v1.StableIdentity
+	28, // 49: codeflux.v1.BudgetView.hard_limit:type_name -> codeflux.v1.Money
+	28, // 50: codeflux.v1.BudgetView.reserved:type_name -> codeflux.v1.Money
+	28, // 51: codeflux.v1.BudgetView.actual:type_name -> codeflux.v1.Money
+	23, // 52: codeflux.v1.GraphNodeView.node_id:type_name -> codeflux.v1.StableIdentity
+	26, // 53: codeflux.v1.GraphNodeView.label:type_name -> codeflux.v1.RedactedText
+	24, // 54: codeflux.v1.GraphNodeView.source_path:type_name -> codeflux.v1.SafePath
+	26, // 55: codeflux.v1.GraphNodeView.contract_purpose:type_name -> codeflux.v1.RedactedText
+	26, // 56: codeflux.v1.GraphNodeView.contract_inputs:type_name -> codeflux.v1.RedactedText
+	26, // 57: codeflux.v1.GraphNodeView.contract_outputs:type_name -> codeflux.v1.RedactedText
+	26, // 58: codeflux.v1.GraphNodeView.contract_effects:type_name -> codeflux.v1.RedactedText
+	23, // 59: codeflux.v1.GraphNodeView.related_message_ids:type_name -> codeflux.v1.StableIdentity
+	23, // 60: codeflux.v1.GraphNodeView.event_ids:type_name -> codeflux.v1.StableIdentity
+	12, // 61: codeflux.v1.GraphNodeView.plan_steps:type_name -> codeflux.v1.GraphPlanStepLinkView
+	13, // 62: codeflux.v1.GraphNodeView.source_locations:type_name -> codeflux.v1.GraphSourceLocationView
+	14, // 63: codeflux.v1.GraphNodeView.layout:type_name -> codeflux.v1.GraphLayoutHintView
+	23, // 64: codeflux.v1.GraphEdgeView.edge_id:type_name -> codeflux.v1.StableIdentity
+	23, // 65: codeflux.v1.GraphEdgeView.from_node_id:type_name -> codeflux.v1.StableIdentity
+	23, // 66: codeflux.v1.GraphEdgeView.to_node_id:type_name -> codeflux.v1.StableIdentity
+	23, // 67: codeflux.v1.GraphEdgeView.event_ids:type_name -> codeflux.v1.StableIdentity
+	12, // 68: codeflux.v1.GraphEdgeView.plan_steps:type_name -> codeflux.v1.GraphPlanStepLinkView
+	23, // 69: codeflux.v1.GraphSourceLocationView.repository_id:type_name -> codeflux.v1.StableIdentity
+	24, // 70: codeflux.v1.GraphSourceLocationView.repository_relative_path:type_name -> codeflux.v1.SafePath
+	23, // 71: codeflux.v1.GraphSliceView.graph_id:type_name -> codeflux.v1.StableIdentity
+	23, // 72: codeflux.v1.GraphSliceView.graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	23, // 73: codeflux.v1.GraphSliceView.task_id:type_name -> codeflux.v1.StableIdentity
+	10, // 74: codeflux.v1.GraphSliceView.nodes:type_name -> codeflux.v1.GraphNodeView
+	11, // 75: codeflux.v1.GraphSliceView.edges:type_name -> codeflux.v1.GraphEdgeView
+	27, // 76: codeflux.v1.GraphSliceView.created_at:type_name -> google.protobuf.Timestamp
+	23, // 77: codeflux.v1.GraphSliceView.parent_graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	10, // 78: codeflux.v1.GraphRevisionChangeView.before_node:type_name -> codeflux.v1.GraphNodeView
+	10, // 79: codeflux.v1.GraphRevisionChangeView.after_node:type_name -> codeflux.v1.GraphNodeView
+	11, // 80: codeflux.v1.GraphRevisionChangeView.before_edge:type_name -> codeflux.v1.GraphEdgeView
+	11, // 81: codeflux.v1.GraphRevisionChangeView.after_edge:type_name -> codeflux.v1.GraphEdgeView
+	23, // 82: codeflux.v1.DiffSummaryView.task_id:type_name -> codeflux.v1.StableIdentity
+	26, // 83: codeflux.v1.DiffSummaryView.summary:type_name -> codeflux.v1.RedactedText
+	23, // 84: codeflux.v1.ValidationItemView.validation_id:type_name -> codeflux.v1.StableIdentity
+	26, // 85: codeflux.v1.ValidationItemView.summary:type_name -> codeflux.v1.RedactedText
+	23, // 86: codeflux.v1.ValidationReportView.task_id:type_name -> codeflux.v1.StableIdentity
+	18, // 87: codeflux.v1.ValidationReportView.items:type_name -> codeflux.v1.ValidationItemView
+	26, // 88: codeflux.v1.ValidationReportView.summary:type_name -> codeflux.v1.RedactedText
+	23, // 89: codeflux.v1.ModelView.provider_id:type_name -> codeflux.v1.StableIdentity
+	26, // 90: codeflux.v1.ModelView.display_name:type_name -> codeflux.v1.RedactedText
+	30, // 91: codeflux.v1.ModelView.default_timeout:type_name -> google.protobuf.Duration
+	23, // 92: codeflux.v1.ProviderView.provider_id:type_name -> codeflux.v1.StableIdentity
+	26, // 93: codeflux.v1.ProviderView.display_name:type_name -> codeflux.v1.RedactedText
+	94, // [94:94] is the sub-list for method output_type
+	94, // [94:94] is the sub-list for method input_type
+	94, // [94:94] is the sub-list for extension type_name
+	94, // [94:94] is the sub-list for extension extendee
+	0,  // [0:94] is the sub-list for field type_name
 }
 
 func init() { file_codeflux_v1_resources_proto_init() }
@@ -2540,14 +2869,16 @@ func file_codeflux_v1_resources_proto_init() {
 	}
 	file_codeflux_v1_conventions_proto_init()
 	file_codeflux_v1_identity_proto_init()
-	file_codeflux_v1_resources_proto_msgTypes[4].OneofWrappers = []any{}
+	file_codeflux_v1_resources_proto_msgTypes[2].OneofWrappers = []any{}
+	file_codeflux_v1_resources_proto_msgTypes[6].OneofWrappers = []any{}
+	file_codeflux_v1_resources_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_codeflux_v1_resources_proto_rawDesc), len(file_codeflux_v1_resources_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

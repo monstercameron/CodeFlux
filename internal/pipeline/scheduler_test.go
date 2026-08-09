@@ -350,13 +350,12 @@ func TestPIPE058a_MeasuredFrontierWidthAgainstTheRealTables(t *testing.T) {
 		len(unconditional), len(waves), widest)
 }
 
-// TestPIPE058a_TheVerifiedSuiteSubsetGetsAFourWideWaveAfterMutation covers
+// TestPIPE058a_TheVerifiedSuiteSubsetMeasuresNonFunctionalAlone covers
 // the second scheduling region examineStructure decides — the five stages
-// currently gated behind `if verified`. atom-mutation is exclusive-mutating
-// and every one of the other four's true requirement is external
-// (satisfied before this call ever starts), so the real schedule should be
-// exactly two waves: atom-mutation alone, then the rest together.
-func TestPIPE058a_TheVerifiedSuiteSubsetGetsAFourWideWaveAfterMutation(t *testing.T) {
+// currently gated behind `if verified`. atom-mutation is exclusive-mutating;
+// fuzz, repetition, and optimization may then run together; non-functional
+// runs last so its wall clock is comparable with the quiet stored baseline.
+func TestPIPE058a_TheVerifiedSuiteSubsetMeasuresNonFunctionalAlone(t *testing.T) {
 	verifiedGated := []Number{
 		StageAtomFuzz, StageAtomMutation, StageRepetition, StageNonFunctional,
 		StageAtomOptimization,
@@ -365,8 +364,8 @@ func TestPIPE058a_TheVerifiedSuiteSubsetGetsAFourWideWaveAfterMutation(t *testin
 	classes := ResourceClassMap()
 	waves := PlanWaves(requirements, classes)
 
-	if len(waves) != 2 {
-		t.Fatalf("got %d waves, want 2 (atom-mutation alone, then the rest): %v",
+	if len(waves) != 3 {
+		t.Fatalf("got %d waves, want 3 (mutation, concurrent checks, measurement): %v",
 			len(waves), waves)
 	}
 	if len(waves[0]) != 1 || waves[0][0] != StageAtomMutation {
@@ -375,11 +374,14 @@ func TestPIPE058a_TheVerifiedSuiteSubsetGetsAFourWideWaveAfterMutation(t *testin
 	rest := append([]Number(nil), waves[1]...)
 	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
 	want := []Number{
-		StageAtomFuzz, StageRepetition, StageNonFunctional, StageAtomOptimization,
+		StageAtomFuzz, StageRepetition, StageAtomOptimization,
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
 	if fmt.Sprint(rest) != fmt.Sprint(want) {
 		t.Fatalf("second wave = %v, want %v", rest, want)
+	}
+	if len(waves[2]) != 1 || waves[2][0] != StageNonFunctional {
+		t.Fatalf("final wave = %v, want [non-functional] alone", waves[2])
 	}
 }
 

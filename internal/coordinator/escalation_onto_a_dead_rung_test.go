@@ -71,7 +71,8 @@ func TestEscalationDoesNotMoveARunOntoADeadRung(t *testing.T) {
 // the stronger model, which is the whole point of the ladder.
 func TestEscalationStillHappensWhenTheRungIsUp(t *testing.T) {
 	settings := pipeline.DefaultSettings()
-	next, more := settings.NextRung(settings.FirstRung())
+	semantic := settings.ModelLadder[1]
+	next, more := settings.NextRung(semantic)
 	if !more {
 		t.Skip("the ladder has one rung")
 	}
@@ -81,7 +82,8 @@ func TestEscalationStillHappensWhenTheRungIsUp(t *testing.T) {
 
 	decision := stallTwice(tracker, settings.StallBeforeEscalation)
 	if decision.Escalated != next {
-		t.Fatalf("a stalled run on a healthy ladder must escalate to %s, got "+
+		t.Fatalf("semantic work stalled on a healthy ladder must escalate past its "+
+			"initial routed rung to %s, got "+
 			"%+v", next, decision)
 	}
 	if tracker.currentModel() != next {

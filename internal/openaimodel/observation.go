@@ -2,6 +2,7 @@ package openaimodel
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/agent"
@@ -27,6 +28,8 @@ import (
 // what our storage layer calls it.
 type observation struct {
 	Round             uint32               `json:"round"`
+	TaskGoal          string               `json:"task_goal,omitempty"`
+	PlanRevision      uint64               `json:"approved_plan_revision,omitempty"`
 	RepositoryContext []observedFile       `json:"repository_context,omitempty"`
 	Plan              []observedStep       `json:"plan,omitempty"`
 	History           []string             `json:"what_has_happened,omitempty"`
@@ -43,6 +46,7 @@ type observedFile struct {
 
 // observedStep is one plan step, as the model needs to see it.
 type observedStep struct {
+	ID      string   `json:"id"`
 	State   string   `json:"state"`
 	Summary string   `json:"summary"`
 	Files   []string `json:"files,omitempty"`
@@ -70,7 +74,9 @@ type observedToolResult struct {
 // unambiguous at a glance.
 func observationJSON(input agent.ModelInput) string {
 	document := observation{
-		Round: input.Round,
+		Round:        input.Round,
+		TaskGoal:     strings.TrimSpace(input.TaskGoal),
+		PlanRevision: input.Plan.Revision,
 		// The writable files are named every round, not only in the refusal
 		// after a write lands somewhere it should not have.
 		//
@@ -82,7 +88,7 @@ func observationJSON(input agent.ModelInput) string {
 		// the obvious place to write. Runs edited it repeatedly, were refused,
 		// and spent the round finding out what they could have been told at the
 		// start of it.
-		WhatToDoNow: "Work through the plan in order. " +
+		WhatToDoNow: currentPlanStepAdvice(input.Plan) + " " +
 			agent.WritableFilesAdvice(input.Plan) +
 			" Only the tools listed in tools_you_may_call are available this " +
 			"round. Call one, or reply that the work is finished.",
@@ -100,6 +106,7 @@ func observationJSON(input agent.ModelInput) string {
 			summary = string(step.Kind)
 		}
 		document.Plan = append(document.Plan, observedStep{
+			ID:      step.ID,
 			State:   string(step.State),
 			Summary: summary,
 			Files:   step.ExpectedFiles,
@@ -142,4 +149,20 @@ func observationJSON(input agent.ModelInput) string {
 			"repository and continue from the plan."
 	}
 	return string(encoded)
+}
+
+// currentPlanStepAdvice keeps the model on the first unfinished step instead
+// of leaving "work through the plan" to be reinterpreted every round.
+func currentPlanStepAdvice(plan agent.PlanProjection) string {
+	for _, step := range plan.Steps {
+		if step.State != agent.StepPending && step.State != agent.StepInProgress {
+			continue
+		}
+		summary := strings.TrimSpace(step.SummaryRedacted)
+		return "Follow approved plan revision " + strconv.FormatUint(plan.Revision, 10) +
+			" in order. Work on " + step.ID + " now: " + summary + "."
+	}
+	return "Follow approved plan revision " + strconv.FormatUint(plan.Revision, 10) +
+		" in order. No pending or in-progress step remains; use the plan states " +
+		"and current evidence to decide whether validation or completion is next."
 }

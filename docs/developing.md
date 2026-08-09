@@ -89,7 +89,10 @@ result, err := repositories.Inspect(ctx, storage.InspectionQuery{
 ```
 
 Inspectable entities: `task`, `run`, `event`, `approval`, `checkpoint`, `plan`,
-`memory-artifact`, `graph-revision`.
+`memory-artifact`, `graph-revision`, `atom-implementation`, and
+`atom-semantic-contract`. Atom inspection reports immutable identities and
+hashes; the product registered-atom inspection API carries the sanitized source
+and full semantic fact/derived JSON when those larger payloads are needed.
 
 - A limit is **required** and capped at 500. `Truncated` reports when the limit
   was reached, so a clipped answer is never mistaken for a complete one.

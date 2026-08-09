@@ -342,6 +342,15 @@ var Requirements = []Requirement{
 		// executable-level suite, not the whole flow's history.
 		StageIntegrationTests,
 		StageEndToEndTests,
+		// A wall-clock benchmark cannot share CPU, process slots, or the Go
+		// build cache with the other verified-gated checks and still compare
+		// honestly with a quiet historical baseline. These edges put it in
+		// the final wave after fuzz, repetition, and the mutation-protected
+		// optimization decision without removing or serializing those checks
+		// among themselves.
+		StageAtomFuzz,
+		StageRepetition,
+		StageAtomOptimization,
 	}},
 
 	// Phase G — delivery.

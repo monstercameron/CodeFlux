@@ -668,7 +668,7 @@ func classifyRequirementRisk(
 	lower string,
 	analysis RequirementAnalysis,
 ) domain.RiskLevel {
-	if containsAny(
+	if containsAnyBounded(
 		lower,
 		"production", "deploy", "publish", "public repo", "delete",
 		"credential", "secret", "authentication", "authorization",
@@ -676,9 +676,16 @@ func classifyRequirementRisk(
 	) {
 		return domain.RiskLevelProtected
 	}
-	if containsAny(
+	if containsAnyBounded(
 		lower,
-		"dependency", "schema", "database", "api", "network",
+		// A bare "dependency" is also an edge in a task graph, build graph,
+		// or data model. Elevating every use made ordinary algorithms require
+		// software-change approval. These phrases describe changing the
+		// repository's dependency surface rather than merely discussing one.
+		"add dependency", "remove dependency", "update dependency",
+		"upgrade dependency", "dependency version", "dependency change",
+		"go.mod", "go.sum", "package.json", "package-lock.json",
+		"schema", "database", "api", "network",
 		"install", "refactor", "configuration",
 	) || len(analysis.ExplicitFiles) > 3 || len(analysis.ExplicitCommands) > 1 {
 		return domain.RiskLevelElevated
@@ -962,6 +969,37 @@ func containsAny(value string, fragments ...string) bool {
 		}
 	}
 	return false
+}
+
+// containsAnyBounded matches risk phrases as words rather than arbitrary
+// substrings. Risk classification consumes natural-language requirements;
+// without boundaries, "api" in "capital" can turn a pure local algorithm
+// into an elevated API change and require an approval it cannot obtain.
+func containsAnyBounded(value string, fragments ...string) bool {
+	for _, fragment := range fragments {
+		if fragment == "" {
+			continue
+		}
+		for offset := 0; offset <= len(value)-len(fragment); {
+			index := strings.Index(value[offset:], fragment)
+			if index < 0 {
+				break
+			}
+			start := offset + index
+			end := start + len(fragment)
+			leftBounded := start == 0 || !identifierByte(value[start-1])
+			rightBounded := end == len(value) || !identifierByte(value[end])
+			if leftBounded && rightBounded {
+				return true
+			}
+			offset = start + 1
+		}
+	}
+	return false
+}
+
+func identifierByte(value byte) bool {
+	return value >= 'a' && value <= 'z' || value >= '0' && value <= '9' || value == '_'
 }
 
 func normalizedStrings(values []string) []string {

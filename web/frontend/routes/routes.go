@@ -18,20 +18,28 @@ type Name string
 
 const (
 	RepositoryChooser Name = "repository-chooser"
-	ThreadWorkspace   Name = "thread-workspace"
-	Graphs            Name = "graphs"
-	Memory            Name = "memory"
-	Code              Name = "code"
-	Atoms             Name = "atoms"
-	Settings          Name = "settings"
-	Diagnostics       Name = "diagnostics"
-	FirstRun          Name = "first-run"
-	NotFound          Name = "not-found"
+	// Projects and Project are the top of the hierarchy, addressable at last
+	// (FE-008). `projects` existed in the schema and nowhere in the product: no
+	// route named one, so the project a person was in could only be inferred by
+	// joining through a repository, which is what made the address bar unable to
+	// describe where somebody was.
+	Projects        Name = "projects"
+	Project         Name = "project"
+	ThreadWorkspace Name = "thread-workspace"
+	Graphs          Name = "graphs"
+	Memory          Name = "memory"
+	Code            Name = "code"
+	Atoms           Name = "atoms"
+	Settings        Name = "settings"
+	Diagnostics     Name = "diagnostics"
+	FirstRun        Name = "first-run"
+	NotFound        Name = "not-found"
 )
 
 // Route is a parsed, typed navigation destination.
 type Route struct {
 	Name         Name
+	ProjectID    domain.ProjectID
 	RepositoryID domain.RepositoryID
 	ThreadID     domain.ThreadID
 }
@@ -46,6 +54,8 @@ type Spec struct {
 func Map() []Spec {
 	return []Spec{
 		{Name: RepositoryChooser, Pattern: "/repositories"},
+		{Name: Projects, Pattern: "/projects"},
+		{Name: Project, Pattern: "/project/{project_id}"},
 		{Name: ThreadWorkspace, Pattern: "/workspace/{repository_id}/thread/{thread_id}"},
 		{Name: Graphs, Pattern: "/graphs"},
 		{Name: Memory, Pattern: "/workspace/{repository_id}/memory"},
@@ -98,6 +108,14 @@ func Parse(raw string) (Route, error) {
 		// somebody into the work they already have open rather than asking them
 		// to pick a repository they picked days ago.
 		return Route{Name: RepositoryChooser}, nil
+	case path == "/projects":
+		return Route{Name: Projects}, nil
+	case len(parts) == 2 && parts[0] == "project":
+		projectID, parseErr := domain.ParseProjectID(parts[1])
+		if parseErr != nil {
+			return Route{}, fmt.Errorf("%w: project id: %v", ErrInvalidRoute, parseErr)
+		}
+		return Route{Name: Project, ProjectID: projectID}, nil
 	case path == "/settings":
 		return Route{Name: Settings}, nil
 	case path == "/graphs":
@@ -151,7 +169,28 @@ func parseRepositoryID(raw string) (domain.RepositoryID, error) {
 func Path(route Route) (string, error) {
 	switch route.Name {
 	case RepositoryChooser:
-		return "/", nil
+		// "/repositories", not "/", and the difference made the page
+		// unreachable.
+		//
+		// Map() has always declared "/repositories" as this route's pattern and
+		// Parse has always accepted it, but Path answered "/". Route
+		// restoration canonicalises by comparing Path(Restore(here)) against
+		// the current path and navigating when they differ, so asking for
+		// "/repositories" was immediately replaced with "/" -- and "/" is the
+		// front door, which redirects into the open thread. The navigation
+		// rail's own Repositories item is built from Path, so it pointed at the
+		// front door too: the chooser could not be reached from anywhere.
+		//
+		// The front door still opens onto the work rather than the chooser.
+		// That is decided in Restore, before this, and is unaffected.
+		return "/repositories", nil
+	case Projects:
+		return "/projects", nil
+	case Project:
+		if route.ProjectID.IsZero() {
+			return "", fmt.Errorf("%w: project requires project id", ErrInvalidRoute)
+		}
+		return "/project/" + route.ProjectID.String(), nil
 	case Settings:
 		return "/settings", nil
 	case Graphs:
@@ -322,6 +361,28 @@ type RestorationContext struct {
 	AccessibleRepositories map[string]bool
 	AccessibleThreads      map[string]bool
 	ArchivedThreads        map[string]bool
+	// AccessibleProjects is the same check one level up, for the routes FE-008
+	// adds. A nil map is deliberately NOT "refuse everything": the listing at
+	// /projects is itself how a person discovers which projects exist, so
+	// refusing it before anything is known would make the surface unreachable
+	// by the only route that leads to it. A named project is checked, because
+	// a URL that admits any identity is not an address, it is a guess.
+	AccessibleProjects map[string]bool
+	// RouteAccessBoundExceeded reports that the server could not compute the
+	// accessible-identity allowlist at all, because the database now holds
+	// more identities than the bounded read will ever return (FE-009).
+	//
+	// It is a separate field from CoordinatorAvailable because the two are
+	// different facts with different remedies: a coordinator that is not
+	// answering may answer on the next request, where this one will not --
+	// the bound does not clear by waiting. Treating them as one would send a
+	// person to "reconnecting" forever.
+	//
+	// The three allowlist maps are meaningless when this is true. Restore
+	// must not fall through to checking them, because an empty allowlist and
+	// an uncomputable one are not the same claim, and treating the first as
+	// the second would report every repository as inaccessible.
+	RouteAccessBoundExceeded bool
 }
 
 type RestoreReason string
@@ -336,6 +397,18 @@ const (
 	RestoreThreadUnavailable      RestoreReason = "thread-unavailable"
 	RestoreThreadArchived         RestoreReason = "thread-archived"
 	RestoreMalformed              RestoreReason = "malformed"
+	// RestoreProjectUnavailable reports a named project this session may not
+	// enter (FE-008). It is distinct from repository-unavailable because the
+	// two are different levels of the hierarchy and a person acts on them
+	// differently: one sends you to the project list, the other to the
+	// repository chooser inside a project you can still reach.
+	RestoreProjectUnavailable RestoreReason = "project-unavailable"
+	// RestoreRouteAccessBoundExceeded reports that route restoration could not
+	// be performed at all, rather than that it was performed and refused
+	// (FE-009). It is distinct from RestoreCoordinatorUnavailable because a
+	// coordinator that is not answering may answer next time and this will
+	// not.
+	RestoreRouteAccessBoundExceeded RestoreReason = "route-access-bound-exceeded"
 )
 
 type Restoration struct {
@@ -362,6 +435,18 @@ func isFrontDoor(raw string) bool {
 func Restore(raw string, context RestorationContext) Restoration {
 	if !context.CoordinatorAvailable {
 		return Restoration{Route: Route{Name: Diagnostics}, Reason: RestoreCoordinatorUnavailable}
+	}
+	// Checked before authorization and first-run, because when the allowlist
+	// could not be computed every answer below it would be drawn from maps
+	// that are empty for a reason nobody stated. Falling through would report
+	// "this repository is unavailable" about a repository that is perfectly
+	// available, which is the frozen-document failure FE-009 records seen from
+	// the client's side.
+	if context.RouteAccessBoundExceeded {
+		return Restoration{
+			Route:  Route{Name: Diagnostics},
+			Reason: RestoreRouteAccessBoundExceeded,
+		}
 	}
 	if !context.Compatible {
 		return Restoration{Route: Route{Name: Diagnostics}, Reason: RestoreIncompatible}
@@ -395,6 +480,16 @@ func Restore(raw string, context RestorationContext) Restoration {
 	case Memory, Code, Atoms, ThreadWorkspace:
 		if !context.AccessibleRepositories[route.RepositoryID.String()] {
 			return Restoration{Route: Route{Name: RepositoryChooser}, Reason: RestoreRepositoryUnavailable}
+		}
+	case Project:
+		// A nil map means nothing has been published about projects, which is
+		// what an older coordinator and a first render both look like. Refusing
+		// then would make a correct address unreachable for a reason nobody
+		// could see; refusing a project that IS in a published set is the check
+		// worth having.
+		if context.AccessibleProjects != nil &&
+			!context.AccessibleProjects[route.ProjectID.String()] {
+			return Restoration{Route: Route{Name: Projects}, Reason: RestoreProjectUnavailable}
 		}
 	}
 	if route.Name == ThreadWorkspace {

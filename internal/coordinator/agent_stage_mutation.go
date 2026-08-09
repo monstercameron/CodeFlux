@@ -256,10 +256,13 @@ func (execution *AgentExecution) checkMutations(
 	// the budget is spent.
 	const maximumMutations = 12
 	sample := sampleMutationCandidatesAcrossAttributedLines(candidates, maximumMutations)
+	const threshold = 50.0
 
-	applied, caught, discardedUncompilable := 0, 0, 0
+	applied, caught, discardedUncompilable, evaluated := 0, 0, 0, 0
+	conclusivePass := false
 	var survivors []string
 	for _, candidate := range sample {
+		evaluated++
 		path := filepath.Join(worktree, candidate.File)
 		original, mutated, mutateErr := mutateAtOffset(path, candidate)
 		if mutateErr != nil {
@@ -297,14 +300,28 @@ func (execution *AgentExecution) checkMutations(
 			return broke("a mutation could not be undone, so the worktree "+
 				"may hold deliberately broken code: "+restoreErr.Error(), nil)
 		}
+		// Count every unrun planned mutation as an applied survivor. If the
+		// caught share still meets the threshold under that deliberately worst
+		// case, no remaining result can turn this pass into a failure. Failure
+		// has no symmetric shortcut: an unrun mutant may fail to compile and
+		// shrink the eventual denominator, so only passes stop early.
+		if mutationPassIsConclusive(caught, len(sample), threshold) {
+			conclusivePass = true
+			break
+		}
 	}
 
+	lowerBound := float64(caught) / float64(len(sample)) * 100
 	evidenceBase := map[string]any{
 		"mutations_candidates":             len(candidates),
 		"mutations_sampled":                len(sample),
+		"mutations_evaluated":              evaluated,
+		"mutations_unrun":                  len(sample) - evaluated,
 		"mutations_applied":                applied,
 		"mutations_caught":                 caught,
 		"mutations_discarded_uncompilable": discardedUncompilable,
+		"conclusive_pass":                  conclusivePass,
+		"whole_plan_lower_bound_percent":   lowerBound,
 		"attribution_established":          attribution.Established,
 	}
 	if applied == 0 {
@@ -322,12 +339,18 @@ func (execution *AgentExecution) checkMutations(
 	score := float64(caught) / float64(applied) * 100
 	evidenceBase["score_percent"] = score
 	evidenceBase["survivors"] = survivors
+	if conclusivePass {
+		return held(fmt.Sprintf(
+			"the tests caught %d deliberate defects after evaluating %d of %d "+
+				"planned mutations; even if every unrun mutation survived, the "+
+				"score is at least %.0f%%",
+			caught, evaluated, len(sample), lowerBound), evidenceBase)
+	}
 	// A suite that catches nothing is worthless; one that catches most is
 	// doing its job. The threshold is deliberately low, because the point of
 	// the first version of this check is to catch the suite that detects
 	// nothing at all, and a high bar would make it fire on work that is merely
 	// imperfect.
-	const threshold = 50.0
 	if score < threshold {
 		return broke(fmt.Sprintf(
 			"the tests caught %d of %d deliberate defects (%.0f%%), so they "+
@@ -337,6 +360,13 @@ func (execution *AgentExecution) checkMutations(
 	return held(fmt.Sprintf(
 		"the tests caught %d of %d deliberate defects (%.0f%%)",
 		caught, applied, score), evidenceBase)
+}
+
+func mutationPassIsConclusive(caught, planned int, threshold float64) bool {
+	if caught <= 0 || planned <= 0 || threshold <= 0 {
+		return false
+	}
+	return float64(caught)/float64(planned)*100 >= threshold
 }
 
 // firstAttributedLine returns the zero-based index of the first line in

@@ -56,7 +56,17 @@ type RootProps struct {
 	FileTree ui.Node
 	// Repositories is the repositories surface, supplied for the same reason:
 	// listing repositories and reading a working tree are coordinator calls.
-	Repositories         *RepositoryWorkspaceProps
+	Repositories *RepositoryWorkspaceProps
+	// ProducedWork is the files this task's runs actually wrote, supplied by
+	// the application because reading them is a coordinator call the shell must
+	// not make (FE-007). It is a mounted node rather than a prop tree for the
+	// same reason Atoms is: the panel owns its own selection, and passing that
+	// through here would re-render the shell on every click.
+	ProducedWork ui.Node
+	// Projects is the top of the hierarchy (FE-008), supplied for the same
+	// reason the repositories surface is: listing projects and counting what
+	// each holds are coordinator calls the shell must not make.
+	Projects             *ProjectWorkspaceProps
 	Route                routes.Route
 	Tokens               design.Tokens
 	Translator           frontendi18n.Translator
@@ -124,6 +134,8 @@ func AppRoot(props RootProps) ui.Node {
 				Atoms:             props.Atoms,
 				FileTree:          props.FileTree,
 				Repositories:      props.Repositories,
+				Projects:          props.Projects,
+				ProducedWork:      props.ProducedWork,
 				Appearance:        props.Appearance,
 				LocalData:         props.LocalData,
 				RepositoryChoices: props.RepositoryChoices,
@@ -178,7 +190,17 @@ type AppShellProps struct {
 	FileTree ui.Node
 	// Repositories is the repositories surface, supplied for the same reason:
 	// listing repositories and reading a working tree are coordinator calls.
-	Repositories         *RepositoryWorkspaceProps
+	Repositories *RepositoryWorkspaceProps
+	// ProducedWork is the files this task's runs actually wrote, supplied by
+	// the application because reading them is a coordinator call the shell must
+	// not make (FE-007). It is a mounted node rather than a prop tree for the
+	// same reason Atoms is: the panel owns its own selection, and passing that
+	// through here would re-render the shell on every click.
+	ProducedWork ui.Node
+	// Projects is the top of the hierarchy (FE-008), supplied for the same
+	// reason the repositories surface is: listing projects and counting what
+	// each holds are coordinator calls the shell must not make.
+	Projects             *ProjectWorkspaceProps
 	Route                routes.Route
 	Tokens               design.Tokens
 	Translator           frontendi18n.Translator
@@ -371,6 +393,8 @@ func AppShell(props AppShellProps) ui.Node {
 							Atoms:                props.Atoms,
 							FileTree:             props.FileTree,
 							Repositories:         props.Repositories,
+							Projects:             props.Projects,
+							ProducedWork:         props.ProducedWork,
 							Appearance:           props.Appearance,
 							LocalData:            props.LocalData,
 							Telemetry:            props.Telemetry,
@@ -710,7 +734,17 @@ type RouteShellProps struct {
 	// Repositories is the repositories surface, supplied for the same reason:
 	// listing repositories and reading a working tree are coordinator calls.
 	Repositories *RepositoryWorkspaceProps
-	Telemetry    telemetryview.Props
+	// ProducedWork is the files this task's runs actually wrote, supplied by
+	// the application because reading them is a coordinator call the shell must
+	// not make (FE-007). It is a mounted node rather than a prop tree for the
+	// same reason Atoms is: the panel owns its own selection, and passing that
+	// through here would re-render the shell on every click.
+	ProducedWork ui.Node
+	// Projects is the top of the hierarchy (FE-008), supplied for the same
+	// reason the repositories surface is: listing projects and counting what
+	// each holds are coordinator calls the shell must not make.
+	Projects  *ProjectWorkspaceProps
+	Telemetry telemetryview.Props
 	// Appearance is the settings page's theme, density, and motion panel,
 	// supplied by the application that owns those choices.
 	Appearance ui.Node
@@ -742,6 +776,27 @@ type RouteShellProps struct {
 func RouteShell(props RouteShellProps) ui.Node {
 	mode := primitiveMode(props.Tokens)
 	switch props.Route.Name {
+	case routes.Projects, routes.Project:
+		// Both routes render the list. A named project selects its row rather
+		// than opening a second surface: the detail a person wants at this
+		// level -- what the project holds, and the way in -- is already on the
+		// row, and a page that repeated it would be a page with nothing of its
+		// own to say.
+		if props.Projects != nil {
+			projects := *props.Projects
+			projects.Tokens = props.Tokens
+			projects.OnNavigatePath = props.OnNavigatePath
+			if !props.Route.ProjectID.IsZero() {
+				projects.SelectedID = props.Route.ProjectID.String()
+			}
+			return ui.CreateElement(ProjectWorkspaceShell, projects)
+		}
+		// Nothing supplied the surface, which is what a preview render and a
+		// coordinator-less shell both look like. Reporting that is better than
+		// an empty list, which claims the database holds no projects.
+		return ui.CreateElement(ProjectWorkspaceShell, ProjectWorkspaceProps{
+			Tokens: props.Tokens, State: SurfaceUnavailable,
+		})
 	case routes.RepositoryChooser:
 		if props.Repositories != nil {
 			repositories := *props.Repositories
@@ -770,7 +825,8 @@ func RouteShell(props RouteShellProps) ui.Node {
 			OnGraphSelect:        props.OnGraphSelect,
 			OnNavigatePath:       props.OnNavigatePath,
 			OnPauseRequested:     props.OnPauseRequested, OnStopRequested: props.OnStopRequested,
-			Execution: props.Execution,
+			Execution:    props.Execution,
+			ProducedWork: props.ProducedWork,
 		})
 	case routes.Graphs:
 		return ui.CreateElement(GraphWorkspaceShell, GraphWorkspaceProps{
@@ -1007,6 +1063,11 @@ type TaskWorkspaceProps struct {
 	// not started has none of it, and an empty execution panel would suggest a
 	// run that produced nothing rather than one that has not begun.
 	Execution *ExecutionPanelProps
+	// ProducedWork lists the files this task's runs wrote, each readable in
+	// place (FE-007). It is on the task page rather than behind the review
+	// drawer, because "what did this run produce" is a question somebody asks
+	// while watching, not only when deciding whether to accept.
+	ProducedWork ui.Node
 	// TaskActionsOpen and its two callbacks are the workspace's overflow menu,
 	// owned by the application so no route surface has to hold a hook.
 	TaskActionsOpen      bool
@@ -1063,6 +1124,10 @@ func TaskWorkspaceShell(props TaskWorkspaceProps) ui.Node {
 			Revision: props.Snapshot.ConversationRevision(), Mode: mode, Probe: props.Probe,
 			Composer: composerProps, Timeline: props.Timeline, OnGraphSelect: props.OnGraphSelect,
 		}),
+		// What the run produced, under the transcript that produced it
+		// (FE-007). A nil node renders nothing, which is what a route with no
+		// task selected supplies.
+		props.ProducedWork,
 	)
 	graph := ui.CreateElement(GraphPane, GraphPaneProps{
 		State: props.Snapshot.GraphState, Nodes: props.Snapshot.GraphNodes(),
@@ -1112,6 +1177,7 @@ func TaskWorkspaceShell(props TaskWorkspaceProps) ui.Node {
 				OnGraphSelect: props.OnGraphSelect,
 			}),
 			executionPanels(*props.Execution, mode),
+			props.ProducedWork,
 		)
 	}
 	workspace := responsiveWorkspace(

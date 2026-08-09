@@ -130,13 +130,46 @@ func productApplication() ui.Node {
 	lastStreamedThread := ui.UseRef("")
 	commitRoute := func() { routeCommitNonce.Set(routeCommitNonce.Get() + 1) }
 	resource := bootstrap.Get()
+	// The route the browser is on, parsed before anything is restored, because
+	// it is what the scope resolver is asked about (FE-001). A path this
+	// application does not own parses to the zero route, which resolves the
+	// coordinator's own bound repository -- the same answer the front door
+	// needs.
+	scopeRoute, _ := routes.Parse(location.Path)
+	// Called unconditionally: GWC hooks are positional, so a resolver behind an
+	// `if resource.Ready` would shift every hook after it on the render where
+	// the bootstrap lands.
+	routeScopes := useResolvedRouteScope(resource.Value, scopeRoute)
+	// The top of the hierarchy, addressable at last (FE-004, FE-008). It sits
+	// here, before route restoration is assembled, because /project/{id} is
+	// checked against what this listing found -- and, like every hook in this
+	// function, it is called unconditionally: GWC hooks are positional, so one
+	// behind a route check would shift every hook after it on the render a
+	// person navigates.
+	projects := useMountedProjects(resource.Value, routeScopes)
+	accessibleProjects := accessibleProjectIdentities(projects.Rows)
 	restoreContext := routes.RestorationContext{}
 	restoreKey := ""
 	var restoreContextErr error
 	if resource.Ready && compatible(resource.Value) {
 		restoreContext, restoreContextErr = restorationContext(resource.Value, true)
 		if restoreContextErr == nil {
+			// The served document carries only the bound scope, so the
+			// allowlists Restore reads are completed by the resolver's answer
+			// for the one route being restored.
+			restoreContext = mergeResolvedRouteAccess(restoreContext, routeScopes)
+			restoreContext.AccessibleProjects = accessibleProjects
 			restoreKey = routeAccessKey(resource.Value)
+			if !restorationScopeReady(restoreContext, scopeRoute) {
+				// Empty is what useLayoutPreferences already treats as "not
+				// ready to restore", so waiting needs no second mechanism.
+				// Restoring now would refuse a perfectly good deep link and
+				// bounce a person to the chooser -- the render-once-with-the-
+				// wrong-scope symptom this ticket exists to remove.
+				restoreKey = ""
+			} else {
+				restoreKey += "|scope:" + resolvedRouteScopeKey(routeScopes)
+			}
 		}
 	}
 	useLayoutPreferences(
@@ -281,7 +314,12 @@ func productApplication() ui.Node {
 		// expose a transient repository chooser for an unfinished installation.
 		appRoute = routes.Route{Name: routes.FirstRun}
 	}
-	threadRailSource := useMountedThreadRailFirstPage(resource.Value, store.Snapshot(), appRoute)
+	// The rail follows the ROUTE, not the boot document (FE-001, FE-002). It
+	// reads the scopes already resolved above rather than resolving again: two
+	// resolvers would be two answers to one question, and the rail's would be
+	// the one that arrives second.
+	routeEnvelope := frontendEnvelopeAndScopes{Document: resource.Value, Scopes: routeScopes}
+	threadRailSource := useMountedThreadRailFirstPage(routeEnvelope, store.Snapshot(), appRoute)
 	repositoryChoices := useMountedRepositoryChoices(resource.Value)
 	// The repository, branch, and worktree status come from the coordinator's
 	// own reading of the working tree. Anything it did not answer is left for
@@ -344,8 +382,14 @@ func productApplication() ui.Node {
 		// their routes do not name a thread, so a cold load of either selected
 		// nothing and they drew "Nothing mapped yet" over a graph that existed.
 		// They adopt the thread the coordinator itself reports as selected.
+		//
+		// The code surface joined them once it began showing what the session
+		// produced: opened cold it selected no thread, so the produced-work
+		// region under the tree said "no task selected" on a repository whose
+		// run had written four hundred files.
 		if selected.ID().IsZero() &&
-			(appRoute.Name == routes.Graphs || appRoute.Name == routes.Memory) {
+			(appRoute.Name == routes.Graphs || appRoute.Name == routes.Memory ||
+				appRoute.Name == routes.Code) {
 			if identity := resource.Value.SelectedThreadID; identity != nil {
 				if threadID, parseErr := domain.ParseThreadID(identity.GetValue()); parseErr == nil {
 					if row, ok := mountedThreadRailRow(
@@ -375,6 +419,15 @@ func productApplication() ui.Node {
 	var onStopRequested func()
 	var reloadTaskControls func()
 	var reloadGraph func()
+	// The files this task's runs actually wrote, on the task page rather than
+	// behind the review drawer (FE-007): "what did this run produce" is a
+	// question somebody asks while watching, not only when deciding whether to
+	// accept. Called unconditionally, like every hook here.
+	producedWorkPanel := useMountedProducedWork(selectedThread.Get().TaskID(), primitives.Mode{
+		Theme: tokens.Theme, Density: tokens.Density,
+		HighContrast:  tokens.Theme == design.ThemeHighContrast,
+		ReducedMotion: tokens.ReducedMotion,
+	})
 	previewTimeline := livePreviewTimeline()
 	timelineSource := mountedAuthoritativeTimeline(
 		selectedThread.Get(), previewTimeline, reconnectVersion.Get(), taskDetailSelection.EventID, func(event events.SessionEvent) {
@@ -422,6 +475,7 @@ func productApplication() ui.Node {
 		timelineSource.SessionDiagnostics,
 		timelineSource.SessionConnection,
 		timelineSource.SessionReady,
+		routeAccessBoundFromBootstrap(resource.Value),
 	)})
 	timelineProps := timelineSource.Props
 	if graphMessageStableKey.Get() != "" {
@@ -685,7 +739,7 @@ func productApplication() ui.Node {
 		Telemetry:    telemetryProps,
 		Settings:     settingsProps,
 		ThreadRail: ui.CreateElement(mountedThreadRail, mountedThreadRailProps{
-			Envelope: resource.Value, Snapshot: store.Snapshot(), Route: appRoute,
+			Envelope: routeEnvelope, Snapshot: store.Snapshot(), Route: appRoute,
 			Mode: primitives.Mode{
 				Theme: tokens.Theme, Density: tokens.Density,
 				HighContrast: tokens.Theme == design.ThemeHighContrast, ReducedMotion: tokens.ReducedMotion,
@@ -754,6 +808,8 @@ func productApplication() ui.Node {
 		Atoms:             ui.CreateElement(atomcollection.Component, *atomsSource),
 		FileTree:          ui.CreateElement(filetree.Component, *fileTreeSource),
 		Repositories:      repositorySource,
+		Projects:          projectSurface(projects.Props, navigatePath),
+		ProducedWork:      producedWorkPanel,
 		RepositoryChoices: repositoryChoices.Choices,
 		SelectedScope:     selectedNavigationScope(resource.Value),
 		Route:             appRoute,

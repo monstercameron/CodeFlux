@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -21,10 +22,15 @@ import (
 // is the only version where a run can be right about the whole of its work at
 // the same time.
 type outstanding struct {
-	gate        string
-	because     string
-	summary     string
-	instruction string
+	gate    string
+	because string
+	summary string
+	// blockingSummary excludes compatible one-time enrichment. Convergence
+	// uses it so clearing registry prose cannot hide correctness debt that did
+	// not move; summary remains the complete instruction narration.
+	blockingSummary    string
+	blockingCategories int
+	instruction        string
 	// askedForCases records whether this instruction included synthesised
 	// cases, so the caller can count the round it has spent.
 	askedForCases bool
@@ -34,15 +40,21 @@ type outstanding struct {
 	// askedForCoverage records whether this instruction named uncovered lines,
 	// so the caller can count the round it has spent.
 	askedForCoverage bool
+	// coverageFingerprint identifies the normalized uncovered file/line set
+	// observed by this pass. It lets the caller bound repeated asks for the
+	// same debt without withholding a newly introduced or shrinking set.
+	coverageFingerprint string
 	// askedForAdversarial records whether this instruction named hostile-input
 	// failures, so the caller can count the round it has spent.
 	askedForAdversarial bool
 	// askedForMutation records whether this instruction named defects the
 	// tests did not notice, so the caller can count the round it has spent.
 	askedForMutation bool
-	// askedForFuzz records whether this instruction named a decoding boundary
-	// with no fuzz target, so the caller can count the round it has spent.
-	askedForFuzz bool
+	// askedForFuzzTarget and askedForFuzzRepair are separate budgets. Creating
+	// the executable probe must not consume every chance to act on what that
+	// probe subsequently discovers.
+	askedForFuzzTarget bool
+	askedForFuzzRepair bool
 	// askedForProperty records whether this instruction asked for a property
 	// test, which is asked at most once per run.
 	askedForProperty bool
@@ -54,6 +66,49 @@ type outstanding struct {
 
 // any reports whether the run owes anything.
 func (work outstanding) any() bool { return work.instruction != "" }
+
+// convergenceReason identifies the combined batch, not merely the last check
+// that appended to it. Counts and categories changing means the candidate is
+// changing; an identical summary means the same locally proven debt remains.
+func (work outstanding) convergenceReason() string {
+	if work.blockingSummary != "" {
+		return work.blockingSummary
+	}
+	if work.summary != "" {
+		return work.summary
+	}
+	return work.because
+}
+
+// convergenceGate prevents the first category's special escalation policy
+// from governing a multi-category correctness batch. Completeness alone is
+// text a stronger model cannot type better; completeness plus failure
+// handling, cases, properties, or coverage is reasoning across interacting
+// constraints and may escalate at the configured threshold.
+func (work outstanding) convergenceGate() string {
+	if work.blockingCategories > 1 {
+		return "deterministic-refinement"
+	}
+	return work.gate
+}
+
+// fuzzOutcomeNeedsModelRepair distinguishes a stable program finding from an
+// executor refusal. Only the former is actionable in an implementation turn;
+// the latter remains visible to the final hard gate and must be repaired in
+// the pipeline rather than blamed on generated code.
+func fuzzOutcomeNeedsModelRepair(outcome stageOutcome) bool {
+	result, _ := outcome.Evidence["fuzz_result"].(string)
+	return !outcome.Held && !outcome.Skipped && result == "reproducible-finding"
+}
+
+func reproducibleFuzzFailureInstruction(detail string) string {
+	return "A Go fuzz target found a failure and an isolated single-worker " +
+		"replay reproduced it. The minimized input is now part of the package's " +
+		"testdata/fuzz corpus, so run the ordinary suite to replay it, then fix " +
+		"the production root cause. Keep the fuzz target, saved regression input, " +
+		"and its assertion intact; do not make the gate pass by deleting or " +
+		"weakening evidence.\n\nReproducible finding:\n\n" + detail
+}
 
 // outstandingWork collects every gap that can be described to the next attempt.
 //
@@ -75,6 +130,34 @@ func (work outstanding) any() bool { return work.instruction != "" }
 // Not unboundedly: a run told three times what a property test is, and given
 // the shape wanted in plain Go, will not write one on the fourth telling.
 const propertyRoundBackstop = 3
+const coverageRoundBackstop = 3
+const fuzzRoundBackstop = 2
+
+type fuzzRefinementDecision uint8
+
+const (
+	fuzzRefinementNone fuzzRefinementDecision = iota
+	fuzzRefinementCreateTarget
+	fuzzRefinementRunTarget
+)
+
+// decideFuzzRefinement keeps target-creation and executable-repair allowances
+// independent. Rung 45 spent two creation asks and then skipped execution
+// entirely when both were represented by one counter.
+func decideFuzzRefinement(
+	missing []string, targetRounds int, repairRounds int,
+) fuzzRefinementDecision {
+	if len(missing) > 0 {
+		if targetRounds < fuzzRoundBackstop {
+			return fuzzRefinementCreateTarget
+		}
+		return fuzzRefinementNone
+	}
+	if repairRounds < fuzzRoundBackstop {
+		return fuzzRefinementRunTarget
+	}
+	return fuzzRefinementNone
+}
 
 func (execution *AgentExecution) outstandingWork(
 	ctx context.Context,
@@ -84,8 +167,10 @@ func (execution *AgentExecution) outstandingWork(
 	// for the atom schema. It is asked once; see the block that uses it.
 	documentationRounds int,
 	// coverageRounds is how many times this run has already been shown its
-	// uncovered lines.
+	// current unchanged set of uncovered lines.
 	coverageRounds int,
+	// coverageFingerprint identifies the set those rounds were spent on.
+	coverageFingerprint string,
 	// propertyRounds is how many times this run has already been asked for a
 	// property test.
 	propertyRounds int,
@@ -95,9 +180,10 @@ func (execution *AgentExecution) outstandingWork(
 	// mutationRounds is how many times this run has already been shown the
 	// deliberate defects its tests did not notice.
 	mutationRounds int,
-	// fuzzRounds is how many times this run has already been asked for a fuzz
-	// target over a decoding boundary.
-	fuzzRounds int,
+	// fuzzTargetRounds is how many times this run has been asked to add a fuzz
+	// target. fuzzRepairRounds independently counts reproducible findings.
+	fuzzTargetRounds int,
+	fuzzRepairRounds int,
 	// testsPassed is whether the run's own suite is actually known to have
 	// passed. Three instruction builders used to assert that it had, whether or
 	// not anything established it — see validationPreamble.
@@ -142,6 +228,39 @@ func (execution *AgentExecution) outstandingWork(
 	} else if err == nil {
 		satisfied = append(satisfied,
 			"Every function has a test that names it and a doc comment.")
+	}
+
+	// Failure handling that syntax can prove is deterministic debt, not a
+	// critic opinion. Keeping it only in the later review lets a run spend its
+	// attempt budget on coverage/documentation and reach the last-attempt guard
+	// without ever checking whether main exits successfully after a failure.
+	if instruction, count := mechanicalFailureHandlingDebt(
+		scope.worktree, testsPassed,
+	); count > 0 {
+		if work.gate == "" {
+			work.gate = "failure-handling"
+			work.because = "a failure can disappear or report success"
+		}
+		parts = append(parts, instruction)
+		summaries = append(summaries, fmt.Sprintf(
+			"%d mechanically proven failure-handling defect(s)", count))
+	}
+
+	if purity, err := inspectRequiredPurePackages(
+		scope.worktree, scope.requirement,
+	); err == nil && purity.required > 0 && !purity.held() {
+		if work.gate == "" {
+			work.gate = "global-invariants"
+			work.because = "the required pure-package boundary does not hold"
+		}
+		parts = append(parts, purePackageInstruction(purity))
+		summaries = append(summaries, fmt.Sprintf(
+			"%d of %d required pure package(s) exist",
+			len(purity.pure), purity.required))
+	} else if err == nil && purity.required > 0 {
+		satisfied = append(satisfied, fmt.Sprintf(
+			"At least %d non-command package(s) reach nothing outside themselves.",
+			purity.required))
 	}
 
 	// The case ladder is bounded by the run's own attempt budget, not by a
@@ -265,22 +384,30 @@ func (execution *AgentExecution) outstandingWork(
 	// Bounded like the case ladder, and for the same reason. Coverage of
 	// generated code has a floor below which the remaining lines are error
 	// branches nothing can reach without contorting the program, and a run that
-	// has spent four rounds on it is not going to find the fifth.
-	const coverageRoundBackstop = 3
-	if len(parts) == 0 && coverageRounds < coverageRoundBackstop {
-		if uncovered := uncoveredChangedLines(
-			ctx, scope.worktree, attribution,
-		); len(uncovered) > 0 {
+	// has spent three rounds on it is not going to find the fourth.
+	//
+	// This joins the deterministic batch even when another local check already
+	// contributed debt. Withholding it behind len(parts) == 0 serialized
+	// coverage after completeness, cases, properties, hostile input, and fuzz:
+	// the model repaired code first and only learned in a later attempt which
+	// changed branches needed tests. Named uncovered lines are compatible with
+	// those asks and let one edit repair behavior and its evidence together.
+	uncovered := uncoveredChangedLines(ctx, scope.worktree, attribution)
+	work.coverageFingerprint = coverageDebtFingerprint(uncovered)
+	if len(uncovered) > 0 {
+		if coverageRefinementAvailableForDebt(
+			coverageRounds, coverageFingerprint, uncovered,
+		) {
 			work.gate = "path-coverage"
 			work.because = "some of what it wrote is executed by nothing"
 			work.askedForCoverage = true
 			parts = append(parts, uncoveredLineInstruction(uncovered))
 			summaries = append(summaries, fmt.Sprintf(
 				"%d changed line(s) no test executes", len(uncovered)))
-		} else {
-			satisfied = append(satisfied,
-				"Every line this run wrote is executed by a test.")
 		}
+	} else {
+		satisfied = append(satisfied,
+			"Every line this run wrote is executed by a test.")
 	}
 
 	// Hostile input, while there are still attempts to answer it.
@@ -296,10 +423,10 @@ func (execution *AgentExecution) outstandingWork(
 	// exited zero"; the last send-back had happened at 250 seconds, for
 	// something else. Six attempts, none of them told.
 	//
-	// Bounded like the others. The probe costs a build and a run of each
-	// produced command, so a run that has been shown its hostile-input
-	// failures twice and not fixed them will not be helped by a third telling.
-	const adversarialRoundBackstop = 2
+	// Rechecked after every changed attempt. A fixed round backstop used to
+	// make this unrepairable when a later coverage, review, or documentation
+	// edit regressed behavior that had already held. The convergence tracker
+	// and overall attempt ceiling bound repeated failures instead.
 	// Asked alongside whatever else is outstanding, not after it.
 	//
 	// The neighbouring checks defer themselves behind len(parts) == 0 because
@@ -312,12 +439,14 @@ func (execution *AgentExecution) outstandingWork(
 	// something softer outstanding — completeness, then property tests — so
 	// the probe went unasked for six attempts and then failed the run at 203
 	// seconds for a defect nothing had ever mentioned.
-	if adversarialRounds < adversarialRoundBackstop {
+	if shouldAskForAdversarialRepair(adversarialRounds) {
 		if findings, probed, probeErr := execution.probeProducedCommands(
 			ctx, scope.worktree,
 		); probeErr == nil && probed > 0 && len(findings) > 0 {
-			work.gate = "adversarial"
-			work.because = "it mishandles input nobody intended"
+			if work.gate == "" {
+				work.gate = "adversarial"
+				work.because = "it mishandles input nobody intended"
+			}
 			work.askedForAdversarial = true
 			parts = append(parts, hostileInputInstruction(findings, testsPassed))
 			summaries = append(summaries, fmt.Sprintf(
@@ -328,7 +457,8 @@ func (execution *AgentExecution) outstandingWork(
 		}
 	}
 
-	// A decoding boundary with nothing fuzzing it, while attempts remain.
+	// A decoding boundary with nothing fuzzing it, or a target with a
+	// reproducible finding, while attempts remain.
 	//
 	// atom-fuzz is a hard gate and it was measured only after the loop, so a
 	// run was failed for a fuzz target nobody had asked it to write. Ladder
@@ -340,15 +470,34 @@ func (execution *AgentExecution) outstandingWork(
 	// is only whether a FuzzXxx function exists — a scan of the produced
 	// sources. The expensive part of that stage, running the fuzzer, is reached
 	// only once a target exists, and this asks before there is one.
-	const fuzzRoundBackstop = 2
-	if fuzzRounds < fuzzRoundBackstop {
-		if missing := boundariesWithoutFuzzTargets(scope.worktree); len(missing) > 0 {
-			work.gate = "atom-fuzz"
-			work.because = "a decoding boundary has nothing fuzzing it"
-			work.askedForFuzz = true
-			parts = append(parts, fuzzTargetInstruction(missing, testsPassed))
-			summaries = append(summaries, fmt.Sprintf(
-				"%d decoding boundary(ies) with no fuzz target", len(missing)))
+	// Rung 44 exposed the other half: once the target existed, executable fuzz
+	// feedback was still deferred until after the final model attempt. The
+	// check below now supplies that feedback during refinement; the final hard
+	// gate still reruns it independently before delivery.
+	missing := boundariesWithoutFuzzTargets(scope.worktree)
+	switch decideFuzzRefinement(missing, fuzzTargetRounds, fuzzRepairRounds) {
+	case fuzzRefinementCreateTarget:
+		work.gate = "atom-fuzz"
+		work.because = "a decoding boundary has nothing fuzzing it"
+		work.askedForFuzzTarget = true
+		parts = append(parts, fuzzTargetInstruction(missing, testsPassed))
+		summaries = append(summaries, fmt.Sprintf(
+			"%d decoding boundary(ies) with no fuzz target", len(missing)))
+	case fuzzRefinementRunTarget:
+		outcome := checkFuzzingWithRunner(
+			ctx, scope.worktree, execution.mediatedVerificationStageRunner)
+		if fuzzOutcomeNeedsModelRepair(outcome) {
+			if work.gate == "" {
+				work.gate = "atom-fuzz"
+				work.because = "a fuzz target found a reproducible defect"
+			}
+			work.askedForFuzzRepair = true
+			parts = append(parts, reproducibleFuzzFailureInstruction(outcome.Detail))
+			summaries = append(summaries,
+				"a fuzz target found a reproducible defect")
+		} else if outcome.Held {
+			satisfied = append(satisfied,
+				"Every produced fuzz target completed without a reproducible finding.")
 		}
 	}
 
@@ -384,7 +533,13 @@ func (execution *AgentExecution) outstandingWork(
 		}
 	}
 
-	// Only once everything else holds, and only once.
+	// Capture the blocking batch before compatible one-time enrichment is
+	// appended. The model still receives both together, while convergence can
+	// tell whether correctness moved independently of registry prose.
+	work.blockingSummary = strings.Join(summaries, "; ")
+	work.blockingCategories = len(summaries)
+
+	// Only once per run, alongside everything else.
 	//
 	// This used to be asked alongside the delivery gates, and the two fought:
 	// ladder rung 2 alternated atom-documentation, completeness, completeness,
@@ -398,7 +553,7 @@ func (execution *AgentExecution) outstandingWork(
 	// A run that was told exactly which atoms and exactly which nineteen fields
 	// and did not do it will not do it on the fourth telling either, and the
 	// run has somewhere better to spend the attempt.
-	if len(parts) == 0 && documentationRounds == 0 {
+	if documentationRefinementAvailable(len(parts) > 0, documentationRounds) {
 		if produced, err := readProducedFunctions(scope.worktree); err == nil {
 			if undocumented := atomsWithoutRegistrableDocumentation(
 				scope.worktree, produced,
@@ -415,7 +570,7 @@ func (execution *AgentExecution) outstandingWork(
 	}
 
 	if len(parts) == 0 {
-		return outstanding{}
+		return work
 	}
 	// Numbered, because a run handed three unlabelled blocks of prose treats
 	// them as one thing to have an opinion about rather than three things to
@@ -433,6 +588,73 @@ func (execution *AgentExecution) outstandingWork(
 	work.instruction = strings.TrimRight(instruction.String(), "\n")
 	work.summary = strings.Join(summaries, "; ") + "."
 	return work
+}
+
+// documentationRefinementAvailable keeps registry enrichment bounded to one
+// ask while allowing that ask to share a deterministic repair batch. The
+// boolean is deliberately ignored: numbered combined instructions and their
+// invariant block make compatible code, test, and documentation work one
+// attempt rather than a guaranteed serial provider turn.
+func documentationRefinementAvailable(_ bool, documentationRounds int) bool {
+	return documentationRounds == 0
+}
+
+// coverageRefinementAvailable states the ordering invariant explicitly:
+// existing deterministic debt does not suppress coverage. The boolean is kept
+// in the signature because that is the fact this rule must continue to ignore;
+// only the coverage-specific backstop bounds the check.
+func coverageRefinementAvailable(_ bool, coverageRounds int) bool {
+	return coverageRounds < coverageRoundBackstop
+}
+
+// coverageRefinementAvailableForDebt applies the coverage backstop to one
+// unchanged uncovered-line set. A later edit that removes lines or introduces
+// different ones presents different work and receives its own bounded chance;
+// the attempt ceiling still bounds the run as a whole.
+func coverageRefinementAvailableForDebt(
+	coverageRounds int, previousFingerprint string, uncovered []string,
+) bool {
+	current := coverageDebtFingerprint(uncovered)
+	if current == "" {
+		return false
+	}
+	return current != previousFingerprint ||
+		coverageRefinementAvailable(false, coverageRounds)
+}
+
+// coverageDebtFingerprint normalizes uncovered locations as a set so command
+// output ordering and duplicate measurements cannot manufacture progress.
+func coverageDebtFingerprint(uncovered []string) string {
+	if len(uncovered) == 0 {
+		return ""
+	}
+	locations := append([]string(nil), uncovered...)
+	sort.Strings(locations)
+	unique := locations[:0]
+	for _, location := range locations {
+		if len(unique) == 0 || unique[len(unique)-1] != location {
+			unique = append(unique, location)
+		}
+	}
+	return strings.Join(unique, "\x00")
+}
+
+func mechanicalFailureHandlingDebt(
+	worktree string, testsPassed bool,
+) (string, int) {
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		return "", 0
+	}
+	findings := findUnhandledFailures(functions)
+	if len(findings) == 0 {
+		return "", 0
+	}
+	return adversarialInstruction(findings, testsPassed), len(findings)
+}
+
+func shouldAskForAdversarialRepair(_ int) bool {
+	return true
 }
 
 // invariantBlock names what the next attempt must not break.
@@ -501,15 +723,20 @@ func uncoveredChangedLines(
 func uncoveredLineInstruction(uncovered []string) string {
 	return fmt.Sprintf(
 		"These lines were written by this run and are executed by no test: "+
-			"%s.\n\nAdd a test that reaches each one. Where a line is an error "+
-			"branch, make the error happen rather than deleting the branch: a "+
-			"path nothing exercises is a path nothing has ever shown to work. "+
+			"%s.\n\nFor each line, first decide whether its behavior is required "+
+			"by the request, a declared contract, or a real caller. Preserve and "+
+			"test required behavior, making an error happen when the error is part "+
+			"of that behavior. Remove or simplify accidental branches and helpers "+
+			"that serve no requirement or caller; do not add tests merely to preserve "+
+			"complexity this change did not need. "+
 			"If a line genuinely cannot be reached — a defensive check for a "+
 			"state the types forbid — write \"//codeflux:unreachable <why>\" "+
 			"on the line above it and leave the branch alone. The reason is "+
 			"required and is read by a person, not matched: say what makes the "+
 			"state impossible. A marker with nothing after it exempts "+
-			"nothing.",
+			"nothing. Put the marker immediately before the specific branch "+
+			"it justifies. Each separate impossible branch needs its own marker; "+
+			"a marker on one error check does not exempt a later or earlier one.",
 		strings.Join(uncovered, ", "))
 }
 
@@ -570,8 +797,14 @@ func hostileInputInstruction(findings []string, testsPassed bool) string {
 		"\nDecide what each case should do and make it do that. Refusing an " +
 			"input is a correct answer and so is handling it; accepting it " +
 			"silently and exiting zero is not, because a caller cannot tell " +
-			"that from success. Do not change what the acceptance examples " +
-			"already produce.")
+			"that from success. This is an obligation of the built command, " +
+			"not automatically a new contract for every helper it calls. If " +
+			"a passing test has already decided that a lower-level helper " +
+			"accepts one of these inputs, preserve that helper contract unless " +
+			"the requirement contradicts it; add the stricter validation, " +
+			"reporting, or exit behavior at the executable boundary instead. " +
+			"Run the whole suite after that boundary change. Do not change what " +
+			"the acceptance examples already produce.")
 	return instruction.String()
 }
 
@@ -647,7 +880,13 @@ func fuzzTargetInstruction(boundaries []string, testsPassed bool) string {
 			"f.Add for a seed or two and f.Fuzz for the body. Assert that it " +
 			"does not panic and that whatever it returns is self-consistent; a " +
 			"decoder is allowed to refuse input, so a returned error is a pass, " +
-			"not a failure. Do not change the decoder to make fuzzing easier.\n\n" +
+			"not a failure. When the boundary compiles or parses one language and " +
+			"the target then executes its output, keep compile-time invariants " +
+			"separate from runtime semantics: a valid program may still produce a " +
+			"declared runtime error such as division by zero. Treat that runtime " +
+			"error as an allowed outcome unless the language contract explicitly " +
+			"forbids it; do not call every execution error malformed compiler " +
+			"output. Do not change the decoder to make fuzzing easier.\n\n" +
 			// The shape, not only the description.
 			//
 			// A fuzz target is fiddly in a way prose hides: the closure's

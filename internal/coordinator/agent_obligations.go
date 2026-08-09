@@ -38,9 +38,23 @@ func isTestScaffolding(function producedFunction) bool {
 //
 // main is exempt because running the program is what exercises it, and the
 // acceptance examples do exactly that. A test that calls main directly would
-// be testing the process, not the code.
+// be testing the process, not the code. Exported functions and the functions
+// main calls directly are observable boundaries and still owe focused tests.
+// A deeper private helper is allowed to be proven through its boundary's test
+// plus the independent coverage, mutation, fuzzing, and integration gates; a
+// repair that decomposes code must not recursively manufacture new contracts.
+//
+// Synthetic callers that did not obtain their functions from the parser have
+// no boundary information. They retain the old conservative requirement so a
+// missing bit of metadata can never weaken verification silently.
 func needsOwnTest(function producedFunction) bool {
-	return !isTestScaffolding(function) && function.Name != "main"
+	if isTestScaffolding(function) || function.Name == "main" {
+		return false
+	}
+	if !function.OwnTestScopeKnown {
+		return true
+	}
+	return function.Exported || function.CommandBoundary
 }
 
 // needsDocComment reports whether a function owes a doc comment.

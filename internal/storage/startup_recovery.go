@@ -45,8 +45,7 @@ func (repositories *Repositories) RecoverUnownedTaskRuns(
 			 FROM tasks task
 			 JOIN runs run ON run.task_id = task.id
 			 WHERE task.state IN (
-			         'running','paused','awaiting-authority','validating',
-			         'awaiting-review','failed'
+			         'running','paused','awaiting-authority','validating'
 			       )
 			   AND run.state IN (
 			         'pending','starting','running','pausing','paused','validating'

@@ -202,6 +202,44 @@ func (repositories *Repositories) GetTask(
 	), "get task")
 }
 
+// GetTaskByRequestMessage returns the draft task atomically created with a
+// submitted requirement message. The boolean is false when the message has no
+// task, which lets lifecycle intake create one for older clients that submit
+// the two commands separately.
+func (repositories *Repositories) GetTaskByRequestMessage(
+	ctx context.Context,
+	messageID domain.MessageID,
+) (Task, bool, error) {
+	if messageID.IsZero() {
+		return Task{}, false, errors.New("request message ID must not be empty")
+	}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT id, thread_id, repository_id, request_message_id, state,
+		        policy_preset, reasoning_effort, risk_level, required_assurance,
+		        created_at_unix_micros, updated_at_unix_micros, revision
+		 FROM tasks WHERE request_message_id = ? ORDER BY created_at_unix_micros`,
+		messageID)
+	if err != nil {
+		return Task{}, false, classify("find task by request message", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return Task{}, false, classify("find task by request message", err)
+		}
+		return Task{}, false, nil
+	}
+	task, err := scanTask(rows, "find task by request message")
+	if err != nil {
+		return Task{}, false, err
+	}
+	if rows.Next() {
+		return Task{}, false, typedError(ErrCorrupt, "find task by request message",
+			errors.New("more than one task is bound to the request message"))
+	}
+	return task, true, rows.Err()
+}
+
 func (repositories *Repositories) TransitionTask(
 	ctx context.Context,
 	input TransitionTask,

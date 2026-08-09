@@ -32,6 +32,16 @@ const (
 	bridgePath        = "/grpc"
 )
 
+// ErrRouteAccessBoundExceeded is the sentinel a BootstrapProvider must wrap
+// its returned error with (fmt.Errorf("...: %w", ErrRouteAccessBoundExceeded))
+// when the database now holds more route-access identities than it will
+// ever bound-check successfully (FE-009). It is declared here, rather than
+// this package importing the storage error it originates from, because
+// frontendserver is a presentation boundary and must not depend on the
+// storage package merely to recognize one error.
+var ErrRouteAccessBoundExceeded = errors.New(
+	"frontend route access exceeds its bounded identity limit")
+
 // Bootstrap is the secret-free compatibility envelope consumed before the
 // browser opens a bridge session.
 type Bootstrap struct {
@@ -45,6 +55,16 @@ type Bootstrap struct {
 	SelectedRepositoryID *codefluxv1.StableIdentity `json:"selected_repository_id,omitempty"`
 	SelectedWorkspaceID  *codefluxv1.StableIdentity `json:"selected_workspace_id,omitempty"`
 	RouteAccess          RouteAccess                `json:"route_access"`
+	// RouteAccessBoundExceeded and RouteAccessError report a permanent
+	// bound (FE-009), not a transient read failure: the database now holds
+	// more identities than the server's route-access allowlist will ever
+	// return, and this will not clear on retry. It is carried explicitly
+	// rather than folded into the ordinary "serve the last good document"
+	// fallback below, because that fallback exists for a failure that
+	// clears -- silently reusing it here would serve a frozen document
+	// forever with nothing anywhere saying why.
+	RouteAccessBoundExceeded bool   `json:"route_access_bound_exceeded,omitempty"`
+	RouteAccessError         string `json:"route_access_error,omitempty"`
 }
 
 // RouteAccess is the minimal server-confirmed allowlist used to validate a
@@ -159,16 +179,30 @@ func NewHandler(options Options) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal frontend bootstrap: %w", err)
 	}
-	// A provider failure falls back to the payload captured at construction
-	// rather than to an error page: a stale answer still lets the interface
-	// mount and report its own connection state, where a failed bootstrap
-	// leaves a blank document.
+	// A transient provider failure falls back to the payload captured at
+	// construction rather than to an error page: a stale answer still lets
+	// the interface mount and report its own connection state, where a
+	// failed bootstrap leaves a blank document. ErrRouteAccessBoundExceeded
+	// is deliberately excluded from that fallback (FE-009): it is not a
+	// failure that clears on the next request, so reusing the same silent
+	// "serve the last good document" path would serve a frozen document
+	// forever with no signal anywhere that it happened. That case marks the
+	// live document instead, so a caller can render the difference.
 	currentBootstrap := func(ctx context.Context) []byte {
 		if options.BootstrapProvider == nil {
 			return staticBootstrap
 		}
 		live, err := options.BootstrapProvider(ctx)
 		if err != nil {
+			if errors.Is(err, ErrRouteAccessBoundExceeded) {
+				degraded := options.Bootstrap
+				degraded.BridgePath = bridgePath
+				degraded.RouteAccessBoundExceeded = true
+				degraded.RouteAccessError = err.Error()
+				if encoded, marshalErr := json.Marshal(degraded); marshalErr == nil {
+					return encoded
+				}
+			}
 			return staticBootstrap
 		}
 		live.BridgePath = bridgePath

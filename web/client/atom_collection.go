@@ -2,7 +2,9 @@ package main
 
 import (
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	codefluxv1 "codeflux.dev/codeflux/api/gen/codeflux/v1"
 	"codeflux.dev/codeflux/web/frontend/atomcollection"
@@ -23,6 +25,11 @@ type atomCollectionAnswer struct {
 	// SearchQuery is the SQL this answer's search performed.
 	SearchQuery string
 	Truncated   bool
+	// MappedAtoms is how many rows came from the CHECKOUT rather than from the
+	// registry. It gates the revision line: a repository revision is a true
+	// statement about declarations that revision contains, and says nothing
+	// about an atom documented in SQLite whose declaration was never committed.
+	MappedAtoms uint32
 }
 
 // projectAtomSymbols turns a symbol listing into atom rows.
@@ -99,6 +106,9 @@ func projectAtomSymbols(response *codefluxv1.ListCodeSymbolsResponse) atomCollec
 	answer.Collection = response.GetTotalAtoms()
 	answer.SearchQuery = response.GetSearchQuery()
 	answer.Truncated = response.GetPage().GetHasMore()
+	// Every row so far came from the checkout, which is what makes the
+	// repository revision a true statement about them.
+	answer.MappedAtoms = uint32(len(answer.Rows))
 	return answer
 }
 
@@ -131,25 +141,45 @@ func appendRegisteredAtoms(
 	answer atomCollectionAnswer,
 	response *codefluxv1.ListRegisteredAtomsResponse,
 ) atomCollectionAnswer {
+	// One row per identity. A duplicate would render as a second row that
+	// SELECTS AS THE FIRST -- the key is the identity, and the detail lookup
+	// takes the first match -- so a person clicking the second row is shown the
+	// first row's documentation and has no way to tell. The server collapses
+	// its own duplicates now; this refuses to render one regardless, because a
+	// list must not contain two controls that do the same thing while
+	// promising different things.
+	seen := make(map[string]bool, len(response.GetAtoms()))
 	for _, atom := range response.GetAtoms() {
 		identity := atom.GetAtomId()
-		if identity == "" {
+		if identity == "" || seen[identity] {
 			continue
 		}
+		seen[identity] = true
 		row := atomcollection.AtomRow{
-			Key:  registeredAtomKeyPrefix + identity,
-			Name: atom.GetName(),
-			// An atom documented but never named is shown by its identity and
-			// said to be unnamed, rather than silently given the identity as a
-			// name: those are different states and only one of them is a
-			// naming.
+			Key:            registeredAtomKeyPrefix + identity,
+			Name:           atom.GetName(),
+			Identity:       identity,
 			Kind:           "registered",
 			Admitted:       true,
 			MatchedPromise: atom.GetPurpose(),
+			RevisionCount:  atom.GetRevisionCount(),
+		}
+		// An atom documented but never named is titled by what it was DECLARED
+		// as, and still said to be unnamed. Those are different states and only
+		// one of them is a naming, so the row carries the difference rather
+		// than letting either sit silently where the other belongs.
+		//
+		// Falling back to the identity is the last resort and not the first.
+		// The naming lane does not run, so every registered atom is unnamed,
+		// and titling them all by identity turned the page into a wall of
+		// UUIDs describing functions that have perfectly good names in the
+		// source they were extracted from.
+		if row.Name == "" {
+			row.Name = atom.GetDeclarationName()
+			row.Unnamed = true
 		}
 		if row.Name == "" {
 			row.Name = identity
-			row.Problem = "registered without a name"
 		}
 		answer.Rows = append(answer.Rows, row)
 		answer.Admitted++
@@ -310,4 +340,119 @@ func unwrapDocumentationProse(text string) string {
 		rejoined = append(rejoined, strings.Join(fields, " "))
 	}
 	return strings.Join(rejoined, "\n\n")
+}
+
+// registeredAtomIdentity recovers the atom identity from a selection key.
+func registeredAtomIdentity(key string) string {
+	return strings.TrimPrefix(key, registeredAtomKeyPrefix)
+}
+
+// inspectedRegisteredAtomDetail is a registered atom read whole.
+//
+// It replaces a detail pane that showed one documented field of nineteen and
+// three empty labels under "Where it lives" -- for an atom that has no file,
+// no package and no declaration to name. The other eighteen fields were
+// persisted the whole time and no surface could reach them.
+//
+// The row is still the source of the heading, the kind and the unnamed state,
+// because those are what the list already established and re-deriving them
+// from a second answer is how two surfaces come to disagree about one atom.
+func inspectedRegisteredAtomDetail(
+	answer atomCollectionAnswer,
+	key string,
+	response *codefluxv1.InspectRegisteredAtomResponse,
+) atomcollection.AtomDetail {
+	detail := registeredAtomDetail(answer, key)
+	if response == nil {
+		return detail
+	}
+	if name := response.GetAtom().GetName(); name != "" {
+		detail.Row.Name = name
+		detail.Row.Unnamed = false
+	}
+	detail.SchemaVersion = response.GetAtom().GetSchemaVersion()
+	if purpose := response.GetAtom().GetPurpose(); purpose != "" {
+		detail.OpeningSentence = purpose
+		detail.Row.MatchedPromise = purpose
+	}
+	// The whole document, in canonical order, replacing the single Purpose the
+	// listing carried.
+	fields := response.GetFields()
+	if len(fields) > 0 {
+		detail.Fields = make([]atomcollection.AtomField, 0, len(fields))
+		for _, field := range fields {
+			detail.Fields = append(detail.Fields, atomcollection.AtomField{
+				Label: field.GetLabel(),
+				// A field the author declared inapplicable keeps its stated
+				// reason. "Effects: none, this atom is pure" is a claim, and
+				// rendering it as blank would turn it into silence.
+				Text:  registeredFieldText(field),
+				Items: field.GetItems(),
+			})
+		}
+	}
+	detail.Provenance = registeredAtomProvenanceFields(response.GetDocumentation())
+	if implementation := response.GetImplementation(); implementation != nil {
+		detail.Source = implementation.GetSource().GetValue()
+		detail.SourceStartLine = 1
+		if detail.Row.Name == "" || detail.Row.Unnamed {
+			detail.Row.Name = implementation.GetDeclarationName()
+			detail.Row.Unnamed = detail.Row.Name == ""
+		}
+	}
+	return detail
+}
+
+// registeredFieldText renders one field's prose, or the reason it has none.
+func registeredFieldText(field *codefluxv1.AtomDocumentationFieldView) string {
+	if field.GetNone() {
+		if reason := strings.TrimSpace(field.GetReason()); reason != "" {
+			return "None: " + reason
+		}
+		return "None."
+	}
+	return field.GetText()
+}
+
+// registeredAtomProvenanceFields is where the documentation came from.
+//
+// A registered atom has no file and no line, so this is the location it
+// actually has: the repository revision its comment was read at, how it was
+// authored, and the hashes that make it addressable. Every one of these was
+// already in the database and shown nowhere.
+func registeredAtomProvenanceFields(
+	provenance *codefluxv1.AtomDocumentationProvenance,
+) []atomcollection.AtomField {
+	if provenance == nil {
+		return nil
+	}
+	fields := make([]atomcollection.AtomField, 0, 8)
+	add := func(label, value string) {
+		if strings.TrimSpace(value) != "" {
+			fields = append(fields, atomcollection.AtomField{Label: label, Text: value})
+		}
+	}
+	add("Authoring", provenance.GetAuthoring())
+	add("Schema version", schemaVersionText(provenance.GetSchemaVersion()))
+	add("Read at repository revision", provenance.GetSourceRepositoryRevision())
+	add("Atom version", provenance.GetAtomVersion())
+	add("Documentation revision", provenance.GetRevisionId())
+	add("Source comment hash", provenance.GetSourceCommentHash())
+	add("Contract hash", provenance.GetContractHash())
+	add("Validation status", provenance.GetValidationStatus())
+	if created := provenance.GetCreatedAt(); created != nil {
+		add("Documented at", created.AsTime().UTC().Format(time.RFC3339))
+	}
+	if count := provenance.GetRevisionCount(); count > 1 {
+		add("Revisions", strconv.FormatUint(uint64(count), 10)+
+			" admitted, of which this is the current one")
+	}
+	return fields
+}
+
+func schemaVersionText(version uint32) string {
+	if version == 0 {
+		return ""
+	}
+	return "v" + strconv.FormatUint(uint64(version), 10)
 }

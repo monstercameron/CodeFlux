@@ -62,6 +62,28 @@ message PageRequest {
 message PageInfo {
   string next_cursor = 1;
   bool has_more = 2;
+  // applied_limit is the page size the server actually used.
+  //
+  // A caller asking for 500 against a read bounded at 200 was answered with
+  // 200 and never told its request had been rewritten (FE-009). The Go layer
+  // recorded that; the wire could not carry it, so a browser client could not
+  // tell a short page from a truncated one.
+  //
+  // This lives on PageInfo rather than on one response, because every paged
+  // read in the product has the same gap and a per-response field would have
+  // to be added again for each of them -- and would drift the moment one was
+  // missed. Zero means the server did not report a limit, which is what an
+  // older or unbounded read looks like.
+  uint32 applied_limit = 3;
+  // limit_clamped reports that the caller's requested limit exceeded the
+  // server's bound and was silently rewritten down to applied_limit.
+  //
+  // It is deliberately false for a caller that specified NO limit: that
+  // caller asked for nothing in particular and got the default, which is not
+  // the same as asking for more than it was allowed. Collapsing the two would
+  // make "your request was changed" fire on every unspecified read and stop
+  // meaning anything.
+  bool limit_clamped = 4;
 }
 
 // Money is exact: minor_units is interpreted using decimal_places and the

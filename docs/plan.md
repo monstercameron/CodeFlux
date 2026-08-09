@@ -1818,7 +1818,10 @@ Two active atoms within the same project and semantic scope cannot share the sam
 
 ## Atom Documentation as Retrieval Material
 
-Every atom realized in Go must carry a detailed, structured Go doc comment. The documentation exists to make the atom reviewable by humans and richly discoverable by later retrieval. It is descriptive evidence and embedding source material, not a correctness-bearing contract.
+Every atom realized in Go must carry a detailed, structured Go doc comment. The
+schema-v1 documentation exists to make the atom reviewable by humans and richly
+discoverable by later retrieval. It is descriptive evidence and embedding
+source material, not by itself a correctness-bearing contract.
 
 The required atom-documentation schema is versioned and includes:
 
@@ -1881,6 +1884,54 @@ The normalized embedding input favors semantic fields such as purpose, selection
 Every derived vector binds to the exact documentation revision, atom version, contract hash, repository revision, embedding model, dimensions, normalization rule, and embedding-input schema. A comment, contract, binding, or embedding-schema change invalidates or regenerates the vector before it can influence retrieval.
 
 Rich comments improve candidate discovery only. Before an atom can be reused, Codeflux still requires exact project boundaries, version compatibility, executable applicability predicates, obligation preservation, current evidence, and sufficient assurance. A comment never promotes itself into authority.
+
+### Semantic contract schema v2
+
+Every admitted Go implementation also has an immutable behavioral contract
+bound to its documentation revision, retained source artifact, and exact
+sanitized implementation hash. The contract is the atom's behavioral type,
+effect model, proof-obligation set, and composition policy. It does not replace
+schema-v1 retrieval prose; the two records serve different purposes.
+
+The authoritative input is a set of primitive facts covering identity and
+retrieval boundaries; input ownership, mutation permission, aliasing, domain,
+and preconditions; output ownership, aliasing, ordering, canonical form,
+postconditions, and invariants; totality, termination, classified failures,
+panic and partial-success behavior; observable effects and global state;
+non-argument determinism influences; arithmetic risk and guards; architecture,
+OS, runtime, compiler, and endianness dependencies; asymptotic and dangerous
+resource behavior; trust boundaries and denial-of-service surfaces; semantic
+dependencies; substitutability; and verification obligations. Boolean facts
+use `yes`, `no`, or `unknown` and always carry their implementation,
+specification, static-analysis, or evidence basis. Unknown is retained as data,
+never interpreted as a favorable fact.
+
+Codeflux deterministically calculates the derived layer from those primitives:
+
+```text
+primitive facts
+    -> purity, determinism, environmental stability, input preservation
+    -> referential transparency
+    -> retry, parallel, memoization, and speculative-execution permissions
+```
+
+Derived properties are not model-authored fields. In particular, permitted
+input mutation does not prove mutation occurs, freshly allocated local
+mutation is not observable impurity, and parallel safety requires the absence
+of unclassified external/shared reads as well as writes and scheduler-sensitive
+behavior. Facts and derived properties have separate canonical hashes and a
+versioned derivation algorithm, so changing the algorithm cannot silently
+reinterpret a stored contract.
+
+Every postcondition and invariant names a required verification obligation.
+Methods include the type system, static or symbolic analysis, unit, boundary,
+property, fuzz, differential, and runtime checks, plus explicitly unresolved
+manual assumptions. A statically proven or runtime-verified obligation must
+name evidence; unresolved obligations remain visible and confer no derived
+permission. Replacement is assessed by observable behavior and requires no
+stronger preconditions, compatible output and failure semantics, no additional
+observable effects, and compatible resource limits; algorithmic identity is
+irrelevant.
 
 ---
 
@@ -8317,7 +8368,7 @@ Each blocked the design work. Each is a decision this plan owns; none can be set
 
 **34.4.10 Molecule composition.** §7 makes a Tier 1 atom's body a graph. Substituting it at edit time keeps the rules intragraph; a call node makes them interprocedural, which nothing specifies. Edit-time substitution has a consequence worth stating in the rules themselves: substituting one helper at two sites yields two derivation instances, so a shared key-derivation helper fails the provenance rule unless the derivation is hoisted above every branch. **Derive keys before branching** should be a stated authoring rule.
 
-**34.4.11 Complexity as a contract property.** §14's contract language admits scalar bounds, equality, membership, size bounds, transition legality, capability containment, effect cardinality and ordering, and derivation rules. It does not admit time or space bounds. §7's documentation schema requires `complexity_and_limits`, but §7 also states documentation is descriptive evidence and not a correctness-bearing contract. A cost claim derived from documentation therefore cannot rise above an assumed external contract. Admitting complexity to §14's language is the only way a cost obligation carries more.
+**34.4.11 Complexity as a contract property.** §14's contract language admits scalar bounds, equality, membership, size bounds, transition legality, capability containment, effect cardinality and ordering, and derivation rules. It does not admit time or space bounds. §7's schema-v1 documentation requires `complexity_and_limits`, but that prose remains descriptive evidence. Schema v2 can retain a resource fact and its verification obligation; until a static, property, benchmark, or runtime method supplies bound evidence, the obligation remains unresolved and grants no permission. Admitting complexity to §14's language is still required for native symbolic cost checking rather than evidence-backed external verification.
 
 **34.4.12 Worked-molecule defects.** §3 requires the corrected payment molecule frozen before task one. As written it fails the rules derived from §12: the compensating effect declares no result variants and so is modelled as always succeeding, contradicting the requirement that potentially ambiguous external writes return a three-way outcome; the validation node's result is wired to nothing, so the molecule does not demonstrate the no-effect-on-invalid-input obligation; and neither bounded region models exhaustion. Either the molecule or the rules must change.
 
@@ -8326,3 +8377,35 @@ Each blocked the design work. Each is a decision this plan owns; none can be set
 §3 requires Arm C to model fifty real change requests and to log representability corrections as Arm C cost. A construct the notation cannot express is not a scope saving; it is a measured failure of the arm.
 
 Before task one, model a pre-registered sample of those change requests in the notation and log every construct that cannot be expressed. The four gaps in §34.2 were all found by attempting five ordinary programming tasks: collecting all validation errors, conditional value flow, retry with fallback, batch processing that continues past failures, and a database-backed state machine. Three of the five could not be written. That exercise costs an afternoon, and no amount of validator work substitutes for it.
+
+# 35. External Integration Decisions
+
+This section records dependency and integration decisions that were evaluated and **rejected**, so that a later proposal does not re-derive them as though they were new. It adds no capability and authorises no work; `TODOS.md` `EXT-001` through `EXT-014` are the corresponding items.
+
+The occasion was a machine-generated integration proposal recommending that TencentDB Agent Memory's layered memory lifecycle be ported into Go and that roughly twelve external dependencies be adopted across a 24-PR sequence. Its central architectural claim — the memory subsystem proposes candidates and the eligibility system decides whether they are usable — is already this repository's rule, stated in §0's dependency invariants and enforced by `internal/retrievalgate`. It needed no work. What follows is what was rejected and why.
+
+## 35.1 The standing rule these decisions apply
+
+`AGENTS.md` admits a dependency when it *materially reduces risk or complexity* against the standard library. That test has a second half this section makes explicit: a dependency that duplicates a mechanism this repository has already built and tested does not reduce complexity, it doubles the number of places a behaviour is defined. Each rejection below fails on one of those two halves.
+
+## 35.2 Rejected: `sqlc` and Goose
+
+Migration ordering, embedding, and checksum immutability are the storage layer's strongest invariant, enforced by `codeflux-dev migration-check`. A second migration runner would need its own version state bootstrapped over already-applied migrations, which is precisely the class of operation the immutability rule exists to forbid. `sqlc` would generate typed accessors for repositories that already exist and are covered by real-SQLite tests; the generation step buys nothing that hand-written SQL behind a repository interface does not already provide, and it introduces a build-time code generator into a boundary where the current risk is not accessor typos.
+
+## 35.3 Rejected: `cenkalti/backoff`, `sony/gobreaker`, `golang.org/x/time/rate`
+
+`internal/providers` already implements equal-jitter exponential backoff, exact `Retry-After` honouring, and rate-limit backpressure, verified against a scripted provider by `PIPE-071`. The proposal's genuinely useful contribution is not any of those libraries; it is the classification that must precede them — whether an operation may be repeated at all (never, transport-before-write, with an idempotency key, or only after reconciliation). That is a domain concept, it belongs beside the existing recovery model, and it requires no dependency. §12's effect discipline already carries the substance of it.
+
+## 35.4 Rejected: Gonum
+
+The graph operations wanted — strongly connected components, topological order, reachability, cycle detection — are small, already bounded per `AGENTS.md`'s prohibition on unbounded graph queries, and operate over identities whose semantics must stay outside a generic graph library. `internal/graph` and `internal/graphlayout` already exist.
+
+## 35.5 Rejected: replacing the patch tool with `git apply`
+
+Recorded in full at `EXT-007` in `TODOS.md`, and the most instructive of these rejections because it was proposed on the strength of a real defect. The patch tool's failures are *localisation* failures, and `git apply` cannot address them: it is positional, so it requires a line number the model's format does not carry, and supplying a synthesised one converts an explicit refusal into a silent edit at whichever occurrence is nearest the guess. Measured directly: a hunk with a bare `@@` marker is refused outright as "no valid patches in input", and an ambiguous hunk is applied to alpha or to beta purely according to the line number supplied. Trading a refusal for a silent wrong-location edit is prohibited by §12 and by `AGENTS.md`'s rule against unsafe recovery fallback.
+
+## 35.6 Not rejected, but deferred behind evidence
+
+Lexical retrieval (BM25) and reciprocal-rank fusion are deferred for the same reason vector discovery is deferred in §0: they are gated on a measured recall problem, and the measurement is currently unanswerable because no run has produced a reviewer verdict over a real fallback. `AUDIT-026` records this, and `cmd/codeflux-dev/vector_branch_test.go` makes the vector half of it executable. A second retrieval channel added before the measurement exists would re-open, for lexical search, exactly the branch that was closed for vectors, and would arrive with the same absence of evidence.
+
+Compiler-derived code intelligence is deferred to a measurement rather than rejected. The syntax-only repository map has a real and quantified precision problem, recorded at `EXT-008`; what is not yet established is the cold-start cost of type-checking a repository the moment a user opens it.

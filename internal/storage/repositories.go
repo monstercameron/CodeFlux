@@ -13,11 +13,25 @@ import (
 
 // Project is one durable project aggregate.
 type Project struct {
-	ID        domain.ProjectID
-	Name      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	Revision  uint64
+	ID   domain.ProjectID
+	Name string
+	// Description is free text a caller has set to say what this project
+	// actually is, independent of a bootstrap-time directory name. nil means
+	// nobody has ever set one; a non-nil pointer to an empty string means a
+	// caller set one and it is empty -- the two are kept distinguishable
+	// (FE-005) because collapsing them would make "never described" and
+	// "described as nothing" render identically to a reader.
+	Description *string
+	// MetadataJSON is a structured, forward-compatible JSON record attached
+	// to the project. It exists so a later milestone can carry per-project
+	// defaults -- validation profile, correctness policy, budget, provider --
+	// without another migration to introduce the column; this store neither
+	// reads nor assigns meaning to any key inside it. Always valid JSON,
+	// defaulting to "{}".
+	MetadataJSON string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Revision     uint64
 }
 
 // Repository is one stable repository identity and current canonical location.
@@ -317,6 +331,29 @@ type ProjectOperations interface {
 	CreateRepository(context.Context, CreateRepository) (Repository, error)
 	GetRepository(context.Context, domain.RepositoryID) (Repository, error)
 	UpdateRepositoryGitIdentity(context.Context, domain.RepositoryID, string) error
+}
+
+// UserDataDeletion records the durable state of one exact-scope irreversible
+// deletion authority.
+type UserDataDeletion struct {
+	Authority    domain.UserDataDeletionAuthority
+	Reason       string
+	RequestedAt  time.Time
+	TombstonedAt time.Time
+	PurgedAt     *time.Time
+}
+
+// RequestUserDataDeletion declares the redacted reason accompanying a user's
+// exact target acknowledgement.
+type RequestUserDataDeletion struct {
+	Authority      domain.UserDataDeletionAuthority
+	ReasonRedacted string
+}
+
+// UserDataDeletionOperations groups the two deliberately separate phases.
+type UserDataDeletionOperations interface {
+	TombstoneUserData(context.Context, RequestUserDataDeletion) (UserDataDeletion, error)
+	PurgeUserData(context.Context, domain.UserDataDeletionAuthority) (UserDataDeletion, error)
 }
 
 // ConversationOperations groups thread and immutable message operations.

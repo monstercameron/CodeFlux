@@ -30,6 +30,19 @@ type LocalBootstrap struct {
 	Created bool
 }
 
+// ErrLocalBootstrapProjectMismatch reports that the canonical path is already
+// bootstrapped, and under a project other than the one the caller named.
+//
+// It exists because the two safe answers -- return the existing scope, or
+// re-parent the repository -- are both wrong for a caller who is acting on a
+// narrow grant (FE-011a). Returning the existing scope would hand back a
+// workspace outside the approval that was presented; re-parenting would move
+// somebody else's repository out from under them. Only EnsureLocalBootstrapInto
+// can produce this, since EnsureLocalBootstrap names no project to disagree
+// with.
+var ErrLocalBootstrapProjectMismatch = errors.New(
+	"repository is already bootstrapped under a different project")
+
 // EnsureLocalBootstrap makes one repository, workspace, thread, and session
 // usable, and is idempotent on the repository's canonical path.
 //
@@ -37,8 +50,53 @@ type LocalBootstrap struct {
 // own machine, naming their own directory. That is why it lives here and not
 // behind an RPC: a browser client asking a coordinator to take authority over
 // an arbitrary path is a different and much larger decision.
+//
+// It mints a project of its own, which is right for `codeflux start
+// --repository`: there is no pre-existing project for a freshly named checkout
+// to attach to. A caller who does hold one -- because a durable approval was
+// granted against it -- must use EnsureLocalBootstrapInto instead, or the
+// project the grant was checked against and the project the repository lands in
+// are unrelated values.
 func (repositories *Repositories) EnsureLocalBootstrap(
 	ctx context.Context,
+	canonicalPath string,
+	gitIdentity string,
+	projectName string,
+) (LocalBootstrap, error) {
+	return repositories.ensureLocalBootstrap(
+		ctx, domain.ProjectID{}, canonicalPath, gitIdentity, projectName)
+}
+
+// EnsureLocalBootstrapInto is EnsureLocalBootstrap attached to a project that
+// already exists, rather than to one it mints (FE-011a).
+//
+// A repository-open approval is granted against a specific project, and that
+// binding is what makes the grant narrow. Creating the repository under a
+// freshly minted project would discard the binding at the exact moment it is
+// being relied on, so the approved project is passed in and used.
+//
+// The project must already exist. This deliberately does not create it: a
+// caller that could mint the project it then claims approval for would have
+// made the approval circular.
+func (repositories *Repositories) EnsureLocalBootstrapInto(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	canonicalPath string,
+	gitIdentity string,
+) (LocalBootstrap, error) {
+	if projectID.IsZero() {
+		return LocalBootstrap{}, errors.New("a project identity is required")
+	}
+	return repositories.ensureLocalBootstrap(
+		ctx, projectID, canonicalPath, gitIdentity, "")
+}
+
+// ensureLocalBootstrap is the shared body. A zero into means "mint a project",
+// which is the historical behaviour; a non-zero one means "attach to this
+// project and refuse anything else".
+func (repositories *Repositories) ensureLocalBootstrap(
+	ctx context.Context,
+	into domain.ProjectID,
 	canonicalPath string,
 	gitIdentity string,
 	projectName string,
@@ -62,11 +120,24 @@ func (repositories *Repositories) EnsureLocalBootstrap(
 	if err != nil {
 		return LocalBootstrap{}, err
 	}
+	if !into.IsZero() {
+		// The caller named the project, so the minted one is discarded rather
+		// than written. Nothing else in the scope changes: the repository,
+		// workspace, thread and session identities are still this call's.
+		scope.ProjectID = into
+	}
 	existing, found, err := repositories.findLocalBootstrap(ctx, path)
 	if err != nil {
 		return LocalBootstrap{}, err
 	}
 	if found {
+		// Refused before the thread-repair branch below, so a caller holding a
+		// grant for one project cannot cause a write against another project's
+		// repository -- not even the benign-looking one of creating its missing
+		// first thread.
+		if !into.IsZero() && existing.ProjectID != into {
+			return LocalBootstrap{}, ErrLocalBootstrapProjectMismatch
+		}
 		if !existing.ThreadID.IsZero() {
 			return existing, nil
 		}
@@ -79,12 +150,31 @@ func (repositories *Repositories) EnsureLocalBootstrap(
 	}
 	now := repositories.now().UTC().UnixMicro()
 	err = repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
-		if _, err := transaction.sql.ExecContext(ctx,
-			`INSERT INTO projects (id, name, created_at_unix_micros, updated_at_unix_micros, revision)
-			 VALUES (?, ?, ?, ?, 1)`,
-			scope.ProjectID, projectName, now, now,
-		); err != nil {
-			return fmt.Errorf("create project: %w", err)
+		if into.IsZero() {
+			if _, err := transaction.sql.ExecContext(ctx,
+				`INSERT INTO projects (id, name, created_at_unix_micros, updated_at_unix_micros, revision)
+				 VALUES (?, ?, ?, ?, 1)`,
+				scope.ProjectID, projectName, now, now,
+			); err != nil {
+				return fmt.Errorf("create project: %w", err)
+			}
+		} else {
+			// The named project must already exist. The repositories foreign key
+			// would refuse a dangling reference anyway, but it would refuse it as
+			// "create repository", naming the wrong step; a caller acting on an
+			// approval deserves to be told which of the two things it named was
+			// not there.
+			var present int
+			if err := transaction.sql.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM projects
+				 WHERE id = ? AND deleted_at_unix_micros IS NULL`,
+				scope.ProjectID,
+			).Scan(&present); err != nil {
+				return fmt.Errorf("read the named project: %w", err)
+			}
+			if present == 0 {
+				return fmt.Errorf("%w: %s", ErrNotFound, scope.ProjectID)
+			}
 		}
 		if _, err := transaction.sql.ExecContext(ctx,
 			`INSERT INTO repositories (

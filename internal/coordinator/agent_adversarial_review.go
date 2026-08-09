@@ -255,6 +255,7 @@ var knownFallibleStdlibCalls = map[string]bool{
 	"os.Rename": true, "os.Chdir": true, "os.Stat": true,
 	"os.Chmod": true, "os.Symlink": true, "os.Truncate": true,
 	"fmt.Fprintln": true, "fmt.Fprintf": true, "fmt.Fprint": true,
+	"fmt.Println": true, "fmt.Printf": true, "fmt.Print": true,
 	"fmt.Fscanln": true, "fmt.Fscanf": true, "fmt.Sscanf": true,
 	"time.Parse": true, "time.ParseDuration": true,
 	"net/http.Get": true, "net/http.Post": true, "net/http.PostForm": true,
@@ -325,7 +326,14 @@ func findUnhandledFailures(functions []producedFunction) []adversarialFinding {
 		}
 		// A function that calls a known-fallible standard-library operation
 		// directly, and returns no error of its own, has swallowed that too.
-		for _, effect := range function.Effects {
+		discarded := function.DiscardedEffects
+		// Synthetic unit fixtures written before discarded-call evidence was
+		// recorded provide Effects directly. Keep those useful, while parsed
+		// functions always carry a non-nil (possibly empty) slice.
+		if discarded == nil {
+			discarded = function.Effects
+		}
+		for _, effect := range discarded {
 			if !knownFallibleStdlibCalls[effect] {
 				continue
 			}
@@ -377,7 +385,7 @@ func edgesWorthChecking(functions []producedFunction) []boundaryEdge {
 		edges = append(edges, boundaryEdge{token, what, because})
 	}
 	for _, function := range functions {
-		if isTestScaffolding(function) {
+		if !needsOwnTest(function) {
 			continue
 		}
 		for _, parameter := range function.Parameters {
@@ -773,6 +781,24 @@ func findUntriedCaseFindings(worktree string) []adversarialFinding {
 func mainReportsAndExits(
 	main producedFunction, canFail map[string]bool,
 ) []adversarialFinding {
+	// The implicit-stdout fmt calls return a write error just like their
+	// writer-taking siblings. An os.Exit in some unrelated error branch does
+	// not handle this particular discarded result, so check it before the
+	// coarser entry-point obligation below.
+	for _, discarded := range main.DiscardedEffects {
+		if discarded == "fmt.Print" || discarded == "fmt.Printf" ||
+			discarded == "fmt.Println" {
+			return []adversarialFinding{{
+				Kind: findingDefect, Where: main.Name,
+				What: "discards the error from " + discarded +
+					", so a failed standard-output write still reports success. " +
+					"main cannot return an error: check the write result, report " +
+					"the failure on os.Stderr, and call os.Exit(1)",
+				EvidenceLevel: findingEvidenceMechanicalRule,
+				Lineage:       findingLineageSwallowedError,
+			}}
+		}
+	}
 	fallible := false
 	for _, called := range main.Calls {
 		if canFail[called] {

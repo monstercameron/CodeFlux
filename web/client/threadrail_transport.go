@@ -35,21 +35,20 @@ func (scope threadRailScope) valid() bool {
 // authorizedThreadRailScope accepts identities only from the authenticated
 // bootstrap allowlist. It never derives a workspace or repository identity
 // from a display name, browser path, fixture row, or route string alone.
+//
+// The workspace is resolved PER REPOSITORY (FE-002) rather than read once out
+// of the boot document. The old line read envelope.SelectedWorkspaceID, so
+// navigating to a second repository produced the pair (correct new repository,
+// stale boot workspace) and threadrail.GRPCClient refused it -- correctly, for
+// a real mismatch. The refusal is kept, because it is what stops a client that
+// has moved on from answering for the scope it used to hold; what changes is
+// that the pair handed to it is now right.
 func authorizedThreadRailScope(
 	envelope bootstrapEnvelope,
 	snapshot frontendstate.Snapshot,
 	route routes.Route,
+	resolved routeScopeCache,
 ) (threadRailScope, error) {
-	workspaceIdentity := envelope.SelectedWorkspaceID
-	if workspaceIdentity == nil ||
-		workspaceIdentity.GetKind() != codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_WORKSPACE {
-		return threadRailScope{}, errThreadRailAuthorizedWorkspaceUnavailable
-	}
-	workspaceID, err := domain.ParseWorkspaceID(workspaceIdentity.GetValue())
-	if err != nil {
-		return threadRailScope{}, errThreadRailAuthorizedWorkspaceUnavailable
-	}
-
 	authorized := make(map[string]domain.RepositoryID, len(envelope.RouteAccess.AccessibleRepositories))
 	for _, identity := range envelope.RouteAccess.AccessibleRepositories {
 		if identity == nil || identity.GetKind() != codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_REPOSITORY {
@@ -61,16 +60,46 @@ func authorizedThreadRailScope(
 		}
 		authorized[repositoryID.String()] = repositoryID
 	}
+	// A resolved scope authorizes too (FE-001).
+	//
+	// The served document used to embed every repository in the database, so
+	// the allowlist above was the whole answer. It now carries the BOUND scope
+	// only, and a rail that authorized from it alone would refuse every other
+	// repository -- which is the regression a browser test at multi-project
+	// scale caught: the rail was silently empty for a repository a person had
+	// just navigated to and the route had already admitted.
+	//
+	// This admits nothing looser. FrontendRouteService answers only for a
+	// repository that exists, is undeleted, and has an active workspace, which
+	// is STRICTLY STRONGER than the predicate the embedded list was built from
+	// (undeleted, full stop). The authorization did not move to the client: the
+	// client is asking the server the same question one repository at a time.
+	for identity, scope := range resolved {
+		if scope.RepositoryID.IsZero() || scope.WorkspaceID.IsZero() {
+			continue
+		}
+		authorized[identity] = scope.RepositoryID
+	}
+
+	// scopeFor pairs an authorized repository with ITS workspace, so a caller
+	// below cannot accidentally pair one repository with another's.
+	scopeFor := func(repositoryID domain.RepositoryID) (threadRailScope, error) {
+		workspaceID, err := workspaceForRepository(envelope, resolved, repositoryID)
+		if err != nil {
+			return threadRailScope{}, err
+		}
+		return threadRailScope{repositoryID: repositoryID, workspaceID: workspaceID}, nil
+	}
 
 	if !route.RepositoryID.IsZero() {
 		repositoryID, ok := authorized[route.RepositoryID.String()]
 		if !ok {
 			return threadRailScope{}, errThreadRailAuthorizedRepositoryUnavailable
 		}
-		return threadRailScope{repositoryID: repositoryID, workspaceID: workspaceID}, nil
+		return scopeFor(repositoryID)
 	}
 	if repositoryID, ok := authorized[snapshot.Workspace.RepositoryID]; ok {
-		return threadRailScope{repositoryID: repositoryID, workspaceID: workspaceID}, nil
+		return scopeFor(repositoryID)
 	}
 	// The repository this session was started against is an authorized answer,
 	// and it is the right one on every page that carries no repository in its
@@ -79,12 +108,12 @@ func authorizedThreadRailScope(
 	// /memory, and /repositories while a workspace was plainly open.
 	if selected := envelope.SelectedRepositoryID; selected != nil {
 		if repositoryID, ok := authorized[selected.GetValue()]; ok {
-			return threadRailScope{repositoryID: repositoryID, workspaceID: workspaceID}, nil
+			return scopeFor(repositoryID)
 		}
 	}
 	if len(authorized) == 1 {
 		for _, repositoryID := range authorized {
-			return threadRailScope{repositoryID: repositoryID, workspaceID: workspaceID}, nil
+			return scopeFor(repositoryID)
 		}
 	}
 	return threadRailScope{}, errThreadRailAuthorizedRepositoryUnavailable

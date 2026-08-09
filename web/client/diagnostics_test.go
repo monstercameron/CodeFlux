@@ -11,6 +11,7 @@ func TestDiagnosticsViewForSessionProjectionPreservesUnknownAndKnownZero(t *test
 		sessionprojection.Diagnostics{LastAppliedSequence: 91},
 		sessionprojection.ConnectionProjection{State: sessionprojection.ConnectionLive},
 		false,
+		routeAccessBoundState{},
 	)
 	if unknown.LastAppliedSequenceKnown || unknown.LastAppliedSequence != 0 ||
 		unknown.SessionLive || unknown.SessionReplayActive || unknown.SessionGapRepairRequired {
@@ -21,6 +22,7 @@ func TestDiagnosticsViewForSessionProjectionPreservesUnknownAndKnownZero(t *test
 		sessionprojection.Diagnostics{},
 		sessionprojection.ConnectionProjection{State: sessionprojection.ConnectionReplaying},
 		true,
+		routeAccessBoundState{},
 	)
 	if !knownZero.LastAppliedSequenceKnown || knownZero.LastAppliedSequence != 0 ||
 		!knownZero.SessionReplayActive || knownZero.SessionLive || knownZero.SessionGapRepairRequired {
@@ -33,6 +35,7 @@ func TestDiagnosticsViewForSessionProjectionClassifiesLiveAndGapRepair(t *testin
 		sessionprojection.Diagnostics{LastAppliedSequence: 42},
 		sessionprojection.ConnectionProjection{State: sessionprojection.ConnectionLive},
 		true,
+		routeAccessBoundState{},
 	)
 	if live.LastAppliedSequence != 42 || !live.SessionLive || live.SessionReplayActive || live.SessionGapRepairRequired {
 		t.Fatalf("live diagnostics = %+v", live)
@@ -47,6 +50,7 @@ func TestDiagnosticsViewForSessionProjectionClassifiesLiveAndGapRepair(t *testin
 		},
 		sessionprojection.ConnectionProjection{State: sessionprojection.ConnectionReplaying},
 		true,
+		routeAccessBoundState{},
 	)
 	if gap.LastAppliedSequence != 42 || !gap.SessionGapRepairRequired || gap.SessionLive || gap.SessionReplayActive {
 		t.Fatalf("gap diagnostics = %+v", gap)

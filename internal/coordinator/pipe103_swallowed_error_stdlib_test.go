@@ -123,18 +123,17 @@ func OpenConfig(path string) (*os.File, error) {
 
 // TestPIPE103_AnEffectNotInTheFallibleListIsNotFlagged confirms the fix is
 // bounded rather than treating every impure function as suspect: an impure
-// function reaching for a non-fallible effect (fmt.Println, which returns an
-// error nobody idiomatically checks and which this curated list deliberately
-// omits) is not flagged merely for being impure.
+// function reaching for a non-fallible effect (log.Print, which returns no
+// result at all) is not flagged merely for being impure.
 func TestPIPE103_AnEffectNotInTheFallibleListIsNotFlagged(t *testing.T) {
 	worktree := testedNamesFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/pipe103/notfallible\n\ngo 1.26.0\n",
 		"lib.go": `package lib
 
-import "fmt"
+import "log"
 
 func Announce(name string) {
-	fmt.Println("hello", name)
+	log.Print("hello", name)
 }
 `,
 	})
@@ -146,7 +145,7 @@ func Announce(name string) {
 	findings := findUnhandledFailures(functions)
 	for _, finding := range findings {
 		if finding.Where == "Announce" {
-			t.Errorf("fmt.Println is not in knownFallibleStdlibCalls; "+
+			t.Errorf("log.Print is not in knownFallibleStdlibCalls; "+
 				"Announce should not be flagged: %+v", finding)
 		}
 	}

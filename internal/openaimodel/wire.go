@@ -117,6 +117,9 @@ type responsesUsage struct {
 // and the tool authority is the actual limit.
 const systemInstruction = `You are a software engineer working inside an isolated Git worktree.
 
+Governing Codeflux ideal (how you work, not what this task asks for):
+` + agent.GoverningIdeal + `
+
 Rules:
 - Act only through the tools you are given. You have no other way to affect anything.
 - Every path is relative to the worktree root, with no leading "./", no trailing slash, no "..", and no absolute paths. Write "cmd/tool/main.go", not "./cmd/tool/main.go".
@@ -129,8 +132,10 @@ Rules:
 
 Each round you are given one JSON object describing where the work stands. Its fields are:
 - round: which round this is.
+- task_goal: the user's requested outcome for this run. It does not redefine the governing ideal.
 - repository_context: files you have been shown, each {path, content}. The content is exactly what is in the file.
-- plan: the steps, each {state, summary, files}. Work them in order.
+- approved_plan_revision: the immutable plan revision in force.
+- plan: the steps, each {id, state, summary, files}. Work them in order.
 - what_has_happened: durable facts recorded so far.
 - results_of_your_last_tool_calls: each {tool, state, exit_code, summary, stdout, stderr}.
 - tools_you_may_call: the only tools available this round.

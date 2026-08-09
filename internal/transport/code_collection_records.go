@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
 )
@@ -31,6 +32,11 @@ type CodeCollectionApplication interface {
 	// registered, which is the persisted collection rather than the one parsed
 	// out of the working tree.
 	ListRegisteredAtoms(context.Context, CodeCollectionQuery) (RegisteredAtomPage, error)
+	// InspectRegisteredAtom reads one registered atom's full documentation.
+	// The listing carries a purpose only, because a listing that shipped
+	// nineteen fields per row would ship a project's whole documentation corpus
+	// to draw a list of names.
+	InspectRegisteredAtom(context.Context, RegisteredAtomQuery) (RegisteredAtomInspection, error)
 }
 
 // RegisteredAtomRecord is one persisted atom-documentation revision.
@@ -45,13 +51,36 @@ type RegisteredAtomRecord struct {
 	Authoring                string
 	SchemaVersion            uint32
 	SourceRepositoryRevision string
-	RevisionID               string
+	// RevisionID names the CURRENT documentation revision -- the newest
+	// admitted one. An atom is documented repeatedly as a run refines its own
+	// output, and every earlier revision stays in the database; this row
+	// describes the atom as it is documented now.
+	RevisionID string
+	// DeclarationName is what the current revision's implementation was
+	// declared as. It is NOT Name: an atom is admitted, implemented and useful
+	// long before the naming lane assigns it a canonical name, and a listing
+	// with neither has nothing to title a row with but an identity.
+	DeclarationName string
+	// RevisionCount is how many admitted documentation revisions this atom
+	// has, current one included.
+	//
+	// It exists so collapsing to the current revision does not make the others
+	// vanish without trace. A person looking at a project that recorded seven
+	// revisions across four atoms should be able to see that the atoms were
+	// re-documented, rather than wonder where three rows went.
+	RevisionCount uint32
 }
 
 // RegisteredAtomPage is one bounded page of registered atoms.
 type RegisteredAtomPage struct {
-	Atoms           []RegisteredAtomRecord
-	Truncated       bool
+	Atoms     []RegisteredAtomRecord
+	Truncated bool
+	// TotalRegistered counts ATOMS, not documentation revisions.
+	//
+	// It counted revisions once, and a project holding four atoms across seven
+	// revisions reported "7 documented atoms" beside a list of seven rows, four
+	// of which were duplicates of each other. The count and the list were both
+	// wrong in the same direction, which is what made it look consistent.
 	TotalRegistered uint32
 }
 
@@ -306,3 +335,74 @@ const MaximumCodePage = 500
 // package-sized page would show an arbitrary slice of the alphabet and call it
 // the directory structure.
 const MaximumCodeFilePage = 5000
+
+// RegisteredAtomQuery addresses one registered atom.
+//
+// By identity, not by declaration: the declaration a registered atom came from
+// may no longer exist in the checkout, and may never have been named.
+type RegisteredAtomQuery struct {
+	RepositoryID domain.RepositoryID
+	AtomID       string
+}
+
+// RegisteredAtomDocumentationField is one documented field as a reader sees it.
+type RegisteredAtomDocumentationField struct {
+	Label string
+	// None and Reason carry a field the author declared inapplicable and said
+	// why, which is a different state from an unwritten field.
+	None   bool
+	Reason string
+	Text   string
+	Items  []string
+}
+
+// RegisteredAtomProvenance is where one documentation revision came from.
+//
+// It is the metadata the database already held and no surface showed. A
+// registered atom has no file and no line, so this is the location it actually
+// has: the repository revision its comment was read at, how it was authored,
+// and the hashes that make it addressable.
+type RegisteredAtomProvenance struct {
+	RevisionID               string
+	AtomVersion              string
+	SchemaVersion            uint32
+	Authoring                string
+	SourceRepositoryRevision string
+	SourceCommentHash        string
+	ContractHash             string
+	ValidationStatus         string
+	CreatedAt                time.Time
+	RevisionCount            uint32
+}
+
+// RegisteredAtomImplementation is the immutable source admitted alongside one
+// documentation revision. Source is the sanitized declaration text stored in
+// SQLite, not a best-effort reread of a possibly vanished worktree.
+type RegisteredAtomImplementation struct {
+	ID                 string
+	SourceArtifactID   string
+	DeclarationName    string
+	Language           string
+	ImplementationHash string
+	Source             string
+}
+
+// RegisteredAtomSemanticContract is the serialized schema-v2 behavioral
+// contract. Facts and mechanically derived properties remain separate.
+type RegisteredAtomSemanticContract struct {
+	SchemaVersion              uint32
+	FactsHash                  string
+	DerivedPropertiesHash      string
+	DerivationAlgorithmVersion uint32
+	FactsJSON                  string
+	DerivedPropertiesJSON      string
+}
+
+// RegisteredAtomInspection is one atom read whole.
+type RegisteredAtomInspection struct {
+	Atom             RegisteredAtomRecord
+	Fields           []RegisteredAtomDocumentationField
+	Provenance       RegisteredAtomProvenance
+	Implementation   *RegisteredAtomImplementation
+	SemanticContract *RegisteredAtomSemanticContract
+}

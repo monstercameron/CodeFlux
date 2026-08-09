@@ -290,9 +290,31 @@ func (x *PageRequest) GetLimit() uint32 {
 }
 
 type PageInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NextCursor    string                 `protobuf:"bytes,1,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
-	HasMore       bool                   `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	NextCursor string                 `protobuf:"bytes,1,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	HasMore    bool                   `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	// applied_limit is the page size the server actually used.
+	//
+	// A caller asking for 500 against a read bounded at 200 was answered with
+	// 200 and never told its request had been rewritten (FE-009). The Go layer
+	// recorded that; the wire could not carry it, so a browser client could not
+	// tell a short page from a truncated one.
+	//
+	// This lives on PageInfo rather than on one response, because every paged
+	// read in the product has the same gap and a per-response field would have
+	// to be added again for each of them -- and would drift the moment one was
+	// missed. Zero means the server did not report a limit, which is what an
+	// older or unbounded read looks like.
+	AppliedLimit uint32 `protobuf:"varint,3,opt,name=applied_limit,json=appliedLimit,proto3" json:"applied_limit,omitempty"`
+	// limit_clamped reports that the caller's requested limit exceeded the
+	// server's bound and was silently rewritten down to applied_limit.
+	//
+	// It is deliberately false for a caller that specified NO limit: that
+	// caller asked for nothing in particular and got the default, which is not
+	// the same as asking for more than it was allowed. Collapsing the two would
+	// make "your request was changed" fire on every unspecified read and stop
+	// meaning anything.
+	LimitClamped  bool `protobuf:"varint,4,opt,name=limit_clamped,json=limitClamped,proto3" json:"limit_clamped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -337,6 +359,20 @@ func (x *PageInfo) GetNextCursor() string {
 func (x *PageInfo) GetHasMore() bool {
 	if x != nil {
 		return x.HasMore
+	}
+	return false
+}
+
+func (x *PageInfo) GetAppliedLimit() uint32 {
+	if x != nil {
+		return x.AppliedLimit
+	}
+	return 0
+}
+
+func (x *PageInfo) GetLimitClamped() bool {
+	if x != nil {
+		return x.LimitClamped
 	}
 	return false
 }
@@ -733,11 +769,13 @@ const file_codeflux_v1_conventions_proto_rawDesc = "" +
 	"\x12_expected_revision\";\n" +
 	"\vPageRequest\x12\x16\n" +
 	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\rR\x05limit\"F\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\"\x90\x01\n" +
 	"\bPageInfo\x12\x1f\n" +
 	"\vnext_cursor\x18\x01 \x01(\tR\n" +
 	"nextCursor\x12\x19\n" +
-	"\bhas_more\x18\x02 \x01(\bR\ahasMore\"t\n" +
+	"\bhas_more\x18\x02 \x01(\bR\ahasMore\x12#\n" +
+	"\rapplied_limit\x18\x03 \x01(\rR\fappliedLimit\x12#\n" +
+	"\rlimit_clamped\x18\x04 \x01(\bR\flimitClamped\"t\n" +
 	"\x05Money\x12#\n" +
 	"\rcurrency_code\x18\x01 \x01(\tR\fcurrencyCode\x12\x1f\n" +
 	"\vminor_units\x18\x02 \x01(\x03R\n" +

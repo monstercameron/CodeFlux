@@ -50,16 +50,60 @@ package recallkey
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"sort"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/atomdoc"
 )
 
+// ComputeSemanticIdentity derives the behavior-bearing part of validated atom
+// documentation. Discovery vocabulary, examples, and verification prose are
+// intentionally excluded: changing how an atom is found or evidenced must not
+// change what the atom promises. The fixed struct order makes the JSON input
+// deterministic; Field list order remains meaningful.
+func ComputeSemanticIdentity(schemaVersion uint32, document atomdoc.Document) string {
+	semantic := struct {
+		SchemaVersion                 uint32
+		Purpose                       atomdoc.Field
+		UseWhen                       atomdoc.Field
+		DoNotUseWhen                  atomdoc.Field
+		Semantics                     atomdoc.Field
+		Inputs                        atomdoc.Field
+		Outputs                       atomdoc.Field
+		Preconditions                 atomdoc.Field
+		Postconditions                atomdoc.Field
+		Effects                       atomdoc.Field
+		FailureSemantics              atomdoc.Field
+		Determinism                   atomdoc.Field
+		IdempotencyAndRetry           atomdoc.Field
+		ReconciliationAndCompensation atomdoc.Field
+		SecurityAndPrivacy            atomdoc.Field
+		DependenciesAndBindings       atomdoc.Field
+		ComplexityAndLimits           atomdoc.Field
+	}{
+		SchemaVersion: schemaVersion,
+		Purpose:       document.Purpose, UseWhen: document.UseWhen,
+		DoNotUseWhen: document.DoNotUseWhen, Semantics: document.Semantics,
+		Inputs: document.Inputs, Outputs: document.Outputs,
+		Preconditions: document.Preconditions, Postconditions: document.Postconditions,
+		Effects: document.Effects, FailureSemantics: document.FailureSemantics,
+		Determinism: document.Determinism, IdempotencyAndRetry: document.IdempotencyAndRetry,
+		ReconciliationAndCompensation: document.ReconciliationAndCompensation,
+		SecurityAndPrivacy:            document.SecurityAndPrivacy,
+		DependenciesAndBindings:       document.DependenciesAndBindings,
+		ComplexityAndLimits:           document.ComplexityAndLimits,
+	}
+	encoded, _ := json.Marshal(semantic)
+	digest := sha256.Sum256(append([]byte("codeflux-semantic-contract-v1\x1f"), encoded...))
+	return hex.EncodeToString(digest[:])
+}
+
 // NormalizedContract is everything the pipeline can derive about one
 // function's contract without a model request: its name-erased parameter and
-// result types, whether it can fail by returning an error, and the effects it
-// declares.
+// result types, whether it can fail by returning an error, the effects it
+// declares, and the normalized semantic identity of its validated atom
+// documentation.
 //
 // The flow's own gate for the contracts stage asks for "preconditions,
 // postconditions, and effects" (internal/pipeline.StageContracts). Nothing in
@@ -86,6 +130,13 @@ type NormalizedContract struct {
 	// Effects names what the function does beyond returning a value. Nil or
 	// empty means the function is pure.
 	Effects []string
+	// SemanticIdentity is the normalized-input hash of the declaration's
+	// validated structured atom documentation. It binds the type/effect shape
+	// to the promised behaviour, applicability, and negative applicability
+	// boundary. An empty value is deliberately ineligible for an exact
+	// contract hash: shape alone may discover a candidate but cannot authorize
+	// reuse.
+	SemanticIdentity string
 }
 
 // SignatureShape is the parameter and result type vector with names erased
@@ -119,6 +170,10 @@ func (contract NormalizedContract) Shape() SignatureShape {
 // effects, written down in a different order, still hashes the same; nothing
 // about the order Effects happens to be authored in is part of the contract.
 func ComputeContractHash(contract NormalizedContract) atomdoc.ContractHash {
+	semanticIdentity := strings.TrimSpace(contract.SemanticIdentity)
+	if semanticIdentity == "" {
+		return atomdoc.ContractHash{}
+	}
 	effects := append([]string(nil), contract.Effects...)
 	sort.Strings(effects)
 	deduped := effects[:0]
@@ -132,7 +187,7 @@ func ComputeContractHash(contract NormalizedContract) atomdoc.ContractHash {
 	}
 
 	hasher := sha256.New()
-	hasher.Write([]byte("codeflux-contract-hash-v1\x1fshape="))
+	hasher.Write([]byte("codeflux-contract-hash-v2\x1fshape="))
 	hasher.Write([]byte(string(contract.Shape())))
 	if contract.ReturnsError {
 		hasher.Write([]byte("\x1freturns-error=true\x1feffects="))
@@ -140,6 +195,8 @@ func ComputeContractHash(contract NormalizedContract) atomdoc.ContractHash {
 		hasher.Write([]byte("\x1freturns-error=false\x1feffects="))
 	}
 	hasher.Write([]byte(strings.Join(deduped, ",")))
+	hasher.Write([]byte("\x1fsemantic-identity="))
+	hasher.Write([]byte(semanticIdentity))
 
 	digest := hex.EncodeToString(hasher.Sum(nil))
 	// sha256's own output is exactly 32 bytes, so hex-encoding it is always

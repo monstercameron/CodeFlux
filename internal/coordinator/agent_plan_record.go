@@ -38,6 +38,19 @@ func (execution *AgentExecution) recordDurablePlan(
 	steps []agentloop.PlanStep,
 	attempt uint64,
 ) (durablePlan, error) {
+	current, currentErr := execution.repositories.GetCurrentPlanRevision(ctx, scope.taskID)
+	if currentErr == nil {
+		if current.ApprovalID == nil {
+			return durablePlan{}, errors.New("the current durable plan is not approved")
+		}
+		return durablePlan{
+			Revision: current.Revision,
+			Steps:    pairStepIdentities(steps, current.Plan.Steps),
+		}, nil
+	}
+	if !errors.Is(currentErr, storage.ErrNotFound) {
+		return durablePlan{}, fmt.Errorf("read the current plan: %w", currentErr)
+	}
 	analysis, err := storage.AnalyzeTaskRequirement(scope.requirement)
 	if err != nil {
 		return durablePlan{}, fmt.Errorf("analyse the requirement: %w", err)
@@ -193,7 +206,7 @@ func pairStepIdentities(
 // produce an invalid plan.
 func durablePlanStepKind(step agentloop.PlanStep) storage.AgentPlanStepKind {
 	switch step.Kind {
-	case agentloop.StepKindEdit:
+	case agentloop.StepKindEdit, agentloop.StepKindPatch:
 		return storage.StepKindEdit
 	case agentloop.StepKindTest:
 		return storage.StepKindTest
@@ -274,6 +287,16 @@ func (execution *AgentExecution) recordPlanContext(
 	plan storage.AgentPlan,
 	attempt uint64,
 ) (string, error) {
+	return recordPlanContextManifest(ctx, execution.repositories, scope, plan, attempt)
+}
+
+func recordPlanContextManifest(
+	ctx context.Context,
+	manifests planContextManifestRecorder,
+	scope agentScope,
+	plan storage.AgentPlan,
+	attempt uint64,
+) (string, error) {
 	items := worktreeContextItems(scope.worktree)
 	manifest := storage.RecordContextManifest{
 		ID:                 contextManifestIdentity(scope, plan, attempt),
@@ -313,10 +336,14 @@ func (execution *AgentExecution) recordPlanContext(
 		manifest.UsedEstimatedTokens += len(item.ContentRedacted)/4 + 1
 	}
 	manifest.UsedFiles = len(manifest.Items)
-	if _, err := execution.repositories.RecordContextManifest(ctx, manifest); err != nil {
+	if _, err := manifests.RecordContextManifest(ctx, manifest); err != nil {
 		return "", fmt.Errorf("record plan revision context: %w", err)
 	}
 	return manifest.ID, nil
+}
+
+type planContextManifestRecorder interface {
+	RecordContextManifest(context.Context, storage.RecordContextManifest) (storage.ContextManifest, error)
 }
 
 // digestOf hashes one string.

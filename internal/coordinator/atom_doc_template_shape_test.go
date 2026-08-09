@@ -82,3 +82,22 @@ func TestEveryFieldIsStillNamed(t *testing.T) {
 		}
 	}
 }
+
+// TestTheAtomTemplateStatesTheValidatorsSubstanceRules covers LAD-002's
+// general instruction/validator drift. A model can follow a structurally
+// correct template and still be rejected unless the same minimum-content
+// rules enforced by atomdoc are stated before it writes the comment.
+func TestTheAtomTemplateStatesTheValidatorsSubstanceRules(t *testing.T) {
+	instruction := atomDocumentationInstruction([]string{"package.go:Reusable"})
+	for _, wanted := range []string{
+		"at least 3 words",
+		"at least 2 words",
+		"representative use",
+		"non-example or edge case",
+		"not only Go syntax",
+	} {
+		if !strings.Contains(instruction, wanted) {
+			t.Errorf("the authoring instruction omits %q, so its own validator can refuse compliant-looking output", wanted)
+		}
+	}
+}

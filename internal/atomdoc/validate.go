@@ -16,6 +16,15 @@ var ErrInvalidAtomDocumentation = errors.New("invalid atom documentation")
 
 var wordPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_-]*`)
 
+const (
+	// MinimumSubstantiveContentWords is the minimum number of lexical words a
+	// normal prose field or list item must carry. Authoring surfaces use this
+	// same value so they cannot invite content this validator will refuse.
+	MinimumSubstantiveContentWords = 3
+	// MinimumNoneReasonWords is the minimum explanation after `None:`.
+	MinimumNoneReasonWords = 2
+)
+
 func invalidField(field, reason string) error {
 	return fmt.Errorf("%w: field %q %s", ErrInvalidAtomDocumentation, field, reason)
 }
@@ -73,7 +82,7 @@ func validateFieldContent(spec fieldSpec, field Field) error {
 		if b, bad := firstDisallowedControlByte(field.Reason); bad {
 			return invalidField(spec.Label, fmt.Sprintf("None reason contains a disallowed control byte 0x%02x", b))
 		}
-		if len(wordPattern.FindAllString(field.Reason, -1)) < 2 {
+		if len(wordPattern.FindAllString(field.Reason, -1)) < MinimumNoneReasonWords {
 			return invalidField(spec.Label, "uses None without a substantive reason")
 		}
 		return nil
@@ -96,7 +105,7 @@ func validateFieldContent(spec fieldSpec, field Field) error {
 			if len(item) > MaximumListItemBytes {
 				return invalidField(spec.Label, "contains a list item exceeding the maximum length")
 			}
-			if len(wordPattern.FindAllString(item, -1)) < 3 {
+			if len(wordPattern.FindAllString(item, -1)) < MinimumSubstantiveContentWords {
 				return invalidField(spec.Label, "contains a list item that is not substantive")
 			}
 		}
@@ -110,7 +119,7 @@ func validateFieldContent(spec fieldSpec, field Field) error {
 		if len(field.Text) > MaximumFieldTextBytes {
 			return invalidField(spec.Label, "exceeds the maximum length")
 		}
-		if len(wordPattern.FindAllString(field.Text, -1)) < 3 {
+		if len(wordPattern.FindAllString(field.Text, -1)) < MinimumSubstantiveContentWords {
 			return invalidField(spec.Label, "is not substantive")
 		}
 	}

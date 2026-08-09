@@ -4,13 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"codeflux.dev/codeflux/internal/atomdoc"
+	"codeflux.dev/codeflux/internal/atomname"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/retrieval/recallkey"
@@ -30,6 +36,20 @@ type registrationRecord struct {
 	// that case: a registration attempt that did nothing always says why,
 	// the same discipline recallDecision's Justification already follows.
 	SkipReason string
+}
+
+const maximumRegistrationPreparationWorkers = 4
+
+type registrationCandidate struct {
+	function     producedFunction
+	dependencies []atomdoc.DependencyBinding
+}
+
+type preparedRegistration struct {
+	record   registrationRecord
+	function producedFunction
+	worktree string
+	revision *atomdoc.DocumentationRevision
 }
 
 // registerVerifiedAtoms is StageAtomRegistration's performer (PIPE-048).
@@ -56,9 +76,16 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 	worktree string,
 	atoms map[string]producedFunction,
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
+	verified map[string]bool,
 ) []registrationRecord {
+	// Migration 44 cannot reconstruct Go declarations in SQL. Reconcile older
+	// admitted documentation here, at the registry's existing write boundary,
+	// so retained projects gain implementation rows without making a read API
+	// mutate state. Only exact normalized-contract matches are accepted.
+	execution.backfillHistoricalAtomImplementations(ctx, scope)
 	names := sortedFunctionNames(atoms)
-	records := make([]registrationRecord, 0, len(names))
+	candidates := make([]registrationCandidate, 0, len(names))
+	var refused []registrationRecord
 	for _, name := range names {
 		// Only the atoms the run was actually asked to document.
 		//
@@ -78,10 +105,157 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 		if !worthAdmitting(atoms[name]) {
 			continue
 		}
-		records = append(records, admitProducedDeclaration(
-			ctx, execution, scope, worktree, atoms[name], nil, registry))
+		if verified != nil && !verified[name] {
+			refused = append(refused, registrationRecord{
+				Name:       name,
+				SkipReason: "this exact atom has no successful direct verification in the current attempt",
+			})
+			continue
+		}
+		candidates = append(candidates, registrationCandidate{function: atoms[name]})
 	}
-	return records
+	registered := execution.prepareAndPersistRegistrations(
+		ctx, scope, worktree, candidates, registry)
+	return append(refused, registered...)
+}
+
+// backfillHistoricalAtomImplementations binds pre-migration documentation to
+// source already retained in the same project. This is intentionally
+// conservative: both the normalized documentation identity and exact contract
+// hash must match. A source artifact is never inferred from a friendly name.
+func (execution *AgentExecution) backfillHistoricalAtomImplementations(
+	ctx context.Context,
+	scope agentScope,
+) {
+	if execution == nil || execution.repositories == nil || scope.projectID.IsZero() {
+		return
+	}
+	documented, err := execution.repositories.
+		ListAtomDocumentationDiscoveryTextByProject(ctx, scope.projectID)
+	if err != nil || len(documented) == 0 {
+		return
+	}
+	implementations, err := execution.repositories.
+		ListAtomImplementationsByProject(ctx, scope.projectID)
+	if err != nil {
+		return
+	}
+	present := make(map[string]bool, len(implementations))
+	for _, implementation := range implementations {
+		present[implementation.DocumentationRevisionID.String()] = true
+	}
+	if len(present) < len(documented) {
+		artifacts, listErr := execution.repositories.ListProducedFiles(ctx, scope.projectID, 0)
+		if listErr == nil {
+			sources := indexReusableFunctionSources(artifacts)
+			for _, documentation := range documented {
+				if present[documentation.RevisionID] {
+					continue
+				}
+				var match *reusableFunctionSource
+				for index := range sources[documentation.NormalizedInputHash] {
+					candidate := &sources[documentation.NormalizedInputHash][index]
+					if candidate.contractHash == documentation.ContractHash {
+						match = candidate
+						break
+					}
+				}
+				if match == nil {
+					continue
+				}
+				revisionID, parseErr := atomdoc.ParseDocumentationRevisionID(documentation.RevisionID)
+				artifactID, artifactErr := domain.ParseArtifactID(match.artifactID)
+				if parseErr != nil || artifactErr != nil {
+					continue
+				}
+				if _, recordErr := execution.repositories.RecordAtomImplementation(ctx,
+					storage.RecordAtomImplementation{
+						ProjectID: scope.projectID, DocumentationRevisionID: revisionID,
+						SourceArtifactID: artifactID, DeclarationName: match.name,
+						Language: "go", Implementation: match.source,
+					}); recordErr != nil {
+					continue
+				}
+				revision, readErr := execution.repositories.GetAtomDocumentationRevision(ctx, revisionID)
+				if readErr == nil {
+					execution.ensureAtomSourceName(ctx, scope, revision, producedFunction{
+						Name: match.name, File: match.path,
+					})
+				}
+			}
+		}
+	}
+
+	// Migration 45 likewise cannot derive structural facts in SQL. Reconcile
+	// every exact implementation row through the same conservative evaluator;
+	// unsupported declarations remain visible as a gap rather than receiving
+	// invented favorable facts.
+	implementations, err = execution.repositories.ListAtomImplementationsByProject(ctx, scope.projectID)
+	if err != nil {
+		return
+	}
+	contracts, err := execution.repositories.ListAtomSemanticContractsByProject(ctx, scope.projectID)
+	if err != nil {
+		return
+	}
+	contractPresent := make(map[string]bool, len(contracts))
+	for _, contract := range contracts {
+		contractPresent[contract.DocumentationRevisionID.String()] = true
+	}
+	for _, implementation := range implementations {
+		if contractPresent[implementation.DocumentationRevisionID.String()] {
+			continue
+		}
+		function, parseErr := producedFunctionFromStoredImplementation(implementation)
+		if parseErr != nil {
+			continue
+		}
+		revision, readErr := execution.repositories.GetAtomDocumentationRevision(
+			ctx, implementation.DocumentationRevisionID)
+		if readErr != nil {
+			continue
+		}
+		_, _ = execution.repositories.RecordAtomSemanticContract(ctx,
+			storage.RecordAtomSemanticContract{
+				DocumentationRevisionID: implementation.DocumentationRevisionID,
+				ProjectID:               scope.projectID, SourceArtifactID: implementation.SourceArtifactID,
+				ImplementationHash: implementation.ImplementationHash,
+				Facts:              semanticFactsForFunction(function, revision.Document),
+			})
+	}
+}
+
+func producedFunctionFromStoredImplementation(
+	implementation storage.AtomImplementation,
+) (producedFunction, error) {
+	files := token.NewFileSet()
+	tree, err := parser.ParseFile(files, "", "package atom\n"+implementation.Implementation,
+		parser.SkipObjectResolution)
+	if err != nil {
+		return producedFunction{}, err
+	}
+	for _, declaration := range tree.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Name == nil || function.Name.Name != implementation.DeclarationName {
+			continue
+		}
+		results := fieldNames(function.Type.Results)
+		produced := producedFunction{
+			Name: function.Name.Name, Parameters: fieldNames(function.Type.Params),
+			Results: results, Exported: ast.IsExported(function.Name.Name),
+			Pure: !callsAnythingImpure(function), ControlDepth: controlDepthOf(function),
+		}
+		produced.Calls, produced.Branches, produced.LoopDepth = describeBody(
+			function, map[string]bool{function.Name.Name: true})
+		for _, result := range results {
+			produced.ReturnsError = produced.ReturnsError || result == "error"
+		}
+		if !produced.Pure {
+			produced.Effects = []string{"unclassified_external_call"}
+		}
+		return produced, nil
+	}
+	return producedFunction{}, fmt.Errorf("stored declaration %s was not found", implementation.DeclarationName)
 }
 
 // registerVerifiedMolecules is StageMoleculeRegistration's performer
@@ -102,7 +276,7 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
 ) []registrationRecord {
 	names := sortedFunctionNames(molecules)
-	records := make([]registrationRecord, 0, len(names))
+	candidates := make([]registrationCandidate, 0, len(names))
 	for _, name := range names {
 		function := molecules[name]
 		// main is never asked to document itself, so it is not counted as
@@ -117,11 +291,13 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 		if function.Name == "main" || isTestScaffolding(function) {
 			continue
 		}
-		records = append(records, admitProducedDeclaration(
-			ctx, execution, scope, worktree, function,
-			dependencyBindingsForMolecule(function, scope), registry))
+		candidates = append(candidates, registrationCandidate{
+			function:     function,
+			dependencies: dependencyBindingsForMolecule(function, scope),
+		})
 	}
-	return records
+	return execution.prepareAndPersistRegistrations(
+		ctx, scope, worktree, candidates, registry)
 }
 
 // dependencyBindingsForMolecule renders a molecule's composed atoms as
@@ -151,7 +327,7 @@ func dependencyBindingsForMolecule(
 	return bindings
 }
 
-// admitProducedDeclaration runs one produced function through
+// prepareProducedDeclaration runs one produced function through
 // internal/atomdoc's real admission pipeline and, on success, persists the
 // result through storage.CreateAtomDocumentationRevision. It is the shared
 // core registerVerifiedAtoms and registerVerifiedMolecules both call.
@@ -173,7 +349,7 @@ func dependencyBindingsForMolecule(
 // rather than panicking or erroring the caller: a registration stage that
 // cannot register one declaration must not stop the run, the same posture
 // recallKnownAtoms's own storage reads already take.
-func admitProducedDeclaration(
+func prepareProducedDeclaration(
 	ctx context.Context,
 	execution *AgentExecution,
 	scope agentScope,
@@ -181,20 +357,23 @@ func admitProducedDeclaration(
 	function producedFunction,
 	dependencies []atomdoc.DependencyBinding,
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
-) registrationRecord {
+) preparedRegistration {
 	record := registrationRecord{Name: function.Name}
+	result := func() preparedRegistration {
+		return preparedRegistration{record: record, function: function, worktree: worktree}
+	}
 
 	if execution == nil || execution.repositories == nil {
 		record.SkipReason = "no repository is attached to this run, so nothing could be persisted"
-		return record
+		return result()
 	}
 	if execution.redactor == nil {
 		record.SkipReason = "no redaction pipeline is attached to this run, so admission was refused rather than persisting unscrubbed content"
-		return record
+		return result()
 	}
 	if function.File == "" {
 		record.SkipReason = "the produced declaration carries no source file"
-		return record
+		return result()
 	}
 
 	fileSet := token.NewFileSet()
@@ -202,12 +381,12 @@ func admitProducedDeclaration(
 		fileSet, filepath.Join(worktree, function.File), nil, parser.ParseComments)
 	if err != nil {
 		record.SkipReason = "the produced source could not be parsed: " + err.Error()
-		return record
+		return result()
 	}
 	candidates, err := atomdoc.LocateAtomDeclarationCandidates(fileSet, tree)
 	if err != nil {
 		record.SkipReason = "the file's atom directive could not be located: " + err.Error()
-		return record
+		return result()
 	}
 	var candidate *atomdoc.SourceCandidate
 	for index := range candidates {
@@ -218,7 +397,7 @@ func admitProducedDeclaration(
 	}
 	if candidate == nil {
 		record.SkipReason = "no //codeflux:atom schema-v1 documentation comment is attached to this declaration"
-		return record
+		return result()
 	}
 
 	contract := normalizeWantedContract(function)
@@ -229,7 +408,7 @@ func admitProducedDeclaration(
 		minted, mintErr := domain.NewAtomID()
 		if mintErr != nil {
 			record.SkipReason = "an atom identity could not be minted: " + mintErr.Error()
-			return record
+			return result()
 		}
 		atomID = minted
 		atomVersionNumber = 1
@@ -237,7 +416,7 @@ func admitProducedDeclaration(
 	atomVersion, err := atomdoc.NewAtomVersionID(atomID, atomVersionNumber)
 	if err != nil {
 		record.SkipReason = "an atom-version identity could not be constructed: " + err.Error()
-		return record
+		return result()
 	}
 
 	admission, err := atomdoc.AdmitSourceAtomDocumentation(ctx, atomdoc.SourceAdmissionInput{
@@ -251,30 +430,260 @@ func admitProducedDeclaration(
 	})
 	if err != nil {
 		record.SkipReason = "admission could not run: " + err.Error()
-		return record
+		return result()
 	}
 	if admission.Status != atomdoc.AdmissionStatusAdmitted || admission.Revision == nil {
 		record.SkipReason = fmt.Sprintf(
 			"documentation was rejected (%s): %s",
 			admission.RejectionReason, admission.RejectionDetail)
+		return result()
+	}
+	return preparedRegistration{record: record, function: function, worktree: worktree, revision: admission.Revision}
+}
+
+func (execution *AgentExecution) persistPreparedRegistration(
+	ctx context.Context,
+	scope agentScope,
+	prepared preparedRegistration,
+) registrationRecord {
+	record := prepared.record
+	if prepared.revision == nil {
 		return record
 	}
-
+	implementation, err := execution.registrationImplementation(
+		ctx, scope, prepared.worktree, prepared.function)
+	if err != nil {
+		record.SkipReason = "the exact sanitized implementation could not be bound to the registry: " + err.Error()
+		return record
+	}
 	persisted, err := execution.repositories.CreateAtomDocumentationRevision(ctx,
 		storage.CreateAtomDocumentationRevision{
 			ProjectID: scope.projectID,
-			Revision:  *admission.Revision,
+			Revision:  *prepared.revision,
 		})
 	if err != nil {
 		record.SkipReason = "the registry row could not be persisted: " + err.Error()
 		return record
 	}
+	implementation.DocumentationRevisionID = persisted.RevisionID
+	implementationRecord, err := execution.repositories.RecordAtomImplementation(ctx, implementation)
+	if err != nil {
+		_ = execution.repositories.InvalidateAtomDocumentationRevision(ctx,
+			storage.InvalidateAtomDocumentationRevision{
+				RevisionID: persisted.RevisionID,
+				Reason:     "the admitted documentation could not be bound to its exact sanitized implementation: " + err.Error(),
+			})
+		record.SkipReason = "the implementation registry row could not be persisted: " + err.Error()
+		return record
+	}
+	// CreateAtomDocumentationRevision may return an idempotent row projection
+	// without rehydrating its separately stored fields. The just-admitted
+	// revision is the authoritative complete document for this write.
+	semanticFacts := semanticFactsForFunction(prepared.function, prepared.revision.Document)
+	if _, err := execution.repositories.RecordAtomSemanticContract(ctx,
+		storage.RecordAtomSemanticContract{
+			DocumentationRevisionID: persisted.RevisionID,
+			ProjectID:               scope.projectID,
+			SourceArtifactID:        implementationRecord.SourceArtifactID,
+			ImplementationHash:      implementationRecord.ImplementationHash,
+			Facts:                   semanticFacts,
+		}); err != nil {
+		_ = execution.repositories.InvalidateAtomDocumentationRevision(ctx,
+			storage.InvalidateAtomDocumentationRevision{
+				RevisionID: persisted.RevisionID,
+				Reason:     "the admitted documentation could not produce a valid semantic contract: " + err.Error(),
+			})
+		record.SkipReason = "the semantic contract could not be persisted: " + err.Error()
+		return record
+	}
+	execution.ensureAtomSourceName(ctx, scope, persisted, prepared.function)
 
 	record.Registered = true
 	record.RevisionID = persisted.RevisionID.String()
 	record.AtomID = persisted.AtomID.String()
-	record.ContractHash = contractHash.String()
+	record.ContractHash = prepared.revision.ContractHash.String()
 	return record
+}
+
+// registrationImplementation resolves the exact declaration from the
+// sanitized source artifact already stored for this task. If an older focused
+// caller reached registration without the ordinary tool-artifact path, the
+// same redaction boundary records the source first. The registry never reads
+// unredacted worktree bytes into atom_implementations.
+func (execution *AgentExecution) registrationImplementation(
+	ctx context.Context,
+	scope agentScope,
+	worktree string,
+	function producedFunction,
+) (storage.RecordAtomImplementation, error) {
+	var artifacts []storage.Artifact
+	if !scope.taskID.IsZero() {
+		listed, err := execution.repositories.ListTaskArtifacts(ctx, scope.taskID)
+		if err == nil {
+			artifacts = listed
+		}
+	}
+	for _, artifact := range artifacts {
+		if filepath.ToSlash(artifact.Path) != filepath.ToSlash(function.File) ||
+			artifact.MediaType != "text/x-go" {
+			continue
+		}
+		implementation, err := declarationImplementation(artifact.Content, function.Name)
+		if err == nil {
+			return storage.RecordAtomImplementation{
+				ProjectID: scope.projectID, SourceArtifactID: artifact.ID,
+				DeclarationName: function.Name, Language: "go",
+				Implementation: implementation,
+			}, nil
+		}
+	}
+
+	content, err := os.ReadFile(filepath.Join(worktree, filepath.FromSlash(function.File)))
+	if err != nil {
+		return storage.RecordAtomImplementation{}, fmt.Errorf("read source file: %w", err)
+	}
+	sanitized := execution.redactForStorage(content)
+	if len(sanitized) == 0 {
+		return storage.RecordAtomImplementation{}, fmt.Errorf("redaction produced no persistable source")
+	}
+	implementation, err := declarationImplementation(sanitized, function.Name)
+	if err != nil {
+		return storage.RecordAtomImplementation{}, err
+	}
+	artifactInput := storage.RecordArtifact{
+		ProjectID: scope.projectID, Type: "generated-source", Path: function.File, Content: sanitized,
+		MediaType: "text/x-go", StorageClass: storage.ArtifactPermanentSemantic,
+	}
+	artifact, err := execution.repositories.RecordProducedArtifact(ctx, artifactInput)
+	if err != nil {
+		return storage.RecordAtomImplementation{}, fmt.Errorf("store source artifact: %w", err)
+	}
+	return storage.RecordAtomImplementation{
+		ProjectID: scope.projectID, SourceArtifactID: artifact.ID,
+		DeclarationName: function.Name, Language: "go",
+		Implementation: implementation,
+	}, nil
+}
+
+func declarationImplementation(content []byte, name string) (string, error) {
+	files := token.NewFileSet()
+	tree, err := parser.ParseFile(files, "", content, parser.SkipObjectResolution)
+	if err != nil {
+		return "", fmt.Errorf("parse sanitized source: %w", err)
+	}
+	for _, declaration := range tree.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Name == nil || function.Name.Name != name {
+			continue
+		}
+		start := files.Position(function.Type.Func).Offset
+		end := files.Position(function.End()).Offset
+		if start < 0 || end <= start || end > len(content) {
+			return "", fmt.Errorf("implementation offsets are outside the stored source")
+		}
+		return string(content[start:end]), nil
+	}
+	return "", fmt.Errorf("declaration %s is absent from the stored source", name)
+}
+
+// ensureAtomSourceName records the declaration's stable readable identifier in
+// the existing naming lane. Naming is best-effort and does not replace the
+// implementation row: even a declaration whose name violates naming policy
+// still has code and a documented purpose in the registry.
+func (execution *AgentExecution) ensureAtomSourceName(
+	ctx context.Context,
+	scope agentScope,
+	documentation storage.AtomDocumentationRevision,
+	function producedFunction,
+) {
+	if _, err := execution.repositories.GetCurrentAtomName(ctx, documentation.AtomVersion); err == nil {
+		return
+	}
+	runes := []rune(strings.TrimSpace(function.Name))
+	if len(runes) == 0 {
+		return
+	}
+	runes[0] = unicode.ToUpper(runes[0])
+	canonical, err := atomname.NewCanonicalName(string(runes))
+	if err != nil {
+		return
+	}
+	semanticScope := filepath.ToSlash(filepath.Dir(function.File))
+	if semanticScope == "." || semanticScope == "" {
+		semanticScope = "repository-root"
+	}
+	namingScope, err := atomname.NewNamingScope(scope.projectID, semanticScope)
+	if err != nil {
+		return
+	}
+	rationale, err := atomname.NewNamingRationale(
+		"An unrelated declaration with the same short source identifier",
+		"This canonical name is bound to the admitted atom contract and semantic scope")
+	if err != nil {
+		return
+	}
+	record, err := atomname.NewAtomNameRecord(
+		documentation.AtomID, documentation.AtomVersion, namingScope,
+		canonical, rationale, 1, atomname.AtomNameRevisionID{},
+		documentation.CreatedAt)
+	if err != nil {
+		return
+	}
+	_, _ = execution.repositories.CreateAtomNameRevision(ctx, record)
+}
+
+// prepareAndPersistRegistrations overlaps only the read/CPU-bound part of
+// admission. SQLite persistence remains sorted and serial: concurrent writers
+// cannot commit concurrently and would trade useful work for lock contention.
+func (execution *AgentExecution) prepareAndPersistRegistrations(
+	ctx context.Context,
+	scope agentScope,
+	worktree string,
+	candidates []registrationCandidate,
+	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
+) []registrationRecord {
+	prepared := prepareRegistrationsConcurrently(ctx, candidates,
+		func(runCtx context.Context, candidate registrationCandidate) preparedRegistration {
+			return prepareProducedDeclaration(runCtx, execution, scope, worktree,
+				candidate.function, candidate.dependencies, registry)
+		})
+	records := make([]registrationRecord, len(prepared))
+	for index := range prepared {
+		records[index] = execution.persistPreparedRegistration(ctx, scope, prepared[index])
+	}
+	return records
+}
+
+func prepareRegistrationsConcurrently(
+	ctx context.Context,
+	candidates []registrationCandidate,
+	prepare func(context.Context, registrationCandidate) preparedRegistration,
+) []preparedRegistration {
+	results := make([]preparedRegistration, len(candidates))
+	workers := len(candidates)
+	if workers > maximumRegistrationPreparationWorkers {
+		workers = maximumRegistrationPreparationWorkers
+	}
+	if workers == 0 {
+		return results
+	}
+	jobs := make(chan int)
+	var wait sync.WaitGroup
+	wait.Add(workers)
+	for worker := 0; worker < workers; worker++ {
+		go func() {
+			defer wait.Done()
+			for index := range jobs {
+				results[index] = prepare(ctx, candidates[index])
+			}
+		}()
+	}
+	for index := range candidates {
+		jobs <- index
+	}
+	close(jobs)
+	wait.Wait()
+	return results
 }
 
 // resolveRegistrationIdentity looks for an already-registered atom sharing
@@ -462,6 +871,7 @@ func (execution *AgentExecution) registerAndRecordProducedDeclarations(
 	worktree string,
 	wanted map[string]producedFunction,
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
+	verifiedAtoms map[string]bool,
 ) (atomRecords, moleculeRecords []registrationRecord) {
 	atoms := map[string]producedFunction{}
 	molecules := map[string]producedFunction{}
@@ -473,7 +883,7 @@ func (execution *AgentExecution) registerAndRecordProducedDeclarations(
 		}
 	}
 
-	atomRecords = execution.registerVerifiedAtoms(ctx, scope, worktree, atoms, registry)
+	atomRecords = execution.registerVerifiedAtoms(ctx, scope, worktree, atoms, registry, verifiedAtoms)
 	recordRegistrationStageResult(ctx, execution, scope, pipeline.StageAtomRegistration, "atom", atomRecords)
 
 	moleculeRecords = execution.registerVerifiedMolecules(ctx, scope, worktree, molecules, registry)

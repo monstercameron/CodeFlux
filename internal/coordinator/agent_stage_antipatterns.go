@@ -58,9 +58,6 @@ func findAntiPatternsInFiles(worktree string, files []string) ([]antiPattern, er
 	fileSet := token.NewFileSet()
 	var found []antiPattern
 	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
 		tree, parseErr := parser.ParseFile(
 			fileSet, filepath.Join(worktree, file), nil, parser.ParseComments)
 		if parseErr != nil {
@@ -71,6 +68,11 @@ func findAntiPatternsInFiles(worktree string, files []string) ([]antiPattern, er
 			return findingLocation{
 				Where: fmt.Sprintf("%s:%d", file, line), File: file, Line: line,
 			}
+		}
+		if strings.HasSuffix(file, "_test.go") {
+			found = append(found, findRecursiveTestBinaryLaunches(tree, at)...)
+			found = append(found, findRepeatedGoRunTests(tree, at)...)
+			continue
 		}
 		found = append(found, findSwallowedErrors(tree, at)...)
 		found = append(found, findMutableGlobals(tree, at)...)
@@ -88,6 +90,216 @@ func findAntiPatternsInFiles(worktree string, files []string) ([]antiPattern, er
 		return found[first].What < found[second].What
 	})
 	return found, nil
+}
+
+// findRepeatedGoRunTests catches command tests that compile the same program
+// for every case. A single representative go-run boundary is tolerable; two
+// call sites, or one inside a loop, turn each whole-suite verification into a
+// build benchmark and made rung 26's otherwise-fast suite take five times the
+// repository baseline. Build once and reuse the binary, or exercise most
+// cases through the program's importable core.
+func findRepeatedGoRunTests(
+	tree *ast.File, at func(ast.Node) findingLocation,
+) []antiPattern {
+	var calls []*ast.CallExpr
+	var loopCalls []*ast.CallExpr
+	ast.Inspect(tree, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if ok && launchesGoRun(call) {
+			calls = append(calls, call)
+		}
+		switch loop := node.(type) {
+		case *ast.ForStmt:
+			ast.Inspect(loop.Body, func(child ast.Node) bool {
+				if call, ok := child.(*ast.CallExpr); ok && launchesGoRun(call) {
+					loopCalls = append(loopCalls, call)
+				}
+				return true
+			})
+		case *ast.RangeStmt:
+			ast.Inspect(loop.Body, func(child ast.Node) bool {
+				if call, ok := child.(*ast.CallExpr); ok && launchesGoRun(call) {
+					loopCalls = append(loopCalls, call)
+				}
+				return true
+			})
+		}
+		return true
+	})
+	problem := loopCalls
+	why := "build the command once for the test package and reuse that binary, or test most cases through the importable core"
+	what := "go run is called inside a test loop, recompiling the command for every case"
+	if len(problem) == 0 && len(calls) > 1 {
+		problem = calls[1:2]
+		what = fmt.Sprintf("go run appears at %d test call sites, recompiling the command repeatedly", len(calls))
+	}
+	if len(problem) == 0 {
+		return nil
+	}
+	location := at(problem[0])
+	return []antiPattern{{
+		Where: location.Where, File: location.File, Line: location.Line,
+		What: what, Why: why,
+	}}
+}
+
+func launchesGoRun(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel == nil ||
+		(selector.Sel.Name != "Command" && selector.Sel.Name != "CommandContext") {
+		return false
+	}
+	pkg, ok := selector.X.(*ast.Ident)
+	if !ok || pkg.Name != "exec" {
+		return false
+	}
+	argument := 0
+	if selector.Sel.Name == "CommandContext" {
+		argument = 1
+	}
+	if len(call.Args) <= argument+1 {
+		return false
+	}
+	command, commandOK := call.Args[argument].(*ast.BasicLit)
+	subcommand, subcommandOK := call.Args[argument+1].(*ast.BasicLit)
+	return commandOK && subcommandOK && command.Kind == token.STRING &&
+		subcommand.Kind == token.STRING && command.Value == `"go"` &&
+		subcommand.Value == `"run"`
+}
+
+// findRecursiveTestBinaryLaunches catches a subprocess-test fork bomb before
+// the suite runs it. Re-executing os.Args[0] is a valid way to exercise main,
+// but a child-mode branch that calls main and then falls through to the same
+// launcher recursively creates another test process. A return (or an explicit
+// terminating call) after main is the required boundary.
+func findRecursiveTestBinaryLaunches(
+	tree *ast.File, at func(ast.Node) findingLocation,
+) []antiPattern {
+	var found []antiPattern
+	for _, declaration := range tree.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Body == nil || function.Name == nil ||
+			!strings.HasPrefix(function.Name.Name, "Test") {
+			continue
+		}
+		var launches []token.Pos
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if ok && launchesOwnTestBinary(call) {
+				launches = append(launches, call.Pos())
+			}
+			return true
+		})
+		if len(launches) == 0 {
+			continue
+		}
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			branch, ok := node.(*ast.IfStmt)
+			if !ok || branch.Body == nil || branchTerminates(branch.Body) {
+				return true
+			}
+			mainCall := firstDirectMainCall(branch.Body)
+			if mainCall == nil {
+				return true
+			}
+			launchesLater := false
+			for _, position := range launches {
+				launchesLater = launchesLater || position > branch.End()
+			}
+			if !launchesLater {
+				return true
+			}
+			location := at(mainCall)
+			found = append(found, antiPattern{
+				Where: location.Where, File: location.File, Line: location.Line,
+				What: fmt.Sprintf("%s child-mode branch calls main and falls through to relaunch its own test binary", function.Name.Name),
+				Why:  "return or terminate the child branch after main so it cannot recursively spawn the same test",
+			})
+			return true
+		})
+	}
+	return found
+}
+
+func launchesOwnTestBinary(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel == nil ||
+		(selector.Sel.Name != "Command" && selector.Sel.Name != "CommandContext") {
+		return false
+	}
+	packageName, ok := selector.X.(*ast.Ident)
+	if !ok || packageName.Name != "exec" {
+		return false
+	}
+	argument := 0
+	if selector.Sel.Name == "CommandContext" {
+		argument = 1
+	}
+	if len(call.Args) <= argument {
+		return false
+	}
+	index, ok := call.Args[argument].(*ast.IndexExpr)
+	if !ok {
+		return false
+	}
+	args, ok := index.X.(*ast.SelectorExpr)
+	if !ok || args.Sel == nil || args.Sel.Name != "Args" {
+		return false
+	}
+	osPackage, ok := args.X.(*ast.Ident)
+	if !ok || osPackage.Name != "os" {
+		return false
+	}
+	literal, ok := index.Index.(*ast.BasicLit)
+	return ok && literal.Kind == token.INT && literal.Value == "0"
+}
+
+func firstDirectMainCall(body *ast.BlockStmt) *ast.CallExpr {
+	var found *ast.CallExpr
+	ast.Inspect(body, func(node ast.Node) bool {
+		if found != nil {
+			return false
+		}
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		identifier, ok := call.Fun.(*ast.Ident)
+		if ok && identifier.Name == "main" {
+			found = call
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func branchTerminates(body *ast.BlockStmt) bool {
+	if body == nil || len(body.List) == 0 {
+		return false
+	}
+	last := body.List[len(body.List)-1]
+	if _, ok := last.(*ast.ReturnStmt); ok {
+		return true
+	}
+	expression, ok := last.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := expression.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel == nil {
+		return false
+	}
+	switch selector.Sel.Name {
+	case "Exit", "Goexit", "FailNow", "Fatal", "Fatalf":
+		return true
+	default:
+		return false
+	}
 }
 
 // findSwallowedErrors reports failures that vanish where they are handled.
@@ -220,6 +432,7 @@ func findUncheckedAssertions(
 	tree *ast.File,
 	at func(ast.Node) findingLocation,
 ) []antiPattern {
+	heapImports := importedNamesFor(tree, "container/heap")
 	var found []antiPattern
 	ast.Inspect(tree, func(node ast.Node) bool {
 		// The comma-ok form appears as an assignment with two targets, so a
@@ -231,6 +444,9 @@ func findUncheckedAssertions(
 		for _, value := range assign.Rhs {
 			if assertion, isAssertion := value.(*ast.TypeAssertExpr); isAssertion &&
 				assertion.Type != nil {
+				if assertionFromHeapPop(assertion, heapImports) {
+					continue
+				}
 				location := at(assertion)
 				found = append(found, antiPattern{
 					Where: location.Where, File: location.File, Line: location.Line,
@@ -328,6 +544,7 @@ func findUntypedParameters(
 	tree *ast.File,
 	at func(ast.Node) findingLocation,
 ) []antiPattern {
+	heapAdapters := completeHeapAdapters(tree)
 	var found []antiPattern
 	for _, declaration := range tree.Decls {
 		function, isFunction := declaration.(*ast.FuncDecl)
@@ -337,6 +554,9 @@ func findUntypedParameters(
 		for _, field := range function.Type.Params.List {
 			rendered := renderType(field.Type)
 			if rendered == "interface{}" || rendered == "any" {
+				if isHeapPushParameter(function, heapAdapters) {
+					continue
+				}
 				location := at(field)
 				found = append(found, antiPattern{
 					Where: location.Where, File: location.File, Line: location.Line,
@@ -348,6 +568,92 @@ func findUntypedParameters(
 		}
 	}
 	return found
+}
+
+// importedNamesFor returns the identifiers a file binds to one import path.
+// Keeping the path check here matters: a local variable named heap must not
+// acquire a standard-library protocol exemption merely by spelling.
+func importedNamesFor(tree *ast.File, importPath string) map[string]bool {
+	names := map[string]bool{}
+	for name, path := range importMap(tree) {
+		if path == importPath {
+			names[name] = true
+		}
+	}
+	return names
+}
+
+// assertionFromHeapPop recognizes the erased return boundary the
+// container/heap contract necessarily exposes. The exemption is for the
+// imported operation itself, not for calls merely named Pop.
+func assertionFromHeapPop(
+	assertion *ast.TypeAssertExpr, heapImports map[string]bool,
+) bool {
+	call, isCall := assertion.X.(*ast.CallExpr)
+	if !isCall {
+		return false
+	}
+	selector, isSelector := call.Fun.(*ast.SelectorExpr)
+	if !isSelector || selector.Sel == nil || selector.Sel.Name != "Pop" {
+		return false
+	}
+	base, isIdentifier := selector.X.(*ast.Ident)
+	return isIdentifier && heapImports[base.Name]
+}
+
+// completeHeapAdapters returns receiver types whose method set carries the
+// complete container/heap protocol. A Push(any) method by itself remains an
+// ordinary loss of type information; structural completion is the evidence
+// that the erased parameter belongs to an external interface.
+func completeHeapAdapters(tree *ast.File) map[string]bool {
+	if len(importedNamesFor(tree, "container/heap")) == 0 {
+		return nil
+	}
+	methods := map[string]map[string]bool{}
+	for _, declaration := range tree.Decls {
+		function, isFunction := declaration.(*ast.FuncDecl)
+		if !isFunction || function.Name == nil {
+			continue
+		}
+		receiver := receiverTypeName(function)
+		if receiver == "" {
+			continue
+		}
+		if methods[receiver] == nil {
+			methods[receiver] = map[string]bool{}
+		}
+		methods[receiver][function.Name.Name] = true
+	}
+	complete := map[string]bool{}
+	for receiver, set := range methods {
+		if set["Len"] && set["Less"] && set["Swap"] &&
+			set["Push"] && set["Pop"] {
+			complete[receiver] = true
+		}
+	}
+	return complete
+}
+
+func receiverTypeName(function *ast.FuncDecl) string {
+	if function.Recv == nil || len(function.Recv.List) != 1 {
+		return ""
+	}
+	receiver := function.Recv.List[0].Type
+	if pointer, isPointer := receiver.(*ast.StarExpr); isPointer {
+		receiver = pointer.X
+	}
+	name, isName := receiver.(*ast.Ident)
+	if !isName {
+		return ""
+	}
+	return name.Name
+}
+
+func isHeapPushParameter(
+	function *ast.FuncDecl, adapters map[string]bool,
+) bool {
+	return function.Name != nil && function.Name.Name == "Push" &&
+		adapters[receiverTypeName(function)]
 }
 
 // findFlagParameters reports boolean arguments that make call sites unreadable.

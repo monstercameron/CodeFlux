@@ -18,7 +18,7 @@ func TestProductServiceMethodSurface(t *testing.T) {
 			"CreateThread", "ListThreads", "GetThreadPage", "SendMessage", "RenameThread", "ArchiveThread",
 		},
 		"codeflux.v1.TaskService": {
-			"CreateTask", "GetTask", "ApprovePlan", "StartTask", "PauseTask", "ResumeTask", "CancelTask",
+			"CreateTask", "GetTask", "BuildPlan", "RevisePlan", "ApprovePlan", "StartTask", "PauseTask", "ResumeTask", "CancelTask",
 			"ApproveAction", "SetBudget", "RequestRepair", "RollbackTask",
 			"PreserveRecoveryPatch", "ReconcileRecovery", "SafeResumeRecovery",
 		},
@@ -27,6 +27,9 @@ func TestProductServiceMethodSurface(t *testing.T) {
 		},
 		"codeflux.v1.ReviewService": {
 			"GetDiffSummary", "GetValidationReport", "GetEvidenceReport", "AcceptChange", "RequestRepair", "RejectChange", "RollbackTask", "OpenInEditor",
+			// FE-006a: what a task produced is read on the same task-scoped
+			// service that already answers what it changed.
+			"ListTaskArtifacts", "GetTaskArtifact",
 		},
 		"codeflux.v1.SettingsService": {
 			"GetModels", "GetPolicy", "SetPolicy", "SetBudgetDefaults", "ConfigureProvider", "TestProvider",
@@ -64,6 +67,9 @@ func TestEveryMutationCarriesStandardControl(t *testing.T) {
 		"codeflux.v1.RenameThreadRequest",
 		"codeflux.v1.ArchiveThreadRequest",
 		"codeflux.v1.CreateTaskRequest",
+		"codeflux.v1.BuildPlanRequest",
+		"codeflux.v1.RevisePlanRequest",
+		"codeflux.v1.ApprovePlanRequest",
 		"codeflux.v1.StartTaskRequest",
 		"codeflux.v1.PauseTaskRequest",
 		"codeflux.v1.ResumeTaskRequest",
@@ -105,6 +111,22 @@ func TestEveryMutationCarriesStandardControl(t *testing.T) {
 	revision := control.Fields().ByName("expected_revision")
 	if revision == nil || !revision.HasOptionalKeyword() {
 		t.Fatal("MutationControl expected_revision must be explicitly optional")
+	}
+}
+
+func TestPlanCommandsCarryExactRevisionAndRedirectAuthority(t *testing.T) {
+	build := (&codefluxv1.BuildPlanRequest{}).ProtoReflect().Descriptor()
+	if build.Fields().ByName("task_id") == nil {
+		t.Fatal("BuildPlan lacks typed task authority")
+	}
+	revise := (&codefluxv1.RevisePlanRequest{}).ProtoReflect().Descriptor()
+	if revise.Fields().ByName("task_id") == nil ||
+		revise.Fields().ByName("source_message_id") == nil {
+		t.Fatal("RevisePlan lacks typed task or redirect-message authority")
+	}
+	planRevision := revise.Fields().ByName("expected_plan_revision")
+	if planRevision == nil || planRevision.Kind() != protoreflect.Uint64Kind {
+		t.Fatal("RevisePlan lacks an exact expected plan revision")
 	}
 }
 

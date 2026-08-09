@@ -530,6 +530,24 @@ func (repositories *Repositories) RecordAgentToolResult(
 	return value, err
 }
 
+// GetAgentToolResult reads the one immutable outcome for a tool request.
+func (repositories *Repositories) GetAgentToolResult(
+	ctx context.Context,
+	requestID string,
+) (AgentToolResult, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return AgentToolResult{}, errors.New("tool request identity is required")
+	}
+	result, found, err := findAgentToolResult(ctx, repositories.database.sql, requestID)
+	if err != nil {
+		return AgentToolResult{}, err
+	}
+	if !found {
+		return AgentToolResult{}, typedError(ErrNotFound, "read agent tool result", sql.ErrNoRows)
+	}
+	return result, nil
+}
+
 func (repositories *Repositories) RecordPlanStepTransition(
 	ctx context.Context,
 	input RecordPlanStepTransition,

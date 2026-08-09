@@ -1,8 +1,10 @@
 package coordinator
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -10,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"codeflux.dev/codeflux/internal/atomdoc"
+	"codeflux.dev/codeflux/internal/retrieval/recallkey"
 )
 
 // producedFunction is one function a run wrote, and what is known about it.
@@ -25,6 +30,12 @@ type producedFunction struct {
 	// type conversion sharing a package with an effect (time.Duration versus
 	// time.Now) is not confused with one. Pure is exactly len(Effects)==0.
 	Effects []string
+	// DiscardedEffects is the subset called as statements, with every return
+	// value discarded. Unlike Effects, it preserves the fact the swallowed-
+	// error critic needs: a call merely being present does not mean its error
+	// was ignored. Calls writing to a statically known infallible in-memory
+	// writer are omitted because their declared error cannot occur.
+	DiscardedEffects []string
 	// Calls are the other produced functions this one uses. A function that
 	// calls none is an atom; one that calls others composes them.
 	Calls []string
@@ -34,8 +45,22 @@ type producedFunction struct {
 	// LoopDepth is the deepest nesting of loops, which is the structural half
 	// of a complexity claim.
 	LoopDepth int
-	Exported  bool
-	IsTest    bool
+	// ControlDepth is the deepest nesting of decisions and loops. Unlike the
+	// raw branch count, it distinguishes a broad flat dispatcher from control
+	// flow whose responsibilities are nested inside one another.
+	ControlDepth int
+	Exported     bool
+	IsTest       bool
+	// OwnTestScopeKnown says this declaration came through the production
+	// parser, which has enough call-graph context to distinguish a program
+	// boundary from an implementation helper. Hand-built fixtures predating
+	// that context leave it false and deliberately retain the conservative
+	// direct-test obligation.
+	OwnTestScopeKnown bool
+	// CommandBoundary is true when main calls this function directly. Go's
+	// package-main entry points are normally unexported, so exportedness alone
+	// does not describe the observable command boundary.
+	CommandBoundary bool
 	// Signature, Parameters and Results are what the function promises its
 	// caller. The contract stage's gate asks for exactly these, and recording
 	// only structural facts left it satisfied by evidence that answered a
@@ -47,6 +72,16 @@ type producedFunction struct {
 	// handle, which is the difference between a function that can fail
 	// visibly and one that can only fail silently.
 	ReturnsError bool
+	// SemanticIdentity is the normalized hash of validated structured atom
+	// documentation attached to this declaration. It is empty for ordinary or
+	// invalid documentation, which keeps the declaration available to shape
+	// discovery but prevents it from being treated as exact reusable authority.
+	SemanticIdentity string
+	// DocumentationIdentity is the normalized identity of all nineteen
+	// structured fields. Unlike SemanticIdentity it includes discovery and
+	// verification prose and is used only to bind a stored registry revision
+	// back to the exact source documentation it admitted.
+	DocumentationIdentity string
 	// StartLine and EndLine bound the declaration in its file, in the
 	// worktree's current content — StartLine from the doc comment when one is
 	// attached, so an edit to only the comment still falls inside the span.
@@ -114,6 +149,7 @@ func parseProducedFunctions(
 			return nil, fmt.Errorf("%s: %w", file, parseErr)
 		}
 		fileImports[file] = importMap(tree)
+		documentationIdentities := documentedDeclarationIdentities(fileSet, tree)
 		// Purity is decided per function, from what its own body calls. It
 		// used to be decided per file, from what the file imported: in a
 		// single-file program that marked every function impure because one of
@@ -129,12 +165,15 @@ func parseProducedFunctions(
 			parsed = append(parsed, pending{
 				function: producedFunction{
 					Name: name, File: file,
-					Exported: ast.IsExported(name),
+					Exported:          ast.IsExported(name),
+					OwnTestScopeKnown: true,
 					IsTest: strings.HasSuffix(file, "_test.go") &&
 						(strings.HasPrefix(name, "Test") ||
 							strings.HasPrefix(name, "Fuzz") ||
 							strings.HasPrefix(name, "Benchmark")),
-					Pure: true,
+					Pure:                  true,
+					SemanticIdentity:      documentationIdentities[name].semantic,
+					DocumentationIdentity: documentationIdentities[name].normalized,
 				},
 				body: function,
 			})
@@ -145,6 +184,7 @@ func parseProducedFunctions(
 		function := item.function
 		function.Calls, function.Branches, function.LoopDepth =
 			describeBody(item.body, declared)
+		function.ControlDepth = controlDepthOf(item.body)
 		function.Parameters = fieldNames(item.body.Type.Params)
 		function.Results = fieldNames(item.body.Type.Results)
 		function.ReturnsError = false
@@ -170,6 +210,8 @@ func parseProducedFunctions(
 		// callers (agent_stage_recall.go, code_collection_application.go);
 		// this is a new, additional function, not a signature change to it.
 		function.Effects = observedEffects(item.body, fileImports[item.function.File])
+		function.DiscardedEffects = observedDiscardedEffects(
+			item.body, fileImports[item.function.File])
 		function.Pure = len(function.Effects) == 0
 		declarationStart := item.body.Pos()
 		if item.body.Doc != nil {
@@ -179,10 +221,102 @@ func parseProducedFunctions(
 		function.EndLine = fileSet.Position(item.body.End()).Line
 		functions = append(functions, function)
 	}
+	// The existing local call graph records names rather than package-qualified
+	// symbols. Mark every matching declaration when names are ambiguous: that
+	// fails toward asking for a direct test instead of silently dropping one.
+	commandCalls := map[string]bool{}
+	for _, function := range functions {
+		if function.Name != "main" {
+			continue
+		}
+		for _, called := range function.Calls {
+			commandCalls[called] = true
+		}
+	}
+	for index := range functions {
+		functions[index].CommandBoundary = commandCalls[functions[index].Name]
+	}
 	sort.Slice(functions, func(first, second int) bool {
 		return functions[first].Name < functions[second].Name
 	})
 	return functions, nil
+}
+
+// semanticDocumentationIdentities extracts the canonical semantic identity
+// that registration and recall share. Invalid or ordinary comments contribute
+// no identity; their declarations remain parseable but cannot authorize exact
+// reuse.
+type documentedDeclarationIdentity struct {
+	semantic   string
+	normalized string
+}
+
+func documentedDeclarationIdentities(
+	fileSet *token.FileSet, tree *ast.File,
+) map[string]documentedDeclarationIdentity {
+	identities := map[string]documentedDeclarationIdentity{}
+	candidates, err := atomdoc.LocateAtomDeclarationCandidates(fileSet, tree)
+	if err != nil {
+		return identities
+	}
+	for _, candidate := range candidates {
+		parsed, parseErr := atomdoc.ParseAtomDocumentationComment(candidate)
+		if parseErr != nil {
+			continue
+		}
+		if atomdoc.ValidateAtomDocumentationOpeningSentence(
+			parsed.Identifier, parsed.OpeningSentence) != nil {
+			continue
+		}
+		document, validationErr := atomdoc.ValidateAtomDocumentationSchema(parsed.Fields)
+		if validationErr != nil {
+			continue
+		}
+		identities[candidate.Identifier] = documentedDeclarationIdentity{
+			semantic: recallkey.ComputeSemanticIdentity(parsed.SchemaVersion, document),
+			normalized: atomdoc.ComputeNormalizedDocumentationInputHash(
+				parsed.SchemaVersion, document).String(),
+		}
+	}
+	return identities
+}
+
+// controlDepthOf measures nesting independently of branch count. Case and
+// communication clauses are the decision in a switch/select; their parent is
+// deliberately not counted again, so a flat dispatcher has depth one.
+func controlDepthOf(function *ast.FuncDecl) int {
+	if function == nil || function.Body == nil {
+		return 0
+	}
+	depth, deepest := 0, 0
+	var controlStack []bool
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		if node == nil {
+			last := len(controlStack) - 1
+			if last >= 0 {
+				if controlStack[last] {
+					depth--
+				}
+				controlStack = controlStack[:last]
+			}
+			return true
+		}
+		_, isIf := node.(*ast.IfStmt)
+		_, isCase := node.(*ast.CaseClause)
+		_, isComm := node.(*ast.CommClause)
+		_, isFor := node.(*ast.ForStmt)
+		_, isRange := node.(*ast.RangeStmt)
+		control := isIf || isCase || isComm || isFor || isRange
+		controlStack = append(controlStack, control)
+		if control {
+			depth++
+			if depth > deepest {
+				deepest = depth
+			}
+		}
+		return true
+	})
+	return deepest
 }
 
 // callsAnythingImpure reports whether a body reaches for the outside world.
@@ -331,6 +465,167 @@ func observedEffects(function *ast.FuncDecl, imports map[string]string) []string
 	})
 	sort.Strings(effects)
 	return effects
+}
+
+// observedDiscardedEffects names imported effect calls whose results are
+// syntactically thrown away. It deliberately answers a narrower question than
+// observedEffects: an assignment, return, or condition has retained the
+// result, so a syntax-only critic has no evidence that a failure disappeared.
+func observedDiscardedEffects(
+	function *ast.FuncDecl,
+	imports map[string]string,
+) []string {
+	infallibleWriters := staticallyInfallibleWriters(function, imports)
+	seen := map[string]bool{}
+	effects := make([]string, 0)
+	record := func(call *ast.CallExpr) {
+		name, ok := importedCallName(call, imports)
+		if !ok || !effectPackages[strings.SplitN(name, ".", 2)[0]] {
+			return
+		}
+		if isFmtWriterCall(name) && len(call.Args) > 0 &&
+			staticallyInfallibleWriter(call.Args[0], imports, infallibleWriters) {
+			return
+		}
+		if !seen[name] {
+			seen[name] = true
+			effects = append(effects, name)
+		}
+	}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		switch statement := node.(type) {
+		case *ast.ExprStmt:
+			if call, ok := statement.X.(*ast.CallExpr); ok {
+				record(call)
+			}
+		case *ast.DeferStmt:
+			record(statement.Call)
+		case *ast.GoStmt:
+			record(statement.Call)
+		}
+		return true
+	})
+	sort.Strings(effects)
+	return effects
+}
+
+func importedCallName(
+	call *ast.CallExpr,
+	imports map[string]string,
+) (string, bool) {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", false
+	}
+	base, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return "", false
+	}
+	path, ok := imports[base.Name]
+	if !ok {
+		return "", false
+	}
+	return path + "." + selector.Sel.Name, true
+}
+
+func isFmtWriterCall(name string) bool {
+	return name == "fmt.Fprint" || name == "fmt.Fprintf" ||
+		name == "fmt.Fprintln"
+}
+
+// staticallyInfallibleWriters finds only concrete standard-library memory
+// writers whose Write methods promise a nil error. Unknown io.Writer values
+// are intentionally absent: their errors remain real obligations.
+func staticallyInfallibleWriters(
+	function *ast.FuncDecl,
+	imports map[string]string,
+) map[string]bool {
+	writers := map[string]bool{}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		switch statement := node.(type) {
+		case *ast.DeclStmt:
+			declaration, ok := statement.Decl.(*ast.GenDecl)
+			if !ok {
+				return true
+			}
+			for _, specification := range declaration.Specs {
+				value, ok := specification.(*ast.ValueSpec)
+				if !ok || !staticallyInfallibleWriterType(value.Type, imports) {
+					continue
+				}
+				for _, name := range value.Names {
+					writers[name.Name] = true
+				}
+			}
+		case *ast.AssignStmt:
+			for index, left := range statement.Lhs {
+				name, ok := left.(*ast.Ident)
+				if !ok || index >= len(statement.Rhs) {
+					continue
+				}
+				if staticallyInfallibleWriter(
+					statement.Rhs[index], imports, writers) {
+					writers[name.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	return writers
+}
+
+func staticallyInfallibleWriter(
+	expression ast.Expr,
+	imports map[string]string,
+	known map[string]bool,
+) bool {
+	switch value := expression.(type) {
+	case *ast.ParenExpr:
+		return staticallyInfallibleWriter(value.X, imports, known)
+	case *ast.UnaryExpr:
+		return value.Op == token.AND &&
+			staticallyInfallibleWriter(value.X, imports, known)
+	case *ast.Ident:
+		return known[value.Name]
+	case *ast.CompositeLit:
+		return staticallyInfallibleWriterType(value.Type, imports)
+	case *ast.SelectorExpr:
+		base, ok := value.X.(*ast.Ident)
+		return ok && imports[base.Name] == "io" && value.Sel.Name == "Discard"
+	case *ast.CallExpr:
+		if identifier, ok := value.Fun.(*ast.Ident); ok &&
+			identifier.Name == "new" && len(value.Args) == 1 {
+			return staticallyInfallibleWriterType(value.Args[0], imports)
+		}
+		name, ok := importedCallName(value, imports)
+		return ok && (name == "bytes.NewBuffer" ||
+			name == "bytes.NewBufferString")
+	default:
+		return false
+	}
+}
+
+func staticallyInfallibleWriterType(
+	expression ast.Expr,
+	imports map[string]string,
+) bool {
+	if expression == nil {
+		return false
+	}
+	if pointer, ok := expression.(*ast.StarExpr); ok {
+		expression = pointer.X
+	}
+	selector, ok := expression.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	base, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	path := imports[base.Name]
+	return (path == "strings" && selector.Sel.Name == "Builder") ||
+		(path == "bytes" && selector.Sel.Name == "Buffer")
 }
 
 // describeBody reports what one function calls, how much it branches, and how
@@ -740,11 +1035,13 @@ func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 		len(atoms), countPure(atoms), len(molecules), declaredPureCount), evidence)
 }
 
-// checkAtomTests requires each atom to be reachable from a test.
+// checkAtomTests requires each boundary atom to be reachable from a test.
 //
-// An atom nothing tests is an atom nothing has checked, whatever the suite
-// says overall: coverage can be carried entirely by its callers while the atom
-// itself is never examined on its own terms.
+// An observable atom nothing tests is an atom nothing has checked, whatever
+// the suite says overall. A deeper private atom is implementation structure,
+// though, and shares needsOwnTest's boundary rule: coverage, mutation, fuzzing,
+// and its caller's test may prove it without a recursively manufactured direct
+// test obligation.
 func checkAtomTests(worktree string, cache *producedFunctionCache) stageOutcome {
 	functions, err := cache.readProducedFunctions()
 	if err != nil {
@@ -755,25 +1052,31 @@ func checkAtomTests(worktree string, cache *producedFunctionCache) stageOutcome 
 		return broke("the produced tests could not be read: "+err.Error(), nil)
 	}
 	atoms, _ := atomsAndMolecules(functions)
-	if len(atoms) == 0 {
-		return skipped("the run produced no atom to test")
-	}
+	boundaryAtoms := make([]producedFunction, 0, len(atoms))
 	var untested []string
 	for _, atom := range atoms {
+		if !needsOwnTest(atom) {
+			continue
+		}
+		boundaryAtoms = append(boundaryAtoms, atom)
 		if !referenced[atom.Name] {
 			untested = append(untested, atom.Name)
 		}
 	}
+	if len(boundaryAtoms) == 0 {
+		return skipped("the run produced no boundary atom that owes a direct test")
+	}
 	sort.Strings(untested)
 	evidence := map[string]any{
-		"atoms": len(atoms), "untested": untested,
+		"atoms": len(atoms), "boundary_atoms": len(boundaryAtoms),
+		"untested": untested,
 	}
 	if len(untested) > 0 {
 		return broke("no test mentions "+strings.Join(untested, ", ")+
 			", so nothing checks them on their own terms", evidence)
 	}
 	return held(fmt.Sprintf("every one of the %d atom(s) is named by a test",
-		len(atoms)), evidence)
+		len(boundaryAtoms)), evidence)
 }
 
 // checkMolecules requires every composing function to be tested as a whole.
@@ -791,23 +1094,24 @@ func checkMolecules(worktree string, cache *producedFunctionCache) stageOutcome 
 		return broke("the produced tests could not be read: "+err.Error(), nil)
 	}
 	_, molecules := atomsAndMolecules(functions)
-	if len(molecules) == 0 {
-		return skipped("the run composed nothing, so there is no composition to check")
-	}
+	boundaryMolecules := make([]producedFunction, 0, len(molecules))
 	var undischarged []string
 	for _, molecule := range molecules {
-		// main is exercised end to end by running the program, which is a
-		// different stage's job and a better check than a unit test of it.
-		if molecule.Name == "main" {
+		if !needsOwnTest(molecule) {
 			continue
 		}
+		boundaryMolecules = append(boundaryMolecules, molecule)
 		if !referenced[molecule.Name] {
 			undischarged = append(undischarged, molecule.Name)
 		}
 	}
+	if len(boundaryMolecules) == 0 {
+		return skipped("the run produced no boundary composition that owes a direct test")
+	}
 	sort.Strings(undischarged)
 	evidence := map[string]any{
-		"molecules": len(molecules), "untested": undischarged,
+		"molecules": len(molecules), "boundary_molecules": len(boundaryMolecules),
+		"untested": undischarged,
 	}
 	if len(undischarged) > 0 {
 		return broke("no test mentions "+strings.Join(undischarged, ", ")+
@@ -815,7 +1119,7 @@ func checkMolecules(worktree string, cache *producedFunctionCache) stageOutcome 
 	}
 	return held(fmt.Sprintf(
 		"every one of the %d composing function(s) is exercised as a whole",
-		len(molecules)), evidence)
+		len(boundaryMolecules)), evidence)
 }
 
 // checkControlFlow requires the program's branches to be reachable from tests.
@@ -984,26 +1288,14 @@ func fieldNames(fields *ast.FieldList) []string {
 
 // renderType names one type as it was written.
 func renderType(node ast.Expr) string {
-	switch typed := node.(type) {
-	case *ast.Ident:
-		return typed.Name
-	case *ast.StarExpr:
-		return "*" + renderType(typed.X)
-	case *ast.ArrayType:
-		return "[]" + renderType(typed.Elt)
-	case *ast.MapType:
-		return "map[" + renderType(typed.Key) + "]" + renderType(typed.Value)
-	case *ast.SelectorExpr:
-		return renderType(typed.X) + "." + typed.Sel.Name
-	case *ast.Ellipsis:
-		return "..." + renderType(typed.Elt)
-	case *ast.InterfaceType:
-		return "interface{}"
-	case *ast.FuncType:
-		return "func"
-	default:
-		// A type this does not name is still a type, and calling it unknown is
-		// better than calling it something it is not.
+	if node == nil {
 		return "unknown"
 	}
+	var rendered bytes.Buffer
+	if err := format.Node(&rendered, token.NewFileSet(), node); err != nil {
+		// A type this does not render is still a type, and calling it unknown is
+		// better than silently changing its contract shape.
+		return "unknown"
+	}
+	return rendered.String()
 }

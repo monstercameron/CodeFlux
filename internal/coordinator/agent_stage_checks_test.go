@@ -304,4 +304,15 @@ func TestASubsecondSuiteIsNotJudgedByRatioAlone(t *testing.T) {
 		t.Errorf("a 400ms baseline allows %s, which would hide a real "+
 			"regression", limit)
 	}
+	// Rung 23's observed pair must remain on the noise-tolerant side of the
+	// boundary: 1.118s against 487ms is not a stable performance claim from one
+	// wall-clock sample on Windows.
+	if limit := nonFunctionalLimit(487 * time.Millisecond); limit <= 1118*time.Millisecond {
+		t.Errorf("a 487ms baseline allows only %s, so the observed 1.118s host "+
+			"sample still reads as a regression", limit)
+	}
+	// The floor is slack, not an unlimited exemption.
+	if limit := nonFunctionalLimit(487 * time.Millisecond); limit >= 5*time.Second {
+		t.Errorf("a 487ms baseline allows %s, hiding a multi-second collapse", limit)
+	}
 }

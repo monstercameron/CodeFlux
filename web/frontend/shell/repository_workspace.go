@@ -218,16 +218,31 @@ func repositoryListContent(props RepositoryWorkspaceProps, mode primitives.Mode)
 	}, items...)}
 }
 
-// repositoryOpenInstruction says how a repository is added. The coordinator
-// refuses to grant itself authority over a directory a browser named, so the
-// honest answer is the command that grants it, not a button that cannot.
+// repositoryOpenInstruction says how a repository is added.
+//
+// Corrected as part of finishing FE-011, which decided the answer: a durable
+// approval granted at a shell, then consumed by the API. The old sentence said
+// opening from the browser "would grant the coordinator authority nobody
+// approved", which stopped being true of the backend once the grant existed,
+// and named `codeflux start --repository` when the command that actually grants
+// admission is `codeflux-dev approve-repository`. It was true in effect only
+// because no client code calls OpenWorkspace -- correct for the wrong reason,
+// which is the kind of accuracy that stops being accurate without anybody
+// noticing.
+//
+// It stays a sentence rather than becoming a button on purpose. Deciding how
+// much authority to hand a coordinator belongs with the same act as naming the
+// directory, and FE-011 deliberately refused an RPC that lists approved-or-
+// pending paths: that would turn the grant table into a network-readable
+// filesystem-enumeration oracle.
 func repositoryOpenInstruction(props RepositoryWorkspaceProps) string {
 	if instruction := strings.TrimSpace(props.OpenInstruction); instruction != "" {
 		return instruction
 	}
 	return "Start the coordinator against a repository to record one: " +
-		"codeflux start --repository <path>. Opening a directory from the browser " +
-		"would grant the coordinator authority nobody approved."
+		"codeflux start --repository <path>. To let this coordinator open a " +
+		"directory it was not started against, approve that directory first at " +
+		"a shell: codeflux-dev approve-repository <path>."
 }
 
 func repositoryRow(props RepositoryWorkspaceProps, row RepositoryRow, mode primitives.Mode) ui.Node {

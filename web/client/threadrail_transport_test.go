@@ -71,7 +71,13 @@ func TestAuthorizedThreadRailScopeUsesOnlyBootstrapIdentities(t *testing.T) {
 	}
 	snapshot := frontendstate.NewSnapshot(nil, nil, nil)
 	snapshot.Workspace.RepositoryID = "repo_01890f3c-4a00-7abc-8def-ffffffffffff"
-	scope, err := authorizedThreadRailScope(envelope, snapshot, routes.Route{})
+	// The workspace is now resolved per repository (FE-002) rather than read
+	// off one boot scalar, so the resolved answer is supplied here the way
+	// FrontendRouteService supplies it in the browser.
+	resolved := routeScopeCache{fixture.repositoryID.String(): {
+		RepositoryID: fixture.repositoryID, WorkspaceID: fixture.workspaceID,
+	}}
+	scope, err := authorizedThreadRailScope(envelope, snapshot, routes.Route{}, resolved)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +86,7 @@ func TestAuthorizedThreadRailScopeUsesOnlyBootstrapIdentities(t *testing.T) {
 	}
 
 	route := routes.Route{Name: routes.ThreadWorkspace, RepositoryID: fixture.repositoryID, ThreadID: fixture.threadID}
-	scope, err = authorizedThreadRailScope(envelope, snapshot, route)
+	scope, err = authorizedThreadRailScope(envelope, snapshot, route, resolved)
 	if err != nil || scope.repositoryID != fixture.repositoryID {
 		t.Fatalf("authorized route scope = %#v, %v", scope, err)
 	}
@@ -95,19 +101,30 @@ func TestAuthorizedThreadRailScopeRejectsMissingOrUntrustedIdentities(t *testing
 	tests := []struct {
 		name     string
 		envelope bootstrapEnvelope
+		resolved routeScopeCache
 		want     error
 	}{
 		{
+			// The document names this repository and carries no workspace for
+			// it. SelectedRepositoryID is set because the boot workspace is now
+			// only ever an answer ABOUT the boot repository (FE-002): without
+			// it there is nothing saying which repository that workspace
+			// belonged to, and the honest answer is "unresolved" rather than
+			// "missing".
 			name: "missing workspace",
-			envelope: bootstrapEnvelope{RouteAccess: routeAccessEnvelope{
-				AccessibleRepositories: []*codefluxv1.StableIdentity{authorizedRepository},
-			}},
+			envelope: bootstrapEnvelope{
+				SelectedRepositoryID: authorizedRepository,
+				RouteAccess: routeAccessEnvelope{
+					AccessibleRepositories: []*codefluxv1.StableIdentity{authorizedRepository},
+				},
+			},
 			want: errThreadRailAuthorizedWorkspaceUnavailable,
 		},
 		{
 			name: "wrong workspace kind",
 			envelope: bootstrapEnvelope{
-				SelectedWorkspaceID: authorizedRepository,
+				SelectedRepositoryID: authorizedRepository,
+				SelectedWorkspaceID:  authorizedRepository,
 				RouteAccess: routeAccessEnvelope{AccessibleRepositories: []*codefluxv1.StableIdentity{
 					authorizedRepository,
 				}},
@@ -141,6 +158,7 @@ func TestAuthorizedThreadRailScopeRejectsMissingOrUntrustedIdentities(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			scope, err := authorizedThreadRailScope(
 				test.envelope, frontendstate.NewSnapshot(nil, nil, nil), routes.Route{},
+				test.resolved,
 			)
 			if !errors.Is(err, test.want) {
 				t.Fatalf("scope error = %v, want %v", err, test.want)
@@ -168,6 +186,9 @@ func TestAuthorizedThreadRailScopeRejectsMissingOrUntrustedIdentities(t *testing
 		envelope,
 		frontendstate.NewSnapshot(nil, nil, nil),
 		routes.Route{Name: routes.ThreadWorkspace, RepositoryID: otherRepository, ThreadID: fixture.threadID},
+		routeScopeCache{fixture.repositoryID.String(): {
+			RepositoryID: fixture.repositoryID, WorkspaceID: fixture.workspaceID,
+		}},
 	); !errors.Is(err, errThreadRailAuthorizedRepositoryUnavailable) || scope.valid() {
 		t.Fatalf("unauthorized routed repository scope = %#v, %v", scope, err)
 	}

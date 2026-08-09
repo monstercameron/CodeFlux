@@ -157,6 +157,14 @@ with the artifact. Every ownership relation, including future graph and vector
 rows, must use foreign keys, and deletion completes only after
 `foreign_key_check` reports no orphaned rows.
 
+`TombstoneUserData` requires an exact project-or-thread target and the literal
+confirmation returned by that target's domain contract. It refuses aggregates
+with active tasks, records an immutable redacted authority row, and hides the
+target before erasure. `PurgeUserData` accepts only that same authority, removes
+the foreign-key-owned lineage in one transaction, restores immutable-history
+delete guards before commit, and retains the authority and purge timestamp after
+the target is gone. The purge executor never interprets a wildcard target.
+
 ## Crash recovery and replay
 
 Task creation establishes the initial `draft` state. Replay reads immutable task
@@ -237,3 +245,52 @@ operation rather than overwriting the reference implicitly.
 A real-database security test exercises an opaque provider secret in memory,
 persists only its reference, checkpoints and closes SQLite, and scans the main
 database plus any remaining WAL and shared-memory pages for the known material.
+
+## Registered atom implementations
+
+Migration `000044_atom_implementations.sql` stores the exact sanitized source
+declaration behind an admitted atom documentation revision. Each immutable row
+binds project, atom identity and version, documentation revision, retained source
+artifact, declaration name, language, source text, and SHA-256 content hash.
+Project and identity triggers prevent a documentation revision from being bound
+to another project's source or another atom version. Registration is idempotent
+for an exact payload and refuses changed source under the same revision.
+
+Historical reconciliation is conservative: it copies a retained declaration
+only when normalized input identity and the full contract hash both match the
+admitted documentation. The product API and atom browser therefore can show a
+friendly declaration name and its implementation from SQLite after the original
+task worktree is unavailable, without inferring source from descriptive prose.
+
+## Atom semantic contracts
+
+Migration `000045_atom_semantic_contracts.sql` adds one immutable schema-v2
+behavioral contract per admitted documentation revision. The row is
+project-bound and can be inserted only when its source artifact and SHA-256
+implementation hash exactly match `atom_implementations`; this makes the facts
+about stored code inspectable after its worktree disappears.
+
+Primitive semantic facts and mechanically derived composition properties are
+stored as separate canonical JSON values with separate hashes. The repository
+accepts only primitive facts, validates their bases and verification
+obligations, recomputes every derived value, and refuses a changed retry under
+the same documentation revision. Reads recompute and compare both hashes and
+the complete derived value, reporting corruption rather than trusting a
+forged `pure`, retry, parallel, memoization, or speculative-execution claim.
+The product inspection API exposes the two JSON records separately together
+with their hashes and derivation-algorithm version.
+
+## Workflow-backed preventive memory
+
+Preventive project lessons remain observation-hypothesis artifacts, not rules.
+Before planning, the coordinator admits only text owned exactly by a current
+deterministic gate or tool-failure classifier and requires linked evidence whose
+type, hash, task, and failed workflow record agree. Final-stage failures come
+from `pipeline_stage_records`; convergence-time send-backs come from immutable
+`episode_attempt_transitions`; tool refusals come from the tool journal.
+Unsupported revisions are
+durably quarantined; identical statements collapse, relevant survivors rank
+first, and at most four enter model context. Unknown refusal prose stays in the
+workflow ledger and is not copied into the preventive-memory index. This keeps
+the context small while making every presented lesson traceable to what the
+pipeline actually observed.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/storage"
@@ -378,6 +379,42 @@ func TestMEM002_RecordAttemptTransitionIsBestEffortForAZeroEpisode(t *testing.T)
 	execution, _, _, _ := mustOpenRunEpisodeFixture(t)
 	execution.recordAttemptTransition(context.Background(), storage.Episode{}, 1,
 		"assembly", "it did not compile", "gpt-5.6-luna/standard", storage.EpisodeAttemptOutcomeSentBack)
+}
+
+func TestLAD044_LongAttemptFailureStillProducesATransition(t *testing.T) {
+	ctx := context.Background()
+	execution, scope, taskID, _ := mustOpenRunEpisodeFixture(t)
+	hash := strings.Repeat("e", 64)
+	if _, err := execution.repositories.RecordTaskExactFingerprintBinding(ctx, storage.RecordTaskExactFingerprintBinding{
+		TaskID: taskID, FingerprintSchemaVersion: 1, FingerprintHash: hash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode := execution.openRunEpisode(ctx, scope, taskID, runID, 1)
+	long := strings.Repeat("repair ☃ ", 400)
+	execution.recordAttemptTransition(ctx, episode, 1, "completeness", long,
+		"gpt-5.6-luna/standard", storage.EpisodeAttemptOutcomeSentBack)
+
+	transitions, err := execution.repositories.ListEpisodeAttemptTransitions(ctx, episode.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(transitions) != 1 || transitions[0].NormalizedFailure == nil {
+		t.Fatalf("long failure silently lost its transition: %#v", transitions)
+	}
+	stored := *transitions[0].NormalizedFailure
+	if len(stored) > 2048 || !utf8.ValidString(stored) ||
+		!strings.HasSuffix(stored, "\n...[truncated]") {
+		t.Fatalf("bounded failure is not explicit valid evidence: bytes=%d valid=%t value=%q",
+			len(stored), utf8.ValidString(stored), stored)
+	}
+	if got := boundedAttemptTransitionFailure("short failure"); got != "short failure" {
+		t.Fatalf("short failure changed from %q to %q", "short failure", got)
+	}
 }
 
 // -----------------------------------------------------------------------

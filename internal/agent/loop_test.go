@@ -65,11 +65,13 @@ func TestExecutionLoopSuccessfulEditUsesBoundedApprovedContextAndCheckpoint(
 				input.Plan.Steps[0].State != StepImplemented {
 				t.Fatalf("second model observation = %#v", input)
 			}
-			return completionTurn(
+			turn := completionTurn(
 				harness.model.identity,
 				requestTwo,
 				CompletionImplementationComplete,
-			), nil
+			)
+			turn.MessageRedacted = "explicit completion report"
+			return turn, nil
 		},
 	}
 	harness.tools.result = executor.ToolResult{
@@ -85,7 +87,8 @@ func TestExecutionLoopSuccessfulEditUsesBoundedApprovedContextAndCheckpoint(
 	if outcome.Kind != OutcomeImplementationComplete ||
 		!outcome.ValidationRequired ||
 		outcome.Rounds != 2 || outcome.ToolCalls != 1 ||
-		outcome.Plan.Steps[0].State != StepImplemented {
+		outcome.Plan.Steps[0].State != StepImplemented ||
+		outcome.CompletionMessageRedacted != "explicit completion report" {
 		t.Fatalf("outcome = %#v", outcome)
 	}
 	if len(observed) != 2 ||

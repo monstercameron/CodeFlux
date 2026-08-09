@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/atomdoc"
@@ -28,6 +29,7 @@ func TestPIPE050_EveryWantedContractLeavesWithADecision(t *testing.T) {
 	matched := producedFunction{
 		Name: "MatchedFunction", Parameters: []string{"int"},
 		Results: []string{"int", "error"}, ReturnsError: true, Pure: true,
+		SemanticIdentity: "matched-semantic-contract",
 	}
 	shapeOnly := producedFunction{
 		Name: "ShapeOnlyFunction", Parameters: []string{"string"},
@@ -97,6 +99,11 @@ func TestPIPE050_EveryWantedContractLeavesWithADecision(t *testing.T) {
 	}
 }
 
+func semanticRecallSource(identifier string) string {
+	return strings.ReplaceAll(
+		atomRegistrationFixtureSource, "ReserveFundsForCheckout", identifier)
+}
+
 // TestPIPE050_BindingRefusesAnIncompleteResult proves the completeness
 // invariant itself is checkable: an index that cannot supply a decision for
 // every wanted contract must be reported as an error naming the gap, not
@@ -142,22 +149,40 @@ func TestPIPE050_BindingRefusesAnIncompleteResult(t *testing.T) {
 func TestPIPE051_RecallFindsARenameTheOldSubstringMatchMissed(t *testing.T) {
 	execution, scope := recallFixture(t)
 
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
+	knownSource := semanticRecallSource("ReserveFunds")
+	storeKnownArtifact(t, execution, scope.projectID, knownSource)
 
-func ReserveFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+	wantedSource := semanticRecallSource("AuthorizeAndHoldFunds")
+	worktree := recallWorktree(t, wantedSource)
+	knownFunctions, knownErr := parseKnownContracts(knownSource)
+	wantedFunctions, wantedErr := parseKnownContracts(wantedSource)
+	if knownErr != nil || wantedErr != nil || len(knownFunctions) != 1 || len(wantedFunctions) != 1 {
+		t.Fatalf("parse semantic rename fixtures: known=%#v/%v wanted=%#v/%v",
+			knownFunctions, knownErr, wantedFunctions, wantedErr)
+	}
+	knownContract := normalizeWantedContract(knownFunctions[0])
+	wantedContract := normalizeWantedContract(wantedFunctions[0])
+	if recallkey.ComputeContractHash(knownContract) != recallkey.ComputeContractHash(wantedContract) {
+		t.Fatalf("rename changed normalized contract: known=%#v wanted=%#v",
+			knownContract, wantedContract)
+	}
+	worktreeFunctions, worktreeErr := readProducedFunctions(worktree)
+	if worktreeErr != nil || len(worktreeFunctions) != 1 {
+		t.Fatalf("parse rename worktree: functions=%#v err=%v", worktreeFunctions, worktreeErr)
+	}
+	worktreeContract := normalizeWantedContract(worktreeFunctions[0])
+	if recallkey.ComputeContractHash(knownContract) != recallkey.ComputeContractHash(worktreeContract) {
+		t.Fatalf("worktree normalization changed contract: known=%#v worktree=%#v",
+			knownContract, worktreeContract)
+	}
+	prepared := execution.prepareRecallCandidates(context.Background(), scope)
+	wantHash := recallkey.ComputeContractHash(worktreeContract)
+	if prepared.err != nil || len(prepared.contractIndex[wantHash]) != 1 {
+		t.Fatalf("prepared semantic contract index: err=%v hash=%s index=%#v",
+			prepared.err, wantHash.String(), prepared.contractIndex)
+	}
 
-	worktree := recallWorktree(t, `package reserve
-
-// AuthorizeAndHoldFunds is the same contract as ReserveFunds, renamed.
-func AuthorizeAndHoldFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
-
-	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
+	outcome, _ := execution.recallKnownAtomsWithCandidates(context.Background(), scope, worktree, prepared)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
 	}
@@ -176,21 +201,14 @@ func AuthorizeAndHoldFunds(amount int) (string, error) {
 func TestPIPE051_RecallRefusesASameNamedDifferentContract(t *testing.T) {
 	execution, scope := recallFixture(t)
 
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
+	knownSource := semanticRecallSource("ReserveFunds")
+	knownSource = strings.Replace(knownSource,
+		"func ReserveFunds(amount int) (string, error) {\n\treturn \"reservation\", nil\n}",
+		"func ReserveFunds(amount int) error {\n\treturn nil\n}", 1)
+	storeKnownArtifact(t, execution, scope.projectID, knownSource)
 
-func ReserveFunds(amount int) error {
-	return nil
-}
-`)
-
-	worktree := recallWorktree(t, `package reserve
-
-// ReserveFunds shares a name with the stored version but not its contract:
-// it now returns the reservation identity too.
-func ReserveFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+	wantedSource := semanticRecallSource("ReserveFunds")
+	worktree := recallWorktree(t, wantedSource)
 
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
 )
@@ -51,6 +52,10 @@ type RecordArtifact struct {
 	Type string
 	// Path is where the content lives in the repository, kept so an artifact
 	// can be matched back to the file it is a version of.
+	//
+	// It is repository-relative. An empty path is accepted and stored as NULL:
+	// not every artifact is a file, and refusing the record would lose content
+	// over a label.
 	Path string
 	// Content is already redacted. The column is named sanitized_content
 	// because storing raw model or repository output would put whatever
@@ -69,6 +74,22 @@ type Artifact struct {
 	Version     uint64
 	MediaType   string
 	Content     []byte
+	// Path is the repository-relative file this content was written to, and is
+	// empty for an artifact that is not a file and for every row recorded
+	// before migration 000038 stored it. A reader must distinguish "no path
+	// recorded" from a path it can display rather than rendering both as
+	// blank.
+	Path string
+	// StorageClass, SizeBytes, and CreatedAt carry the same descriptive fields
+	// ListTaskArtifactMetadataPage reports, so a single-artifact read can fill
+	// a transport response that embeds a summary alongside content without a
+	// second round trip. Only GetTaskArtifactContent populates them today;
+	// GetArtifactContent, ListTaskArtifacts, and findArtifactByContent leave
+	// them zero because none of their callers need them yet, not because the
+	// values do not exist on the row.
+	StorageClass ArtifactStorageClass
+	SizeBytes    int64
+	CreatedAt    time.Time
 }
 
 // RecordProducedArtifact stores what a run wrote, so the work survives the
@@ -97,42 +118,62 @@ func (repositories *Repositories) RecordProducedArtifact(
 	err := repositories.database.RunInTransaction(
 		ctx,
 		func(transaction *Transaction) error {
-			// Content addressing makes this idempotent for free: recording the
-			// same bytes for the same project twice returns the first artifact
-			// rather than accumulating a row per attempt.
+			// Content addressing makes the content row idempotent for free:
+			// recording the same bytes for the same project twice reuses the
+			// first content row rather than accumulating a row per attempt.
 			existing, found, err := findArtifactByContent(
 				ctx, transaction, input.ProjectID, contentHash)
 			if err != nil {
 				return err
 			}
+			var artifact Artifact
 			if found {
-				stored = existing
-				return nil
+				artifact = existing
+			} else {
+				id, err := domain.NewArtifactID()
+				if err != nil {
+					return err
+				}
+				_, micros := repositories.timestamp()
+				if _, err := transaction.sql.ExecContext(
+					ctx,
+					`INSERT INTO artifacts (
+						id, project_id, repository_id, task_id, artifact_type,
+						immutable_version, content_hash, media_type, storage_class,
+						sanitized_content, created_at_unix_micros,
+						repository_relative_path
+					) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+					id, input.ProjectID, nullableRepositoryID(input.RepositoryID),
+					nullableTaskID(input.TaskID), input.Type,
+					contentHash, input.MediaType, string(input.StorageClass),
+					input.Content, micros, nullableArtifactPath(input.Path),
+				); err != nil {
+					return repositoryWriteError("record artifact", err)
+				}
+				artifact = Artifact{
+					ID: id, ProjectID: input.ProjectID, Type: input.Type,
+					ContentHash: contentHash, Version: 1,
+					MediaType: input.MediaType, Content: input.Content,
+					Path: input.Path,
+				}
 			}
-			id, err := domain.NewArtifactID()
-			if err != nil {
-				return err
+			// Per-task attribution is recorded independent of whether the
+			// content row above is new or was deduplicated from an earlier
+			// task's identical bytes (FE-006e). Two tasks producing the same
+			// bytes now each get their own row naming their own path; a task
+			// recorded with no TaskID (not every artifact belongs to one)
+			// leaves the content row's own first-recorded path as the answer,
+			// since there is no task to attribute it to.
+			if input.TaskID != nil {
+				attributedPath, err := recordArtifactTaskAttribution(
+					ctx, repositories, transaction, artifact.ID, *input.TaskID,
+					input.Path)
+				if err != nil {
+					return err
+				}
+				artifact.Path = attributedPath
 			}
-			_, micros := repositories.timestamp()
-			if _, err := transaction.sql.ExecContext(
-				ctx,
-				`INSERT INTO artifacts (
-					id, project_id, repository_id, task_id, artifact_type,
-					immutable_version, content_hash, media_type, storage_class,
-					sanitized_content, created_at_unix_micros
-				) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
-				id, input.ProjectID, nullableRepositoryID(input.RepositoryID),
-				nullableTaskID(input.TaskID), input.Type,
-				contentHash, input.MediaType, string(input.StorageClass),
-				input.Content, micros,
-			); err != nil {
-				return repositoryWriteError("record artifact", err)
-			}
-			stored = Artifact{
-				ID: id, ProjectID: input.ProjectID, Type: input.Type,
-				ContentHash: contentHash, Version: 1,
-				MediaType: input.MediaType, Content: input.Content,
-			}
+			stored = artifact
 			return nil
 		},
 	)
@@ -140,6 +181,47 @@ func (repositories *Repositories) RecordProducedArtifact(
 		return Artifact{}, err
 	}
 	return stored, nil
+}
+
+// recordArtifactTaskAttribution records that one task produced one piece of
+// content at one path, separately from the content row itself.
+//
+// The insert is idempotent per (task, artifact): a caller that records the
+// same content for the same task a second time — a retry, or a task that
+// legitimately writes the same file twice — keeps the path first attributed
+// to that pair rather than overwriting it, mirroring the immutability the
+// content row already has. It returns the path now on record for this task,
+// which is what a caller must report back rather than assuming its own input
+// won a race it did not know it was in.
+func recordArtifactTaskAttribution(
+	ctx context.Context,
+	repositories *Repositories,
+	transaction *Transaction,
+	artifactID domain.ArtifactID,
+	taskID domain.TaskID,
+	path string,
+) (string, error) {
+	_, micros := repositories.timestamp()
+	if _, err := transaction.sql.ExecContext(
+		ctx,
+		`INSERT INTO artifact_task_attributions (
+			artifact_id, task_id, repository_relative_path, created_at_unix_micros
+		) VALUES (?, ?, ?, ?)
+		ON CONFLICT (task_id, artifact_id) DO NOTHING`,
+		artifactID, taskID, nullableArtifactPath(path), micros,
+	); err != nil {
+		return "", repositoryWriteError("record artifact task attribution", err)
+	}
+	var recordedPath sql.NullString
+	if err := transaction.sql.QueryRowContext(
+		ctx,
+		`SELECT repository_relative_path FROM artifact_task_attributions
+		 WHERE task_id = ? AND artifact_id = ?`,
+		taskID, artifactID,
+	).Scan(&recordedPath); err != nil {
+		return "", classify("read artifact task attribution", err)
+	}
+	return recordedPath.String, nil
 }
 
 // GetArtifactContent reads back what a run produced.
@@ -150,15 +232,17 @@ func (repositories *Repositories) GetArtifactContent(
 	var (
 		artifact Artifact
 		content  []byte
+		path     sql.NullString
 	)
 	err := repositories.database.sql.QueryRowContext(
 		ctx,
 		`SELECT id, project_id, artifact_type, content_hash, immutable_version,
-			media_type, sanitized_content
+			media_type, sanitized_content, repository_relative_path
 		 FROM artifacts WHERE id = ? AND deleted_at_unix_micros IS NULL`,
 		id,
 	).Scan(&artifact.ID, &artifact.ProjectID, &artifact.Type,
-		&artifact.ContentHash, &artifact.Version, &artifact.MediaType, &content)
+		&artifact.ContentHash, &artifact.Version, &artifact.MediaType, &content,
+		&path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, typedError(ErrNotFound, "read artifact", err)
 	}
@@ -166,21 +250,32 @@ func (repositories *Repositories) GetArtifactContent(
 		return Artifact{}, classify("read artifact", err)
 	}
 	artifact.Content = content
+	artifact.Path = path.String
 	return artifact, nil
 }
 
 // ListTaskArtifacts returns everything one task produced, newest first.
+//
+// This reads through artifact_task_attributions rather than artifacts.task_id
+// directly (FE-006e), so a task that produced content byte-identical to an
+// earlier task's still appears here with its own path, rather than being
+// omitted because the content row's task_id names whichever task recorded
+// those bytes first. A row recorded before migration 000041 has exactly one
+// attribution, backfilled from its own task_id and path, so single-task data
+// predating the join reads identically through it.
 func (repositories *Repositories) ListTaskArtifacts(
 	ctx context.Context,
 	taskID domain.TaskID,
 ) ([]Artifact, error) {
 	rows, err := repositories.database.sql.QueryContext(
 		ctx,
-		`SELECT id, project_id, artifact_type, content_hash, immutable_version,
-			media_type, sanitized_content
-		 FROM artifacts
-		 WHERE task_id = ? AND deleted_at_unix_micros IS NULL
-		 ORDER BY created_at_unix_micros DESC, id`,
+		`SELECT a.id, a.project_id, a.artifact_type, a.content_hash,
+			a.immutable_version, a.media_type, a.sanitized_content,
+			t.repository_relative_path
+		 FROM artifact_task_attributions t
+		 JOIN artifacts a ON a.id = t.artifact_id
+		 WHERE t.task_id = ? AND a.deleted_at_unix_micros IS NULL
+		 ORDER BY t.created_at_unix_micros DESC, t.artifact_id`,
 		taskID,
 	)
 	if err != nil {
@@ -192,16 +287,202 @@ func (repositories *Repositories) ListTaskArtifacts(
 		var (
 			artifact Artifact
 			content  []byte
+			path     sql.NullString
 		)
 		if err := rows.Scan(&artifact.ID, &artifact.ProjectID, &artifact.Type,
 			&artifact.ContentHash, &artifact.Version, &artifact.MediaType,
-			&content); err != nil {
+			&content, &path); err != nil {
 			return nil, classify("scan task artifact", err)
 		}
 		artifact.Content = content
+		artifact.Path = path.String
 		artifacts = append(artifacts, artifact)
 	}
 	return artifacts, rows.Err()
+}
+
+// ArtifactMetadataCursor is an exclusive stable cursor over descending
+// creation order.
+type ArtifactMetadataCursor struct {
+	CreatedAt time.Time
+	ID        domain.ArtifactID
+}
+
+// ListTaskArtifactMetadata declares bounded task-scoped artifact metadata
+// pagination.
+type ListTaskArtifactMetadata struct {
+	TaskID domain.TaskID
+	Before *ArtifactMetadataCursor
+	Limit  int
+}
+
+// ArtifactMetadata is one produced artifact's descriptive row without its
+// content, sized from the stored bytes rather than by reading them.
+type ArtifactMetadata struct {
+	ID           domain.ArtifactID
+	ProjectID    domain.ProjectID
+	Type         string
+	MediaType    string
+	StorageClass ArtifactStorageClass
+	// SizeBytes is measured with SQLite's length() over the stored blob rather
+	// than by loading the blob into Go, which is the whole point of this read:
+	// a listing that has to fetch every row's content to report its size has
+	// not actually avoided the unbounded read it exists to replace.
+	SizeBytes   int64
+	ContentHash string
+	Version     uint64
+	Path        string
+	CreatedAt   time.Time
+}
+
+// ArtifactMetadataPage carries one stable page and an optional exclusive next
+// cursor.
+type ArtifactMetadataPage struct {
+	Artifacts []ArtifactMetadata
+	Next      *ArtifactMetadataCursor
+}
+
+// ListTaskArtifactMetadataPage returns a bounded, cursor-paged, newest-first
+// page of one task's artifact metadata, without their content.
+//
+// This exists alongside the unbounded ListTaskArtifacts rather than replacing
+// it: ListTaskArtifacts has one production caller
+// (internal/coordinator/agent_stage_delivery.go) outside this package's
+// ownership, so its signature is left alone here and the unbounded read is a
+// follow-up migration, not this change. A caller about to expose task
+// artifacts over RPC — FE-006c — should call this one instead.
+func (repositories *Repositories) ListTaskArtifactMetadataPage(
+	ctx context.Context,
+	input ListTaskArtifactMetadata,
+) (ArtifactMetadataPage, error) {
+	if input.TaskID.IsZero() {
+		return ArtifactMetadataPage{}, errors.New("task ID must not be empty")
+	}
+	if input.Limit == 0 {
+		input.Limit = 50
+	}
+	if input.Limit < 1 || input.Limit > 100 {
+		return ArtifactMetadataPage{}, errors.New(
+			"artifact metadata page limit must be between 1 and 100")
+	}
+	// Reads through artifact_task_attributions rather than artifacts.task_id
+	// directly, for the same reason ListTaskArtifacts does (FE-006e): content
+	// deduplicated from an earlier task must still page for this task, under
+	// this task's own path and this task's own attribution ordering.
+	query := `SELECT a.id, a.project_id, a.artifact_type, a.media_type,
+			a.storage_class, length(a.sanitized_content), a.content_hash,
+			a.immutable_version, t.repository_relative_path,
+			t.created_at_unix_micros
+		 FROM artifact_task_attributions t
+		 JOIN artifacts a ON a.id = t.artifact_id
+		 WHERE t.task_id = ? AND a.deleted_at_unix_micros IS NULL`
+	arguments := []any{input.TaskID}
+	if input.Before != nil {
+		if input.Before.ID.IsZero() || input.Before.CreatedAt.IsZero() {
+			return ArtifactMetadataPage{}, errors.New(
+				"artifact metadata cursor must be complete")
+		}
+		micros := input.Before.CreatedAt.UTC().UnixMicro()
+		query += ` AND (
+			t.created_at_unix_micros < ?
+			OR (t.created_at_unix_micros = ? AND t.artifact_id < ?)
+		)`
+		arguments = append(arguments, micros, micros, input.Before.ID)
+	}
+	query += ` ORDER BY t.created_at_unix_micros DESC, t.artifact_id DESC LIMIT ?`
+	arguments = append(arguments, input.Limit+1)
+	rows, err := repositories.database.sql.QueryContext(ctx, query, arguments...)
+	if err != nil {
+		return ArtifactMetadataPage{}, classify("list task artifact metadata", err)
+	}
+	defer func() { _ = rows.Close() }()
+	items := make([]ArtifactMetadata, 0, input.Limit+1)
+	for rows.Next() {
+		var (
+			item          ArtifactMetadata
+			storageClass  string
+			path          sql.NullString
+			createdMicros int64
+		)
+		if err := rows.Scan(&item.ID, &item.ProjectID, &item.Type, &item.MediaType,
+			&storageClass, &item.SizeBytes, &item.ContentHash, &item.Version,
+			&path, &createdMicros); err != nil {
+			return ArtifactMetadataPage{}, classify("scan task artifact metadata", err)
+		}
+		item.StorageClass = ArtifactStorageClass(storageClass)
+		item.Path = path.String
+		item.CreatedAt = repositoryTime(createdMicros)
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return ArtifactMetadataPage{}, classify("iterate task artifact metadata", err)
+	}
+	page := ArtifactMetadataPage{Artifacts: items}
+	if len(items) > input.Limit {
+		page.Artifacts = items[:input.Limit]
+		last := page.Artifacts[len(page.Artifacts)-1]
+		page.Next = &ArtifactMetadataCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+	return page, nil
+}
+
+// GetTaskArtifactContent reads back one artifact with its content, scoped to
+// the task that must own it.
+//
+// The task ID is part of the WHERE clause rather than checked after the read:
+// answering by artifact identity alone would let a caller holding any
+// artifact ID read another task's output by guessing or enumerating IDs, so a
+// mismatch has to look identical to "no such artifact" rather than revealing
+// that the row exists under a different owner. Since migration 000041 the
+// scope check is against artifact_task_attributions rather than
+// artifacts.task_id, so this also refuses correctly for content two tasks
+// both produced: a stranger task still gets no attribution row to join
+// against, and the owning task's own path comes back rather than whichever
+// task's path was recorded first.
+func (repositories *Repositories) GetTaskArtifactContent(
+	ctx context.Context,
+	taskID domain.TaskID,
+	artifactID domain.ArtifactID,
+) (Artifact, error) {
+	if taskID.IsZero() {
+		return Artifact{}, errors.New("task ID must not be empty")
+	}
+	if artifactID.IsZero() {
+		return Artifact{}, errors.New("artifact ID must not be empty")
+	}
+	var (
+		artifact      Artifact
+		content       []byte
+		path          sql.NullString
+		storageClass  string
+		createdMicros int64
+	)
+	err := repositories.database.sql.QueryRowContext(
+		ctx,
+		`SELECT a.id, a.project_id, a.artifact_type, a.content_hash,
+			a.immutable_version, a.media_type, a.storage_class,
+			length(a.sanitized_content), t.created_at_unix_micros,
+			a.sanitized_content, t.repository_relative_path
+		 FROM artifact_task_attributions t
+		 JOIN artifacts a ON a.id = t.artifact_id
+		 WHERE t.artifact_id = ? AND t.task_id = ?
+			AND a.deleted_at_unix_micros IS NULL`,
+		artifactID, taskID,
+	).Scan(&artifact.ID, &artifact.ProjectID, &artifact.Type,
+		&artifact.ContentHash, &artifact.Version, &artifact.MediaType,
+		&storageClass, &artifact.SizeBytes, &createdMicros, &content,
+		&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Artifact{}, typedError(ErrNotFound, "read task artifact", err)
+	}
+	if err != nil {
+		return Artifact{}, classify("read task artifact", err)
+	}
+	artifact.Content = content
+	artifact.Path = path.String
+	artifact.StorageClass = ArtifactStorageClass(storageClass)
+	artifact.CreatedAt = repositoryTime(createdMicros)
+	return artifact, nil
 }
 
 // findArtifactByContent looks for content this project already stored.
@@ -214,17 +495,19 @@ func findArtifactByContent(
 	var (
 		artifact Artifact
 		content  []byte
+		path     sql.NullString
 	)
 	err := transaction.sql.QueryRowContext(
 		ctx,
 		`SELECT id, project_id, artifact_type, content_hash, immutable_version,
-			media_type, sanitized_content
+			media_type, sanitized_content, repository_relative_path
 		 FROM artifacts
 		 WHERE project_id = ? AND content_hash = ?
 		 ORDER BY immutable_version DESC LIMIT 1`,
 		projectID, contentHash,
 	).Scan(&artifact.ID, &artifact.ProjectID, &artifact.Type,
-		&artifact.ContentHash, &artifact.Version, &artifact.MediaType, &content)
+		&artifact.ContentHash, &artifact.Version, &artifact.MediaType, &content,
+		&path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, false, nil
 	}
@@ -232,6 +515,12 @@ func findArtifactByContent(
 		return Artifact{}, false, classify("find artifact by content", err)
 	}
 	artifact.Content = content
+	// The path returned is the one recorded first for this content, which is
+	// not necessarily the path the current caller asked to record. That is the
+	// deduplication limitation FE-006e owns; reporting the stored path is the
+	// honest answer, and inventing the caller's path here would make the
+	// return value disagree with the row.
+	artifact.Path = path.String
 	return artifact, true, nil
 }
 
@@ -249,7 +538,32 @@ func validateRecordArtifact(input RecordArtifact) error {
 	if err := validateBounded("artifact type", input.Type, 255); err != nil {
 		return err
 	}
+	// The path is bounded rather than required. A caller that has no path has
+	// content worth keeping anyway, and the column accepts NULL for exactly
+	// that case; a caller with an unusable path is a different matter, because
+	// storing it would put a value past the column's own CHECK and fail the
+	// write at the driver with a message about a constraint rather than about
+	// the field.
+	if input.Path != "" {
+		if err := validateBounded("artifact path", input.Path, 4096); err != nil {
+			return err
+		}
+	}
 	return validateBounded("artifact media type", input.MediaType, 255)
+}
+
+// nullableArtifactPath stores an absent path as NULL rather than as an empty
+// string.
+//
+// The distinction is load-bearing for a reader: NULL means this artifact never
+// recorded a path -- either it is not a file, or it predates migration 000038 --
+// and an empty string would make that indistinguishable from a path somebody
+// stored badly.
+func nullableArtifactPath(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 // ArtifactMediaType names what one produced file holds.
@@ -355,7 +669,7 @@ func (repositories *Repositories) ListProjectSourceArtifactsExcludingTask(
 	rows, err := repositories.database.sql.QueryContext(
 		ctx,
 		`SELECT id, project_id, artifact_type, content_hash, immutable_version,
-			media_type, sanitized_content
+			media_type, sanitized_content, repository_relative_path
 		 FROM artifacts
 		 WHERE project_id = ? AND media_type = 'text/x-go'
 		   AND deleted_at_unix_micros IS NULL
@@ -373,13 +687,15 @@ func (repositories *Repositories) ListProjectSourceArtifactsExcludingTask(
 		var (
 			artifact Artifact
 			content  []byte
+			path     sql.NullString
 		)
 		if err := rows.Scan(&artifact.ID, &artifact.ProjectID, &artifact.Type,
 			&artifact.ContentHash, &artifact.Version, &artifact.MediaType,
-			&content); err != nil {
+			&content, &path); err != nil {
 			return nil, classify("scan project source artifact", err)
 		}
 		artifact.Content = content
+		artifact.Path = path.String
 		artifacts = append(artifacts, artifact)
 	}
 	return artifacts, rows.Err()

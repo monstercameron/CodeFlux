@@ -3,5 +3,5 @@
 
 package buildinfo
 
-const generatedSchemaVersion uint32 = 36
+const generatedSchemaVersion uint32 = 45
 const generatedFrontendVersion = "assets-e3b0c44298fc"

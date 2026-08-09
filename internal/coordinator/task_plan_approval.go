@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -53,6 +54,40 @@ func (adapter *TaskLifecycleAdapter) ApproveTaskPlan(
 	forecast, err := store.GetCurrentTaskForecast(ctx, command.TaskID)
 	if err != nil {
 		return transport.ApprovedPlanView{}, err
+	}
+	plan, planErr := store.GetCurrentPlanRevision(ctx, command.TaskID)
+	if planErr != nil && !errors.Is(planErr, storage.ErrNotFound) {
+		return transport.ApprovedPlanView{}, planErr
+	}
+	if planErr == nil && plan.ApprovalID == nil {
+		approvalID, approvalErr := domain.NewApprovalID()
+		if approvalErr != nil {
+			return transport.ApprovedPlanView{}, approvalErr
+		}
+		approval, approvalErr := store.CreateApproval(ctx, storage.CreateApproval{
+			ID: approvalID, TaskID: command.TaskID,
+			Scope:          storage.PlanApprovalScope(plan),
+			RequestReason:  "Approve the exact current plan for execution.",
+			IdempotencyKey: "plan-approval-request:" + command.IdempotencyKey,
+		})
+		if approvalErr != nil {
+			return transport.ApprovedPlanView{}, approvalErr
+		}
+		approval, approvalErr = store.ResolveApproval(ctx, storage.ResolveApproval{
+			ID: approval.ID, ExpectedRevision: approval.Revision,
+			To:               domain.ApprovalRequestStateGranted,
+			ResolutionReason: "Approved through TaskService.ApprovePlan.",
+		})
+		if approvalErr != nil {
+			return transport.ApprovedPlanView{}, approvalErr
+		}
+		if _, approvalErr = store.ApprovePlanRevision(ctx, storage.ApprovePlanRevision{
+			TaskID: command.TaskID, PlanRevision: plan.Revision,
+			ApprovalID:     approval.ID,
+			IdempotencyKey: "plan-approval-binding:" + command.IdempotencyKey,
+		}); approvalErr != nil {
+			return transport.ApprovedPlanView{}, approvalErr
+		}
 	}
 
 	revision, err := advanceToReady(ctx, store, task, command.IdempotencyKey)

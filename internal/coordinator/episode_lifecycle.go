@@ -250,7 +250,8 @@ func (execution *AgentExecution) recordAttemptTransition(
 	}
 	var failure *string
 	if normalizedFailure != "" {
-		failure = &normalizedFailure
+		bounded := boundedAttemptTransitionFailure(normalizedFailure)
+		failure = &bounded
 	}
 	// Deterministic per (episode, attempt, outcome): a retried call for the
 	// same attempt reaching the same outcome is an idempotent no-op rather
@@ -264,6 +265,32 @@ func (execution *AgentExecution) recordAttemptTransition(
 		NormalizedFailure: failure, Rung: rung, Outcome: outcome,
 		IdempotencyKey: id,
 	})
+}
+
+// boundedAttemptTransitionFailure preserves the existence of a transition
+// when its model-facing instruction is larger than the evidence column. The
+// model still receives the full instruction; only this diagnostic projection
+// is shortened, explicitly, at a UTF-8 boundary.
+func boundedAttemptTransitionFailure(value string) string {
+	const (
+		maximum = 2048
+		marker  = "\n...[truncated]"
+	)
+	if len(value) <= maximum {
+		return value
+	}
+	limit := maximum - len(marker)
+	end := 0
+	for index := range value {
+		if index > limit {
+			break
+		}
+		end = index
+	}
+	if end == 0 {
+		end = limit
+	}
+	return value[:end] + marker
 }
 
 // -----------------------------------------------------------------------

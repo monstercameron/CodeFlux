@@ -41,16 +41,22 @@ func newWorkspaceApplication(
 func (application workspaceApplication) ListRepositories(
 	ctx context.Context,
 	limit int,
-) ([]transport.RepositoryRecord, error) {
-	listed, err := application.repositories.ListRepositories(ctx, limit)
+) (transport.RepositoryPage, error) {
+	page, err := application.repositories.ListRepositories(ctx, limit)
 	if err != nil {
-		return nil, translateWorkspaceError(err)
+		return transport.RepositoryPage{}, translateWorkspaceError(err)
 	}
-	records := make([]transport.RepositoryRecord, 0, len(listed))
-	for _, repository := range listed {
+	records := make([]transport.RepositoryRecord, 0, len(page.Repositories))
+	for _, repository := range page.Repositories {
 		records = append(records, repositoryRecord(repository))
 	}
-	return records, nil
+	return transport.RepositoryPage{
+		Repositories:   records,
+		RequestedLimit: page.RequestedLimit,
+		AppliedLimit:   page.AppliedLimit,
+		Clamped:        page.Clamped,
+		HasMore:        page.HasMore,
+	}, nil
 }
 
 // GetRepository returns one repository.

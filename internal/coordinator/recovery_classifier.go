@@ -487,8 +487,6 @@ func validateRecoveryObservation(
 	case !value.PatchAvailable &&
 		(value.PatchLocator != "" || value.PatchExportPath != ""):
 		return errors.New("unavailable recovery patch cannot have a locator or export path")
-	case value.WorktreeExists && value.WorktreeBindingRevision == 0:
-		return errors.New("existing recovery worktree requires a binding revision")
 	case value.WorktreeExists && value.WorktreeHead == "":
 		return errors.New("existing recovery worktree requires a HEAD revision")
 	case value.WorktreeExists && value.DiffSHA256 == "":

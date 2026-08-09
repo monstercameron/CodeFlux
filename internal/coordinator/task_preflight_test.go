@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -333,13 +334,93 @@ func TestForecastTaskConsultsMemoryBeforePlanningWhenFingerprintMatchesPriorWork
 	if len(channels) == 0 {
 		t.Fatal("expected the matched candidate's discovery channel(s) to be durably recorded")
 	}
-
-	// The agent now uses the eligible item; only this call may turn
-	// "eligible" into "influential."
-	if err := service.RecordMemoryInfluence(
-		t.Context(), forecasted.Retrieval.Eligible[0], retrievalgate.AgentInfluenceActionUsed, "reused the matching test command verbatim",
-	); err != nil {
+	observationArtifactID, err := domain.NewMemoryArtifactID()
+	if err != nil {
 		t.Fatal(err)
+	}
+	observationRevisionID, err := domain.NewMemoryArtifactRevisionID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation, err := domain.NewObservationHypothesisContent(
+		repositoryID, "A plausible but unproven shortcut should never reach a working agent.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	observationContent, err := domain.NewObservationHypothesisMemoryContent(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retrievalRepositories.CreateMemoryArtifact(t.Context(), storage.CreateMemoryArtifact{
+		ArtifactID: observationArtifactID, RevisionID: observationRevisionID,
+		ProjectID: projectID, Content: observationContent,
+		IdempotencyKey: observationRevisionID.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := retrievalRepositories.CreateMemoryRetrievalCandidate(t.Context(), storage.CreateMemoryRetrievalCandidate{
+		ID: "unsafe-observation-candidate", QueryID: forecasted.Retrieval.QueryID,
+		RevisionID: observationRevisionID, Rank: 2,
+		Channels: []storage.MemoryRetrievalCandidateSource{storage.RetrievalCandidateApplicabilityPass},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// ForecastedTask.Retrieval is not the only carrier: a worker starts later
+	// and in another process. The run reads the still-undecided eligible set
+	// back from durable storage and exposes the typed content before planning.
+	execution := AgentExecution{repositories: retrievalRepositories}
+	memory := execution.loadEligibleMemoryPreflight(t.Context(), taskID)
+	if memory.considered != 2 || len(memory.presented) != 1 || memory.refused != 1 {
+		t.Fatalf("durable eligible memory preflight = %#v", memory)
+	}
+	items := memory.contextItems()
+	if len(items) != 2 || items[0].Path != "verified-project-memory" ||
+		!strings.Contains(items[0].ContentRedacted, "go test ./...") ||
+		!strings.Contains(items[0].ContentRedacted, forecasted.Retrieval.Eligible[0].CandidateID) ||
+		items[1].Path != "memory-influence-reporting" ||
+		!strings.Contains(items[1].ContentRedacted, forecasted.Retrieval.Eligible[0].CandidateID) {
+		t.Fatalf("durable eligible memory context = %#v", items)
+	}
+
+	// The implementation agent explicitly reports what it actually did on its
+	// completion turn. Only that report may turn "eligible" into
+	// "influential"; merely reaching the context above is not enough.
+	episodeID, err := domain.NewEpisodeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode, err := retrievalRepositories.OpenEpisode(t.Context(), storage.OpenEpisode{
+		ID: episodeID, ProjectID: projectID, RepositoryID: repositoryID, TaskID: taskID,
+		Attempt: 1, FingerprintSchemaVersion: 1,
+		FingerprintHash: strings.Repeat("a", 64), StartingRevision: "deadbeefcafefeed",
+		IdempotencyKey: "reported-influence-" + taskID.String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Presentation, foreign candidate IDs, and malformed actions do not become
+	// influence. The candidate must still be undecided after this call.
+	invalidReport := "codeflux-memory-influence {\"candidate_id\":\"foreign-candidate\",\"action\":\"used\",\"justification\":\"not presented\"}\n" +
+		`codeflux-memory-influence {"candidate_id":"` + forecasted.Retrieval.Eligible[0].CandidateID +
+		`","action":"maybe","justification":"not a declared action"}`
+	recorded, refused := execution.recordReportedInfluence(
+		t.Context(), episode, memory, invalidReport)
+	if recorded != 0 || refused != 1 {
+		t.Fatalf("invalid influence report = (%d recorded, %d refused), want (0, 1)", recorded, refused)
+	}
+	if decision, found, err := retrievalRepositories.GetMemoryRetrievalDecision(
+		t.Context(), forecasted.Retrieval.Eligible[0].CandidateID,
+	); err != nil || found {
+		t.Fatalf("invalid report wrote decision %#v (found=%v, err=%v)", decision, found, err)
+	}
+	report := `codeflux-memory-influence {"candidate_id":"` +
+		forecasted.Retrieval.Eligible[0].CandidateID +
+		`","action":"used","justification":"reused the matching test command verbatim"}`
+	recorded, refused = execution.recordReportedInfluence(
+		t.Context(), episode, memory, report)
+	if recorded != 1 || refused != 0 {
+		t.Fatalf("reported influence = (%d recorded, %d refused), want (1, 0)", recorded, refused)
 	}
 	decision, found, err := retrievalRepositories.GetMemoryRetrievalDecision(t.Context(), forecasted.Retrieval.Eligible[0].CandidateID)
 	if err != nil {
@@ -347,6 +428,13 @@ func TestForecastTaskConsultsMemoryBeforePlanningWhenFingerprintMatchesPriorWork
 	}
 	if !found || decision.Decision != "accepted" {
 		t.Fatalf("decision = %#v (found=%v), want accepted", decision, found)
+	}
+	influence, err := retrievalRepositories.ListEpisodeMemoryInfluence(t.Context(), episode.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(influence) != 1 || influence[0].Action != retrievalgate.AgentInfluenceActionUsed {
+		t.Fatalf("episode influence = %#v, want one explicit used action", influence)
 	}
 }
 
@@ -559,4 +647,12 @@ func (fixture *taskPreflightStoreFixture) GetTask(
 ) (storage.Task, error) {
 	fixture.calls = append(fixture.calls, "GetTask")
 	return storage.Task{ID: taskID, Revision: 3}, nil
+}
+
+func (fixture *taskPreflightStoreFixture) GetTaskByRequestMessage(
+	_ context.Context,
+	_ domain.MessageID,
+) (storage.Task, bool, error) {
+	fixture.calls = append(fixture.calls, "GetTaskByRequestMessage")
+	return storage.Task{}, false, nil
 }

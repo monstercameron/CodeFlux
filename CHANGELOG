@@ -50,8 +50,45 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260809-010
+Change-ID: CL-20260809-011
 Commit: pending
+Date: 2026-08-09
+Type: CHECKPOINT -- explicitly requested collapse of concurrent lane work
+Request-or-TODO: User instruction: "seeing >200 changed files, commit
+  everything". This entry exists because AGENTS.md requires a checkpoint commit
+  to be labelled as one, in its subject and here, including what is failing at
+  this revision.
+Outcome: 278 files committed in one commit. They are NOT one feature. The
+  working tree held the concurrent, uncommitted work of several lanes -- ladder
+  rungs and their retained fixtures, atom semantic contracts and the
+  atom_implementations store, agent pipeline stages, fuzz targets, transport and
+  proto surface changes, docs, and the browser client remainder of the FE series
+  -- and the user asked for all of it to land rather than wait for each lane to
+  commit its own.
+Affected-behavior: Not separable per lane at this revision. The individually
+  reviewable parts of this session's own work landed before this commit as
+  CL-20260809-006 through CL-20260809-010; everything after them is here.
+Compatibility-or-migration: Includes migration 000044_atom_implementations.sql
+  and the regenerated protobuf artifacts. Databases at schema 43 migrate
+  forward on open; a coordinator binary older than this revision refuses a
+  database that has already migrated, which is the intended failure.
+Verification: go build ./... passes. go test ./web/..., ./internal/storage/
+  pass. FAILING AT THIS REVISION, knowingly committed as part of the requested
+  checkpoint:
+    - internal/transport TestGeneratedClientsExecuteSyntheticJourney and
+      TestOpeningAWorkspaceIsRefusedRatherThanFaked, both from the in-flight
+      OpenWorkspaceRequest.project_id work (AUDIT-016a).
+    - staticcheck U1000 on internal/coordinator/agent_stage_checks.go:465
+      (checkNonFunctional) and internal/coordinator/engine_end_to_end_test.go:272
+      (startEscalatingEngineFixture), both dead code in another lane's in-flight
+      files. The repository lint gate therefore does not pass at this revision.
+  go test ./internal/coordinator/ was NOT run: its ladder suites take longer
+  than this commit could reasonably wait on, and their state belongs to the lane
+  that owns them.
+Dev-Log: DL-20260809-016
+
+Change-ID: CL-20260809-010
+Commit: 18470b8
 Date: 2026-08-09
 Type: Documentation -- close the FE series and record what each fix actually was
 Request-or-TODO: FE-001 through FE-011a
@@ -65,7 +102,7 @@ Verification: Read against the commits it describes; every closure names the
 Dev-Log: DL-20260809-013
 
 Change-ID: CL-20260809-009
-Commit: pending
+Commit: 53d1b11
 Date: 2026-08-09
 Type: Feature -- the atom surface shows an atom's own code and says what it is
 Request-or-TODO: FE-006 follow-up (user requests: "the atom code and metadata
@@ -92,7 +129,7 @@ Verification: go test ./web/frontend/... passes. The pane, the badge, the row
 Dev-Log: DL-20260809-012
 
 Change-ID: CL-20260809-008
-Commit: pending
+Commit: bd56b20
 Date: 2026-08-09
 Type: Fix -- a long value painted over its neighbours
 Request-or-TODO: FE route sweep (found by screenshot, not by markup)
@@ -112,7 +149,7 @@ Verification: Two tests in web/frontend/shell: the workspace readout no longer
 Dev-Log: DL-20260809-011
 
 Change-ID: CL-20260809-007
-Commit: pending
+Commit: 210eeb2
 Date: 2026-08-09
 Type: Fix -- the header reported readings it did not have
 Request-or-TODO: FE route sweep
@@ -160,8 +197,137 @@ Verification: go build ./... and go test ./web/... pass. Driven in a real
   and a file opened to its numbered source were each confirmed by screenshot.
 Dev-Log: DL-20260809-009
 
-Change-ID: CL-20260808-004
+Change-ID: CL-20260809-005
 Commit: pending
+Date: 2026-08-09
+Type: Test correction -- expression-language acceptance oracle
+Request-or-TODO: Continue ascending the retained program-generation ladder
+Outcome: Corrected rung 47's expected result from 25 to 20 so its oracle agrees
+  with the stated usual arithmetic semantics of `max(3 * 3 + abs(-4), 20)`.
+Affected-behavior: The ladder now rewards a conventional expression evaluator
+  instead of repeatedly asking correct implementations to invent nonstandard
+  arithmetic behavior solely for one fixture.
+Compatibility-or-migration: Test-only correction; no production API, runtime
+  schema, or retained database migration.
+Verification: Focused ladder harness and instruction/acceptance checks passed.
+  Retained replay `r47-oracle-fix-2`, task
+  `tsk_019fe744-10f6-7dc6-95c4-ec7b96de0f78`, passed 41/41 pipeline stages and
+  all external build/run/adversarial assertions in 751.20s overall.
+Dev-Log: DL-20260809-008
+
+Change-ID: CL-20260809-004
+Commit: pending
+Date: 2026-08-09
+Type: Fix -- actionable and reproducible fuzz refinement
+Request-or-TODO: LAD-076
+Outcome: Go fuzz execution now bounds worker fan-out, discriminates transient
+  worker exits from reproducible saved-corpus failures, retains useful root
+  diagnostics, and feeds stable findings back into model refinement before the
+  attempt ceiling. Target-creation and finding-repair budgets are independent.
+Affected-behavior: A real fuzz panic can be repaired by a later implementation
+  attempt instead of first appearing after the model loop. A transient nonzero
+  fuzz process must complete a full isolated single-worker replay before it is
+  treated as recovered. The final atom-fuzz stage remains mandatory and runs
+  independently. Coverage guidance now scopes one unreachable directive to one
+  specific branch.
+Compatibility-or-migration: No schema or API change. Existing retained tasks,
+  corpora, logs, and SQLite rows remain unchanged.
+Verification: Focused fuzz, convergence, unreachable-directive, scheduler, and
+  pipeline cohorts pass; coordinator and pipeline vet pass. Retained rung 45
+  replay `r45-fuzz-feedback-2`, task
+  `tsk_019fe724-b019-7b12-9de6-0e64bc6175ce`, passed all 41 stages and external
+  assertions in 440.59s after five attempts; atom-fuzz, path coverage,
+  repetition, mutation, and non-functional gates all held.
+Dev-Log: DL-20260809-007
+
+Change-ID: CL-20260809-003
+Commit: pending
+Date: 2026-08-09
+Type: Feature -- atom behavioral contracts
+Request-or-TODO: LAD-075
+Outcome: Added schema-v2 atom semantic contracts containing primitive facts,
+  mechanically derived composition properties, and verification obligations,
+  separately from schema-v1 retrieval documentation.
+Affected-behavior: New atom registrations bind a canonical semantic contract
+  to the exact sanitized implementation before becoming visible. Unknown or
+  contradictory facts fail closed, and clients can inspect fact and derived
+  JSON independently. Historical exact implementations are backfilled
+  conservatively on the registry write path.
+Compatibility-or-migration: Migration 000045 is additive and immutable. It
+  does not reinterpret schema-v1 comments or delete historical rows. The
+  product response adds an optional semantic-contract field.
+Verification: Focused atomdoc, real-SQLite storage, coordinator registration,
+  transport, safe-inspection, generation, migration, and vet checks pass.
+  Retained rung 43 passed all 41 stages and external assertions in 339.01s and
+  populated schema-v2 rows for both historical and newly registered exact
+  implementations. The repository-wide suite still contains independently
+  failing pre-existing cohorts and a ten-minute coordinator timeout; it is not
+  represented as green by this change.
+Dev-Log: DL-20260809-006
+
+Change-ID: CL-20260809-002
+Commit: pending
+Date: 2026-08-09
+Type: Feature/Fix -- durable atom source and workflow-backed preventive memory
+Request-or-TODO: LAD-069, LAD-070, LAD-071, LAD-072, LAD-073, LAD-074
+Outcome: Admitted atom revisions now retain their exact implementation and
+  friendly declaration name in immutable SQLite rows. Preventive memories are
+  automatically checked against durable failed stage, intermediate attempt
+  send-back, or tool records, unsupported
+  claims are quarantined, duplicates and context are bounded, and unknown gate
+  prose is never promoted into memory. Graph dependency wording no longer
+  triggers software-change approval, failed plan binding stops before provider
+  work, and deep command checks receive executor-enforced process-tree deadlines.
+Affected-behavior: Atom inspection no longer depends on a surviving task
+  worktree. Later generation sees at most four exact, workflow-supported
+  preventive constraints. Ordinary dependency-graph tasks remain routine, and
+  fuzz/repetition/non-functional checks cannot hang on descendant-held pipes.
+  Risk phrases use word boundaries, preventing `api` inside ordinary words
+  such as `capital` from requiring an unrelated approval.
+  Assembly duration now measures the actual final build rather than model
+  refinement time that happened earlier in the attempt.
+Compatibility-or-migration: Migration 000044 is additive and reconciles an
+  admitted historical implementation only on exact normalized input identity
+  and contract hash. Existing unverified memory remains retained but is
+  quarantined from model context rather than deleted.
+Verification: Focused storage, coordinator, transport, web-client, Windows
+  descendant-process, migration-generation, and vet cohorts pass. Retained rung
+  38 task `tsk_019fe638-f4f9-786a-9739-1c588e3d2e2e` passed all 41 stages and
+  external assertions in 340.83s; its database contains 80 documentation
+  revisions, 16 exact implementations, and 16 names. Its memory preflight
+  admitted one of five new lessons and quarantined four whose claimed evidence
+  did not match the workflow log.
+Dev-Log: DL-20260809-005
+
+Change-ID: CL-20260809-001
+Commit: pending
+Date: 2026-08-09
+Type: Fix -- rung-23 deep-pipeline convergence and truthful verification scope
+Request-or-TODO: LAD-056, LAD-057, LAD-058, LAD-059
+Outcome: Multiple fuzz targets in one package now run under distinct exact
+  selectors and one shared budget. Direct named-test obligations stop at
+  exported and direct-command boundaries across every refinement and ledger
+  consumer, while coverage, mutation, fuzzing, integration, and acceptance
+  remain mandatory for private helpers. Repeated path-coverage debt routes as
+  semantic work through Terra-low, Sol-low, and Sol-high. Sub-second suite
+  timing uses a one-second absolute noise floor alongside the unchanged 1.5x
+  ratio and reports the effective limit it actually applies.
+Affected-behavior: Agent verification scope, fuzz scheduling, convergence
+  routing, and non-functional timing verdicts. No user requirement, acceptance
+  assertion, mutation threshold, coverage requirement, or stage was removed.
+Compatibility-or-migration: No schema migration. Parsed function records gain
+  in-memory boundary metadata; metadata-free callers retain conservative scope.
+Verification: Focused fuzz, boundary, convergence, coordinator, pipeline, vet,
+  and diff cohorts pass. Retained exact rung-23 `all-direct-gates-1` performed
+  41/41 stages with zero final failures, built and ran the command with exact
+  output, survived hostile input, and passed in 563.29s; task
+  `tsk_019fe4fe-e7da-7614-ada0-ba7a9e8c519e` and all prior failed controls
+  remain in the shared SQLite/artifact root.
+Dev-Log: DL-20260809-001, DL-20260809-002, DL-20260809-003,
+  DL-20260809-004
+
+Change-ID: CL-20260808-004
+Commit: 422c70b
 Date: 2026-08-08
 Type: Fix -- TODOS.md declared four task identifiers twice
 Request-or-TODO: REPO-050

@@ -160,10 +160,14 @@ func atomDocumentationInstruction(missing []string) string {
 		}
 		fmt.Fprintf(&instruction, "//   %s:\n//     …\n", field.Label)
 	}
-	instruction.WriteString(
-		"\nThe fields shown with \"- \" are lists and need at least one item " +
-			"each, written as a \"- \" line; the rest are prose. A list field " +
-			"filled in with a sentence instead of items is read as empty and " +
-			"the whole record is refused.")
+	fmt.Fprintf(&instruction,
+		"\nThe fields shown with \"- \" are lists and need at least one item "+
+			"each, written as a \"- \" line; the rest are prose. Every prose "+
+			"value and every list item needs at least %d words. A None reason "+
+			"needs at least %d words. For Examples, include a representative use "+
+			"and an important non-example or edge case in domain language, not "+
+			"only Go syntax. A list field filled in with a sentence instead of "+
+			"items is read as empty and the whole record is refused.",
+		atomdoc.MinimumSubstantiveContentWords, atomdoc.MinimumNoneReasonWords)
 	return instruction.String()
 }

@@ -199,7 +199,8 @@ func (execution *AgentExecution) examineStructureWithProfile(
 			return outcomeParts(dischargeControlFlow(runCtx, worktree, obligations))
 		case pipeline.StageGlobalInvariants:
 			return outcomeParts(checkGlobalInvariants(
-				worktree, execution.settings.ForbiddenCapabilities))
+				worktree, execution.settings.ForbiddenCapabilities,
+				scope.requirement))
 		case pipeline.StagePlatformMatrix:
 			return outcomeParts(checkPlatformMatrix(
 				runCtx, worktree, execution.platformTargets()))
@@ -264,22 +265,27 @@ func (execution *AgentExecution) examineStructureWithProfile(
 	// fault. It is inert today because no rewrite is performed (PIPE-010),
 	// which is exactly why the ordering is worth keeping correct now: the day
 	// a rewrite lands, the sequence is already right rather than being
-	// discovered to be wrong.
+	// discovered to be wrong. Non-functional depends on every other check in
+	// this verified subset and therefore runs in the final wave alone: timing a
+	// suite beside fuzz/repetition measures scheduler contention rather than the
+	// produced program against its quiet historical baseline.
 	verifiedGatedRun := func(
 		runCtx context.Context, stage pipeline.Number,
 	) (pipeline.State, string, map[string]any) {
 		switch stage {
 		case pipeline.StageAtomFuzz:
-			return outcomeParts(checkFuzzing(runCtx, worktree))
+			return outcomeParts(checkFuzzingWithRunner(
+				runCtx, worktree, execution.mediatedVerificationStageRunner))
 		case pipeline.StageRepetition:
-			return outcomeParts(checkRepetition(runCtx, worktree))
+			return outcomeParts(checkRepetitionWithRunner(
+				runCtx, worktree, execution.mediatedVerificationStageRunner))
 		case pipeline.StageNonFunctional:
-			return outcomeParts(checkNonFunctional(runCtx, worktree, nonFunctionalScope{
+			return outcomeParts(checkNonFunctionalWithRunner(runCtx, worktree, nonFunctionalScope{
 				Baselines:          execution.repositories,
 				ProjectID:          scope.projectID,
 				RepositoryID:       scope.repositoryID,
 				RepositoryRevision: scope.revision,
-			}))
+			}, execution.mediatedVerificationStageRunner))
 		case pipeline.StageAtomMutation:
 			return outcomeParts(execution.checkMutations(runCtx, worktree, attribution))
 		case pipeline.StageAtomOptimization:

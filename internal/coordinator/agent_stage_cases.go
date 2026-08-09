@@ -137,7 +137,7 @@ func casesForTypeUnfiltered(typeName string) []atomCase {
 			repeated.Shape = fmt.Sprintf("%s{%s, %s, %s}", typeName,
 				sampleOf(element, 1), sampleOf(element, 1), sampleOf(element, 1))
 		}
-		return []atomCase{
+		cases := []atomCase{
 			ordinary,
 			{"nil", "a nil slice, which is not the same as an empty one",
 				caseDegenerate},
@@ -146,16 +146,26 @@ func casesForTypeUnfiltered(typeName string) []atomCase {
 			{fmt.Sprintf("%s{%s}", typeName, sampleOf(element, 1)),
 				"exactly one element, where off-by-one errors live", caseEdge},
 			repeated,
-			{fmt.Sprintf("%s{%s, %s} reversed and re-sorted", typeName,
-				sampleOf(element, 3), sampleOf(element, 1)),
-				"input already in the wrong order, so ordering is not assumed",
-				caseComplex},
-			{fmt.Sprintf("a %s of ten thousand items", typeName),
+		}
+		// Reversal is a distinct input only when this bounded synthesiser can
+		// actually write two distinct elements. Nested slices and unknown
+		// produced types fall back to identical zero values.
+		if distinct {
+			cases = append(cases, atomCase{
+				Shape: fmt.Sprintf("%s{%s, %s}", typeName,
+					sampleOf(element, 3), sampleOf(element, 1)),
+				Why: "order-sensitive behaviour is decided by the function's " +
+					"contract rather than assumed",
+				Class: caseComplex,
+			})
+		}
+		return append(cases,
+			atomCase{fmt.Sprintf("a %s of ten thousand items", typeName),
 				"far more than the author pictured", casePathological},
-			{fmt.Sprintf("%s{%s}", typeName, zero),
+			atomCase{fmt.Sprintf("%s{%s}", typeName, zero),
 				"a zero-valued element, which callers pass when they forget",
 				caseEdge},
-		}
+		)
 	case strings.HasPrefix(typeName, "map["):
 		return []atomCase{
 			{fmt.Sprintf("%s with three entries", typeName),
@@ -325,9 +335,53 @@ func synthesiseCases(functions []producedFunction) map[string][]atomCase {
 		sort.SliceStable(cases, func(first, second int) bool {
 			return cases[first].Class.rank() < cases[second].Class.rank()
 		})
-		corpus[function.Name] = withoutDuplicateShapes(cases)
+		corpus[function.Name] = boundedCasesPerFunction(
+			withoutDuplicateShapes(cases))
 	}
 	return corpus
+}
+
+// boundedCasesPerFunction keeps one actionable representative of each case
+// class. The repair instruction has always shown at most six cases per
+// function, but the stage silently required every hidden case as well; a model
+// could finish everything it was shown and still fail on dozens it never saw.
+// One per class preserves the ladder's distinct questions while preventing a
+// many-parameter helper from multiplying the same generic template.
+func boundedCasesPerFunction(cases []atomCase) []atomCase {
+	const maximum = 6
+	// Keep the last representative in each already-ranked class. Later edge
+	// and pathological entries are the actual boundary values; the first ones
+	// are generally the comfortable singleton and merely-large value.
+	representative := map[caseClass]atomCase{}
+	for _, candidate := range cases {
+		representative[candidate.Class] = candidate
+	}
+	selected := map[string]bool{}
+	bounded := make([]atomCase, 0, maximum)
+	for _, candidate := range cases {
+		if representative[candidate.Class].Shape != candidate.Shape {
+			continue
+		}
+		bounded = append(bounded, candidate)
+		selected[candidate.Shape] = true
+	}
+	// Use any remaining slot for the earliest distinct case. This preserves a
+	// second useful edge (for example empty versus a zero-valued element)
+	// without allowing every parameter to multiply the ladder.
+	for _, candidate := range cases {
+		if len(bounded) == maximum {
+			break
+		}
+		if selected[candidate.Shape] {
+			continue
+		}
+		bounded = append(bounded, candidate)
+		selected[candidate.Shape] = true
+	}
+	sort.SliceStable(bounded, func(first, second int) bool {
+		return bounded[first].Class.rank() < bounded[second].Class.rank()
+	})
+	return bounded
 }
 
 // checkCaseCoverage reports which synthesised cases the tests never try.
@@ -1228,7 +1282,7 @@ func casesForParameter(
 	for _, candidate := range generic {
 		// The two collection heuristics that say nothing about syntax.
 		if strings.Contains(candidate.Why, "duplicate handling") ||
-			strings.Contains(candidate.Why, "ordering is not assumed") {
+			strings.Contains(candidate.Why, "order-sensitive behaviour") {
 			continue
 		}
 		kept = append(kept, candidate)

@@ -71,7 +71,9 @@ func TestARunRepeatingItselfIsEscalated(t *testing.T) {
 	// The second rung, which is the same model thinking harder — the cheaper
 	// axis. Escalating straight to a different model would raise the rate on
 	// every token before establishing that more thinking would not have done.
-	wantNext := pipeline.DefaultSettings().ModelLadder[1]
+	// Semantic review already routed to level 2 on its first finding, so an
+	// unchanged stall there earns level 3.
+	wantNext := pipeline.DefaultSettings().ModelLadder[2]
 	if decision.Escalated != wantNext {
 		t.Fatalf("the third identical failure did not escalate to %s: %+v",
 			wantNext, decision)
@@ -229,7 +231,7 @@ func TestEveryRungOfTheLadderIsReachableOnTheShippedDefaults(t *testing.T) {
 	escalated, decomposed := false, false
 	for tracker.moreAttempts() {
 		tracker.beginAttempt()
-		decision := tracker.record("acceptance", stuck, stuck)
+		decision := tracker.record("adversarial-review", stuck, stuck)
 		if decision.Escalated != "" {
 			escalated = true
 		}
@@ -364,8 +366,8 @@ func TestDecompositionTellsTheRunToStopTryingItInOnePiece(t *testing.T) {
 // exempt from it, and reported a deliberate policy as a broken counter.
 func TestAnInterruptedStallIsStillAStall(t *testing.T) {
 	tracker := newConvergence(escalationSettings(3))
-	const gate = "path-coverage"
-	const stuck = "1 changed line is executed by nothing: main.go"
+	const gate = "case-synthesis"
+	const stuck = "1 signature-derived case is still untested"
 	if escalationWouldNotHelp[gate] || regressionProneGates[gate] {
 		t.Fatalf("%s now has an exemption, so this case no longer exercises "+
 			"the ordinary counting rule", gate)

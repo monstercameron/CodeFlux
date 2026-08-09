@@ -41,4 +41,13 @@ var Catalog = []Descriptor{
 	{Number: 34, Name: "000034_proof_obligations.sql", SHA256: "2a1cc18b4a14c839cc866696a9816d600c8502d86dfcadc84017dceaf8f9dcab"},
 	{Number: 35, Name: "000035_episode_lifecycle_wiring.sql", SHA256: "450a0ed9b6c9ea427e6beb26e75524cdd61cd8833d210f9407e68a48b8e85c8b"},
 	{Number: 36, Name: "000036_pipeline_stage_elapsed_measured.sql", SHA256: "ae8ce4a64599d8d07166e7d6916b7a6884eb94bff69b66b68882dbd205b07930"},
+	{Number: 37, Name: "000037_user_data_deletion.sql", SHA256: "70bc208cbb045faf2f092f2fcdd99d22b35dff0671783ef505adfdc0bf64498d"},
+	{Number: 38, Name: "000038_artifact_repository_path.sql", SHA256: "63b83427e931bd3c5b3a3b8b53f20ac676282d674153c31067d07804c495bf49"},
+	{Number: 39, Name: "000039_repository_symbol_map_cache.sql", SHA256: "9b5608794f9ca89916bd4f79b3ceb5293d9aa8bc8019d49c548fd34813a979b9"},
+	{Number: 40, Name: "000040_repository_open_approvals.sql", SHA256: "de9813ff7062f5e9376c1e3d88f0152f722c50cc101876eb8254d97f2d4f5152"},
+	{Number: 41, Name: "000041_artifact_task_attribution.sql", SHA256: "40c88f3530a6bc4589cc38495274f6dd944d21984dcd571a5efb9f4836462a38"},
+	{Number: 42, Name: "000042_project_description_and_metadata.sql", SHA256: "4784c4deccf314c7f9774c0b5ebea3df0d98468cdb3284a105a2323fdea2ea00"},
+	{Number: 43, Name: "000043_atom_reuse_influence.sql", SHA256: "d674be5f1a8d7989eca89d95c057544997b6eabcd066b61506cc86ac3ae5d27a"},
+	{Number: 44, Name: "000044_atom_implementations.sql", SHA256: "7bfff0cf837ce3901b5700ed3c3f45a762a37c266a15974b4dd5f63bda2cb6be"},
+	{Number: 45, Name: "000045_atom_semantic_contracts.sql", SHA256: "02bddf46ad34e4283920aa737d192191d1f4dd9161d35d916b2ad671eddc0f2d"},
 }

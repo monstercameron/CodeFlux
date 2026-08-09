@@ -11,6 +11,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"os"
 	"path/filepath"
@@ -222,8 +223,8 @@ func BuildRepositoryMap(
 
 	fileSet := token.NewFileSet()
 	definitions := make(map[string][]GoSymbol)
-	typeMethods := make(map[string]map[string]struct{})
-	interfaceMethods := make(map[string][]string)
+	typeMethods := make(map[string]methodSet)
+	interfaceMethods := make(map[string]methodSet)
 	totalBytes := int64(0)
 	for _, pkg := range result.Packages {
 		files := sortedUnique(append(append([]string(nil), pkg.SourceFiles...), pkg.TestFiles...))
@@ -414,8 +415,8 @@ func indexAST(
 	file *ast.File,
 	result *RepositoryMap,
 	definitions map[string][]GoSymbol,
-	typeMethods map[string]map[string]struct{},
-	interfaceMethods map[string][]string,
+	typeMethods map[string]methodSet,
+	interfaceMethods map[string]methodSet,
 ) {
 	definedPositions := make(map[token.Pos]struct{})
 	currentFunction := ""
@@ -431,9 +432,9 @@ func indexAST(
 			if receiver != "" {
 				symbol.Kind = "method"
 				if typeMethods[receiver] == nil {
-					typeMethods[receiver] = make(map[string]struct{})
+					typeMethods[receiver] = make(methodSet)
 				}
-				typeMethods[receiver][symbol.Name] = struct{}{}
+				typeMethods[receiver][symbol.Name] = methodSignature(value.Type)
 			}
 			addDefinition(result, definitions, symbol)
 			definedPositions[value.Name.Pos()] = struct{}{}
@@ -458,7 +459,7 @@ func indexAST(
 			iface, isInterface := value.Type.(*ast.InterfaceType)
 			if isInterface {
 				kind = "interface"
-				interfaceMethods[value.Name.Name] = interfaceMethodNames(iface)
+				interfaceMethods[value.Name.Name] = interfaceMethodSignatures(iface)
 			}
 			symbol := GoSymbol{
 				Name: value.Name.Name, Kind: kind, Path: relative,
@@ -509,19 +510,30 @@ func resolveReferences(result *RepositoryMap, definitions map[string][]GoSymbol)
 	}
 }
 
+// resolveImplementations reports which concrete types satisfy which interfaces.
+//
+// A type satisfies an interface when it declares every required method with a
+// matching signature. It used to be enough to declare a method of the same
+// *name*, which made the edges unusable: see methodSet for the count.
+//
+// What this still cannot see is the pointer distinction. Receivers are recorded
+// by type name, so a method on `*T` and a method on `T` land in the same set,
+// and Go puts only the first in the method set of `T`. An edge here therefore
+// means "declares these methods", not "is assignable to this interface". That is
+// a receiver-form question rather than a signature one, and it stays open.
 func resolveImplementations(
-	interfaces map[string][]string,
-	types map[string]map[string]struct{},
+	interfaces map[string]methodSet,
+	concreteTypes map[string]methodSet,
 ) []GoImplementation {
 	var implementations []GoImplementation
 	for interfaceName, required := range interfaces {
 		if len(required) == 0 {
 			continue
 		}
-		for concrete, available := range types {
+		for concrete, available := range concreteTypes {
 			matches := true
-			for _, method := range required {
-				if _, exists := available[method]; !exists {
+			for method, signature := range required {
+				if available[method] != signature {
 					matches = false
 					break
 				}
@@ -530,7 +542,7 @@ func resolveImplementations(
 				implementations = append(implementations, GoImplementation{
 					Interface: interfaceName,
 					Concrete:  concrete,
-					Methods:   append([]string(nil), required...),
+					Methods:   sortedMethodNames(required),
 				})
 			}
 		}
@@ -660,15 +672,85 @@ func receiverName(receivers *ast.FieldList) string {
 	return ""
 }
 
-func interfaceMethodNames(value *ast.InterfaceType) []string {
-	var names []string
-	for _, method := range value.Methods.List {
-		for _, name := range method.Names {
-			names = append(names, name.Name)
-		}
+// sortedMethodNames is the reported method list: names only, deterministic.
+//
+// The signatures are what the match is made on, and they are not reported. A
+// caller that wants a signature should read the declaration, and a rendered one
+// stored beside the edge would be a second spelling of the source that nothing
+// keeps in step with it.
+func sortedMethodNames(methods methodSet) []string {
+	names := make([]string, 0, len(methods))
+	for name := range methods {
+		names = append(names, name)
 	}
 	slices.Sort(names)
 	return names
+}
+
+// methodSet maps a method's name to its normalized signature.
+//
+// The signature is what makes an implementation edge mean anything. Matching on
+// the name alone reports a type as implementing an interface whenever the two
+// happen to have agreed on a word, and in this repository they agree constantly:
+// `Validate` is declared 143 times and `IsValid` 71. An edge derived from that
+// coincidence is not a weak signal, it is a false one, and a caller cannot tell
+// the false ones from the true ones without redoing the work itself.
+type methodSet map[string]string
+
+// interfaceMethodSignatures is the set an interface requires.
+//
+// Embedded interfaces are not expanded: an embedded element carries no Names, so
+// its requirements are invisible here and the interface looks smaller than it is.
+// That direction is the safe one — an unexpanded embed can only make this
+// under-report a requirement and so refuse an edge it might have allowed, never
+// invent one. Resolving it needs cross-package type identity, which is EXT-015.
+func interfaceMethodSignatures(value *ast.InterfaceType) methodSet {
+	methods := make(methodSet)
+	for _, method := range value.Methods.List {
+		function, isFunction := method.Type.(*ast.FuncType)
+		if !isFunction {
+			continue
+		}
+		for _, name := range method.Names {
+			methods[name.Name] = methodSignature(function)
+		}
+	}
+	return methods
+}
+
+// methodSignature renders a function's parameters and results for comparison.
+//
+// Parameter names are dropped and only the types are kept, because a name is the
+// declaration's business and not the contract's: `Say(greeting string)` and
+// `Say(message string)` are the same method. Types are rendered with
+// go/types.ExprString, which is deterministic over the syntax already parsed and
+// needs no type checker.
+//
+// It compares what the syntax can see, which is text. Two identically spelled
+// types from different packages are indistinguishable here, and a type alias does
+// not resolve to what it aliases. Both are cross-package identity questions and
+// belong to EXT-015; this removes the far larger error, which is comparing
+// nothing but the name.
+func methodSignature(function *ast.FuncType) string {
+	return "(" + strings.Join(fieldTypeStrings(function.Params), ", ") + ") (" +
+		strings.Join(fieldTypeStrings(function.Results), ", ") + ")"
+}
+
+// fieldTypeStrings renders one parameter or result list, one entry per declared
+// value. `a, b string` is two entries, matching how a caller sees it.
+func fieldTypeStrings(list *ast.FieldList) []string {
+	if list == nil {
+		return nil
+	}
+	var rendered []string
+	for _, field := range list.List {
+		text := types.ExprString(field.Type)
+		repetitions := max(len(field.Names), 1)
+		for range repetitions {
+			rendered = append(rendered, text)
+		}
+	}
+	return rendered
 }
 
 func callName(expression ast.Expr) string {

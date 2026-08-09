@@ -78,6 +78,8 @@ func costChange(from string, to string) string {
 	case there.Model == pipeline.ModelSol:
 		return "a different model, so a higher rate on every token, not only " +
 			"on the extra thinking"
+	case there.Model == pipeline.ModelTerra:
+		return "the balanced model at a different rate on every token"
 	default:
 		return "a different model at a different rate"
 	}

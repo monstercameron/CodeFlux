@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"testing"
+	"time"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/executor"
@@ -136,17 +137,18 @@ func TestTheSuiteIsWithheldWhenNothingChanged(t *testing.T) {
 		}
 		return false
 	}
-	if !offers(agentApprovedTools(true)) {
+	if !offers(agentApprovedTools(true, time.Minute)) {
 		t.Error("a round where something may have changed was not offered the suite")
 	}
-	if offers(agentApprovedTools(false)) {
+	if offers(agentApprovedTools(false, time.Minute)) {
 		t.Error("a round that changed nothing was offered the suite anyway")
 	}
 	// The write tools are offered either way: a round that cannot test can
 	// still be a round that writes, and withholding those would leave it
 	// nothing to do at all.
 	for _, offered := range [][]agentloop.ApprovedTool{
-		agentApprovedTools(true), agentApprovedTools(false),
+		agentApprovedTools(true, time.Minute),
+		agentApprovedTools(false, time.Minute),
 	} {
 		if len(offered) == 0 {
 			t.Fatal("a round was offered no tools at all")

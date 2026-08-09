@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -52,6 +53,12 @@ type codeCollectionApplication struct {
 	mutex     sync.Mutex
 	collected map[string]*collectedRepository
 	order     []string
+
+	// producedCodeCache holds the project's produced files, which is what the
+	// code surface lists. It is separate from `collected` because it answers a
+	// different question against a different store: `collected` is the checkout
+	// as the Go toolchain sees it, this is what the project's runs wrote.
+	producedCodeCache producedCodeCache
 }
 
 // collectedRepository is one repository's map and the index built over it.
@@ -227,10 +234,46 @@ func (application *codeCollectionApplication) ListRegisteredAtoms(
 	if err != nil {
 		return transport.RegisteredAtomPage{}, err
 	}
+	// What each revision's implementation was DECLARED as, read once and joined
+	// the way the names above are. Without it a listing has nothing to title an
+	// unnamed atom with but its identity, and since the naming lane does not run
+	// yet that is every row: a page of UUIDs describing functions that all have
+	// perfectly good names in the source they were extracted from.
+	//
+	// A failure here is not fatal to the listing. The declaration name is the
+	// nicest thing a row can be titled with and not the only one, so an
+	// unreadable implementation table costs a better label rather than the page.
+	declarations := map[string]string{}
+	if implementations, listErr := application.repositories.ListAtomImplementationsByProject(
+		ctx, repository.ProjectID,
+	); listErr == nil {
+		for _, implementation := range implementations {
+			declarations[implementation.DocumentationRevisionID.String()] =
+				implementation.DeclarationName
+		}
+	}
+
+	// One row per ATOM, not per documentation revision.
+	//
+	// This listing emitted a row per revision, and an atom is re-documented
+	// every time a run refines its own output. A live ladder project holding
+	// four atoms across seven admitted revisions therefore drew seven rows --
+	// one atom three times, another twice -- each carrying the same identity
+	// and a different promise, with nothing marking which was current. The
+	// count came from the same slice, so the header agreed with the list and
+	// both were wrong together.
+	//
+	// The consequences were worse than a long list. Superseded documentation
+	// was presented as current, indistinguishable from it; and because every
+	// duplicate shared one identity, the browser's own detail lookup matched
+	// the first and answered two of the three rows with somebody else's
+	// documentation.
+	current := currentAtomDocumentation(revisions)
 
 	search := strings.ToLower(strings.TrimSpace(query.Search))
-	page := transport.RegisteredAtomPage{TotalRegistered: uint32(len(revisions))}
-	for _, revision := range revisions {
+	page := transport.RegisteredAtomPage{TotalRegistered: uint32(len(current))}
+	for _, entry := range current {
+		revision := entry.revision
 		record := transport.RegisteredAtomRecord{
 			AtomID:                   revision.AtomID.String(),
 			Name:                     names[revision.AtomID],
@@ -239,12 +282,19 @@ func (application *codeCollectionApplication) ListRegisteredAtoms(
 			SchemaVersion:            revision.SchemaVersion,
 			SourceRepositoryRevision: revision.SourceRepositoryRevision,
 			RevisionID:               revision.RevisionID.String(),
+			RevisionCount:            entry.count,
+			DeclarationName:          declarations[revision.RevisionID.String()],
 		}
 		// A registered atom is searched by name and by promise for the same
 		// reason a declared one is: the question people arrive with is what an
 		// atom does, and no identity answers it.
+		// Searched by name, by what it was declared as, and by promise. The
+		// declared name is what somebody actually remembers about an atom
+		// nobody has named -- they saw `countReachable` in the detail pane, and
+		// typing it should find the row again.
 		if search != "" &&
 			!strings.Contains(strings.ToLower(record.Name), search) &&
+			!strings.Contains(strings.ToLower(record.DeclarationName), search) &&
 			!strings.Contains(strings.ToLower(record.Purpose), search) {
 			continue
 		}
@@ -255,6 +305,58 @@ func (application *codeCollectionApplication) ListRegisteredAtoms(
 		page.Atoms = append(page.Atoms, record)
 	}
 	return page, nil
+}
+
+// atomDocumentationHistory is one atom's current documentation and how many
+// revisions it has.
+type atomDocumentationHistory struct {
+	revision storage.AtomDocumentationRevision
+	count    uint32
+}
+
+// currentAtomDocumentation collapses a revision list to one entry per atom.
+//
+// The newest admitted revision wins, and "newest" is decided here rather than
+// inherited from the caller's ordering: the query happens to return
+// created-at-descending today, and a listing whose correctness depends on an
+// ordering clause in another file is one that breaks silently when that clause
+// is tuned. The revision identity breaks a tie, so two revisions recorded in
+// the same microsecond still produce one stable answer rather than a different
+// one per call.
+//
+// Input order is otherwise preserved, so the page a caller pages through does
+// not reshuffle between requests.
+func currentAtomDocumentation(
+	revisions []storage.AtomDocumentationRevision,
+) []atomDocumentationHistory {
+	byAtom := make(map[domain.AtomID]int, len(revisions))
+	collapsed := make([]atomDocumentationHistory, 0, len(revisions))
+	for _, revision := range revisions {
+		index, seen := byAtom[revision.AtomID]
+		if !seen {
+			byAtom[revision.AtomID] = len(collapsed)
+			collapsed = append(collapsed, atomDocumentationHistory{
+				revision: revision, count: 1,
+			})
+			continue
+		}
+		collapsed[index].count++
+		if newerAtomDocumentation(revision, collapsed[index].revision) {
+			collapsed[index].revision = revision
+		}
+	}
+	return collapsed
+}
+
+// newerAtomDocumentation reports whether candidate supersedes held.
+func newerAtomDocumentation(candidate, held storage.AtomDocumentationRevision) bool {
+	if !candidate.CreatedAt.Equal(held.CreatedAt) {
+		return candidate.CreatedAt.After(held.CreatedAt)
+	}
+	// A deterministic tie-break, not a meaningful one: two revisions written in
+	// the same instant have no real order, and picking at random would make the
+	// surface answer differently on identical data.
+	return candidate.RevisionID.String() > held.RevisionID.String()
 }
 
 // InspectCodeSymbol reads one declaration closely.
@@ -1030,3 +1132,145 @@ func readBoundedSource(path string) (string, error) {
 }
 
 var _ transport.CodeCollectionApplication = (*codeCollectionApplication)(nil)
+
+// InspectRegisteredAtom reads one registered atom's full documentation.
+//
+// The listing carries a purpose and nothing else, which is right for a listing:
+// shipping nineteen fields per row would ship a project's whole documentation
+// corpus to draw a list of names. What was wrong is that the other eighteen
+// fields were reachable from nowhere. Selecting an atom in the browser showed
+// one field of nineteen, three empty labels where a file location would go for
+// an atom that has no file, and none of the provenance the database already
+// held. This is the read that makes the rest of it reachable.
+func (application *codeCollectionApplication) InspectRegisteredAtom(
+	ctx context.Context,
+	query transport.RegisteredAtomQuery,
+) (transport.RegisteredAtomInspection, error) {
+	if query.RepositoryID.IsZero() {
+		return transport.RegisteredAtomInspection{}, transport.ErrWorkspaceTargetNotFound
+	}
+	atomID, err := domain.ParseAtomID(strings.TrimSpace(query.AtomID))
+	if err != nil {
+		return transport.RegisteredAtomInspection{}, transport.ErrCodeSymbolNotFound
+	}
+	repository, err := application.repositories.GetRepository(ctx, query.RepositoryID)
+	if err != nil {
+		return transport.RegisteredAtomInspection{}, translateWorkspaceError(err)
+	}
+	revisions, err := application.repositories.ListAtomDocumentationRevisionsByProject(
+		ctx, repository.ProjectID, 0,
+	)
+	if err != nil {
+		return transport.RegisteredAtomInspection{}, err
+	}
+	// The same collapse the listing uses, so the field body a reader opens is
+	// the revision whose purpose they clicked. Choosing differently here would
+	// show one atom's summary and another revision's detail, which is the exact
+	// mismatch this whole change exists to remove.
+	var current atomDocumentationHistory
+	var found bool
+	for _, entry := range currentAtomDocumentation(revisions) {
+		if entry.revision.AtomID == atomID {
+			current, found = entry, true
+			break
+		}
+	}
+	if !found {
+		// Scoped by project: an atom identity belonging to another project is
+		// refused exactly as one that does not exist, so a caller cannot
+		// discover another project's atoms by guessing.
+		return transport.RegisteredAtomInspection{}, transport.ErrCodeSymbolNotFound
+	}
+
+	// The listing read never hydrates documents -- that is what keeps it cheap
+	// -- so the full body is read here, for this one revision.
+	hydrated, err := application.repositories.GetAtomDocumentationRevision(
+		ctx, current.revision.RevisionID)
+	if err != nil {
+		return transport.RegisteredAtomInspection{}, err
+	}
+
+	name := ""
+	named, err := application.repositories.ListAtomNamesByProject(ctx, repository.ProjectID)
+	if err != nil {
+		return transport.RegisteredAtomInspection{}, err
+	}
+	for _, candidate := range named {
+		if candidate.Valid && candidate.AtomID == atomID {
+			name = candidate.CanonicalName.String()
+			break
+		}
+	}
+
+	inspection := transport.RegisteredAtomInspection{
+		Atom: transport.RegisteredAtomRecord{
+			AtomID:                   atomID.String(),
+			Name:                     name,
+			Purpose:                  hydrated.Document.Purpose.Text,
+			Authoring:                string(hydrated.Authoring),
+			SchemaVersion:            hydrated.SchemaVersion,
+			SourceRepositoryRevision: hydrated.SourceRepositoryRevision,
+			RevisionID:               hydrated.RevisionID.String(),
+			RevisionCount:            current.count,
+		},
+		Provenance: transport.RegisteredAtomProvenance{
+			RevisionID:               hydrated.RevisionID.String(),
+			AtomVersion:              hydrated.AtomVersion.String(),
+			SchemaVersion:            hydrated.SchemaVersion,
+			Authoring:                string(hydrated.Authoring),
+			SourceRepositoryRevision: hydrated.SourceRepositoryRevision,
+			SourceCommentHash:        hydrated.SourceCommentHash.String(),
+			ContractHash:             hydrated.ContractHash.String(),
+			ValidationStatus:         string(hydrated.ValidationStatus),
+			CreatedAt:                hydrated.CreatedAt,
+			RevisionCount:            current.count,
+		},
+	}
+	implementation, implementationErr := application.repositories.
+		GetAtomImplementationByDocumentationRevision(ctx, hydrated.RevisionID)
+	if implementationErr == nil {
+		inspection.Implementation = &transport.RegisteredAtomImplementation{
+			ID: implementation.ID, SourceArtifactID: implementation.SourceArtifactID.String(),
+			DeclarationName: implementation.DeclarationName,
+			Language:        implementation.Language, ImplementationHash: implementation.ImplementationHash,
+			Source: implementation.Implementation,
+		}
+		// A source declaration is a truthful fallback for historical records
+		// whose independent friendly-name lane is still empty.
+		if inspection.Atom.Name == "" {
+			inspection.Atom.Name = implementation.DeclarationName
+		}
+	} else if !errors.Is(implementationErr, storage.ErrNotFound) {
+		return transport.RegisteredAtomInspection{}, implementationErr
+	}
+	semantic, found, semanticErr := application.repositories.GetAtomSemanticContract(
+		ctx, hydrated.RevisionID)
+	if semanticErr != nil {
+		return transport.RegisteredAtomInspection{}, semanticErr
+	}
+	if found {
+		factsJSON, marshalErr := json.Marshal(semantic.Contract.Facts)
+		if marshalErr != nil {
+			return transport.RegisteredAtomInspection{}, marshalErr
+		}
+		derivedJSON, marshalErr := json.Marshal(semantic.Contract.Derived)
+		if marshalErr != nil {
+			return transport.RegisteredAtomInspection{}, marshalErr
+		}
+		inspection.SemanticContract = &transport.RegisteredAtomSemanticContract{
+			SchemaVersion:              semantic.Contract.SchemaVersion,
+			FactsHash:                  semantic.Contract.FactsHash,
+			DerivedPropertiesHash:      semantic.Contract.DerivedHash,
+			DerivationAlgorithmVersion: semantic.DerivationAlgorithmVersion,
+			FactsJSON:                  string(factsJSON), DerivedPropertiesJSON: string(derivedJSON),
+		}
+	}
+	for _, field := range storage.DocumentedFields(hydrated) {
+		inspection.Fields = append(inspection.Fields,
+			transport.RegisteredAtomDocumentationField{
+				Label: field.Label, None: field.None, Reason: field.Reason,
+				Text: field.Text, Items: field.Items,
+			})
+	}
+	return inspection, nil
+}

@@ -175,12 +175,30 @@ func runStart(
 		return exitFailure
 	}
 
+	// Without a repository the coordinator reports first-run, the browser has
+	// no workspace to attach a session to, and the whole interface stays in
+	// local preview: sample content, a composer that refuses to send, and a
+	// graph that says it is not available. Nothing inside the interface could
+	// create that first repository, so start resolves one here, from a
+	// directory the person running the command named on their own machine,
+	// and passes it into StartApplication so the coordinator binds to it
+	// before the frontend handler is built (FE-001) -- resolving it after
+	// start, as this used to do, left a window where the front door could be
+	// built before the repository named by --repository existed as a row.
+	target, targetErr := resolveLocalRepositoryTarget(ctx, arguments.repository)
+	if targetErr != nil {
+		fmt.Fprintf(stderr, "codeflux start: %v\n", targetErr)
+		return exitUnavailable
+	}
+
 	application, err := coordinator.StartApplication(ctx, coordinator.ApplicationOptions{
-		DatabasePath:      databasePath,
-		BackupDirectory:   filepath.Join(filepath.Dir(databasePath), "backups"),
-		ListenAddress:     arguments.address,
-		TaskListenAddress: "127.0.0.1:0",
-		FrontendAssets:    resolved,
+		DatabasePath:          databasePath,
+		BackupDirectory:       filepath.Join(filepath.Dir(databasePath), "backups"),
+		ListenAddress:         arguments.address,
+		TaskListenAddress:     "127.0.0.1:0",
+		FrontendAssets:        resolved,
+		RepositoryPath:        target.Path,
+		RepositoryGitIdentity: target.Identity,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "codeflux start: %v\n", err)
@@ -192,19 +210,9 @@ func runStart(
 		}
 	}()
 
-	// Without a repository the coordinator reports first-run, the browser has
-	// no workspace to attach a session to, and the whole interface stays in
-	// local preview: sample content, a composer that refuses to send, and a
-	// graph that says it is not available. Nothing inside the interface could
-	// create that first repository, so start does it here, from a directory
-	// the person running the command named on their own machine.
-	if scope, bootstrapErr := ensureLocalRepository(
-		ctx, application.Repositories(), arguments.repository,
-	); bootstrapErr != nil {
-		fmt.Fprintf(stderr, "codeflux start: %v\n", bootstrapErr)
-		return exitUnavailable
-	} else if scope.Created {
-		fmt.Fprintf(stdout, "opened repository: %s\n", scope.Path)
+	scope := application.BoundRepository()
+	if scope.Created {
+		fmt.Fprintf(stdout, "opened repository: %s\n", target.Path)
 		// A project created here has an empty atom catalog, and an empty
 		// catalog is indistinguishable from a broken one: the retrieval lane
 		// searches it and finds nothing, and every surface built over it shows
@@ -218,7 +226,7 @@ func runStart(
 		// is otherwise healthy would trade a working product for a full one.
 		seeded, seedErr := atomcatalog.SeedControlFlowCatalog(
 			ctx, application.Repositories(), scope.ProjectID,
-			scope.Revision, time.Now().UTC(),
+			target.Identity, time.Now().UTC(),
 		)
 		if seedErr != nil {
 			fmt.Fprintf(stderr, "codeflux start: seed the atom catalog: %v\n", seedErr)
@@ -234,7 +242,7 @@ func runStart(
 			fmt.Fprintf(stdout, "named %d catalog atom(s)\n", len(named.Written))
 		}
 	} else {
-		fmt.Fprintf(stdout, "reopened repository: %s\n", scope.Path)
+		fmt.Fprintf(stdout, "reopened repository: %s\n", target.Path)
 	}
 
 	url := browserURL(application.Address())

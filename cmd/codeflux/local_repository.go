@@ -8,48 +8,43 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"codeflux.dev/codeflux/internal/storage"
 )
 
-// localRepositoryScope is the repository a started coordinator is pointed at.
-type localRepositoryScope struct {
-	storage.LocalBootstrap
+// localRepositoryTarget is the repository directory a started coordinator
+// will bind to.
+//
+// It carries only what `git` answered, not a durable bootstrap: resolving it
+// no longer touches the database (FE-001). Binding happens once, inside
+// coordinator.StartApplication, before the frontend handler is built --
+// resolving the target here and binding it there, in that order, is what
+// lets the front door land on this repository on its very first pass rather
+// than on whichever bootstrap row happened to already exist.
+type localRepositoryTarget struct {
 	Path string
-	// Revision is the head the scope was bound to. It is carried out of here
-	// rather than re-read by the caller because anything a started coordinator
-	// records against this project has to name the same revision the bootstrap
-	// used, and a second `git rev-parse` can answer differently.
-	Revision string
+	// Identity is the head revision Path was resolved at. Anything a started
+	// coordinator records against this project must name this same revision,
+	// which is why it is carried out of here rather than re-read later by a
+	// second `git rev-parse` that could answer differently.
+	Identity string
 }
 
-// localRepositoryStore is the narrow surface opening a repository needs.
-type localRepositoryStore interface {
-	EnsureLocalBootstrap(
-		ctx context.Context, canonicalPath, gitIdentity, projectName string,
-	) (storage.LocalBootstrap, error)
-}
-
-// ensureLocalRepository points the coordinator at one repository.
+// resolveLocalRepositoryTarget locates the repository the coordinator should
+// bind to and reads its head revision, without recording anything.
 //
 // The path defaults to the working directory, because the overwhelmingly
 // common case is running the command inside the repository you mean. It is
 // resolved and verified before anything is recorded: a coordinator that
 // recorded a path which is not a Git repository would produce a workspace
 // whose every task fails at its first command.
-func ensureLocalRepository(
+func resolveLocalRepositoryTarget(
 	ctx context.Context,
-	store localRepositoryStore,
 	requested string,
-) (localRepositoryScope, error) {
-	if store == nil {
-		return localRepositoryScope{}, errors.New("the coordinator exposed no durable store")
-	}
+) (localRepositoryTarget, error) {
 	path := strings.TrimSpace(requested)
 	if path == "" {
 		working, err := os.Getwd()
 		if err != nil {
-			return localRepositoryScope{}, errors.New(
+			return localRepositoryTarget{}, errors.New(
 				"no repository was named and the working directory is unavailable; " +
 					"pass --repository PATH")
 		}
@@ -57,26 +52,22 @@ func ensureLocalRepository(
 	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return localRepositoryScope{}, fmt.Errorf("resolve repository path %q: %w", path, err)
+		return localRepositoryTarget{}, fmt.Errorf("resolve repository path %q: %w", path, err)
 	}
 	info, err := os.Stat(absolute)
 	if err != nil {
-		return localRepositoryScope{}, fmt.Errorf(
+		return localRepositoryTarget{}, fmt.Errorf(
 			"no directory at %s; pass --repository PATH", absolute)
 	}
 	if !info.IsDir() {
-		return localRepositoryScope{}, fmt.Errorf("%s is not a directory", absolute)
+		return localRepositoryTarget{}, fmt.Errorf("%s is not a directory", absolute)
 	}
 
 	root, identity, err := resolveGitRepository(ctx, absolute)
 	if err != nil {
-		return localRepositoryScope{}, err
+		return localRepositoryTarget{}, err
 	}
-	bootstrap, err := store.EnsureLocalBootstrap(ctx, root, identity, filepath.Base(root))
-	if err != nil {
-		return localRepositoryScope{}, fmt.Errorf("open %s: %w", root, err)
-	}
-	return localRepositoryScope{LocalBootstrap: bootstrap, Path: root, Revision: identity}, nil
+	return localRepositoryTarget{Path: root, Identity: identity}, nil
 }
 
 // resolveGitRepository returns the repository root and its head revision.

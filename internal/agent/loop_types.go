@@ -115,10 +115,13 @@ type ApprovedTool struct {
 
 // ModelInput is the complete bounded observation supplied for one round.
 type ModelInput struct {
-	TaskID            domain.TaskID
-	RunID             domain.RunID
-	Model             providers.ModelIdentity
-	Round             uint32
+	TaskID domain.TaskID
+	RunID  domain.RunID
+	Model  providers.ModelIdentity
+	Round  uint32
+	// TaskGoal is the user's requested outcome. GoverningIdeal separately
+	// defines how the agent works; neither is a paraphrase of the other.
+	TaskGoal          string
 	RepositoryContext []RepositoryContextItem
 	Plan              PlanProjection
 	FactualEvents     []FactualEvent
@@ -405,6 +408,7 @@ type LoopInput struct {
 	WorktreePath      string
 	PolicyRevision    uint64
 	PolicySHA256      string
+	TaskGoal          string
 	Plan              PlanProjection
 	RepositoryContext []RepositoryContextItem
 	FactualEvents     []FactualEvent
@@ -431,14 +435,18 @@ const (
 
 // LoopOutcome is factual execution state; it is not correctness evidence.
 type LoopOutcome struct {
-	Kind               OutcomeKind
-	Reason             string
-	Rounds             uint32
-	ToolCalls          uint32
-	Tokens             domain.TokenCount
-	Cost               providers.ExactAmount
-	Plan               PlanProjection
-	ValidationRequired bool
+	Kind   OutcomeKind
+	Reason string
+	// CompletionMessageRedacted is the model's prose on the turn that
+	// declared completion. It is carried for explicit, bounded reports a
+	// coordinator may ask for; it is never correctness evidence by itself.
+	CompletionMessageRedacted string
+	Rounds                    uint32
+	ToolCalls                 uint32
+	Tokens                    domain.TokenCount
+	Cost                      providers.ExactAmount
+	Plan                      PlanProjection
+	ValidationRequired        bool
 }
 
 // LoopDependencies are explicit ports to fixed-provider, authority, durable

@@ -55,6 +55,49 @@ type AtomNameWriter interface {
 // two entries from claiming the same phrase.
 const ControlFlowNamingScope = "control-flow"
 
+// seededAtomIDs is the fixed set of atom identities this catalog seeds,
+// computed once at package load from the same derivation entry.AtomID uses.
+//
+// Every catalog identity is derived from an entry's own ordinal, name, graph
+// form, and readiness under the fixed catalogEpochMillis -- never from a
+// project -- so this set is identical no matter which project's seeding run
+// produced it. That is the one fact IsSeededAtomID needs: a project's own
+// admitted atom gets its identity from domain.NewAtomID, a random
+// time-sortable value, so it cannot land in this set by chance, not even when
+// its name and documentation duplicate a catalog entry word for word.
+var seededAtomIDs = mustSeededAtomIDs()
+
+func mustSeededAtomIDs() map[domain.AtomID]struct{} {
+	ids := make(map[domain.AtomID]struct{}, len(controlFlowEntries))
+	for _, entry := range controlFlowEntries {
+		id, err := entry.AtomID()
+		if err != nil {
+			// Unreachable: every entry's identity-bearing fields are fixed
+			// literals in this package, and entry.AtomID never fails for them --
+			// TestIdentityDerivationIsStableAcrossRuns exercises exactly this.
+			panic("atomcatalog: catalog entry has an undirivable identity: " + err.Error())
+		}
+		ids[id] = struct{}{}
+	}
+	return ids
+}
+
+// IsSeededAtomID reports whether id is one of the identities this catalog
+// seeds into every project under ControlFlowNamingScope.
+//
+// FE-012: atom_names.project_id is NOT NULL, so the same fifteen catalog
+// entries are copied into every project's atom tables rather than shared, and
+// nothing on the read side told a shipped catalog example apart from an atom
+// the project admitted on its own -- every project's atoms surface showed the
+// same fifteen rows labelled as its own. IsSeededAtomID answers that question
+// from a fact the catalog already owns -- exactly which identities it derives
+// and writes -- rather than by adding new stored state or by comparing names
+// or documentation text, which two different atoms can share.
+func IsSeededAtomID(id domain.AtomID) bool {
+	_, seeded := seededAtomIDs[id]
+	return seeded
+}
+
 // SeedControlFlowNames gives every catalog entry its canonical name.
 //
 // A documentation revision records what an atom promises but not what it is

@@ -154,6 +154,32 @@ var rpcContracts = []RPCContract{
 	rpcQuery("WorkspaceService/ListRepositories", "WorkspaceService.ListRepositories", "repositories"),
 	rpcQuery("WorkspaceService/InspectRepository", "WorkspaceService.InspectRepository", "repositories"),
 
+	// FE-004: the top of the hierarchy, addressable at last. The listing
+	// reads six count subqueries beside the project row, so every table it
+	// counts is named here rather than only `projects` -- a catalog row
+	// that understates what a read touches is the drift LAD-004 records.
+	rpcQuery("ProjectService/ListProjects", "ProjectApplication.ListProjects",
+		"projects", "repositories", "threads", "tasks", "artifacts",
+		"atom-names", "memory-artifacts"),
+	rpcQuery("ProjectService/GetProject", "ProjectApplication.GetProject",
+		"projects", "repositories", "threads", "tasks", "artifacts",
+		"atom-names", "memory-artifacts"),
+	// FE-005: the one field that makes a listing row worth reading when
+	// every project is named after a directory. It carries an expected
+	// revision because two tabs open on one project would otherwise
+	// overwrite each other's description silently.
+	rpcMutation("ProjectService/SetProjectDescription",
+		"ProjectApplication.SetProjectDescription",
+		"local-session", "project/description/key", "required-current-project",
+		"project transaction", []string{"projects"}, []string{}, "none"),
+
+	// FE-001: resolves one repository's workspace, default thread and
+	// session so the browser can ask this per repository instead of the
+	// served document embedding every repository and thread identity in
+	// the database.
+	rpcQuery("FrontendRouteService/ResolveRouteScope", "FrontendRouteApplication.ResolveRouteScope",
+		"repositories", "workspaces", "threads", "sessions"),
+
 	rpcMutation("ThreadService/CreateThread", "ThreadService.CreateThread",
 		"local-session", "workspace/thread-create/key", "none",
 		"thread transaction", []string{"threads", "sessions"}, []string{"thread_created"}, "none"),
@@ -174,6 +200,28 @@ var rpcContracts = []RPCContract{
 		"local-session", "thread/task-create/key", "required-current-thread",
 		"task transaction", []string{"tasks", "session-events"}, []string{"task_state_changed"}, "none"),
 	rpcQuery("TaskService/GetTask", "TaskService.GetTask", "tasks", "budgets"),
+	// BuildPlan and RevisePlan commit the first and every superseding immutable
+	// plan revision. Neither transport handler calls notifyProjectionInvalidated
+	// itself (internal/transport/task_lifecycle_service.go:179-233): BuildPlan's
+	// only durable side effect beyond the plan row is the state transition
+	// TransitionTask performs inside recordTaskPlan
+	// (internal/coordinator/task_plan_revision.go:165-170), which is why it
+	// carries task_state_changed and RevisePlan does not. Both record a plan
+	// revision, read or record the task requirement, and record a context
+	// manifest (internal/coordinator/task_plan_revision.go:79-82,102,148-149);
+	// RevisePlan additionally reads the redirecting user message. The proto
+	// doc comment for BuildPlanRequest states "the idempotency key owns the
+	// provider-backed effect", so both are effects rather than plain mutations
+	// even though the current planner is deterministic rather than provider-
+	// backed yet.
+	rpcEffect("TaskService/BuildPlan", "TaskService.BuildPlan",
+		"local-session", "task/plan/key", "required-current-task",
+		[]string{"tasks", "plans", "task-requirement-revisions", "context-manifests", "session-events"},
+		[]string{"plan_created", "task_state_changed"}, "provider-model"),
+	rpcEffect("TaskService/RevisePlan", "TaskService.RevisePlan",
+		"local-session", "task/plan-revision/key", "required-current-task-and-plan",
+		[]string{"tasks", "plans", "task-requirement-revisions", "context-manifests", "messages"},
+		[]string{"plan_changed"}, "provider-model"),
 	// The plan declared this function long before anything implemented it, and
 	// its absence is what left a created task with no way to reach Ready. The
 	// row matches the declaration rather than restating it: approving a plan is
@@ -237,6 +285,15 @@ var rpcContracts = []RPCContract{
 	rpcQuery("ReviewService/GetDiffSummary", "WorktreeService.GetTaskDiff", "tasks", "worktrees"),
 	rpcQuery("ReviewService/GetValidationReport", "ValidationService.GetValidationReport", "validations", "evidence"),
 	rpcQuery("ReviewService/GetEvidenceReport", "ReviewService.BuildReviewBundle", "tasks", "plans", "validations", "evidence", "worktrees", "graphs"),
+	// FE-006a/LAD-004: a read-only surface over what a task's runs wrote,
+	// declared before the transport handler (FE-006c) exists -- the storage
+	// layer these describe is already bounded and task-scoped
+	// (internal/storage/artifact_repository.go: ListTaskArtifactMetadataPage,
+	// GetTaskArtifactContent). The listing carries metadata only; only the
+	// single-artifact read carries sanitized_content, so listing every artifact
+	// a project holds can never become a content dump.
+	rpcQuery("ReviewService/ListTaskArtifacts", "ArtifactRepository.ListTaskArtifactMetadataPage", "tasks", "artifacts"),
+	rpcQuery("ReviewService/GetTaskArtifact", "ArtifactRepository.GetTaskArtifactContent", "tasks", "artifacts"),
 	// The pipeline stage ledger's read path (PIPE-006b). A query: the rows are
 	// immutable and already durable when a run writes them, so this reads
 	// history rather than producing any.
@@ -276,6 +333,18 @@ var rpcContracts = []RPCContract{
 		"CodeCollectionService.ListCodeFiles", "repositories", "workspaces"),
 	rpcQuery("CodeCollectionService/ReadCodeFile",
 		"CodeCollectionService.ReadCodeFile", "repositories", "workspaces"),
+	// What a project has admitted as reusable atoms, joined against the
+	// separate naming lane (internal/coordinator/code_collection_application.go:191-221).
+	// A read of the repository resolves the owning project, and the atoms and
+	// their documentation revisions come from the project's admitted atom
+	// catalog rather than from the checked-out tree, unlike its neighbors above.
+	rpcQuery("CodeCollectionService/ListRegisteredAtoms",
+		"CodeCollectionService.ListRegisteredAtoms", "repositories", "atoms", "atom-revisions"),
+	// Reads one revision whole, documentation body included, which the listing
+	// deliberately never hydrates.
+	rpcQuery("CodeCollectionService/InspectRegisteredAtom",
+		"CodeCollectionService.InspectRegisteredAtom",
+		"repositories", "atoms", "atom-revisions", "atom-names"),
 
 	rpcQuery("MemoryService/ListMemoryArtifacts", "MemoryService.ListMemoryArtifacts",
 		"memory-artifacts", "memory-artifact-revisions"),

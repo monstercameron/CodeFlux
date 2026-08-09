@@ -744,7 +744,9 @@ func filesNamedIn(requirement string) []string {
 // bytes repeatedly, and each run looked to it like a step forward. Withholding
 // the tool is more honest than letting it be called and then explaining
 // afterwards that the answer was already known.
-func agentApprovedTools(offerTest bool) []agentloop.ApprovedTool {
+func agentApprovedTools(
+	offerTest bool, suiteBudget time.Duration,
+) []agentloop.ApprovedTool {
 	catalog := map[executor.ToolName]executor.ToolDescriptor{}
 	for _, descriptor := range executor.ToolCatalog() {
 		catalog[descriptor.Name] = descriptor
@@ -786,7 +788,7 @@ func agentApprovedTools(offerTest bool) []agentloop.ApprovedTool {
 				{Name: "arg1", Required: true},
 				{Name: "arg2", Required: true},
 			},
-			DefaultTimeout: 4 * time.Minute,
+			DefaultTimeout: suiteBudget,
 		})
 	}
 	return tools

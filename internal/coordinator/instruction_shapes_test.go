@@ -60,6 +60,19 @@ func TestAnInstructionThatAsksForCodeShowsIt(t *testing.T) {
 	}
 }
 
+func TestUnreachableMarkersAreScopedPerBranch(t *testing.T) {
+	instruction := uncoveredLineInstruction([]string{"main.go:12", "main.go:18"})
+	for _, want := range []string{
+		"immediately before the specific branch",
+		"Each separate impossible branch needs its own marker",
+		"does not exempt a later or earlier one",
+	} {
+		if !strings.Contains(instruction, want) {
+			t.Errorf("coverage instruction omits %q:\n%s", want, instruction)
+		}
+	}
+}
+
 // TestTheFuzzExampleNamesTheMistakeItPrevents is what makes the example worth
 // its tokens.
 //
@@ -77,6 +90,10 @@ func TestTheFuzzExampleNamesTheMistakeItPrevents(t *testing.T) {
 	if !strings.Contains(instruction, "refusing bad input is correct") {
 		t.Errorf("the example does not say a refusal is a pass, which is the "+
 			"other way this target gets written wrong:\n%s", instruction)
+	}
+	if !strings.Contains(instruction, "valid program may still produce a") ||
+		!strings.Contains(instruction, "division by zero") {
+		t.Errorf("the compiler/runtime distinction is not named, so a fuzz target may treat every declared runtime error as malformed bytecode:\n%s", instruction)
 	}
 }
 
@@ -108,5 +125,21 @@ func TestAnInstructionSaysWhetherTheTestsPassed(t *testing.T) {
 			t.Errorf("the %s instruction claims the tests pass without being "+
 				"told whether they did", name)
 		}
+	}
+}
+
+func TestCoverageRepairAllowsRequiredSimplification(t *testing.T) {
+	instruction := uncoveredLineInstruction([]string{"main.go:12"})
+	for _, required := range []string{
+		"required by the request, a declared contract, or a real caller",
+		"Remove or simplify accidental branches and helpers",
+		"do not add tests merely to preserve complexity",
+	} {
+		if !strings.Contains(instruction, required) {
+			t.Errorf("coverage repair never says %q:\n%s", required, instruction)
+		}
+	}
+	if strings.Contains(instruction, "rather than deleting the branch") {
+		t.Fatalf("coverage repair still forbids legitimate simplification:\n%s", instruction)
 	}
 }

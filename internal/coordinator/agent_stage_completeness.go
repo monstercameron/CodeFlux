@@ -163,7 +163,7 @@ func findCompletenessGaps(
 			!documented[function.Name] {
 			gaps.UndocumentedAtoms = append(gaps.UndocumentedAtoms, where)
 		}
-		if !isTestScaffolding(function) && function.Branches >= unreadable {
+		if !isTestScaffolding(function) && functionIsUnreadable(function, unreadable) {
 			gaps.TangledFunctions = append(gaps.TangledFunctions, where)
 		}
 	}
@@ -171,6 +171,20 @@ func findCompletenessGaps(
 	sort.Strings(gaps.UndocumentedAtoms)
 	sort.Strings(gaps.TangledFunctions)
 	return gaps, nil
+}
+
+// functionIsUnreadable separates path count from structural tangle. A flat
+// dispatcher may have many cases while doing exactly one readable thing;
+// branch count still belongs in control coverage, but it is not by itself a
+// reason to rewrite working code. Deeply nested control plus a high decision
+// count and a declaration large enough to sustain that complexity is the
+// bounded structural signal this gate can actually establish. Requiring all
+// three keeps a cohesive loop/switch interpreter from being expanded into a
+// family of helpers solely to make a counter smaller.
+func functionIsUnreadable(function producedFunction, threshold int) bool {
+	lines := function.EndLine - function.StartLine + 1
+	return function.Branches >= threshold && function.ControlDepth >= 3 &&
+		lines >= threshold*6
 }
 
 // documentedNamesInFiles reports which of the given files' produced

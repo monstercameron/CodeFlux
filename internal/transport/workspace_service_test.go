@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -15,9 +16,17 @@ import (
 // stubWorkspaceApplication answers the narrow surface the service reads.
 type stubWorkspaceApplication struct {
 	repositories []RepositoryRecord
-	scope        WorkspaceRecord
-	err          error
-	requested    int
+	// page, when its Repositories field is set, overrides repositories and
+	// carries the page-level facts (HasMore, Clamped, ...) a test wants to
+	// assert on. Most tests only care about the rows, so repositories stays
+	// the simple path.
+	page  RepositoryPage
+	scope WorkspaceRecord
+	err   error
+	// openErr is what OpenWorkspace returns, kept separate from err so a test
+	// can refuse an open while the read paths still answer normally.
+	openErr   error
+	requested int
 	// gitState is what the working tree says, and gitErr is Git declining to
 	// answer. They are separate from err because an inspection must still
 	// return the repository when only the live read fails.
@@ -33,9 +42,15 @@ func (stub *stubWorkspaceApplication) ReadRepositoryState(
 
 func (stub *stubWorkspaceApplication) ListRepositories(
 	_ context.Context, limit int,
-) ([]RepositoryRecord, error) {
+) (RepositoryPage, error) {
 	stub.requested = limit
-	return stub.repositories, stub.err
+	if stub.err != nil {
+		return RepositoryPage{}, stub.err
+	}
+	if stub.page.Repositories == nil && len(stub.repositories) > 0 {
+		return RepositoryPage{Repositories: stub.repositories}, nil
+	}
+	return stub.page, nil
 }
 
 func (stub *stubWorkspaceApplication) GetRepository(
@@ -59,6 +74,19 @@ func (stub *stubWorkspaceApplication) GetWorkspaceScope(
 	return stub.scope, nil
 }
 
+// OpenWorkspace lets the stub stand in for the real application after
+// AUDIT-016a widened the port. openErr is what the application would have
+// returned, so the service's mapping from a domain refusal to a status code can
+// be exercised without a database or a directory.
+func (stub *stubWorkspaceApplication) OpenWorkspace(
+	_ context.Context, _ domain.ProjectID, _ string,
+) (WorkspaceRecord, error) {
+	if stub.openErr != nil {
+		return WorkspaceRecord{}, stub.openErr
+	}
+	return stub.scope, nil
+}
+
 func fixtureRepository(t *testing.T, path, identity string) RepositoryRecord {
 	t.Helper()
 	id, err := domain.NewRepositoryID()
@@ -75,7 +103,7 @@ func TestTheWorkspaceServiceRequiresAnApplication(t *testing.T) {
 }
 
 func TestARepositoryIsNamedByItsDirectoryNotItsWholePath(t *testing.T) {
-	// A picker showing four absolute paths that differ only in their last
+	// A picker showing four absolute paths that differ only in an early
 	// segment is a picker nobody can read.
 	service, err := NewWorkspaceService(&stubWorkspaceApplication{
 		repositories: []RepositoryRecord{
@@ -94,13 +122,69 @@ func TestARepositoryIsNamedByItsDirectoryNotItsWholePath(t *testing.T) {
 		t.Fatalf("listed %d repositories, want 1", len(response.GetRepositories()))
 	}
 	summary := response.GetRepositories()[0]
-	if summary.GetDisplayName().GetValue() != "orders-service" {
-		t.Errorf("display name = %q, want the directory name",
+	if summary.GetDisplayName().GetValue() != "work/orders-service" {
+		t.Errorf("display name = %q, want the directory name prefixed by its parent",
 			summary.GetDisplayName().GetValue())
 	}
 	if summary.GetRepositoryId().GetKind() !=
 		codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_REPOSITORY {
 		t.Error("the summary does not carry a repository identity")
+	}
+}
+
+func TestTwoRepositoriesWithTheSameCheckoutDirectoryAreDistinguishable(t *testing.T) {
+	// This is the actual defect: every ladder fixture repository is checked
+	// out at "<root>/repo", so filepath.Base alone renders every row "repo"
+	// and a picker nobody can use. The fix must read differently for two
+	// repositories that only look alike from their own directory down.
+	service, err := NewWorkspaceService(&stubWorkspaceApplication{
+		repositories: []RepositoryRecord{
+			fixtureRepository(t, "/tmp/ladder-run-1/repo", strings.Repeat("a", 40)),
+			fixtureRepository(t, "/tmp/ladder-run-2/repo", strings.Repeat("b", 40)),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := service.ListRepositories(
+		context.Background(), &codefluxv1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatalf("listing repositories failed: %v", err)
+	}
+	if len(response.GetRepositories()) != 2 {
+		t.Fatalf("listed %d repositories, want 2", len(response.GetRepositories()))
+	}
+	first := response.GetRepositories()[0].GetDisplayName().GetValue()
+	second := response.GetRepositories()[1].GetDisplayName().GetValue()
+	if first == second {
+		t.Fatalf("both repositories rendered the same display name %q; "+
+			"a picker built on this cannot tell them apart", first)
+	}
+	if first != "ladder-run-1/repo" || second != "ladder-run-2/repo" {
+		t.Errorf("display names = %q, %q, want the parent-disambiguated form", first, second)
+	}
+}
+
+func TestTheDisplayNameNeverCarriesAnAbsolutePath(t *testing.T) {
+	// Disambiguating the name must not regress the rule it sits next to:
+	// a summary is chosen from, and a path a client could act on does not
+	// belong in one.
+	service, _ := NewWorkspaceService(&stubWorkspaceApplication{
+		repositories: []RepositoryRecord{
+			fixtureRepository(t, "/home/person/secret-project/repo", strings.Repeat("c", 40)),
+		},
+	})
+	response, err := service.ListRepositories(
+		context.Background(), &codefluxv1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := response.GetRepositories()[0].GetDisplayName().GetValue()
+	if strings.HasPrefix(name, "/") || strings.Contains(name, "/home/") {
+		t.Errorf("display name %q leaks an absolute path", name)
+	}
+	if name != "secret-project/repo" {
+		t.Errorf("display name = %q, want exactly the parent and checkout directory", name)
 	}
 }
 
@@ -137,6 +221,51 @@ func TestTheListIsBounded(t *testing.T) {
 	}
 	if stub.requested != 5 {
 		t.Errorf("the requested limit was %d, want the caller's 5", stub.requested)
+	}
+}
+
+func TestHasMoreIsTakenFromThePageNotRecomputedHere(t *testing.T) {
+	// The old handler inferred HasMore from a local bound and the batch
+	// size (len(summaries) >= a locally declared constant), which reported
+	// "more to come" for a database holding exactly the bound and nothing
+	// past it. The fix removes that local bound entirely, so this handler
+	// has nothing left to recompute HasMore from -- it must pass through
+	// whatever the application decided.
+	repositories := make([]RepositoryRecord, 3)
+	for index := range repositories {
+		repositories[index] = fixtureRepository(
+			t, fmt.Sprintf("/tmp/repo-%d", index), strings.Repeat("a", 40))
+	}
+
+	exhausted, err := NewWorkspaceService(&stubWorkspaceApplication{
+		page: RepositoryPage{Repositories: repositories, HasMore: false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := exhausted.ListRepositories(
+		context.Background(), &codefluxv1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.GetPage().GetHasMore() {
+		t.Error("HasMore was true even though the application reported an exhaustive page " +
+			"(the exactly-at-the-bound case: a full batch is not proof more exist)")
+	}
+
+	truncated, err := NewWorkspaceService(&stubWorkspaceApplication{
+		page: RepositoryPage{Repositories: repositories, HasMore: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err = truncated.ListRepositories(
+		context.Background(), &codefluxv1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !response.GetPage().GetHasMore() {
+		t.Error("HasMore was false even though the application reported more repositories exist")
 	}
 }
 
@@ -301,7 +430,7 @@ func TestAnUnreadableWorkingTreeStillReturnsTheRepository(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unreadable working tree refused the whole inspection: %v", err)
 	}
-	if response.GetRepository().GetDisplayName().GetValue() != "orders" {
+	if response.GetRepository().GetDisplayName().GetValue() != "work/orders" {
 		t.Error("the repository identity was lost with the live read")
 	}
 	if branch := response.GetRepository().GetGit().GetBranch(); branch != "" {

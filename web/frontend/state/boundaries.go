@@ -64,6 +64,18 @@ type DiagnosticsView struct {
 	SessionReplayActive      bool
 	SessionLive              bool
 	SessionGapRepairRequired bool
+	// RouteAccessBoundExceeded reports that the server could not compute the
+	// accessible-identity allowlist because the database exceeds the bounded
+	// read's limit, and RouteAccessDetail carries what it said (FE-009).
+	//
+	// This is a permanent condition rather than a connection problem: it does
+	// not clear by retrying, and the served document's allowlist is frozen at
+	// whatever was last computable. It is reported here, on the surface a
+	// person is sent to, because the alternative -- routing on the frozen
+	// allowlist -- makes the product claim a repository is inaccessible when
+	// it is merely uncountable.
+	RouteAccessBoundExceeded bool
+	RouteAccessDetail        string
 }
 
 type FirstRunView struct {

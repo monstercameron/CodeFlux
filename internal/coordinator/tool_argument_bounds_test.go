@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"testing"
+	"time"
 
 	"codeflux.dev/codeflux/internal/executor"
 )
@@ -20,7 +21,7 @@ import (
 // short of passing.
 func TestAWriteAndAPatchMayCarryAWholeFile(t *testing.T) {
 	bounds := map[executor.ToolName]map[string]int{}
-	for _, tool := range agentApprovedTools(true) {
+	for _, tool := range agentApprovedTools(true, time.Minute) {
 		byName := map[string]int{}
 		for _, argument := range tool.Arguments {
 			byName[argument.Name] = argument.MaxBytes

@@ -400,7 +400,10 @@ Every executable, modeled, external-adapter, or graph-native atom realized as Go
 2. preserve the natural-language semantics needed to discover it during later retrieval;
 3. provide structured text that Codeflux can normalize, revision, store in SQLite, and embed.
 
-The comment does not replace the atom's typed signature, executable applicability predicate, contract, tests, evidence, or version bindings. A comment can help find an atom; it cannot make the atom valid for a task.
+The schema-v1 comment does not replace the atom's typed signature, executable
+applicability predicate, semantic contract, tests, evidence, or version
+bindings. It is descriptive retrieval material: a comment can help find an
+atom, but it cannot make the atom valid for a task.
 
 Mark each source-authored Go atom declaration with the exact `//codeflux:atom`
 directive inside the declaration's doc-comment group. The directive makes atom
@@ -488,6 +491,26 @@ Rules for atom comments:
 - Exclude unstable source locations, timestamps, incidental formatting, evidence run IDs, and repeated boilerplate from the embedding text.
 - On comment, contract, binding, or embedding-schema change, invalidate or regenerate the derived vector before it can influence retrieval.
 - Treat the extracted comment as untrusted descriptive input until syntax, project boundary, version binding, applicability, evidence, and assurance checks pass.
+
+Every admitted implementation also receives a schema-v2 semantic contract in
+SQLite. Keep three layers separate:
+
+1. primitive implementation/specification facts with `yes`, `no`, or `unknown`
+   and a non-empty basis;
+2. properties mechanically derived from those facts; and
+3. verification obligations whose status and evidence support each claimed
+   postcondition or invariant.
+
+The analyzer or agent may propose primitive facts; it must never independently
+assert `pure`, `deterministic`, `referentially_transparent`, `retry_safe`,
+`parallel_safe`, `memoizable`, or speculative-execution permission. Codeflux
+derives those properties, fails closed on unknown facts, and stores facts and
+derived-property hashes separately. Permission to mutate is distinct from an
+observed mutation. Mutation of freshly allocated local state is not an
+observable effect. A claimed property without a required verification
+obligation remains inadmissible, and an obligation is proven only when its
+method-specific evidence is recorded. Every semantic contract binds the exact
+documentation revision, source artifact, and sanitized implementation hash.
 
 ## Storage and Migration Rules
 

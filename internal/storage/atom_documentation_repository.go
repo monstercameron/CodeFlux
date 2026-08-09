@@ -765,3 +765,45 @@ func scanAtomDocumentationRevision(row rowScanner, operation string) (AtomDocume
 	}
 	return record, nil
 }
+
+// AtomDocumentationField is one documented field as a reader sees it: the
+// canonical label, and either the written content or the stated reason there
+// is none.
+//
+// It exists because the surfaces that show an atom's documentation must not
+// each re-derive the nineteen labels and their order from the Document struct.
+// One list, one order, one place to change it.
+type AtomDocumentationField struct {
+	Label string
+	// None and Reason carry a field the author declared inapplicable and said
+	// why. That is not the same as an unwritten field, and rendering the two
+	// alike would turn "no effects, and here is why" into silence.
+	None   bool
+	Reason string
+	Text   string
+	Items  []string
+}
+
+// DocumentedFields returns one revision's fields in canonical order,
+// omitting only those the document never carried at all.
+//
+// A field the author marked None is KEPT: "Effects: none, this atom is pure"
+// is a claim, and dropping it would leave a reader unable to tell a pure atom
+// from an undocumented one.
+func DocumentedFields(revision AtomDocumentationRevision) []AtomDocumentationField {
+	specs := atomDocumentationFieldSpecs(revision.Document)
+	fields := make([]AtomDocumentationField, 0, len(specs))
+	for _, spec := range specs {
+		if spec.Value.IsEmpty() {
+			continue
+		}
+		fields = append(fields, AtomDocumentationField{
+			Label:  spec.Label,
+			None:   spec.Value.None,
+			Reason: spec.Value.Reason,
+			Text:   spec.Value.Text,
+			Items:  append([]string(nil), spec.Value.Items...),
+		})
+	}
+	return fields
+}

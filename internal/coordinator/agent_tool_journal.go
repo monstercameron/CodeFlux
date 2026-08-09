@@ -260,17 +260,23 @@ func (journal *agentToolJournal) attributionOf(
 
 // agentToolResultState maps a tool result onto the closed durable vocabulary.
 func agentToolResultState(result executor.ToolResult) storage.AgentToolResultState {
-	switch {
-	case result.Cancelled:
+	switch result.State {
+	case "cancelled":
+		if result.TimedOut {
+			// A timed-out effect may have crossed its boundary before the
+			// deadline was observed, so cancellation would claim too much.
+			return storage.AgentToolResultOutcomeUnknown
+		}
 		return storage.AgentToolResultCancelled
-	case result.TimedOut:
-		// A tool that ran out of time may or may not have had its effect. The
-		// vocabulary has a word for exactly that, and calling it a failure
-		// would claim knowledge nobody has.
+	case "outcome-unknown":
 		return storage.AgentToolResultOutcomeUnknown
-	case result.ExitCode == 0:
+	case "succeeded":
 		return storage.AgentToolResultSucceeded
-	default:
+	case "failed":
 		return storage.AgentToolResultFailed
+	default:
+		// PersistToolResult is downstream of the loop's state validator. Keep
+		// an unexpected direct caller conservative rather than inventing success.
+		return storage.AgentToolResultOutcomeUnknown
 	}
 }

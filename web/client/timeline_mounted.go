@@ -94,8 +94,11 @@ func mountedAuthoritativeTimeline(
 			return nil
 		}
 		base := projectionState.Get()
-		trusted := base.Snapshot().Session
-		if trusted.SessionID != thread.SessionID() || trusted.ThreadID != thread.ID() {
+		// Everything held is discarded when the conversation changes, so two
+		// sessions' events can never reach one timeline (FE-003). Now that the
+		// rail can serve another repository's threads, this path is reachable
+		// in ordinary use rather than only in principle.
+		if sessionSwitchRequiresReset(base, thread.ID(), thread.SessionID()) {
 			feedState.Set(timeline.MessageFeed{})
 			eventState.Set(timeline.State{})
 			reviewOpen.Set(false)

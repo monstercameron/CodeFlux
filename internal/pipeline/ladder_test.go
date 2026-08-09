@@ -1,45 +1,21 @@
 package pipeline
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
 
-// TestTheDefaultLadderClimbsEffortBeforeModel is the cost argument, pinned.
-//
-// Raising effort bills more tokens at the rate already in force; changing
-// model raises the rate on every token. A ladder that reached for the
-// expensive model before exhausting the cheap one would pay the higher rate to
-// learn something the cheaper rung could have taught, on every request that
-// needed more than the first rung.
-func TestTheDefaultLadderClimbsEffortBeforeModel(t *testing.T) {
-	ladder := DefaultLadder()
-	if len(ladder) < 2 {
-		t.Fatalf("the default ladder has %d rung(s)", len(ladder))
+// TestTheDefaultLadderClimbsCapabilityAtLowEffort pins the shipped policy.
+func TestTheDefaultLadderClimbsCapabilityAtLowEffort(t *testing.T) {
+	want := []string{
+		Rung{Model: ModelLuna, Effort: EffortLow}.String(),
+		Rung{Model: ModelTerra, Effort: EffortLow}.String(),
+		Rung{Model: ModelSol, Effort: EffortLow}.String(),
+		Rung{Model: ModelSol, Effort: EffortHigh}.String(),
 	}
-	first, err := ParseRung(ladder[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Model != ModelLuna || first.Effort != EffortLow {
-		t.Errorf("runs start on %s, not the cheapest rung", ladder[0])
-	}
-	// Every rung on the cheap model comes before every rung on the dear one.
-	sawExpensive := false
-	for _, named := range ladder {
-		rung, parseErr := ParseRung(named)
-		if parseErr != nil {
-			t.Fatal(parseErr)
-		}
-		if rung.Model == ModelSol {
-			sawExpensive = true
-			continue
-		}
-		if sawExpensive {
-			t.Errorf("%s comes after a rung on the expensive model, so the "+
-				"ladder pays the higher rate before exhausting the cheap one",
-				named)
-		}
+	if got := DefaultLadder(); !slices.Equal(got, want) {
+		t.Fatalf("default ladder = %v, want %v", got, want)
 	}
 }
 

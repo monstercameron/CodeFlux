@@ -45,7 +45,8 @@ func TestM22_128_DocumentationCoversEveryDiagnosticSurface(t *testing.T) {
 	// Every inspectable entity must be named.
 	for _, entity := range []string{
 		"task", "run", "event", "approval", "checkpoint", "plan",
-		"memory-artifact", "graph-revision",
+		"memory-artifact", "graph-revision", "atom-implementation",
+		"atom-semantic-contract",
 	} {
 		if !strings.Contains(document, entity) {
 			t.Fatalf("docs/developing.md does not name the %q inspection entity", entity)

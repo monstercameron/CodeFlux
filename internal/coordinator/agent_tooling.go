@@ -8,6 +8,7 @@ import (
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/redact"
+	"codeflux.dev/codeflux/internal/storage"
 )
 
 // PolicyAuthorityRouter decides what one proposed tool call is allowed to do.
@@ -23,8 +24,26 @@ type PolicyAuthorityRouter struct {
 	// under. They are recorded on every decision so a run's authorizations can
 	// be read back against the exact policy that granted them, rather than
 	// against whatever the policy says today.
-	revision uint64
-	digest   string
+	revision  uint64
+	digest    string
+	decisions []storage.PermissionDecision
+}
+
+// ConfigureDurableDecisions installs exact user authority read from SQLite.
+func (router *PolicyAuthorityRouter) ConfigureDurableDecisions(
+	decisions []storage.PermissionDecision,
+) error {
+	if router == nil {
+		return errors.New("authority router is unavailable")
+	}
+	for _, decision := range decisions {
+		if decision.TaskID != router.policy.TaskID ||
+			(decision.Decision != "granted" && decision.Decision != "denied") {
+			return errors.New("durable permission decision does not belong to the router task")
+		}
+	}
+	router.decisions = append([]storage.PermissionDecision(nil), decisions...)
+	return nil
 }
 
 // NewPolicyAuthorityRouter binds a router to one task's policy.
@@ -50,6 +69,28 @@ func (router *PolicyAuthorityRouter) RouteTool(
 	classification, err := executor.ClassifyAuthority(request, router.policy)
 	if err != nil {
 		return agentloop.ToolAuthorization{}, err
+	}
+	if classification.Outcome == executor.OutcomeApprovalRequired {
+		actionSHA := executor.ActionSHA256(request)
+		for _, decision := range router.decisions {
+			if decision.ActionSHA256 != actionSHA || decision.ToolName != string(request.Name) ||
+				decision.Capability != string(classification.Capability) {
+				continue
+			}
+			switch decision.Decision {
+			case "denied":
+				classification.Outcome = executor.OutcomeDenied
+				classification.Reason = "exact durable user authority was denied"
+			case "granted":
+				if decision.GrantMode != nil && *decision.GrantMode == string(executor.GrantAllowOnce) && decision.Used {
+					continue
+				}
+				classification.Outcome = executor.OutcomeTaskScoped
+				classification.MatchedGrantID = decision.ID
+				classification.Reason = "exact durable user authority was granted"
+			}
+			break
+		}
 	}
 	return agentloop.ToolAuthorization{
 		Classification: classification,

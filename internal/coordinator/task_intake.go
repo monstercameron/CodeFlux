@@ -129,24 +129,41 @@ func (service *TaskPreflightService) IntakeTask(
 		return TaskIntakeResult{}, err
 	}
 
-	taskID, err := domain.NewTaskID()
-	if err != nil {
-		return TaskIntakeResult{}, err
+	var task storage.Task
+	if request.RequestMessageID != nil {
+		existing, found, findErr := service.store.GetTaskByRequestMessage(ctx, *request.RequestMessageID)
+		if findErr != nil {
+			return TaskIntakeResult{}, findErr
+		}
+		if found {
+			if existing.ThreadID != thread.ID || existing.RepositoryID != thread.RepositoryID ||
+				existing.State != domain.TaskStateDraft {
+				return TaskIntakeResult{}, fmt.Errorf(
+					"%w: request message is already bound to an incompatible task",
+					storage.ErrConflict)
+			}
+			task = existing
+			request.PolicyPreset = existing.PolicyPreset
+			request.ReasoningEffort = existing.ReasoningEffort
+			request.RiskLevel = existing.RiskLevel
+			request.RequiredAssurance = existing.RequiredAssurance
+		}
 	}
-	task, err := service.store.CreateTask(ctx, storage.CreateTask{
-		ID:                taskID,
-		ThreadID:          thread.ID,
-		RepositoryID:      thread.RepositoryID,
-		RequestMessageID:  request.RequestMessageID,
-		PolicyPreset:      request.PolicyPreset,
-		ReasoningEffort:   request.ReasoningEffort,
-		RiskLevel:         request.RiskLevel,
-		RequiredAssurance: request.RequiredAssurance,
-		SettingsRevision:  request.SettingsRevision,
-		IdempotencyKey:    request.IdempotencyKey,
-	})
-	if err != nil {
-		return TaskIntakeResult{}, err
+	if task.ID.IsZero() {
+		taskID, newErr := domain.NewTaskID()
+		if newErr != nil {
+			return TaskIntakeResult{}, newErr
+		}
+		task, err = service.store.CreateTask(ctx, storage.CreateTask{
+			ID: taskID, ThreadID: thread.ID, RepositoryID: thread.RepositoryID,
+			RequestMessageID: request.RequestMessageID,
+			PolicyPreset:     request.PolicyPreset, ReasoningEffort: request.ReasoningEffort,
+			RiskLevel: request.RiskLevel, RequiredAssurance: request.RequiredAssurance,
+			SettingsRevision: request.SettingsRevision, IdempotencyKey: request.IdempotencyKey,
+		})
+		if err != nil {
+			return TaskIntakeResult{}, err
+		}
 	}
 
 	// The hard budget is NOT supplied by the caller: ForecastTask

@@ -21,6 +21,7 @@ type taskPreflightStore interface {
 	GetThread(context.Context, domain.ThreadID) (storage.Thread, error)
 	CreateTask(context.Context, storage.CreateTask) (storage.Task, error)
 	GetTask(context.Context, domain.TaskID) (storage.Task, error)
+	GetTaskByRequestMessage(context.Context, domain.MessageID) (storage.Task, bool, error)
 
 	RecordExecutionPolicy(
 		context.Context,
@@ -111,11 +112,11 @@ type ForecastedTask struct {
 	// task's fingerprint (M21-073): the bounded set of eligible memory
 	// items, or Retrieval.FellBack == true when nothing was eligible -- a
 	// normal outcome, already durably recorded, never an error. A caller
-	// that finds Retrieval.Eligible non-empty and goes on to use, adapt, or
-	// reject one of those items must call
-	// TaskPreflightService.RecordMemoryInfluence afterward: ForecastTask
-	// itself never does, because retrieval and influence are different
-	// facts.
+	// ForecastTask itself never records influence, because retrieval and
+	// influence are different facts. The worker reloads this set durably,
+	// presents it to the implementation loop, and records only the loop's
+	// explicit completion-turn used/adapted/rejected report against its
+	// episode.
 	Retrieval retrieval.PreWorkGateResult
 }
 

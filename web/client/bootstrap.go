@@ -28,6 +28,14 @@ type bootstrapEnvelope struct {
 	SelectedRepositoryID *codefluxv1.StableIdentity `json:"selected_repository_id,omitempty"`
 	SelectedWorkspaceID  *codefluxv1.StableIdentity `json:"selected_workspace_id,omitempty"`
 	RouteAccess          routeAccessEnvelope        `json:"route_access"`
+	// RouteAccessBoundExceeded and RouteAccessError report that the server
+	// could not compute the accessible-identity allowlist at all, because the
+	// database holds more identities than the bounded read will ever return
+	// (FE-009). The allowlist in RouteAccess is then the last one that could
+	// be computed, which is a stale answer that will never refresh -- so the
+	// client must say so rather than route on it.
+	RouteAccessBoundExceeded bool   `json:"route_access_bound_exceeded,omitempty"`
+	RouteAccessError         string `json:"route_access_error,omitempty"`
 }
 
 // routeAccessEnvelope contains identifiers only. Repository paths, thread
@@ -203,15 +211,16 @@ func restorationContext(
 	compatible bool,
 ) (routes.RestorationContext, error) {
 	context := routes.RestorationContext{
-		Authenticated:          true,
-		Compatible:             compatible,
-		FirstRunComplete:       envelope.RouteAccess.FirstRunComplete,
-		OpenRepositoryID:       identityOrZeroRepository(envelope.SelectedRepositoryID),
-		OpenThreadID:           identityOrZeroThread(envelope.SelectedThreadID),
-		CoordinatorAvailable:   true,
-		AccessibleRepositories: make(map[string]bool, len(envelope.RouteAccess.AccessibleRepositories)),
-		AccessibleThreads:      make(map[string]bool, len(envelope.RouteAccess.AccessibleThreads)),
-		ArchivedThreads:        make(map[string]bool, len(envelope.RouteAccess.ArchivedThreads)),
+		Authenticated:            true,
+		Compatible:               compatible,
+		FirstRunComplete:         envelope.RouteAccess.FirstRunComplete,
+		OpenRepositoryID:         identityOrZeroRepository(envelope.SelectedRepositoryID),
+		OpenThreadID:             identityOrZeroThread(envelope.SelectedThreadID),
+		CoordinatorAvailable:     true,
+		RouteAccessBoundExceeded: envelope.RouteAccessBoundExceeded,
+		AccessibleRepositories:   make(map[string]bool, len(envelope.RouteAccess.AccessibleRepositories)),
+		AccessibleThreads:        make(map[string]bool, len(envelope.RouteAccess.AccessibleThreads)),
+		ArchivedThreads:          make(map[string]bool, len(envelope.RouteAccess.ArchivedThreads)),
 	}
 	for _, identity := range envelope.RouteAccess.AccessibleRepositories {
 		if identity == nil || identity.GetKind() != codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_REPOSITORY {

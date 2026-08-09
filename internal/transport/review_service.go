@@ -81,6 +81,24 @@ type ReviewService struct {
 	editor    EditorOpenApplication
 	evidence  ReviewEvidenceApplication
 	mutations ReviewMutationApplication
+	artifacts TaskArtifactApplication
+}
+
+// ConfigureTaskArtifacts connects the reads that answer what a task produced.
+//
+// It is a separate step rather than a constructor argument for the same reason
+// ThreadApplication.ConfigureGraphProjection is: the existing review tests
+// build this service without a store, and requiring the dependency would make
+// every one of them carry a reader they never call. A service left
+// unconfigured refuses both artifact RPCs with Unimplemented, which is the
+// honest answer -- it says the coordinator cannot serve them rather than
+// returning an empty list that reads as "this task produced nothing".
+func (service *ReviewService) ConfigureTaskArtifacts(artifacts TaskArtifactApplication) error {
+	if service == nil || artifacts == nil {
+		return errors.New("a task artifact application is required")
+	}
+	service.artifacts = artifacts
+	return nil
 }
 
 // NewReviewService validates the implemented ReviewService dependencies.

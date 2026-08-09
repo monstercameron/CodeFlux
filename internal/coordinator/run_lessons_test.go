@@ -3,6 +3,10 @@ package coordinator
 import (
 	"strings"
 	"testing"
+
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/storage"
 )
 
 // TestALessonIsAnInstructionNotANarration is what makes a lesson worth the
@@ -40,19 +44,16 @@ func TestTheSameMistakeFromTwoRunsIsOneLesson(t *testing.T) {
 	}
 }
 
-// TestAnUnrecognisedGateIsObservedRatherThanInvented is the control.
+// TestAnUnrecognisedGateIsNotPromotedToMemory is the control.
 //
 // Inventing an imperative for a failure this does not recognise would be
 // guessing at a fix, and a confident wrong rule is worse in a prompt than a
-// plain observation. The fallback must still be usable, and must not pretend.
-func TestAnUnrecognisedGateIsObservedRatherThanInvented(t *testing.T) {
+// plain observation. The workflow ledger retains the event without polluting
+// the bounded preventive-memory context.
+func TestAnUnrecognisedGateIsNotPromotedToMemory(t *testing.T) {
 	statement := lessonStatement("some-future-gate", "the widget was blue", "")
-	if statement == "" {
-		t.Fatal("an unrecognised gate still taught the project something")
-	}
-	if !strings.Contains(statement, "the widget was blue") {
-		t.Errorf("the fallback should carry what the gate actually said: %q",
-			statement)
+	if statement != "" {
+		t.Fatalf("unrecognised gate produced project memory %q", statement)
 	}
 }
 
@@ -87,6 +88,8 @@ func TestAToolRefusalBecomesALesson(t *testing.T) {
 			"signature-drift"},
 		{"cmd/generated/main.go:85:13: undefined: strings", "missing-import"},
 		{"main.go:12:2: declared and not used: total", "unused-declaration"},
+		{"main.go — hunk 1 carries no context, so there is nothing to locate it by", "patch-context-drift"},
+		{"main.go — hunk 1 does not match anything in main.go", "patch-context-drift"},
 	} {
 		key, statement, ok := toolLessonFor(want.output)
 		if !ok {
@@ -99,6 +102,139 @@ func TestAToolRefusalBecomesALesson(t *testing.T) {
 		if statement == "" {
 			t.Errorf("%s produced an empty lesson", key)
 		}
+	}
+}
+
+func TestEveryRefusalSpellingForOneToolLessonIsAudited(t *testing.T) {
+	markers := toolLessonMarkers("patch-context-drift", "carries no context")
+	if len(markers) != 2 || markers[0] != "carries no context" ||
+		markers[1] != "does not match anything" {
+		t.Fatalf("patch-context markers = %#v", markers)
+	}
+}
+
+func TestOnlyDeterministicClassifierLessonsEnterPreventiveContext(t *testing.T) {
+	trusted := toolFailureLessons[0].statement
+	lessons := []storage.ProjectLesson{
+		{Statement: trusted},
+		{Statement: "A model guessed that this project prefers global mutable state."},
+	}
+	allowed := preventiveLessonStatements()
+	var presented []storage.ProjectLesson
+	for _, lesson := range lessons {
+		if allowed[strings.TrimSpace(lesson.Statement)] {
+			presented = append(presented, lesson)
+		}
+	}
+	if len(presented) != 1 || presented[0].Statement != trusted {
+		t.Fatalf("preventive lessons = %#v, want only exact classifier output", presented)
+	}
+	flight := preventiveLessonPreflight{considered: 2, presented: presented, refused: 1}
+	items := flight.contextItems()
+	if len(items) != 1 || items[0].Path != "verified-preventive-constraints" ||
+		!strings.Contains(items[0].ContentRedacted, trusted) ||
+		strings.Contains(items[0].ContentRedacted, "global mutable state") {
+		t.Fatalf("preventive context = %#v", items)
+	}
+}
+
+func TestPreventiveLessonPreflightQuarantinesTextWithoutWorkflowEvidence(t *testing.T) {
+	repositories, _ := mustOpenRetrievalRepositories(t)
+	projectID, repositoryID := mustCreateForecastFixtureProjectAndRepository(t, repositories)
+	trusted := toolFailureLessons[0].statement
+	for index, statement := range []string{
+		trusted,
+		"A model guessed that this project prefers global mutable state.",
+	} {
+		observation, err := domain.NewObservationHypothesisContent(repositoryID, statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := domain.NewObservationHypothesisMemoryContent(observation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifactID, err := domain.NewMemoryArtifactID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		revisionID, err := domain.NewMemoryArtifactRevisionID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repositories.CreateMemoryArtifact(t.Context(), storage.CreateMemoryArtifact{
+			ArtifactID: artifactID, RevisionID: revisionID, ProjectID: projectID,
+			Content: content, IdempotencyKey: "preventive-lesson-" + string(rune('a'+index)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execution := AgentExecution{repositories: repositories}
+	flight := execution.loadPreventiveLessons(t.Context(), agentScope{
+		projectID: projectID, repositoryID: repositoryID,
+		requirement: "change a Go file safely",
+	})
+	if flight.considered != 2 || len(flight.presented) != 0 || flight.refused != 2 {
+		t.Fatalf("preventive preflight = %#v", flight)
+	}
+	if len(flight.audit) != 2 {
+		t.Fatalf("memory audit = %#v, want both unsupported rows reviewed", flight.audit)
+	}
+}
+
+func TestPreventiveLessonPreflightRequiresMatchingPersistedWorkflowLog(t *testing.T) {
+	repositories, _ := mustOpenRetrievalRepositories(t)
+	projectID, repositoryID := mustCreateForecastFixtureProjectAndRepository(t, repositories)
+	taskID, err := domain.NewTaskID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCreateForecastFixtureTask(t, repositories, projectID, repositoryID, taskID)
+	if _, err := repositories.RecordPipelineStageResult(t.Context(), storage.RecordPipelineStage{
+		TaskID: taskID, Attempt: 1, Stage: pipeline.StageAssembly,
+		State: pipeline.StateFailed, DetailRedacted: "the package did not compile",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	execution := AgentExecution{repositories: repositories}
+	scope := agentScope{projectID: projectID, repositoryID: repositoryID, taskID: taskID,
+		requirement: "build a Go package"}
+	execution.recordRunLesson(t.Context(), scope, "assembly", "the package did not compile", "")
+	flight := execution.loadPreventiveLessons(t.Context(), scope)
+	if flight.considered != 1 || len(flight.presented) != 1 || flight.refused != 0 {
+		t.Fatalf("evidence-backed preventive preflight = %#v", flight)
+	}
+	if got := flight.presented[0].Statement; got != sharpLessons["assembly"] {
+		t.Fatalf("presented lesson = %q, want %q", got, sharpLessons["assembly"])
+	}
+}
+
+func TestPreventiveLessonPreflightAcceptsAnAttemptSendBack(t *testing.T) {
+	ctx := t.Context()
+	execution, scope, taskID, _ := mustOpenRunEpisodeFixture(t)
+	hash := strings.Repeat("e", 64)
+	if _, err := execution.repositories.RecordTaskExactFingerprintBinding(ctx,
+		storage.RecordTaskExactFingerprintBinding{
+			TaskID: taskID, FingerprintSchemaVersion: 1, FingerprintHash: hash,
+		}); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode := execution.openRunEpisode(ctx, scope, taskID, runID, 1)
+	if episode.ID.IsZero() {
+		t.Fatal("expected an episode")
+	}
+	execution.recordAttemptTransition(ctx, episode, 1, "assembly",
+		"the package did not compile", "gpt-5.6-luna:low",
+		storage.EpisodeAttemptOutcomeSentBack)
+	execution.recordRunLesson(ctx, scope, "assembly", "the package did not compile", "")
+
+	flight := execution.loadPreventiveLessons(ctx, scope)
+	if flight.considered != 1 || len(flight.presented) != 1 || flight.refused != 0 {
+		t.Fatalf("attempt-backed preventive preflight = %#v", flight)
 	}
 }
 

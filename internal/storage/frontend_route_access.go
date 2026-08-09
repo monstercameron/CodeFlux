@@ -9,6 +9,17 @@ import (
 
 const maxFrontendRouteAccessIdentities = 10_000
 
+// ErrFrontendRouteAccessBoundExceeded reports that the database now holds
+// more identities than ReadFrontendRouteAccess will ever return -- a
+// permanent bound for the current database contents, not a transient read
+// failure. A caller must not treat it the way it treats an ordinary error:
+// a transient failure is safe to retry and safe to answer with a stale
+// cached document until it clears, but this bound does not clear on retry,
+// and serving a frozen document forever with no signal is the FE-009 defect
+// this error exists to make distinguishable (internal/frontendserver/handler.go).
+var ErrFrontendRouteAccessBoundExceeded = errors.New(
+	"frontend route access exceeds bounded identity limit")
+
 // FrontendRouteAccess is a bounded identifier-only snapshot used to validate a
 // browser-stored route. Canonical paths and thread content are deliberately
 // excluded.
@@ -82,7 +93,7 @@ func (repositories *Repositories) ReadFrontendRouteAccess(
 	for rows.Next() {
 		count++
 		if count > maxFrontendRouteAccessIdentities {
-			return FrontendRouteAccess{}, errors.New("frontend route access exceeds bounded identity limit")
+			return FrontendRouteAccess{}, ErrFrontendRouteAccessBoundExceeded
 		}
 		var kind, value, lifecycle, owner string
 		if err := rows.Scan(&kind, &value, &lifecycle, &owner); err != nil {

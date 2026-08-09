@@ -15,6 +15,8 @@ import (
 // storage. Application behaviour is covered end to end over real SQLite in
 // coordinator's TestLifecycleAdapter* tests.
 type lifecycleApplicationStub struct {
+	built             BuildPlanCommand
+	revised           RevisePlanCommand
 	approved          ApprovePlanCommand
 	approveErr        error
 	preflightRevision uint64
@@ -36,6 +38,71 @@ func (stub *lifecycleApplicationStub) CreateTaskFromRequirement(
 	stub.createCalled = true
 	stub.created = command
 	return stub.createdView, stub.createErr
+}
+
+func (stub *lifecycleApplicationStub) BuildTaskPlan(
+	_ context.Context, command BuildPlanCommand,
+) (PlanRevisionView, error) {
+	stub.built = command
+	return PlanRevisionView{TaskControlView: TaskControlView{
+		TaskID: command.TaskID, State: domain.TaskStateAwaitingPlanApproval,
+		Revision: command.ExpectedRevision + 2,
+	}, PlanRevision: 1, RequirementRevision: 1}, nil
+}
+
+func (stub *lifecycleApplicationStub) ReviseTaskPlan(
+	_ context.Context, command RevisePlanCommand,
+) (PlanRevisionView, error) {
+	stub.revised = command
+	revision := command.ExpectedPlanRevision
+	return PlanRevisionView{TaskControlView: TaskControlView{
+		TaskID: command.TaskID, State: domain.TaskStateAwaitingPlanApproval,
+		Revision: command.ExpectedTaskRevision,
+	}, PlanRevision: revision + 1, RequirementRevision: 1,
+		SupersedesRevision: &revision}, nil
+}
+
+func TestPlanRPCsDelegateExactRevisionAndMessageAuthority(t *testing.T) {
+	taskID, taskIdentity := mustTaskIdentity(t)
+	messageID, err := domain.NewMessageID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageIdentity, err := MessageIDToProto(messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &lifecycleApplicationStub{}
+	service := mustLifecycleService(t, stub)
+	taskRevision := uint64(4)
+	built, err := service.BuildPlan(t.Context(), &codefluxv1.BuildPlanRequest{
+		Control: &codefluxv1.MutationControl{IdempotencyKey: "build-plan", ExpectedRevision: &taskRevision},
+		TaskId:  taskIdentity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.built.TaskID != taskID || stub.built.ExpectedRevision != taskRevision ||
+		built.GetPlan().GetRevision() != 1 {
+		t.Fatalf("build delegation = %#v, response = %#v", stub.built, built)
+	}
+	revised, err := service.RevisePlan(t.Context(), &codefluxv1.RevisePlanRequest{
+		Control: &codefluxv1.MutationControl{IdempotencyKey: "revise-plan", ExpectedRevision: &taskRevision},
+		TaskId:  taskIdentity, ExpectedPlanRevision: 1, SourceMessageId: messageIdentity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.revised.TaskID != taskID || stub.revised.SourceMessageID != messageID ||
+		stub.revised.ExpectedPlanRevision != 1 || revised.GetPlan().GetSupersedesRevision() != 1 {
+		t.Fatalf("revise delegation = %#v, response = %#v", stub.revised, revised)
+	}
+	if _, err := service.RevisePlan(t.Context(), &codefluxv1.RevisePlanRequest{
+		Control: &codefluxv1.MutationControl{IdempotencyKey: "revise-no-plan", ExpectedRevision: &taskRevision},
+		TaskId:  taskIdentity, SourceMessageId: messageIdentity,
+	}); err == nil {
+		t.Fatal("RevisePlan accepted no expected plan revision")
+	}
 }
 
 func (stub *lifecycleApplicationStub) ApproveTaskPlan(

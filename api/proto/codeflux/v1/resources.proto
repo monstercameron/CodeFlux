@@ -27,6 +27,45 @@ message RepositorySummary {
   uint64 revision = 5;
 }
 
+// ProjectSummary is one listing row of the top of the hierarchy (FE-004).
+//
+// FE-004 requires a row to be worth reading and clickable, which means it
+// carries more than a name: the counts are what let a person tell 250 rows all
+// reading "Engine" apart, and they are the reason this is a summary rather than
+// a bare view.
+message ProjectSummary {
+  StableIdentity project_id = 1;
+  RedactedText name = 2;
+  // description is unset when nobody has ever set one, and set-but-empty when
+  // somebody saved an empty one. Those are different facts about a project and
+  // collapsing them would lose the distinction migration 000042 exists to keep.
+  optional RedactedText description = 3;
+  // metadata_json is the project's structured forward-compatible record,
+  // always a well-formed JSON object (defaulting to "{}"). Nothing defines
+  // what keys are meaningful inside it yet -- FE-005 names what eventually
+  // lives here and says explicitly not to build it now.
+  string metadata_json = 4;
+  ProjectCounts counts = 5;
+  uint64 revision = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+// ProjectCounts is what one project holds, so a listing row says something a
+// directory name cannot.
+//
+// Every count is a bounded indexed read on the server. A zero is a real answer
+// and is reported as one -- a project with no threads is a normal, and often
+// interesting, state.
+message ProjectCounts {
+  int64 repositories = 1;
+  int64 threads = 2;
+  int64 tasks = 3;
+  int64 artifacts = 4;
+  int64 registered_atoms = 5;
+  int64 memory_artifacts = 6;
+}
+
 message ThreadView {
   StableIdentity thread_id = 1;
   StableIdentity workspace_id = 2;
@@ -111,6 +150,18 @@ message TaskForecastView {
   google.protobuf.Timestamp price_captured_at = 13;
   repeated string uncertainty_reasons = 14;
   uint64 revision = 15;
+}
+
+// PlanRevisionView is the bounded approval projection of one immutable plan.
+// The detailed machine plan remains server-owned; clients receive the exact
+// revision and the redacted summary a person is being asked to approve.
+message PlanRevisionView {
+  StableIdentity task_id = 1;
+  uint64 revision = 2;
+  uint64 requirement_revision = 3;
+  RedactedText summary = 4;
+  bool approval_required = 5;
+  optional uint64 supersedes_revision = 6;
 }
 
 message BudgetView {

@@ -1,12 +1,53 @@
 package coordinator
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/providers"
 )
+
+type planningCaptureModel struct {
+	input agentloop.ModelInput
+}
+
+func (model *planningCaptureModel) Identity() providers.ModelIdentity {
+	return providers.ModelIdentity{Model: pipeline.ModelSol, Revision: "test"}
+}
+
+func (model *planningCaptureModel) ObserveThink(
+	_ context.Context, input agentloop.ModelInput,
+) (agentloop.ModelTurn, error) {
+	model.input = input
+	return agentloop.ModelTurn{
+		MessageRedacted: `{"behaviours":["Print exactly ok"],"files":[]}`,
+	}, nil
+}
+
+func TestLAD051PlannerReceivesTaskAsGoalNotAsGoverningInstruction(t *testing.T) {
+	model := &planningCaptureModel{}
+	execution := AgentExecution{
+		settings: pipeline.DefaultSettings(),
+		escalate: func(string) (agentloop.FixedModel, error) { return model, nil },
+	}
+	goal := "Create cmd/ok/main.go that prints exactly ok."
+	execution.planFromRequirement(context.Background(), "", goal)
+	if model.input.TaskGoal != goal {
+		t.Fatalf("planner task goal = %q", model.input.TaskGoal)
+	}
+	for _, item := range model.input.RepositoryContext {
+		if strings.Contains(item.ContentRedacted, goal) {
+			t.Fatal("the user task was merged into the governing planning instruction")
+		}
+		if !strings.Contains(item.ContentRedacted, "governing Codeflux ideal") {
+			t.Fatal("the planning instruction does not distinguish its governing ideal")
+		}
+	}
+}
 
 // TestPlanningAsksForBehavioursNotFiles pins what the request is for.
 //
@@ -15,13 +56,15 @@ import (
 // can independently be got wrong, because that is the list its tests have to
 // cover and the unit at which it can get feedback at all.
 func TestPlanningAsksForBehavioursNotFiles(t *testing.T) {
-	instruction := planningInstruction(
-		"Create cmd/wc/main.go that counts lines, words and bytes.")
+	instruction := planningInstruction()
 	for _, required := range []string{
+		"governing Codeflux ideal",
+		"not a feature request",
 		"distinct behaviours",
 		"could be got right while another",
 		"one behaviour per line",
-		"Create cmd/wc/main.go",
+		"observable success evidence",
+		"dependency",
 	} {
 		if !strings.Contains(instruction, required) {
 			t.Errorf("the planning request never says %q:\n%s",

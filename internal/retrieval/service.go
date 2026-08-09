@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/fingerprint"
@@ -78,6 +79,20 @@ type Service struct {
 	// the candidate set already discovered, never precede, reorder, or
 	// replace it (M21-167).
 	similarityHook func(ctx context.Context, input PreWorkGateInput) ([]similarityDiscovery, error)
+
+	// clock reads the current time, so EXT-006's duration bound can be tested
+	// without a test that actually waits. Nil means the real clock; NewService
+	// never sets it, and only this package's tests can, for the same reason
+	// similarityHook is shaped this way.
+	clock func() time.Time
+}
+
+// now is the service's clock, defaulting to the real one.
+func (service *Service) now() time.Time {
+	if service == nil || service.clock == nil {
+		return time.Now()
+	}
+	return service.clock()
 }
 
 // similarityDiscovery is the payload shape a future vector-similarity
@@ -115,6 +130,10 @@ type PreWorkGateInput struct {
 	// linkage) because a caller may want to retrieve before a task record
 	// is durably created.
 	TaskID domain.TaskID
+	// Budget bounds what this pass presents and how long it may run
+	// (EXT-006). The zero value takes the package defaults; a zero field
+	// within it means "unset", never "unlimited".
+	Budget RecallBudget
 	// Boundary is the explicit project-isolation predicate every retrieved
 	// candidate is checked against (AGENTS.md "Add explicit project-
 	// boundary predicates to memory, graph, vector, and retrieval
@@ -177,6 +196,13 @@ type PreWorkGateResult struct {
 	// normal outcome, never an error, and is durably recorded via
 	// storage.CreateMemoryRetrievalFallback before RunPreWorkGate returns.
 	FellBack bool
+	// BudgetStop names why presentation stopped short of every eligible
+	// candidate, or is empty when it did not (EXT-006).
+	//
+	// Reported rather than left to inference: a caller cannot tell a list that
+	// is all of the answer from a list that is as much of it as fitted, and the
+	// two justify different next moves.
+	BudgetStop RecallBudgetStop
 }
 
 // discoveredEntry accumulates every discovery channel that found the same
@@ -247,8 +273,20 @@ func (service *Service) RunPreWorkGate(ctx context.Context, input PreWorkGateInp
 	}
 
 	result := PreWorkGateResult{QueryID: input.QueryID}
+	budget := input.Budget.withDefaults()
+	deadline := service.now().Add(budget.MaximumDuration)
+	presentedCharacters := 0
 	rank := 0
 	for _, revisionID := range order {
+		// The duration bound stops the whole pass, not only presentation.
+		// Checked at the top of the iteration so the candidate that would have
+		// overrun is never half-recorded: each iteration writes a candidate row
+		// and possibly a decision row, and stopping between the two would leave
+		// a candidate the evidence cannot explain.
+		if service.now().After(deadline) {
+			result.BudgetStop = RecallBudgetStopDuration
+			break
+		}
 		rank++
 		entry := index[revisionID]
 		channels := sortedChannels(entry.channels)
@@ -290,10 +328,23 @@ func (service *Service) RunPreWorkGate(ctx context.Context, input PreWorkGateInp
 			continue
 		}
 
-		if len(result.Eligible) < MaximumPresentedItems {
+		// Presentation is bounded three ways; discovery and evaluation above
+		// are not, so Considered stays a complete count of what retrieval saw.
+		switch {
+		case result.BudgetStop != RecallBudgetStopNone:
+			// Already stopped presenting. Keep evaluating and recording.
+		case len(result.Eligible) >= budget.MaximumPresentedItems:
+			result.BudgetStop = RecallBudgetStopItems
+		default:
+			matchedText, cost := budget.truncateMatchedText(entry.matchedText)
+			if presentedCharacters+cost > budget.MaximumCharacters {
+				result.BudgetStop = RecallBudgetStopCharacters
+				break
+			}
+			presentedCharacters += cost
 			result.Eligible = append(result.Eligible, InfluentialMemoryItem{
 				CandidateID: candidateID, RevisionID: revisionID, Kind: entry.revision.Kind,
-				Channels: channels, MatchedText: entry.matchedText, decision: decision,
+				Channels: channels, MatchedText: matchedText, decision: decision,
 			})
 		}
 	}

@@ -3,9 +3,11 @@ package transport
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	codefluxv1 "codeflux.dev/codeflux/api/gen/codeflux/v1"
+	"codeflux.dev/codeflux/internal/atomcatalog"
 	"codeflux.dev/codeflux/internal/domain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,9 +31,19 @@ type codeCollectionFake struct {
 	contentErr   error
 	lastRead     CodeFileRead
 
-	registered     RegisteredAtomPage
-	registeredErr  error
-	lastRegistered CodeCollectionQuery
+	registered              RegisteredAtomPage
+	registeredErr           error
+	lastRegistered          CodeCollectionQuery
+	registeredInspection    RegisteredAtomInspection
+	registeredInspectionErr error
+	lastAtomInspection      RegisteredAtomQuery
+}
+
+func (fake *codeCollectionFake) InspectRegisteredAtom(
+	_ context.Context, query RegisteredAtomQuery,
+) (RegisteredAtomInspection, error) {
+	fake.lastAtomInspection = query
+	return fake.registeredInspection, fake.registeredInspectionErr
 }
 
 func (fake *codeCollectionFake) ListCodeFiles(
@@ -238,6 +250,109 @@ func TestInspectingADeclarationCarriesItsDocumentationUnchanged(t *testing.T) {
 	}
 	if len(response.GetImplements()) != 1 {
 		t.Fatalf("implements = %+v", response.GetImplements())
+	}
+}
+
+// FE-012: a catalog-seeded row's own identity must report as catalog-seeded,
+// and a freshly minted project identity must report as project-admitted, so
+// ListRegisteredAtoms has a correct, non-vacuous answer ready the moment
+// RegisteredAtomView gains a field to carry it.
+func TestRegisteredAtomProvenanceDistinguishesSeededFromAdmitted(t *testing.T) {
+	catalogEntry := atomcatalog.ControlFlowEntries()[0]
+	catalogID, err := catalogEntry.AtomID()
+	if err != nil {
+		t.Fatalf("derive catalog identity: %v", err)
+	}
+	if got := registeredAtomProvenance(catalogID.String()); got != AtomProvenanceCatalogSeeded {
+		t.Fatalf("catalog entry %q reported as %q, want %q",
+			catalogEntry.Name, got, AtomProvenanceCatalogSeeded)
+	}
+
+	projectAtomID, err := domain.NewAtomID()
+	if err != nil {
+		t.Fatalf("mint a project atom identity: %v", err)
+	}
+	if got := registeredAtomProvenance(projectAtomID.String()); got != AtomProvenanceProjectAdmitted {
+		t.Fatalf("a freshly minted project atom reported as %q, want %q",
+			got, AtomProvenanceProjectAdmitted)
+	}
+}
+
+// The boundary case that matters most: a project's own atom whose name and
+// documentation duplicate a catalog entry byte for byte must still report
+// project-admitted, because admission mints its identity with
+// domain.NewAtomID rather than deriving one from content the way the catalog
+// does. Confusing content similarity with identity is exactly the mistake
+// FE-012 exists to rule out; this proves registeredAtomProvenance decides by
+// identity, not by name or documentation text.
+func TestRegisteredAtomProvenanceIgnoresContentThatDuplicatesACatalogEntry(t *testing.T) {
+	catalogEntry := atomcatalog.ControlFlowEntries()[0] // "SequenceGraphStepsInControlOrder"
+
+	// A project atom whose row would carry catalogEntry.Name and
+	// catalogEntry.Purpose verbatim -- the content is identical, and only the
+	// identity differs, exactly as an admission pipeline that happened to
+	// reproduce the catalog's own wording would produce.
+	duplicateAtomID, err := domain.NewAtomID()
+	if err != nil {
+		t.Fatalf("mint a project atom identity: %v", err)
+	}
+	if duplicateAtomID.String() == "" || catalogEntry.Name == "" {
+		t.Fatal("test fixture is degenerate")
+	}
+
+	if got := registeredAtomProvenance(duplicateAtomID.String()); got != AtomProvenanceProjectAdmitted {
+		t.Fatalf("a project atom duplicating catalog content reported as %q, want %q",
+			got, AtomProvenanceProjectAdmitted)
+	}
+}
+
+// A malformed atom ID -- which storage should never hand back -- must not be
+// asserted as catalog-seeded, since that would be a worse false claim than
+// the one this ticket exists to fix.
+func TestRegisteredAtomProvenanceOnMalformedIdentity(t *testing.T) {
+	if got := registeredAtomProvenance("not-an-atom-id"); got != AtomProvenanceProjectAdmitted {
+		t.Fatalf("a malformed atom id reported as %q, want %q",
+			got, AtomProvenanceProjectAdmitted)
+	}
+}
+
+func TestInspectRegisteredAtomCarriesStoredImplementationText(t *testing.T) {
+	fake := &codeCollectionFake{registeredInspection: RegisteredAtomInspection{
+		Atom: RegisteredAtomRecord{AtomID: "atm_019fe288-c3fe-7f17-9ffe-4e190b86f3f9", Name: "ReserveFunds"},
+		Implementation: &RegisteredAtomImplementation{
+			ID: "aim_implementation", SourceArtifactID: "art_source",
+			DeclarationName: "ReserveFunds", Language: "go",
+			ImplementationHash: strings.Repeat("a", 64),
+			Source:             "func ReserveFunds() error { return nil }",
+		},
+		SemanticContract: &RegisteredAtomSemanticContract{
+			SchemaVersion: 2, FactsHash: strings.Repeat("b", 64),
+			DerivedPropertiesHash: strings.Repeat("c", 64), DerivationAlgorithmVersion: 1,
+			FactsJSON:             `{"identity":{"name":"ReserveFunds"}}`,
+			DerivedPropertiesJSON: `{"pure":true,"parallel_safe":true}`,
+		},
+	}}
+	service, identity := newCodeCollectionForTest(t, fake)
+	response, err := service.InspectRegisteredAtom(t.Context(),
+		&codefluxv1.InspectRegisteredAtomRequest{
+			RepositoryId: identity, AtomId: fake.registeredInspection.Atom.AtomID,
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	implementation := response.GetImplementation()
+	if implementation.GetDeclarationName() != "ReserveFunds" ||
+		implementation.GetSource().GetValue() != "func ReserveFunds() error { return nil }" ||
+		implementation.GetImplementationHash() != strings.Repeat("a", 64) {
+		t.Fatalf("stored implementation was not carried intact: %+v", implementation)
+	}
+	contract := response.GetSemanticContract()
+	if contract.GetSchemaVersion() != 2 ||
+		contract.GetFactsHash() != strings.Repeat("b", 64) ||
+		contract.GetDerivedPropertiesHash() != strings.Repeat("c", 64) ||
+		contract.GetFactsJson().GetValue() != `{"identity":{"name":"ReserveFunds"}}` ||
+		contract.GetDerivedPropertiesJson().GetValue() != `{"pure":true,"parallel_safe":true}` {
+		t.Fatalf("semantic contract was not carried intact: %+v", contract)
 	}
 }
 

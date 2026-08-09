@@ -235,6 +235,330 @@ var WorkspaceService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	ProjectService_ListProjects_FullMethodName          = "/codeflux.v1.ProjectService/ListProjects"
+	ProjectService_GetProject_FullMethodName            = "/codeflux.v1.ProjectService/GetProject"
+	ProjectService_SetProjectDescription_FullMethodName = "/codeflux.v1.ProjectService/SetProjectDescription"
+)
+
+// ProjectServiceClient is the client API for ProjectService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// ProjectService makes the top of the hierarchy addressable (FE-004).
+//
+// `projects` existed in the schema and nowhere in the product: no service
+// listed them, no route named one, and every repository-scoped surface reached
+// a project only by joining through a repository. A database holding many
+// projects is already producible -- the storage layer keys bootstrap on
+// canonical path, so distinct paths give distinct projects -- and the frontend
+// could show only the oldest one.
+//
+// The reads are bounded and cursor-paged. SetProjectDescription is the one
+// mutation, and it exists because FE-005's column is otherwise unreachable: a
+// listing whose only distinguishing field can never be written renders N rows
+// of a directory name, which is the defect FE-005 filed. Creating a project
+// from the browser is NOT here -- that is FE-011, decided as
+// `codeflux-dev approve-repository` plus WorkspaceService.OpenWorkspace, and
+// no RPC mints a grant.
+type ProjectServiceClient interface {
+	ListProjects(ctx context.Context, in *ListProjectsRequest, opts ...grpc.CallOption) (*ListProjectsResponse, error)
+	GetProject(ctx context.Context, in *GetProjectRequest, opts ...grpc.CallOption) (*GetProjectResponse, error)
+	SetProjectDescription(ctx context.Context, in *SetProjectDescriptionRequest, opts ...grpc.CallOption) (*SetProjectDescriptionResponse, error)
+}
+
+type projectServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewProjectServiceClient(cc grpc.ClientConnInterface) ProjectServiceClient {
+	return &projectServiceClient{cc}
+}
+
+func (c *projectServiceClient) ListProjects(ctx context.Context, in *ListProjectsRequest, opts ...grpc.CallOption) (*ListProjectsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListProjectsResponse)
+	err := c.cc.Invoke(ctx, ProjectService_ListProjects_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *projectServiceClient) GetProject(ctx context.Context, in *GetProjectRequest, opts ...grpc.CallOption) (*GetProjectResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetProjectResponse)
+	err := c.cc.Invoke(ctx, ProjectService_GetProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *projectServiceClient) SetProjectDescription(ctx context.Context, in *SetProjectDescriptionRequest, opts ...grpc.CallOption) (*SetProjectDescriptionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetProjectDescriptionResponse)
+	err := c.cc.Invoke(ctx, ProjectService_SetProjectDescription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ProjectServiceServer is the server API for ProjectService service.
+// All implementations must embed UnimplementedProjectServiceServer
+// for forward compatibility.
+//
+// ProjectService makes the top of the hierarchy addressable (FE-004).
+//
+// `projects` existed in the schema and nowhere in the product: no service
+// listed them, no route named one, and every repository-scoped surface reached
+// a project only by joining through a repository. A database holding many
+// projects is already producible -- the storage layer keys bootstrap on
+// canonical path, so distinct paths give distinct projects -- and the frontend
+// could show only the oldest one.
+//
+// The reads are bounded and cursor-paged. SetProjectDescription is the one
+// mutation, and it exists because FE-005's column is otherwise unreachable: a
+// listing whose only distinguishing field can never be written renders N rows
+// of a directory name, which is the defect FE-005 filed. Creating a project
+// from the browser is NOT here -- that is FE-011, decided as
+// `codeflux-dev approve-repository` plus WorkspaceService.OpenWorkspace, and
+// no RPC mints a grant.
+type ProjectServiceServer interface {
+	ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error)
+	GetProject(context.Context, *GetProjectRequest) (*GetProjectResponse, error)
+	SetProjectDescription(context.Context, *SetProjectDescriptionRequest) (*SetProjectDescriptionResponse, error)
+	mustEmbedUnimplementedProjectServiceServer()
+}
+
+// UnimplementedProjectServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedProjectServiceServer struct{}
+
+func (UnimplementedProjectServiceServer) ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListProjects not implemented")
+}
+func (UnimplementedProjectServiceServer) GetProject(context.Context, *GetProjectRequest) (*GetProjectResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetProject not implemented")
+}
+func (UnimplementedProjectServiceServer) SetProjectDescription(context.Context, *SetProjectDescriptionRequest) (*SetProjectDescriptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetProjectDescription not implemented")
+}
+func (UnimplementedProjectServiceServer) mustEmbedUnimplementedProjectServiceServer() {}
+func (UnimplementedProjectServiceServer) testEmbeddedByValue()                        {}
+
+// UnsafeProjectServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ProjectServiceServer will
+// result in compilation errors.
+type UnsafeProjectServiceServer interface {
+	mustEmbedUnimplementedProjectServiceServer()
+}
+
+func RegisterProjectServiceServer(s grpc.ServiceRegistrar, srv ProjectServiceServer) {
+	// If the following call panics, it indicates UnimplementedProjectServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&ProjectService_ServiceDesc, srv)
+}
+
+func _ProjectService_ListProjects_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListProjectsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).ListProjects(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_ListProjects_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).ListProjects(ctx, req.(*ListProjectsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ProjectService_GetProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).GetProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_GetProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).GetProject(ctx, req.(*GetProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ProjectService_SetProjectDescription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetProjectDescriptionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).SetProjectDescription(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_SetProjectDescription_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).SetProjectDescription(ctx, req.(*SetProjectDescriptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// ProjectService_ServiceDesc is the grpc.ServiceDesc for ProjectService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var ProjectService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "codeflux.v1.ProjectService",
+	HandlerType: (*ProjectServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListProjects",
+			Handler:    _ProjectService_ListProjects_Handler,
+		},
+		{
+			MethodName: "GetProject",
+			Handler:    _ProjectService_GetProject_Handler,
+		},
+		{
+			MethodName: "SetProjectDescription",
+			Handler:    _ProjectService_SetProjectDescription_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "codeflux/v1/product_api.proto",
+}
+
+const (
+	FrontendRouteService_ResolveRouteScope_FullMethodName = "/codeflux.v1.FrontendRouteService/ResolveRouteScope"
+)
+
+// FrontendRouteServiceClient is the client API for FrontendRouteService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// FrontendRouteService answers the route-scoped resolver question a browser
+// needs for the repository it is currently on, without embedding every
+// repository, thread, and session identity in the database into the served
+// document (FE-001, FE-009).
+type FrontendRouteServiceClient interface {
+	ResolveRouteScope(ctx context.Context, in *ResolveRouteScopeRequest, opts ...grpc.CallOption) (*ResolveRouteScopeResponse, error)
+}
+
+type frontendRouteServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewFrontendRouteServiceClient(cc grpc.ClientConnInterface) FrontendRouteServiceClient {
+	return &frontendRouteServiceClient{cc}
+}
+
+func (c *frontendRouteServiceClient) ResolveRouteScope(ctx context.Context, in *ResolveRouteScopeRequest, opts ...grpc.CallOption) (*ResolveRouteScopeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveRouteScopeResponse)
+	err := c.cc.Invoke(ctx, FrontendRouteService_ResolveRouteScope_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// FrontendRouteServiceServer is the server API for FrontendRouteService service.
+// All implementations must embed UnimplementedFrontendRouteServiceServer
+// for forward compatibility.
+//
+// FrontendRouteService answers the route-scoped resolver question a browser
+// needs for the repository it is currently on, without embedding every
+// repository, thread, and session identity in the database into the served
+// document (FE-001, FE-009).
+type FrontendRouteServiceServer interface {
+	ResolveRouteScope(context.Context, *ResolveRouteScopeRequest) (*ResolveRouteScopeResponse, error)
+	mustEmbedUnimplementedFrontendRouteServiceServer()
+}
+
+// UnimplementedFrontendRouteServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedFrontendRouteServiceServer struct{}
+
+func (UnimplementedFrontendRouteServiceServer) ResolveRouteScope(context.Context, *ResolveRouteScopeRequest) (*ResolveRouteScopeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveRouteScope not implemented")
+}
+func (UnimplementedFrontendRouteServiceServer) mustEmbedUnimplementedFrontendRouteServiceServer() {}
+func (UnimplementedFrontendRouteServiceServer) testEmbeddedByValue()                              {}
+
+// UnsafeFrontendRouteServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to FrontendRouteServiceServer will
+// result in compilation errors.
+type UnsafeFrontendRouteServiceServer interface {
+	mustEmbedUnimplementedFrontendRouteServiceServer()
+}
+
+func RegisterFrontendRouteServiceServer(s grpc.ServiceRegistrar, srv FrontendRouteServiceServer) {
+	// If the following call panics, it indicates UnimplementedFrontendRouteServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&FrontendRouteService_ServiceDesc, srv)
+}
+
+func _FrontendRouteService_ResolveRouteScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveRouteScopeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FrontendRouteServiceServer).ResolveRouteScope(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FrontendRouteService_ResolveRouteScope_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FrontendRouteServiceServer).ResolveRouteScope(ctx, req.(*ResolveRouteScopeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// FrontendRouteService_ServiceDesc is the grpc.ServiceDesc for FrontendRouteService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var FrontendRouteService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "codeflux.v1.FrontendRouteService",
+	HandlerType: (*FrontendRouteServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ResolveRouteScope",
+			Handler:    _FrontendRouteService_ResolveRouteScope_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "codeflux/v1/product_api.proto",
+}
+
+const (
 	ThreadService_CreateThread_FullMethodName  = "/codeflux.v1.ThreadService/CreateThread"
 	ThreadService_ListThreads_FullMethodName   = "/codeflux.v1.ThreadService/ListThreads"
 	ThreadService_GetThreadPage_FullMethodName = "/codeflux.v1.ThreadService/GetThreadPage"
@@ -529,6 +853,8 @@ var ThreadService_ServiceDesc = grpc.ServiceDesc{
 const (
 	TaskService_CreateTask_FullMethodName            = "/codeflux.v1.TaskService/CreateTask"
 	TaskService_GetTask_FullMethodName               = "/codeflux.v1.TaskService/GetTask"
+	TaskService_BuildPlan_FullMethodName             = "/codeflux.v1.TaskService/BuildPlan"
+	TaskService_RevisePlan_FullMethodName            = "/codeflux.v1.TaskService/RevisePlan"
 	TaskService_ApprovePlan_FullMethodName           = "/codeflux.v1.TaskService/ApprovePlan"
 	TaskService_StartTask_FullMethodName             = "/codeflux.v1.TaskService/StartTask"
 	TaskService_PauseTask_FullMethodName             = "/codeflux.v1.TaskService/PauseTask"
@@ -549,6 +875,8 @@ const (
 type TaskServiceClient interface {
 	CreateTask(ctx context.Context, in *CreateTaskRequest, opts ...grpc.CallOption) (*CreateTaskResponse, error)
 	GetTask(ctx context.Context, in *GetTaskRequest, opts ...grpc.CallOption) (*GetTaskResponse, error)
+	BuildPlan(ctx context.Context, in *BuildPlanRequest, opts ...grpc.CallOption) (*BuildPlanResponse, error)
+	RevisePlan(ctx context.Context, in *RevisePlanRequest, opts ...grpc.CallOption) (*RevisePlanResponse, error)
 	ApprovePlan(ctx context.Context, in *ApprovePlanRequest, opts ...grpc.CallOption) (*ApprovePlanResponse, error)
 	StartTask(ctx context.Context, in *StartTaskRequest, opts ...grpc.CallOption) (*StartTaskResponse, error)
 	PauseTask(ctx context.Context, in *PauseTaskRequest, opts ...grpc.CallOption) (*PauseTaskResponse, error)
@@ -585,6 +913,26 @@ func (c *taskServiceClient) GetTask(ctx context.Context, in *GetTaskRequest, opt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetTaskResponse)
 	err := c.cc.Invoke(ctx, TaskService_GetTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) BuildPlan(ctx context.Context, in *BuildPlanRequest, opts ...grpc.CallOption) (*BuildPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BuildPlanResponse)
+	err := c.cc.Invoke(ctx, TaskService_BuildPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) RevisePlan(ctx context.Context, in *RevisePlanRequest, opts ...grpc.CallOption) (*RevisePlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevisePlanResponse)
+	err := c.cc.Invoke(ctx, TaskService_RevisePlan_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -717,6 +1065,8 @@ func (c *taskServiceClient) SafeResumeRecovery(ctx context.Context, in *SafeResu
 type TaskServiceServer interface {
 	CreateTask(context.Context, *CreateTaskRequest) (*CreateTaskResponse, error)
 	GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error)
+	BuildPlan(context.Context, *BuildPlanRequest) (*BuildPlanResponse, error)
+	RevisePlan(context.Context, *RevisePlanRequest) (*RevisePlanResponse, error)
 	ApprovePlan(context.Context, *ApprovePlanRequest) (*ApprovePlanResponse, error)
 	StartTask(context.Context, *StartTaskRequest) (*StartTaskResponse, error)
 	PauseTask(context.Context, *PauseTaskRequest) (*PauseTaskResponse, error)
@@ -744,6 +1094,12 @@ func (UnimplementedTaskServiceServer) CreateTask(context.Context, *CreateTaskReq
 }
 func (UnimplementedTaskServiceServer) GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTask not implemented")
+}
+func (UnimplementedTaskServiceServer) BuildPlan(context.Context, *BuildPlanRequest) (*BuildPlanResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BuildPlan not implemented")
+}
+func (UnimplementedTaskServiceServer) RevisePlan(context.Context, *RevisePlanRequest) (*RevisePlanResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevisePlan not implemented")
 }
 func (UnimplementedTaskServiceServer) ApprovePlan(context.Context, *ApprovePlanRequest) (*ApprovePlanResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApprovePlan not implemented")
@@ -834,6 +1190,42 @@ func _TaskService_GetTask_Handler(srv interface{}, ctx context.Context, dec func
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TaskServiceServer).GetTask(ctx, req.(*GetTaskRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_BuildPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BuildPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).BuildPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_BuildPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).BuildPlan(ctx, req.(*BuildPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_RevisePlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevisePlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).RevisePlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_RevisePlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).RevisePlan(ctx, req.(*RevisePlanRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1068,6 +1460,14 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetTask",
 			Handler:    _TaskService_GetTask_Handler,
+		},
+		{
+			MethodName: "BuildPlan",
+			Handler:    _TaskService_BuildPlan_Handler,
+		},
+		{
+			MethodName: "RevisePlan",
+			Handler:    _TaskService_RevisePlan_Handler,
 		},
 		{
 			MethodName: "ApprovePlan",
@@ -1418,6 +1818,8 @@ const (
 	ReviewService_GetDiffSummary_FullMethodName      = "/codeflux.v1.ReviewService/GetDiffSummary"
 	ReviewService_GetValidationReport_FullMethodName = "/codeflux.v1.ReviewService/GetValidationReport"
 	ReviewService_GetEvidenceReport_FullMethodName   = "/codeflux.v1.ReviewService/GetEvidenceReport"
+	ReviewService_ListTaskArtifacts_FullMethodName   = "/codeflux.v1.ReviewService/ListTaskArtifacts"
+	ReviewService_GetTaskArtifact_FullMethodName     = "/codeflux.v1.ReviewService/GetTaskArtifact"
 	ReviewService_AcceptChange_FullMethodName        = "/codeflux.v1.ReviewService/AcceptChange"
 	ReviewService_RequestRepair_FullMethodName       = "/codeflux.v1.ReviewService/RequestRepair"
 	ReviewService_RejectChange_FullMethodName        = "/codeflux.v1.ReviewService/RejectChange"
@@ -1432,6 +1834,16 @@ type ReviewServiceClient interface {
 	GetDiffSummary(ctx context.Context, in *GetDiffSummaryRequest, opts ...grpc.CallOption) (*GetDiffSummaryResponse, error)
 	GetValidationReport(ctx context.Context, in *GetValidationReportRequest, opts ...grpc.CallOption) (*GetValidationReportResponse, error)
 	GetEvidenceReport(ctx context.Context, in *GetEvidenceReportRequest, opts ...grpc.CallOption) (*GetEvidenceReportResponse, error)
+	// ListTaskArtifacts lists the metadata for everything one task's runs wrote,
+	// bounded and paged like the collection reads elsewhere in this file.
+	// Content is never returned here -- only GetTaskArtifact returns content --
+	// so a listing scoped to one task cannot become an unbounded content dump.
+	ListTaskArtifacts(ctx context.Context, in *ListTaskArtifactsRequest, opts ...grpc.CallOption) (*ListTaskArtifactsResponse, error)
+	// GetTaskArtifact reads one artifact's sanitized content, identified by task
+	// and artifact together. An artifact that exists but belongs to a different
+	// task is refused identically to one that does not exist at all, so this
+	// cannot be used to enumerate another task's output by guessing IDs.
+	GetTaskArtifact(ctx context.Context, in *GetTaskArtifactRequest, opts ...grpc.CallOption) (*GetTaskArtifactResponse, error)
 	AcceptChange(ctx context.Context, in *AcceptChangeRequest, opts ...grpc.CallOption) (*AcceptChangeResponse, error)
 	RequestRepair(ctx context.Context, in *ReviewServiceRequestRepairRequest, opts ...grpc.CallOption) (*ReviewServiceRequestRepairResponse, error)
 	RejectChange(ctx context.Context, in *RejectChangeRequest, opts ...grpc.CallOption) (*RejectChangeResponse, error)
@@ -1471,6 +1883,26 @@ func (c *reviewServiceClient) GetEvidenceReport(ctx context.Context, in *GetEvid
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetEvidenceReportResponse)
 	err := c.cc.Invoke(ctx, ReviewService_GetEvidenceReport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) ListTaskArtifacts(ctx context.Context, in *ListTaskArtifactsRequest, opts ...grpc.CallOption) (*ListTaskArtifactsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTaskArtifactsResponse)
+	err := c.cc.Invoke(ctx, ReviewService_ListTaskArtifacts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) GetTaskArtifact(ctx context.Context, in *GetTaskArtifactRequest, opts ...grpc.CallOption) (*GetTaskArtifactResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTaskArtifactResponse)
+	err := c.cc.Invoke(ctx, ReviewService_GetTaskArtifact_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1534,6 +1966,16 @@ type ReviewServiceServer interface {
 	GetDiffSummary(context.Context, *GetDiffSummaryRequest) (*GetDiffSummaryResponse, error)
 	GetValidationReport(context.Context, *GetValidationReportRequest) (*GetValidationReportResponse, error)
 	GetEvidenceReport(context.Context, *GetEvidenceReportRequest) (*GetEvidenceReportResponse, error)
+	// ListTaskArtifacts lists the metadata for everything one task's runs wrote,
+	// bounded and paged like the collection reads elsewhere in this file.
+	// Content is never returned here -- only GetTaskArtifact returns content --
+	// so a listing scoped to one task cannot become an unbounded content dump.
+	ListTaskArtifacts(context.Context, *ListTaskArtifactsRequest) (*ListTaskArtifactsResponse, error)
+	// GetTaskArtifact reads one artifact's sanitized content, identified by task
+	// and artifact together. An artifact that exists but belongs to a different
+	// task is refused identically to one that does not exist at all, so this
+	// cannot be used to enumerate another task's output by guessing IDs.
+	GetTaskArtifact(context.Context, *GetTaskArtifactRequest) (*GetTaskArtifactResponse, error)
 	AcceptChange(context.Context, *AcceptChangeRequest) (*AcceptChangeResponse, error)
 	RequestRepair(context.Context, *ReviewServiceRequestRepairRequest) (*ReviewServiceRequestRepairResponse, error)
 	RejectChange(context.Context, *RejectChangeRequest) (*RejectChangeResponse, error)
@@ -1557,6 +1999,12 @@ func (UnimplementedReviewServiceServer) GetValidationReport(context.Context, *Ge
 }
 func (UnimplementedReviewServiceServer) GetEvidenceReport(context.Context, *GetEvidenceReportRequest) (*GetEvidenceReportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetEvidenceReport not implemented")
+}
+func (UnimplementedReviewServiceServer) ListTaskArtifacts(context.Context, *ListTaskArtifactsRequest) (*ListTaskArtifactsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTaskArtifacts not implemented")
+}
+func (UnimplementedReviewServiceServer) GetTaskArtifact(context.Context, *GetTaskArtifactRequest) (*GetTaskArtifactResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTaskArtifact not implemented")
 }
 func (UnimplementedReviewServiceServer) AcceptChange(context.Context, *AcceptChangeRequest) (*AcceptChangeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AcceptChange not implemented")
@@ -1644,6 +2092,42 @@ func _ReviewService_GetEvidenceReport_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ReviewServiceServer).GetEvidenceReport(ctx, req.(*GetEvidenceReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_ListTaskArtifacts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTaskArtifactsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).ListTaskArtifacts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_ListTaskArtifacts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).ListTaskArtifacts(ctx, req.(*ListTaskArtifactsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_GetTaskArtifact_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTaskArtifactRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).GetTaskArtifact(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_GetTaskArtifact_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).GetTaskArtifact(ctx, req.(*GetTaskArtifactRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1756,6 +2240,14 @@ var ReviewService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetEvidenceReport",
 			Handler:    _ReviewService_GetEvidenceReport_Handler,
+		},
+		{
+			MethodName: "ListTaskArtifacts",
+			Handler:    _ReviewService_ListTaskArtifacts_Handler,
+		},
+		{
+			MethodName: "GetTaskArtifact",
+			Handler:    _ReviewService_GetTaskArtifact_Handler,
 		},
 		{
 			MethodName: "AcceptChange",
@@ -2743,12 +3235,13 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	CodeCollectionService_ListCodePackages_FullMethodName    = "/codeflux.v1.CodeCollectionService/ListCodePackages"
-	CodeCollectionService_ListCodeSymbols_FullMethodName     = "/codeflux.v1.CodeCollectionService/ListCodeSymbols"
-	CodeCollectionService_InspectCodeSymbol_FullMethodName   = "/codeflux.v1.CodeCollectionService/InspectCodeSymbol"
-	CodeCollectionService_ListCodeFiles_FullMethodName       = "/codeflux.v1.CodeCollectionService/ListCodeFiles"
-	CodeCollectionService_ReadCodeFile_FullMethodName        = "/codeflux.v1.CodeCollectionService/ReadCodeFile"
-	CodeCollectionService_ListRegisteredAtoms_FullMethodName = "/codeflux.v1.CodeCollectionService/ListRegisteredAtoms"
+	CodeCollectionService_ListCodePackages_FullMethodName      = "/codeflux.v1.CodeCollectionService/ListCodePackages"
+	CodeCollectionService_ListCodeSymbols_FullMethodName       = "/codeflux.v1.CodeCollectionService/ListCodeSymbols"
+	CodeCollectionService_InspectCodeSymbol_FullMethodName     = "/codeflux.v1.CodeCollectionService/InspectCodeSymbol"
+	CodeCollectionService_ListCodeFiles_FullMethodName         = "/codeflux.v1.CodeCollectionService/ListCodeFiles"
+	CodeCollectionService_ReadCodeFile_FullMethodName          = "/codeflux.v1.CodeCollectionService/ReadCodeFile"
+	CodeCollectionService_ListRegisteredAtoms_FullMethodName   = "/codeflux.v1.CodeCollectionService/ListRegisteredAtoms"
+	CodeCollectionService_InspectRegisteredAtom_FullMethodName = "/codeflux.v1.CodeCollectionService/InspectRegisteredAtom"
 )
 
 // CodeCollectionServiceClient is the client API for CodeCollectionService service.
@@ -2781,6 +3274,15 @@ type CodeCollectionServiceClient interface {
 	// declares it. Without this the persisted catalog has no reader outside the
 	// coordinator, and every surface reports the collection as empty.
 	ListRegisteredAtoms(ctx context.Context, in *ListRegisteredAtomsRequest, opts ...grpc.CallOption) (*ListRegisteredAtomsResponse, error)
+	// InspectRegisteredAtom reads ONE registered atom's full documentation.
+	//
+	// The listing carries a purpose and nothing else, because a listing that
+	// shipped nineteen fields per row would ship a project's whole documentation
+	// corpus to draw a list of names. The other eighteen fields are persisted and
+	// were reachable from no surface at all: selecting an atom showed one field of
+	// nineteen and three empty labels where a file location would go, for an atom
+	// that has no file.
+	InspectRegisteredAtom(ctx context.Context, in *InspectRegisteredAtomRequest, opts ...grpc.CallOption) (*InspectRegisteredAtomResponse, error)
 }
 
 type codeCollectionServiceClient struct {
@@ -2851,6 +3353,16 @@ func (c *codeCollectionServiceClient) ListRegisteredAtoms(ctx context.Context, i
 	return out, nil
 }
 
+func (c *codeCollectionServiceClient) InspectRegisteredAtom(ctx context.Context, in *InspectRegisteredAtomRequest, opts ...grpc.CallOption) (*InspectRegisteredAtomResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InspectRegisteredAtomResponse)
+	err := c.cc.Invoke(ctx, CodeCollectionService_InspectRegisteredAtom_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CodeCollectionServiceServer is the server API for CodeCollectionService service.
 // All implementations must embed UnimplementedCodeCollectionServiceServer
 // for forward compatibility.
@@ -2881,6 +3393,15 @@ type CodeCollectionServiceServer interface {
 	// declares it. Without this the persisted catalog has no reader outside the
 	// coordinator, and every surface reports the collection as empty.
 	ListRegisteredAtoms(context.Context, *ListRegisteredAtomsRequest) (*ListRegisteredAtomsResponse, error)
+	// InspectRegisteredAtom reads ONE registered atom's full documentation.
+	//
+	// The listing carries a purpose and nothing else, because a listing that
+	// shipped nineteen fields per row would ship a project's whole documentation
+	// corpus to draw a list of names. The other eighteen fields are persisted and
+	// were reachable from no surface at all: selecting an atom showed one field of
+	// nineteen and three empty labels where a file location would go, for an atom
+	// that has no file.
+	InspectRegisteredAtom(context.Context, *InspectRegisteredAtomRequest) (*InspectRegisteredAtomResponse, error)
 	mustEmbedUnimplementedCodeCollectionServiceServer()
 }
 
@@ -2908,6 +3429,9 @@ func (UnimplementedCodeCollectionServiceServer) ReadCodeFile(context.Context, *R
 }
 func (UnimplementedCodeCollectionServiceServer) ListRegisteredAtoms(context.Context, *ListRegisteredAtomsRequest) (*ListRegisteredAtomsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRegisteredAtoms not implemented")
+}
+func (UnimplementedCodeCollectionServiceServer) InspectRegisteredAtom(context.Context, *InspectRegisteredAtomRequest) (*InspectRegisteredAtomResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InspectRegisteredAtom not implemented")
 }
 func (UnimplementedCodeCollectionServiceServer) mustEmbedUnimplementedCodeCollectionServiceServer() {}
 func (UnimplementedCodeCollectionServiceServer) testEmbeddedByValue()                               {}
@@ -3038,6 +3562,24 @@ func _CodeCollectionService_ListRegisteredAtoms_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CodeCollectionService_InspectRegisteredAtom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InspectRegisteredAtomRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CodeCollectionServiceServer).InspectRegisteredAtom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CodeCollectionService_InspectRegisteredAtom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CodeCollectionServiceServer).InspectRegisteredAtom(ctx, req.(*InspectRegisteredAtomRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CodeCollectionService_ServiceDesc is the grpc.ServiceDesc for CodeCollectionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -3068,6 +3610,10 @@ var CodeCollectionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRegisteredAtoms",
 			Handler:    _CodeCollectionService_ListRegisteredAtoms_Handler,
+		},
+		{
+			MethodName: "InspectRegisteredAtom",
+			Handler:    _CodeCollectionService_InspectRegisteredAtom_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

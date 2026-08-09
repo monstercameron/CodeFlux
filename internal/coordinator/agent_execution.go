@@ -242,15 +242,38 @@ func (execution *AgentExecution) Run(
 			))
 	}
 
+	// Gather verified reusable work before planning. The planner and the coding
+	// loop see the same bounded candidates, so a decomposition can preserve an
+	// existing atom boundary instead of discovering reuse only after rebuilding
+	// it. Advisory observations are deliberately absent here; docs/plan.md §31
+	// admits those only after their indexed gate has failed.
+	preflight := execution.runMemoryPreflight(ctx, scope)
+	verifiedMemory := execution.loadEligibleMemoryPreflight(ctx, taskID)
+	preventiveLessons := execution.loadPreventiveLessons(ctx, scope)
+	execution.say(ctx, scope, events.KindMessageFinal,
+		"Memory preflight: "+preflight.summary()+"; "+verifiedMemory.summary()+
+			"; "+preventiveLessons.summary()+".")
+	// Historical source is immutable for this run and independent of what the
+	// model will write. Prepare final exact-contract binding concurrently with
+	// planning and model work, while keeping its snapshot fixed before writes.
+	recallCandidates := execution.prepareRecallCandidatesAsync(ctx, scope)
+
 	// How the work is broken up is decided before anything is written, on the
 	// rung the settings name for it and no other. It does not climb: there is
 	// nothing to climb from, and a decomposition that misses a behaviour is
 	// paid for on every rung, on every attempt, by work that cannot recover it.
-	steps, planningNote := execution.planFromRequirement(ctx, scope.worktree, scope.requirement)
+	preworkContext := append(preflight.contextItems(), verifiedMemory.contextItems()...)
+	preworkContext = append(preworkContext, preventiveLessons.contextItems()...)
+	steps, planningNote := execution.planFromRequirement(
+		ctx, scope.worktree, scope.requirement, preworkContext)
+	steps = initialTaskPlanSteps(steps)
 	ledger.satisfied(ctx, pipeline.StageAtomicInstructions, planningNote,
 		map[string]any{
-			"planning_rung": execution.settings.PlanningRung,
-			"steps":         len(steps),
+			"planning_rung":      execution.settings.PlanningRung,
+			"steps":              len(steps),
+			"prework_reuse":      preflight.evidence(),
+			"verified_memory":    verifiedMemory.evidence(),
+			"preventive_lessons": preventiveLessons.evidence(),
 		})
 
 	// The diagram is built from the same facts the run produces, as it produces
@@ -270,6 +293,8 @@ func (execution *AgentExecution) Run(
 		execution.say(ctx, scope, events.KindMessageFinal,
 			"The plan could not be recorded, so this run will not be diagrammed: "+
 				planErr.Error())
+		ledger.failed(ctx, pipeline.StageAtomicInstructions, planErr.Error())
+		return planErr
 	}
 	// The run then adopts the recorded plan's own step identities. Two
 	// vocabularies for one plan meant every tool call, journal entry, and drawn
@@ -320,8 +345,11 @@ func (execution *AgentExecution) Run(
 		},
 	); bindErr != nil {
 		execution.say(ctx, scope, events.KindMessageFinal,
-			"This run could not be bound to its plan, so its durable tool "+
-				"record will be incomplete: "+bindErr.Error())
+			"This run could not be bound to its plan, so no model or tool work "+
+				"will begin: "+bindErr.Error())
+		ledger.failed(ctx, pipeline.StageAtomicInstructions,
+			"the run could not bind the exact plan: "+bindErr.Error())
+		return bindErr
 	}
 
 	tools, err := NewWorktreeToolExecutor(scope.worktree, execution.redactor, nil)
@@ -335,20 +363,16 @@ func (execution *AgentExecution) Run(
 	if err != nil {
 		return err
 	}
-	// The provider is registered before the first request is made against it.
-	// Every model request, and so every tool record, names the provider it was
-	// sent to and the configuration and rates in force at the time.
-	registration, registrationErr := execution.registerProvider(ctx)
-	if registrationErr != nil {
-		execution.say(ctx, scope, events.KindMessageFinal,
-			"This run's provider could not be registered, so its durable tool "+
-				"record will be incomplete: "+registrationErr.Error())
+	permissionDecisions, err := execution.repositories.ListPermissionDecisions(ctx, taskID)
+	if err != nil {
+		return fmt.Errorf("read durable tool authority: %w", err)
 	}
-	journal := newAgentToolJournal(execution.repositories, taskID, runID,
-		registration, execution.model.Identity())
+	if err := router.ConfigureDurableDecisions(permissionDecisions); err != nil {
+		return err
+	}
 	narrator := &narratingExecutor{
 		inner: tools, execution: execution, scope: scope, ctx: ctx,
-		journal: journal, worktree: scope.worktree,
+		worktree: scope.worktree,
 	}
 	// The loop is rebuilt rather than mutated when the run escalates: the model
 	// is a dependency it is constructed with, and reaching in to swap it would
@@ -375,7 +399,20 @@ func (execution *AgentExecution) Run(
 	); persistenceErr == nil {
 		planSteps = persistence
 	}
+	var journals []*agentToolJournal
 	buildLoop := func(model agentloop.FixedModel) (*agentloop.ExecutionLoop, error) {
+		// Registration and journaling belong to the selected model, not to the
+		// model the run happened to start on. A rebuilt loop after escalation
+		// must not write Terra/Sol actions under Luna's identity and prices.
+		registration, registrationErr := execution.registerProvider(ctx, model)
+		if registrationErr != nil {
+			return nil, fmt.Errorf("register the run provider before model I/O: %w",
+				registrationErr)
+		}
+		journal := newAgentToolJournal(execution.repositories, taskID, runID,
+			registration, model.Identity())
+		journals = append(journals, journal)
+		narrator.journal = journal
 		return agentloop.NewExecutionLoop(agentloop.LoopDependencies{
 			Model: model, Authority: router, Tools: narrator,
 			Journal: journal, PlanSteps: planSteps,
@@ -408,6 +445,7 @@ func (execution *AgentExecution) Run(
 	// what the last one broke, which is what a person would do.
 	var outcome agentloop.LoopOutcome
 	var assembled error
+	var assemblyStarted time.Time
 	// reviewed keeps the adversarial pass to one round. It asks a question no
 	// gate asks, and asking it every attempt would turn a bounded loop into an
 	// argument about taste.
@@ -429,6 +467,7 @@ func (execution *AgentExecution) Run(
 	caseRounds := 0
 	documentationRounds := 0
 	coverageRounds := 0
+	coverageFingerprint := ""
 	propertyRounds := 0
 	// adversarialRounds is how many times this run has been shown the ways it
 	// mishandles input nobody intended.
@@ -436,8 +475,10 @@ func (execution *AgentExecution) Run(
 	// mutationRounds is how many times this run has been shown the deliberate
 	// defects its tests did not notice.
 	mutationRounds := 0
-	// fuzzRounds is how many times this run has been asked for a fuzz target.
-	fuzzRounds := 0
+	// Target creation and executable finding repair have independent budgets:
+	// spending the former is what makes the latter possible.
+	fuzzTargetRounds := 0
+	fuzzRepairRounds := 0
 	// The circuit breaker's state: how many identical infrastructure failures
 	// have happened in a row, against what, and whether it has opened.
 	// carriedAdvisories are the criticisms this run will finish with rather
@@ -449,6 +490,7 @@ func (execution *AgentExecution) Run(
 	// a run resends the same prose and hopes.
 	reviewLedger := newFindingLedger()
 	unrecognisedLoopErrors := 0
+	unjustifiedDirectionRetries := 0
 	// The machinery's own allowance, separate from the work's and never
 	// refunded, and the ruling that ends the run when it is spent.
 	infrastructure := newInfrastructureBudget(time.Now())
@@ -488,6 +530,11 @@ func (execution *AgentExecution) Run(
 	// The findings this send-back is about, so the scope can be derived from
 	// them rather than from the gate's one word.
 	var roundFindings []adversarialFinding
+	// convergenceAsked overrides only the fingerprint input for a combined
+	// deterministic batch. The complete instruction is still narrated,
+	// learned, and sent to the model; this isolates compatible enrichment from
+	// the blocking-debt identity used to decide whether work is stalled.
+	convergenceAsked := ""
 
 	// The acceptance examples every instruction carries, so a run correcting
 	// one thing cannot quietly break the one thing that defines done.
@@ -623,7 +670,12 @@ func (execution *AgentExecution) Run(
 		// failure: "it did not compile", "the work was not finished". Two
 		// attempts that came back for the same reason are a repeat even when
 		// the surrounding list has moved on.
-		decision := progress.record(gate, because, instruction)
+		askedFingerprint := instruction
+		if convergenceAsked != "" {
+			askedFingerprint = convergenceAsked
+			convergenceAsked = ""
+		}
+		decision := progress.record(gate, because, askedFingerprint)
 		// A gate a project has pinned to a particular rung selects it for the
 		// attempt it is sending back, whatever the ladder has reached. It only
 		// ever moves upward, so a pin cannot undo an escalation a run earned.
@@ -635,20 +687,25 @@ func (execution *AgentExecution) Run(
 				", so the next attempt runs there"
 		}
 		outcome := storage.EpisodeAttemptOutcomeSentBack
+		nextModel := decision.Routed
+		if decision.Escalated != "" {
+			nextModel = decision.Escalated
+		}
 		switch {
-		case decision.Escalated != "" &&
-			execution.settings.NeedsApproval(decision.Escalated):
+		case nextModel != "" && execution.settings.NeedsApproval(nextModel):
 			// Stopped rather than climbed. There is no resume: the run ends
 			// here and is started again once the rung is allowed, which is
 			// stated plainly because a person told "waiting for approval"
 			// would reasonably expect it to carry on by itself.
-			awaitingApproval = decision.Escalated
+			awaitingApproval = nextModel
 			outcome = storage.EpisodeAttemptOutcomeAwaitingApproval
 			execution.say(ctx, scope, events.KindMessageFinal,
-				approvalRequest(decision.Escalated, gate, instruction, progress))
-		case decision.Escalated != "" && execution.escalate != nil:
-			outcome = storage.EpisodeAttemptOutcomeEscalated
-			stronger, buildErr := execution.escalate(decision.Escalated)
+				approvalRequest(nextModel, gate, instruction, progress))
+		case nextModel != "" && execution.escalate != nil:
+			if decision.Escalated != "" {
+				outcome = storage.EpisodeAttemptOutcomeEscalated
+			}
+			stronger, buildErr := execution.escalate(nextModel)
 			if buildErr != nil {
 				execution.say(ctx, scope, events.KindMessageFinal,
 					"This run is stuck and the stronger model could not be "+
@@ -689,22 +746,6 @@ func (execution *AgentExecution) Run(
 	// Intake, clarification and planning are decided once, above this loop.
 	// Sealing them here lets each later attempt carry them forward instead of
 	// recording them as never performed.
-	// What this project already knows, gathered before the run plans anything.
-	//
-	// Retrieval and registration both lived in recallKnownAtoms, which runs
-	// after the attempt loop has finished. A run was therefore told what it
-	// could have reused at the moment it could no longer use it, and the
-	// stage's report that the project held no earlier work was filed after the
-	// work had been rebuilt. Registration was implemented and worked; nothing
-	// read it in time for it to matter.
-	//
-	// Computed once rather than per attempt. What the project knows does not
-	// change while this run is working, and re-reading it every attempt would
-	// spend a query to be told the same thing.
-	preflight := execution.runMemoryPreflight(ctx, scope)
-	execution.say(ctx, scope, events.KindMessageFinal,
-		"Memory preflight: "+preflight.summary()+".")
-
 	ledger.sealPreAttemptStages()
 	for attempt := 1; progress.moreAttempts() && awaitingApproval == "" &&
 		!providerCircuit.Open; attempt++ {
@@ -813,6 +854,8 @@ func (execution *AgentExecution) Run(
 		// has finished. Gathered once above; shaped here into the decision the
 		// run has to make about each item.
 		context = append(context, preflight.contextItems()...)
+		context = append(context, verifiedMemory.contextItems()...)
+		context = append(context, preventiveLessons.contextItems()...)
 		// The files this attempt is going to change, in full, with the revision
 		// a patch is written against — and the tests beside them, which are
 		// what must still pass afterwards.
@@ -852,10 +895,12 @@ func (execution *AgentExecution) Run(
 			context = append(context, agentContextItem(
 				"work-this-attempt-must-do", failure))
 		}
+		attemptTreeBefore := producedTreeDigest(scope.worktree)
 		attemptOutcome, runErr := loop.Run(ctx, agentloop.LoopInput{
 			TaskID: taskID, RunID: runID, PlanApprovalID: approvalID,
 			WorktreePath: scope.worktree, PolicyRevision: 1,
 			PolicySHA256: strings.Repeat("0", 64),
+			TaskGoal:     strings.TrimSpace(scope.requirement),
 			Plan: agentloop.PlanProjection{
 				Revision: plan.Revision, RepositoryRevision: scope.revision,
 				Steps: steps,
@@ -890,7 +935,8 @@ func (execution *AgentExecution) Run(
 				narrator.lastTestFingerprint == "" ||
 					narrator.lastTestFingerprint !=
 						producedTreeDigest(scope.worktree) ||
-					anyStepWritesAFile(steps)),
+					anyStepWritesAFile(steps),
+				time.Duration(execution.settings.SuiteBudgetSeconds)*time.Second),
 			Limits: agentLoopLimits(maximumCost),
 		})
 		// A malformed turn is a mistake the model made, not a failure of the
@@ -991,6 +1037,33 @@ func (execution *AgentExecution) Run(
 			return runErr
 		}
 		outcome = attemptOutcome
+		if retryUnchangedDirectionAttempt(
+			attemptOutcome, attemptTreeBefore,
+			producedTreeDigest(scope.worktree), steps,
+		) && unjustifiedDirectionRetries < maximumUnjustifiedDirectionRetries {
+			unjustifiedDirectionRetries++
+			sendBack("implementation",
+				"the task was already checked for material ambiguity and has open write steps. No repository change was made, so do not ask for direction yet. Use one of the offered write tools on the first open implementation step; ask only after a concrete repository fact makes the requested outcome impossible or materially ambiguous.",
+				"it requested direction before attempting an unambiguous open step")
+			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+				"Attempt %d requested direction before trying an open write step. Trying again.",
+				attempt))
+			continue
+		}
+		if retryUnchangedLimitedAttempt(
+			attemptOutcome, attemptTreeBefore,
+			producedTreeDigest(scope.worktree), steps,
+		) {
+			sendBack("implementation",
+				"the attempt reached its loop limit without landing any planned file "+
+					"change. Read the rejected tool results, correct their syntax or "+
+					"arguments, and make one valid planned change before completing.",
+				"it made no valid worktree change")
+			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+				"Attempt %d reached its loop limit without a valid file change. Trying again.",
+				attempt))
+			continue
+		}
 
 		// Whatever the loop thinks, the code has to compile. Nothing checked
 		// that: a run whose model wrote Go that does not build reported
@@ -998,6 +1071,7 @@ func (execution *AgentExecution) Run(
 		// whoever tried to build it. The compiler's own output is what the
 		// next attempt is shown, because it names the file, the line, and the
 		// mistake better than any summary of it could.
+		assemblyStarted = ledger.clock()
 		assembled = execution.assemble(ctx, scope.worktree)
 		if assembled != nil {
 			sendBack("assembly",
@@ -1076,6 +1150,24 @@ func (execution *AgentExecution) Run(
 				attempt, acceptanceFailures[0]))
 			continue
 		}
+		shortcuts := acceptanceOutputShortcuts(
+			scope.worktree, scope.requirement, acceptanceExamples)
+		shortcuts = append(shortcuts, acceptanceInputShortcuts(
+			scope.worktree, scope.requirement, acceptanceExamples)...)
+		if len(shortcuts) > 0 {
+			instruction := "the program hardcodes data derived from an acceptance " +
+				"example instead of handling the caller's input:\n\n- " +
+				strings.Join(shortcuts, "\n- ") +
+				"\n\nRemove the shortcut. The same input path must compute both the " +
+				"example and other valid inputs. Preserve the passing tests and " +
+				"exact acceptance output."
+			sendBack("acceptance-overfit", instruction,
+				"it copied an acceptance answer into production output")
+			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+				"Attempt %d directly prints a derived acceptance answer. Removing the shortcut.",
+				attempt))
+			continue
+		}
 
 		// Compiles, tests pass, does what was asked. That is worth keeping
 		// before anything is allowed to refine it.
@@ -1088,6 +1180,64 @@ func (execution *AgentExecution) Run(
 		if err := checkpoint.capture(scope.worktree,
 			"compiled, tests passed, acceptance matched"); err != nil {
 			tracef("checkpoint", "could not capture: %v", err)
+		}
+
+		// Finish deterministic refinement before asking the critic to judge the
+		// candidate. These checks are local, repeatable, and already combined
+		// into one instruction. Reviewing first spends a provider round on a tree
+		// we already know cannot ship, then reviews its repair again before
+		// revealing the structural debt.
+		outstanding := execution.outstandingWork(
+			ctx, scope, caseRounds, documentationRounds, coverageRounds,
+			coverageFingerprint,
+			propertyRounds, adversarialRounds, mutationRounds,
+			fuzzTargetRounds, fuzzRepairRounds, true)
+		if outstanding.coverageFingerprint == "" {
+			// Clearing the debt ends the prior streak. If a later edit
+			// reintroduces the same locations, it is a regression and must be
+			// shown rather than hidden behind the old streak's backstop.
+			coverageFingerprint = ""
+			coverageRounds = 0
+		}
+		if outstanding.any() && progress.lastAttempt() {
+			unfinished = outstanding.summary
+		}
+		if outstanding.any() && !progress.lastAttempt() {
+			if outstanding.askedForCases {
+				caseRounds++
+			}
+			if outstanding.askedForDocumentation {
+				documentationRounds++
+			}
+			if outstanding.askedForCoverage {
+				if outstanding.coverageFingerprint != coverageFingerprint {
+					coverageFingerprint = outstanding.coverageFingerprint
+					coverageRounds = 0
+				}
+				coverageRounds++
+			}
+			if outstanding.askedForProperty {
+				propertyRounds++
+			}
+			if outstanding.askedForAdversarial {
+				adversarialRounds++
+			}
+			if outstanding.askedForMutation {
+				mutationRounds++
+			}
+			if outstanding.askedForFuzzTarget {
+				fuzzTargetRounds++
+			}
+			if outstanding.askedForFuzzRepair {
+				fuzzRepairRounds++
+			}
+			convergenceAsked = outstanding.convergenceReason()
+			sendBack(outstanding.convergenceGate(), outstanding.instruction,
+				outstanding.convergenceReason())
+			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+				"Attempt %d: %s Going back for all of it.",
+				attempt, outstanding.summary))
+			continue
 		}
 
 		// Blind spots are asked for once; defects are asked for until they are
@@ -1179,50 +1329,6 @@ func (execution *AgentExecution) Run(
 			}
 		}
 
-		// Reaching here means the suite ran and passed on the worktree as it
-		// stands now, which is a stronger fact than the narrator's flags: those
-		// record what the agent's own tool calls did, and the agent's last act
-		// is almost always a write.
-		outstanding := execution.outstandingWork(
-			ctx, scope, caseRounds, documentationRounds, coverageRounds,
-			propertyRounds, adversarialRounds, mutationRounds, fuzzRounds, true)
-		if outstanding.any() && progress.lastAttempt() {
-			// Out of attempts with work still owed. Saying so is the whole
-			// point: the run used to fall through here and report
-			// implementation-complete while its own ledger recorded the gate
-			// it had just named as failed, which is the run and the record
-			// disagreeing about the same fact.
-			unfinished = outstanding.summary
-		}
-		if outstanding.any() && !progress.lastAttempt() {
-			if outstanding.askedForCases {
-				caseRounds++
-			}
-			if outstanding.askedForDocumentation {
-				documentationRounds++
-			}
-			if outstanding.askedForCoverage {
-				coverageRounds++
-			}
-			if outstanding.askedForProperty {
-				propertyRounds++
-			}
-			if outstanding.askedForAdversarial {
-				adversarialRounds++
-			}
-			if outstanding.askedForMutation {
-				mutationRounds++
-			}
-			if outstanding.askedForFuzz {
-				fuzzRounds++
-			}
-			sendBack(outstanding.gate, outstanding.instruction, outstanding.because)
-			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
-				"Attempt %d: %s Going back for all of it.",
-				attempt, outstanding.summary))
-			continue
-		}
-
 		if outcome.Kind == agentloop.OutcomeImplementationComplete ||
 			outcome.Kind == agentloop.OutcomeValidationComplete {
 			// MEM-002: the attempt that ends the loop by satisfying it,
@@ -1294,6 +1400,7 @@ func (execution *AgentExecution) Run(
 				narrator.filesChangedSinceValidation = false
 				narrator.lastTestFingerprint = ""
 				narrator.lastFailure = ""
+				assemblyStarted = ledger.clock()
 				assembled = execution.assemble(ctx, scope.worktree)
 				execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 					"The last attempts left the work failing, so it was put back "+
@@ -1324,6 +1431,7 @@ func (execution *AgentExecution) Run(
 		if enriched := execution.enrichVerifiedWork(
 			ctx, scope, checkpoint,
 		); enriched > 0 {
+			assemblyStarted = ledger.clock()
 			assembled = execution.assemble(ctx, scope.worktree)
 		}
 	}
@@ -1331,9 +1439,15 @@ func (execution *AgentExecution) Run(
 	// The assembly gate. A run that cannot produce something that builds has
 	// not produced a program, whatever else it did, and everything downstream
 	// is a claim about a thing that does not exist.
-	compiles := ledger.require(ctx, pipeline.StageAssembly, assembled == nil,
+	compiles := assembled == nil
+	assemblyState := pipeline.StateFailed
+	if compiles {
+		assemblyState = pipeline.StateSatisfied
+	}
+	ledger.recordMeasured(ctx, pipeline.StageAssembly, assemblyState,
 		assemblyDetail(assembled),
-		map[string]any{"command": "go build ./...", "attempts": attempts})
+		map[string]any{"command": "go build ./...", "attempts": attempts},
+		assemblyStarted)
 	// What the run produced, and what it managed to check about it. These are
 	// deliberately separate: a program that exists is one claim, and a program
 	// whose tests were run is another, and a build that conflates them is how
@@ -1435,9 +1549,26 @@ func (execution *AgentExecution) Run(
 		compiles, verified,
 		map[bool]string{true: "run their checks", false: "record blocked"}[compiles])
 	execution.examineStructure(ctx, ledger, scope, compiles, verified)
+	ledger.beginSequentialMeasurement()
+	if len(preflight.presented) > 0 {
+		recorded, refused := execution.recordReportedAtomInfluence(
+			ctx, episode, &preflight, outcome.CompletionMessageRedacted)
+		execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+			"Atom influence: %d explicit action(s) recorded, %d left retrieved-only.",
+			recorded, refused))
+	}
 	if compiles {
-		recalled, registration := execution.recallKnownAtoms(
-			ctx, scope, scope.worktree)
+		recallStarted := time.Now()
+		recalled, registration := execution.recallKnownAtomsWithCandidates(
+			ctx, scope, scope.worktree, <-recallCandidates)
+		if recalled.Evidence == nil {
+			recalled.Evidence = map[string]any{}
+		}
+		recalled.Evidence["final_binding_elapsed_micros"] =
+			time.Since(recallStarted).Microseconds()
+		recalled.Evidence["prework_reuse"] = preflight.evidence()
+		recalled.Evidence["verified_memory"] = verifiedMemory.evidence()
+		recalled.Evidence["preventive_lessons"] = preventiveLessons.evidence()
 		ledger.decide(ctx, pipeline.StageRecall, recalled)
 		// Recorded through the ledger like every other stage. These two used to
 		// write their own rows directly and the ledger separately declared them
@@ -1456,6 +1587,13 @@ func (execution *AgentExecution) Run(
 	// is no while anything is still failing.
 	bundle, clean := execution.assembleEvidence(ctx, taskID, ledger.currentAttempt())
 	ledger.decide(ctx, pipeline.StageEvidenceBundle, bundle)
+	if len(verifiedMemory.presented) > 0 {
+		recorded, refused := execution.recordReportedInfluence(
+			ctx, episode, verifiedMemory, outcome.CompletionMessageRedacted)
+		execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+			"Memory influence: %d explicit action(s) recorded, %d left retrieved-only.",
+			recorded, refused))
+	}
 	// The completion floor and the refinement ceiling, kept apart.
 	//
 	// The floor is: it builds, its tests pass, and it does what was asked. A run
@@ -1506,10 +1644,12 @@ func (execution *AgentExecution) Run(
 		checkSkipAudit(ctx, execution.repositories, scope.taskID, ledger.currentAttempt()))
 
 	execution.reportGraphFailure(ctx, scope, recorder)
-	if journalErr := journal.Failure(); journalErr != nil {
-		execution.say(ctx, scope, events.KindMessageFinal,
-			"The work is done, but its durable tool record is incomplete: "+
-				journalErr.Error())
+	for _, journal := range journals {
+		if journalErr := journal.Failure(); journalErr != nil {
+			execution.say(ctx, scope, events.KindMessageFinal,
+				"The work is done, but its durable tool record is incomplete: "+
+					journalErr.Error())
+		}
 	}
 	// The ledger is completed before the run says it is finished. Left to the
 	// deferred sweep it closed *after* the final message, so anything reading
@@ -1579,6 +1719,58 @@ func (execution *AgentExecution) Run(
 	traceBlock("final", "how this run ended:", report)
 	execution.say(ctx, scope, events.KindMessageFinal, report)
 	return nil
+}
+
+// initialTaskPlanSteps gives a new task one bounded replacement of each file
+// in its chosen layout. In a shared project the path may exist because an
+// earlier task used the same conventional name for an unrelated program; file
+// existence alone does not make that old content this task's patch base. Later
+// attempts rebuild their steps from the files this task established and remain
+// patch-only.
+func initialTaskPlanSteps(steps []agentloop.PlanStep) []agentloop.PlanStep {
+	initial := append([]agentloop.PlanStep(nil), steps...)
+	for index := range initial {
+		if initial[index].Kind != agentloop.StepKindPatch {
+			continue
+		}
+		initial[index].Kind = agentloop.StepKindEdit
+		initial[index].CompletionTools = writeToolsFor(agentloop.StepKindEdit)
+	}
+	return initial
+}
+
+// retryUnchangedLimitedAttempt separates a model loop that completed no work
+// from a candidate that is ready for the delivery pipeline. Tool transactions
+// deliberately reject malformed writes without touching the tree. If every
+// attempted mutation was rejected, a limit-reached outcome is evidence that
+// the attempt ran out of conversation, not that the planned edit is complete.
+//
+// Equal empty digests are not evidence: producedTreeDigest uses an empty value
+// when it cannot read a tree, and an unreadable tree must continue to the
+// ordinary assembly checks rather than being mistaken for an unchanged one.
+func retryUnchangedLimitedAttempt(
+	outcome agentloop.LoopOutcome,
+	before string,
+	after string,
+	steps []agentloop.PlanStep,
+) bool {
+	return outcome.Kind == agentloop.OutcomeLimitReached &&
+		before != "" && before == after && anyStepWritesAFile(steps)
+}
+
+// retryUnchangedDirectionAttempt refuses to turn a model's unsupported request
+// for direction into the whole run's outcome. Clarification already ran before
+// this point. With open write steps and an unchanged readable tree, one bounded
+// retry is cheaper and more truthful than reporting that the user omitted a
+// decision no repository fact has shown to be necessary.
+func retryUnchangedDirectionAttempt(
+	outcome agentloop.LoopOutcome,
+	before string,
+	after string,
+	steps []agentloop.PlanStep,
+) bool {
+	return outcome.Kind == agentloop.OutcomeAwaitingDirection &&
+		before != "" && before == after && anyStepWritesAFile(steps)
 }
 
 // entityRevisions counts each projected entity's own revision.
@@ -1710,9 +1902,9 @@ func agentPermissionPolicy(
 // agentLoopLimits are the ceilings one run may not exceed.
 func agentLoopLimits(maximumCost providers.ExactAmount) agentloop.LoopLimits {
 	return agentloop.LoopLimits{
-		MaximumRounds: 16, MaximumToolCalls: 60, MaximumToolCallsPerRound: 6,
+		MaximumRounds: 8, MaximumToolCalls: 24, MaximumToolCallsPerRound: 4,
 		MaximumTokens: 600000, MaximumTokensPerRound: 150000,
-		MaximumWallClock: 12 * time.Minute, MaximumCost: maximumCost,
+		MaximumWallClock: 3 * time.Minute, MaximumCost: maximumCost,
 		MaximumIdenticalFailures: 3, MaximumContextItems: 20,
 		MaximumFactualEvents: 40, MaximumContextBytes: 400000,
 		MaximumResultBytes: 60000,
@@ -1843,12 +2035,23 @@ func newDefaultAgentModel(
 	named string,
 	style string,
 ) (agentloop.FixedModel, error) {
+	return newDefaultAgentModelWithTimeout(key, named, style, 0)
+}
+
+// newDefaultAgentModelWithTimeout builds the same model with a caller-owned
+// request bound. Zero deliberately retains openaimodel's production default.
+func newDefaultAgentModelWithTimeout(
+	key string,
+	named string,
+	style string,
+	timeout time.Duration,
+) (agentloop.FixedModel, error) {
 	rung, err := pipeline.ParseRung(named)
 	if err != nil {
 		return nil, err
 	}
-	perMillion := func(dollars int64) providers.ExactAmount {
-		amount, err := providers.NewExactAmount("USD", dollars, 1_000_000)
+	perMillionCents := func(cents int64) providers.ExactAmount {
+		amount, err := providers.NewExactAmount("USD", cents, 100_000_000)
 		if err != nil {
 			return providers.UnknownAmount("USD")
 		}
@@ -1859,23 +2062,26 @@ func newDefaultAgentModel(
 	// cost whichever model ran. The budget the product enforces would then be
 	// enforcing a number that stopped being true the moment a run escalated.
 	//
-	// Effort does not appear here, and that is the point of ordering the ladder
-	// the way it is: raising effort bills more tokens at the rate already in
-	// force, so the second rung costs more than the first without costing more
-	// per token. Changing model is what moves these numbers.
-	input, output := int64(2), int64(8)
-	if rung.Model == pipeline.ModelSol {
-		input, output = 10, 40
+	// Effort does not appear here: it changes how many reasoning tokens are
+	// used, while changing model changes these rates. The default ladder climbs
+	// all three models at low effort before raising Sol to high.
+	input, cached, cacheWrite, output := int64(100), int64(10), int64(125), int64(600)
+	switch rung.Model {
+	case pipeline.ModelTerra:
+		input, cached, cacheWrite, output = 200, 20, 250, 1200
+	case pipeline.ModelSol:
+		input, cached, cacheWrite, output = 500, 50, 625, 3000
 	}
 	return openaimodel.New(openaimodel.Options{
 		APIKey:         key,
 		Model:          rung.Model,
 		Effort:         rung.Effort,
 		StyleDirective: styleDirectiveFor(style),
+		Timeout:        timeout,
 		Price: providers.TokenPrice{
-			Input: perMillion(input), CachedInput: perMillion(input / 2),
-			CacheWrite: perMillion(input), Output: perMillion(output),
-			Reasoning: perMillion(output),
+			Input: perMillionCents(input), CachedInput: perMillionCents(cached),
+			CacheWrite: perMillionCents(cacheWrite), Output: perMillionCents(output),
+			Reasoning: perMillionCents(output),
 		},
 	})
 }
@@ -1926,6 +2132,18 @@ func adoptDurablePlanSteps(
 	for _, step := range steps {
 		if durable, present := plan.Steps[step.ID]; present {
 			step.ID = durable
+			// Durable storage calls every mutation an edit, while the live plan
+			// distinguishes an existing file because it must be changed by patch.
+			// Keep the narrower live contract and make it explicit in the step the
+			// model reads. Collapsing this to a whole-file edit let refinement
+			// rewrite every source and test file, repeatedly changing signatures
+			// that had already passed.
+			if step.Kind == agentloop.StepKindPatch {
+				step.SummaryRedacted = "Patch the existing file with apply-patch; " +
+					"apply-edit cannot complete this step. One apply-patch call " +
+					"changes exactly this one file; send every other file in its " +
+					"own call under that file's step. " + step.SummaryRedacted
+			}
 			adopted = append(adopted, step)
 			continue
 		}
@@ -1963,8 +2181,9 @@ type pricedModel interface {
 // registerProvider records the provider this run's model belongs to.
 func (execution *AgentExecution) registerProvider(
 	ctx context.Context,
+	model agentloop.FixedModel,
 ) (storage.RegisteredProvider, error) {
-	identity := execution.model.Identity()
+	identity := model.Identity()
 	registration := storage.EnsureProviderRegistration{
 		DisplayName:     identity.Provider.Provider,
 		ProviderType:    identity.Provider.Adapter,
@@ -1978,7 +2197,7 @@ func (execution *AgentExecution) registerProvider(
 		ModelIdentifier:  identity.Model,
 		ModelVersion:     identity.Revision,
 	}
-	if priced, declares := execution.model.(pricedModel); declares {
+	if priced, declares := model.(pricedModel); declares {
 		registration.Currency, registration.Prices = providerPrices(priced.Price())
 	}
 	return execution.repositories.EnsureProviderRegistration(ctx, registration)
@@ -2041,6 +2260,8 @@ const neutralStyleDirective = `Write complete, working code.
 - Report failures rather than discarding them. A caller must be able to tell a failure from a result.
 - Match the conventions already in the repository: its naming, its error handling, its comment density.
 - Prefer the clearest expression of the task over the shortest or the cleverest.
+- Keep command integration tests fast and bounded. Build a command once per test package and reuse the binary, or test most cases through an importable core plus one representative command boundary. Do not invoke go run separately for every test case.
+- Change an existing file with apply-patch, not by rewriting it. Write the patch as "*** Update File: <path>", then "@@", then the lines to remove prefixed "-", the lines to add prefixed "+", and enough unprefixed context to identify one location. One apply-patch call changes exactly one file: when production code and tests both need edits, issue a separate call for each file. Use the whole-file tool to create a file, and to replace one only when most of it is genuinely changing.
 
 Every function you write is finished only when all three of these are true:
 - It has a test that calls it directly, not merely through something else that uses it. Cover the cases where it refuses or returns nothing, not only the case where it works.
@@ -2074,7 +2295,6 @@ const FunctionalStyleDirective = `Write in a functional style.
 - Give the program a testable seam and test that, not main. Put the work in a function taking an io.Reader and an io.Writer and returning an error, and let main do nothing but wire os.Stdin, os.Stdout and os.Args to it and report failure. Tests then pass a strings.Reader and a bytes.Buffer, which cannot deadlock.
 - Never reassign os.Stdin or os.Stdout in a test. Swapping them for an os.Pipe and then reading to EOF blocks forever unless the write end is closed first, and a deferred close runs too late — that is a hang, not a failure, and it stops the run rather than reporting anything. The built program is already run against the acceptance examples, so a test never needs to fake standard input.
 - Assert that a failure happened, not what it was called. Unless the request states the wording of an error, a test must check that an error was returned, that it is the sentinel or type the code declares, and that no plausible-looking value came back with it. Never assert the exact text of a message the request did not specify: the wording is the implementation's to choose, a test that pins it fails the next time anyone rephrases it, and it turns a correct program into a failing one for a reason nobody asked about.
-- Change an existing file with apply-patch, not by rewriting it. A whole-file write to move ten lines replaces the other two thousand, and every one of them is a chance to drop a function, drift a signature, or reword an output literal by accident. Write the patch as "*** Update File: <path>", then "@@", then the lines to remove prefixed "-", the lines to add prefixed "+", and enough unprefixed lines around them to say where the change goes. Use the whole-file tool to create a file, and to replace one only when most of it is genuinely changing.
 - This is a house style, not a licence to invent machinery: use plain Go, and do not add abstractions the task does not need.`
 
 // validationDetail says what the run's own verification actually did.
@@ -2476,6 +2696,11 @@ func terminalReport(facts terminalFacts) string {
 // a genuinely broken machine still ends the run rather than spending its whole
 // budget rediscovering that it is broken.
 const maximumUnrecognisedLoopErrors = 2
+
+// One unsupported direction request gets a fresh attempt with an explicit
+// open-step instruction. A repeated request is allowed to surface: bounded
+// persistence must not become an infinite refusal to hear a real blocker.
+const maximumUnjustifiedDirectionRetries = 1
 
 // loopRefusalInstruction is what the next attempt is told when the loop refused
 // the last one for a reason of its own.

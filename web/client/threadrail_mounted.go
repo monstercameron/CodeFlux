@@ -26,13 +26,26 @@ import (
 const mountedThreadRailTimeout = 5 * time.Second
 
 type mountedThreadRailProps struct {
-	Envelope                 bootstrapEnvelope
-	Snapshot                 frontendstate.Snapshot
-	Route                    routes.Route
-	Mode                     primitives.Mode
+	Envelope frontendEnvelopeAndScopes
+	Snapshot frontendstate.Snapshot
+	Route    routes.Route
+	Mode     primitives.Mode
+
 	OnNavigate               func(routes.Route)
 	OnAuthoritativeSelection func(threadrail.Thread)
 	FirstPage                fetch.ResourceState[threadrail.State]
+}
+
+// frontendEnvelopeAndScopes pairs the served document with the scopes resolved
+// for the routes this page session has visited (FE-001, FE-002).
+//
+// They travel together because neither answers the rail's question alone: the
+// document says which repositories are authorized, and the resolver says which
+// workspace each one binds to. Passing only the document is what made the
+// workspace a page-lifetime constant.
+type frontendEnvelopeAndScopes struct {
+	Document bootstrapEnvelope
+	Scopes   routeScopeCache
 }
 
 type mountedThreadRailFirstPageSource struct {
@@ -41,11 +54,12 @@ type mountedThreadRailFirstPageSource struct {
 }
 
 func useMountedThreadRailFirstPage(
-	envelope bootstrapEnvelope,
+	envelope frontendEnvelopeAndScopes,
 	snapshot frontendstate.Snapshot,
 	route routes.Route,
 ) mountedThreadRailFirstPageSource {
-	scope, scopeErr := authorizedThreadRailScope(envelope, snapshot, route)
+	scope, scopeErr := authorizedThreadRailScope(
+		envelope.Document, snapshot, route, envelope.Scopes)
 	dependency := "unavailable"
 	if scopeErr == nil {
 		dependency = scope.repositoryID.String() + "|" + scope.workspaceID.String()
@@ -77,7 +91,8 @@ func useMountedThreadRailFirstPage(
 // falls back only when bootstrap lacks an authoritative scope or ThreadService
 // is unavailable; ordinary list failures remain visible retryable rail state.
 func mountedThreadRail(props mountedThreadRailProps) ui.Node {
-	scope, scopeErr := authorizedThreadRailScope(props.Envelope, props.Snapshot, props.Route)
+	scope, scopeErr := authorizedThreadRailScope(
+		props.Envelope.Document, props.Snapshot, props.Route, props.Envelope.Scopes)
 	initial := threadrail.State{}
 	if scopeErr == nil {
 		initial, scopeErr = threadrail.NewState(scope.repositoryID, scope.workspaceID)
@@ -90,7 +105,12 @@ func mountedThreadRail(props mountedThreadRailProps) ui.Node {
 		}
 	}
 	railState := ui.UseState(initial)
-	fallback := ui.UseState(scopeErr != nil)
+	// An unresolved scope is NOT a fallback. FE-001 moved the workspace answer
+	// off the boot document and onto an RPC, so there is now a render or two
+	// before it arrives -- and this state is initialised once, on the first
+	// render, which would latch "local preview" permanently for a scope that
+	// resolves a moment later. It is a wait, and it renders as one.
+	fallback := ui.UseState(scopeErr != nil && !errors.Is(scopeErr, errRouteScopeUnresolved))
 	fallbackReason := ui.UseState(threadRailFallbackReason(scopeErr))
 	transportMessage := ui.UseState("Loading threads from the local coordinator.")
 	createBusy := ui.UseState(false)
@@ -107,6 +127,9 @@ func mountedThreadRail(props mountedThreadRailProps) ui.Node {
 
 	if fallback.Get() {
 		return threadRailFallback(props, fallbackReason.Get())
+	}
+	if errors.Is(scopeErr, errRouteScopeUnresolved) {
+		return threadRailResolving(props)
 	}
 	if scopeErr != nil {
 		return threadRailFallback(props, threadRailFallbackReason(scopeErr))
@@ -355,6 +378,29 @@ func mountedThreadRail(props mountedThreadRailProps) ui.Node {
 			"authority-state": string(props.Snapshot.Session.Connection),
 		},
 	}, children...)
+}
+
+// threadRailResolving renders the moment between mount and the route resolver
+// answering.
+//
+// It is deliberately not threadRailFallback. The fallback says "local preview",
+// which is a claim about the coordinator being unusable; this is a claim about
+// one RPC being in flight, and saying the first about the second would report a
+// working product as broken every time a page loads.
+func threadRailResolving(props mountedThreadRailProps) ui.Node {
+	return html.Section(html.Props{
+		Aria: map[string]string{"label": "Thread navigation, resolving scope"},
+		Data: map[string]string{
+			"component": "mounted-thread-rail", "transport-mode": "resolving-route-scope",
+			"authority-state": string(props.Snapshot.Session.Connection),
+		},
+	},
+		threadRailTransportNotice(
+			"resolving-route-scope",
+			"Resolving this repository's workspace.",
+			props.Mode,
+		),
+	)
 }
 
 func threadRailFallback(props mountedThreadRailProps, reason string) ui.Node {

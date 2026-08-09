@@ -344,6 +344,41 @@ func TestEveryEntryCarriesItsProposalProvenance(t *testing.T) {
 	}
 }
 
+// FE-012: every catalog entry's own derived identity must report as seeded,
+// which is what lets a surface distinguish a shipped example from a project's
+// own admitted work using a fact the catalog already owns.
+func TestIsSeededAtomIDReportsExactlyTheCatalogsFixedSet(t *testing.T) {
+	for _, entry := range ControlFlowEntries() {
+		id, err := entry.AtomID()
+		if err != nil {
+			t.Fatalf("entry %d %q: derive atom ID: %v", entry.Ordinal, entry.Name, err)
+		}
+		if !IsSeededAtomID(id) {
+			t.Errorf("entry %d %q: its own derived identity was not reported as seeded",
+				entry.Ordinal, entry.Name)
+		}
+	}
+}
+
+// A freshly minted project identity must never report as catalog-seeded, or
+// every registered atom in every project would misreport as shipped.
+func TestIsSeededAtomIDRejectsAProjectMintedIdentity(t *testing.T) {
+	id, err := domain.NewAtomID()
+	if err != nil {
+		t.Fatalf("mint a project atom identity: %v", err)
+	}
+	if IsSeededAtomID(id) {
+		t.Fatal("a freshly minted project identity was reported as catalog-seeded")
+	}
+}
+
+// The zero value names no atom and must not be reported as seeded.
+func TestIsSeededAtomIDRejectsTheZeroValue(t *testing.T) {
+	if IsSeededAtomID(domain.AtomID{}) {
+		t.Fatal("the zero-value atom identity was reported as catalog-seeded")
+	}
+}
+
 type labelledField struct {
 	label string
 	value atomdoc.Field

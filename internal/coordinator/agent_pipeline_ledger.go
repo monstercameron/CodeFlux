@@ -173,9 +173,14 @@ func (ledger *pipelineLedger) beginAttempt(ctx context.Context) {
 
 	ledger.stageStarted = ledger.clock()
 	for stage, decided := range carried {
+		// This verdict is still true for the new attempt, but the work that
+		// established it was performed before the attempt began. Reusing its
+		// original start makes storage finish the copied row now and attributes
+		// the entire intervening repair round to a check that did not run.
+		// Carry the decision and evidence, but explicitly carry no measurement.
 		ledger.recordMeasured(
 			ctx, stage, decided.state, decided.detail,
-			decided.evidence, decided.started,
+			decided.evidence, time.Time{},
 		)
 	}
 }
@@ -195,6 +200,20 @@ func (ledger *pipelineLedger) currentAttempt() uint64 {
 		return 1
 	}
 	return ledger.attempt
+}
+
+// beginSequentialMeasurement resets the inferred sequential-stage clock after
+// a caller completes a concurrent frontier. Concurrent decisions carry their
+// own measured start times and deliberately do not advance stageStarted; if a
+// sequential stage follows without this boundary, its duration incorrectly
+// includes the whole frontier that preceded it.
+func (ledger *pipelineLedger) beginSequentialMeasurement() {
+	if ledger == nil {
+		return
+	}
+	ledger.mutex.Lock()
+	ledger.stageStarted = ledger.clock()
+	ledger.mutex.Unlock()
 }
 
 // record writes one stage outcome, stamping its start as the moment the

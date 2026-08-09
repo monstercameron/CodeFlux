@@ -2,13 +2,16 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"os/exec"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -31,6 +34,35 @@ type stageOutcome struct {
 	Skipped  bool
 	Detail   string
 	Evidence map[string]any
+}
+
+// verificationStageRunner gives deep checks an outer wall-clock/process-tree
+// boundary. Go's -timeout flag starts only after the test binary starts and
+// cannot bound a stuck build or go-command parent; raw exec.CommandContext on
+// Windows also leaves descendant-held pipes capable of blocking Wait forever.
+type verificationStageRunner func(
+	context.Context, string, string, []string, time.Duration,
+) (output string, succeeded bool, timedOut bool, err error)
+
+func directVerificationStageRunner(
+	ctx context.Context, worktree, _ string, arguments []string, timeout time.Duration,
+) (string, bool, bool, error) {
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	command := exec.CommandContext(deadline, "go", arguments...)
+	command.Dir = worktree
+	output, err := command.CombinedOutput()
+	return string(output), err == nil, errors.Is(deadline.Err(), context.DeadlineExceeded), nil
+}
+
+func (execution *AgentExecution) mediatedVerificationStageRunner(
+	ctx context.Context, worktree, stage string, arguments []string, timeout time.Duration,
+) (string, bool, bool, error) {
+	command := append([]string{"go"}, arguments...)
+	result, err := execution.runMediatedVerificationCommand(
+		ctx, worktree, worktree, stage, command, "", timeout,
+		goToolchainEnvironmentNames)
+	return result.Combined, result.Succeeded, result.TimedOut, err
 }
 
 // held builds a satisfied outcome.
@@ -206,16 +238,25 @@ func isHostPlatform(target platformTarget) bool {
 // correct one, and intermittent is the harder failure to find later. Repeating
 // it is the cheapest way to turn "the tests passed" into "the tests pass".
 func checkRepetition(ctx context.Context, worktree string) stageOutcome {
+	return checkRepetitionWithRunner(ctx, worktree, directVerificationStageRunner)
+}
+
+func checkRepetitionWithRunner(
+	ctx context.Context, worktree string, runner verificationStageRunner,
+) stageOutcome {
 	const runs = 3
 	outcomes := make([]bool, 0, runs)
+	timeouts := 0
 	for attempt := range runs {
-		command := exec.CommandContext(ctx, "go", "test", suiteTimeout, "-count=1", "./...")
-		command.Dir = worktree
 		// Each repetition is forced to actually run rather than be served from
 		// the build cache, which would make every repeat after the first a
 		// reading of the first one's answer.
-		_, err := command.CombinedOutput()
-		outcomes = append(outcomes, err == nil)
+		_, succeeded, timedOut, err := runner(ctx, worktree, "repetition",
+			[]string{"test", suiteTimeout, "-count=1", "./..."}, 75*time.Second)
+		outcomes = append(outcomes, err == nil && succeeded)
+		if timedOut {
+			timeouts++
+		}
 		_ = attempt
 	}
 	passes := 0
@@ -224,7 +265,12 @@ func checkRepetition(ctx context.Context, worktree string) stageOutcome {
 			passes++
 		}
 	}
-	evidence := map[string]any{"runs": runs, "passes": passes}
+	evidence := map[string]any{"runs": runs, "passes": passes, "timeouts": timeouts}
+	if timeouts > 0 {
+		return broke(fmt.Sprintf(
+			"%d of %d suite repetition(s) exceeded the 75s outer wall-clock bound",
+			timeouts, runs), evidence)
+	}
 	switch passes {
 	case runs:
 		return held(fmt.Sprintf("the suite passed all %d runs", runs), evidence)
@@ -280,6 +326,7 @@ var capabilityMeaning = map[string]string{
 func checkGlobalInvariants(
 	worktree string,
 	forbidden []string,
+	requirement ...string,
 ) stageOutcome {
 	files, err := producedGoFiles(worktree)
 	if err != nil {
@@ -327,6 +374,19 @@ func checkGlobalInvariants(
 	evidence := map[string]any{
 		"files_examined": len(files), "capabilities": named,
 		"declared_forbidden": forbidden, "exceeded": exceeded,
+	}
+	if len(requirement) > 0 && requiredPurePackageMinimum(requirement[0]) > 0 {
+		purity, purityErr := inspectRequiredPurePackages(worktree, requirement[0])
+		if purityErr != nil {
+			return broke("the required pure-package boundary could not be inspected: "+
+				purityErr.Error(), evidence)
+		}
+		for key, value := range purity.evidence() {
+			evidence[key] = value
+		}
+		if !purity.held() {
+			return broke(purity.failureDetail(), evidence)
+		}
 	}
 	if len(exceeded) > 0 {
 		return broke("the program takes capabilities this run declared it "+
@@ -384,7 +444,7 @@ const nonFunctionalTolerance = 1.5
 // suite that takes a minute the ratio dominates and this changes nothing; on a
 // suite that takes a third of a second the allowance dominates and the gate
 // stops reporting weather as a defect.
-const nonFunctionalFloor = 500 * time.Millisecond
+const nonFunctionalFloor = time.Second
 
 // nonFunctionalLimit is how long a suite may take before it counts as slower.
 func nonFunctionalLimit(baseline time.Duration) time.Duration {
@@ -407,10 +467,19 @@ func checkNonFunctional(
 	worktree string,
 	scope nonFunctionalScope,
 ) stageOutcome {
+	return checkNonFunctionalWithRunner(
+		ctx, worktree, scope, directVerificationStageRunner)
+}
+
+func checkNonFunctionalWithRunner(
+	ctx context.Context,
+	worktree string,
+	scope nonFunctionalScope,
+	runner verificationStageRunner,
+) stageOutcome {
 	started := time.Now()
-	command := exec.CommandContext(ctx, "go", "test", suiteTimeout, "-count=1", "./...")
-	command.Dir = worktree
-	_, err := command.CombinedOutput()
+	_, succeeded, timedOut, err := runner(ctx, worktree, "non-functional",
+		[]string{"test", suiteTimeout, "-count=1", "./..."}, 75*time.Second)
 	elapsed := time.Since(started)
 
 	host := runtime.GOOS + "/" + runtime.GOARCH
@@ -418,7 +487,10 @@ func checkNonFunctional(
 		"elapsed_ms": elapsed.Milliseconds(),
 		"host":       host,
 	}
-	if err != nil {
+	if timedOut {
+		return skipped("the suite exceeded the 75s outer wall-clock bound, so its duration measures a timeout rather than performance")
+	}
+	if err != nil || !succeeded {
 		return skipped("the suite did not pass, so its duration measures nothing")
 	}
 
@@ -469,6 +541,7 @@ func checkNonFunctional(
 	evidence["baseline_revision"] = baseline.RepositoryRevision
 	evidence["baseline_host"] = baseline.HostPlatform
 	evidence["tolerance"] = nonFunctionalTolerance
+	evidence["absolute_floor_ms"] = nonFunctionalFloor.Milliseconds()
 
 	// A baseline measured elsewhere compares two machines rather than two
 	// revisions, so it is reported and not enforced.
@@ -485,15 +558,18 @@ func checkNonFunctional(
 	evidence["limit_ms"] = limit.Milliseconds()
 	if elapsed > limit {
 		return broke(fmt.Sprintf(
-			"the suite took %s against a baseline of %s, past the %.1fx tolerance",
+			"the suite took %s against a baseline of %s, past the effective %s "+
+				"limit (the larger of %.1fx and %s absolute slack)",
 			elapsed.Round(time.Millisecond),
-			baseline.Elapsed.Round(time.Millisecond), nonFunctionalTolerance),
+			baseline.Elapsed.Round(time.Millisecond), limit.Round(time.Millisecond),
+			nonFunctionalTolerance, nonFunctionalFloor),
 			evidence)
 	}
 	return held(fmt.Sprintf(
-		"the suite completed in %s against a baseline of %s, within the %.1fx "+
-			"tolerance", elapsed.Round(time.Millisecond),
-		baseline.Elapsed.Round(time.Millisecond), nonFunctionalTolerance),
+		"the suite completed in %s against a baseline of %s, within the effective "+
+			"%s limit (the larger of %.1fx and %s absolute slack)",
+		elapsed.Round(time.Millisecond), baseline.Elapsed.Round(time.Millisecond),
+		limit.Round(time.Millisecond), nonFunctionalTolerance, nonFunctionalFloor),
 		evidence)
 }
 
@@ -511,21 +587,17 @@ type nonFunctionalScope struct {
 // than failed. One that has a boundary and no fuzz target has a gap, and the
 // gate says so instead of quietly passing.
 func checkFuzzing(ctx context.Context, worktree string) stageOutcome {
+	return checkFuzzingWithRunner(ctx, worktree, directVerificationStageRunner)
+}
+
+func checkFuzzingWithRunner(
+	ctx context.Context, worktree string, runner verificationStageRunner,
+) stageOutcome {
 	files, err := producedGoFiles(worktree)
 	if err != nil {
 		return broke("the produced source could not be read: "+err.Error(), nil)
 	}
-	targets := 0
-	for _, file := range files {
-		if !strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		body, readErr := os.ReadFile(filepath.Join(worktree, file))
-		if readErr != nil {
-			continue
-		}
-		targets += strings.Count(string(body), "func Fuzz")
-	}
+	targets := fuzzTargetsInFiles(worktree, files)
 	// Skipping whenever no target exists made the cheapest way to satisfy this
 	// stage writing no fuzzing at all, and no decoding boundary was ever
 	// enumerated (PIPE-014). The absence of a target is only a non-question
@@ -538,7 +610,8 @@ func checkFuzzing(ctx context.Context, worktree string) stageOutcome {
 	boundaryEvidence := map[string]any{
 		"decoding_boundaries":     boundaries,
 		"decoding_boundary_count": len(boundaries),
-		"fuzz_targets":            targets,
+		"fuzz_targets":            len(targets),
+		"fuzz_worker_limit":       fuzzWorkerLimit,
 		"boundary_detection_rule": "a decoding verb in the name, or a string/[]byte parameter with an error result",
 	}
 	if len(boundaries) == 0 {
@@ -546,7 +619,7 @@ func checkFuzzing(ctx context.Context, worktree string) stageOutcome {
 			"no decoding boundary was found in the produced source, so there is "+
 				"nothing for fuzzing to examine", boundaryEvidence)
 	}
-	if targets == 0 {
+	if len(targets) == 0 {
 		return broke(fmt.Sprintf(
 			"%d decoding boundary(ies) were produced and no fuzz target was "+
 				"written for any of them: %s",
@@ -572,40 +645,154 @@ func checkFuzzing(ctx context.Context, worktree string) stageOutcome {
 	// printed exactly what was asked and survived every hostile input, and the
 	// only stage that did not hold was this one, refusing to run at all.
 	packages := packagesHoldingFuzzTargets(worktree, files)
-	if len(packages) == 0 {
-		packages = []string{"./..."}
-	}
 	// The time budget is shared out rather than multiplied. Fuzzing every
 	// package for the full twenty seconds would make this stage's cost scale
 	// with a layout the run was encouraged to choose.
-	each := fuzzSecondsEach(len(packages))
-	deadline, cancel := context.WithTimeout(
-		ctx, time.Duration(len(packages))*time.Duration(each+10)*time.Second)
-	defer cancel()
-	for _, target := range packages {
-		command := exec.CommandContext(deadline,
-			"go", "test", "-run=^$", "-fuzz=.",
-			fmt.Sprintf("-fuzztime=%ds", each), target)
-		command.Dir = worktree
-		output, err := command.CombinedOutput()
-		if err == nil {
+	each := fuzzSecondsEach(len(targets))
+	retried := 0
+	recovered := 0
+	for _, target := range targets {
+		arguments := fuzzArguments(target, each)
+		output, succeeded, timedOut, err := runner(ctx, worktree, "atom-fuzz",
+			arguments, time.Duration(each+10)*time.Second)
+		if err == nil && succeeded {
 			continue
+		}
+		if timedOut {
+			boundaryEvidence["fuzz_result"] = "timeout"
+			return broke("fuzzing could not be run for "+target.Name+" in "+
+				target.Package+": the go command exceeded its outer wall-clock bound",
+				boundaryEvidence)
+		}
+		if err != nil {
+			boundaryEvidence["fuzz_result"] = "runner-error"
+			return broke("fuzzing could not be run for "+target.Name+" in "+
+				target.Package+": "+err.Error(), boundaryEvidence)
 		}
 		// A fuzzer that could not run has found nothing, and saying it did
 		// sends a run looking for a defect that was never reported. The two are
 		// different outcomes and the ledger has to tell them apart.
-		if why := fuzzingCouldNotRun(string(output)); why != "" {
-			return broke("fuzzing could not be run for "+target+": "+why,
+		if why := fuzzingCouldNotRun(output); why != "" {
+			boundaryEvidence["fuzz_result"] = "execution-refusal"
+			return broke("fuzzing could not be run for "+target.Name+" in "+
+				target.Package+": "+why,
 				boundaryEvidence)
 		}
-		return broke("fuzzing found a failing input in "+target+": "+
-			firstLineOf(strings.TrimSpace(string(output))), boundaryEvidence)
+
+		// Go fuzzing is itself a multi-process workload. On a busy Windows
+		// host a worker can disappear while the coordinator is gathering or
+		// minimizing a corpus input, leaving behind a testdata/fuzz entry that
+		// passes when replayed. Treating that one nonzero process exit as a
+		// stable program defect strands a correct run; ignoring it would hide a
+		// real flaky property. Resolve the ambiguity with one full-budget,
+		// single-worker replay. A real finding is now part of the seed corpus
+		// and fails during baseline collection; only a target that exercises
+		// the saved corpus and then completes another fuzz interval may recover.
+		retried++
+		retryOutput, retrySucceeded, retryTimedOut, retryErr := runner(
+			ctx, worktree, "atom-fuzz-replay",
+			fuzzArgumentsWithParallelism(target, each, 1),
+			time.Duration(each+10)*time.Second)
+		if retryErr == nil && retrySucceeded {
+			recovered++
+			continue
+		}
+		boundaryEvidence["fuzz_retries"] = retried
+		boundaryEvidence["fuzz_transient_failures"] = recovered
+		if retryTimedOut {
+			boundaryEvidence["fuzz_result"] = "timeout"
+			return broke("fuzzing replay exceeded its outer wall-clock bound for "+
+				target.Name+" in "+target.Package, boundaryEvidence)
+		}
+		if retryErr != nil {
+			boundaryEvidence["fuzz_result"] = "runner-error"
+			return broke("fuzzing replay could not be run for "+target.Name+" in "+
+				target.Package+": "+retryErr.Error(), boundaryEvidence)
+		}
+		if why := fuzzingCouldNotRun(retryOutput); why != "" {
+			boundaryEvidence["fuzz_result"] = "execution-refusal"
+			return broke("fuzzing replay could not be run for "+target.Name+" in "+
+				target.Package+": "+why, boundaryEvidence)
+		}
+		boundaryEvidence["fuzz_result"] = "reproducible-finding"
+		return broke("fuzzing found a failing input in "+target.Name+" in "+
+			target.Package+" and the isolated replay reproduced it: "+
+			fuzzFailureSummary(retryOutput), boundaryEvidence)
 	}
+	boundaryEvidence["fuzz_retries"] = retried
+	boundaryEvidence["fuzz_transient_failures"] = recovered
+	boundaryEvidence["fuzz_result"] = "passed"
 	return held(fmt.Sprintf(
 		"%d fuzz target(s) covering %d decoding boundary(ies) ran for %ds "+
-			"across %d package(s) without finding a failing input",
-		targets, len(boundaries), each, len(packages)),
+			"across %d package(s) without a reproducible failing input; "+
+			"%d transient failure(s) recovered by isolated replay",
+		len(targets), len(boundaries), each, len(packages), recovered),
 		boundaryEvidence)
+}
+
+// fuzzWorkerLimit bounds the subprocess fan-out of Go's fuzz driver. The Go
+// default is GOMAXPROCS, which is eighteen on the retained ladder host; that
+// multiplies again when the deep scheduler runs independent suite-read gates
+// beside fuzzing. Four preserves parallel input exploration without turning a
+// twenty-second correctness check into a process-capacity stress test.
+const fuzzWorkerLimit = 4
+
+func fuzzArguments(target fuzzTarget, seconds int) []string {
+	return fuzzArgumentsWithParallelism(target, seconds, fuzzWorkerLimit)
+}
+
+func fuzzArgumentsWithParallelism(
+	target fuzzTarget, seconds int, parallelism int,
+) []string {
+	if parallelism < 1 {
+		parallelism = 1
+	}
+	return []string{"test", "-run=^$",
+		"-fuzz=^" + regexp.QuoteMeta(target.Name) + "$",
+		fmt.Sprintf("-fuzztime=%ds", seconds),
+		fmt.Sprintf("-parallel=%d", parallelism), target.Package}
+}
+
+// fuzzFailureSummary preserves the useful end of a redacted Go fuzz
+// transcript instead of reporting its first progress line (normally merely
+// "gathering baseline coverage"). Stage details are bounded again by storage,
+// but keeping this helper small makes logs useful before they reach that bound.
+func fuzzFailureSummary(output string) string {
+	const (
+		maximumLines = 8
+		maximumBytes = 1800
+	)
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && (strings.Contains(line, "panic:") ||
+			strings.Contains(line, "fatal error:") ||
+			strings.Contains(line, "runtime error:") ||
+			(strings.Contains(line, ".go:") &&
+				!strings.Contains(filepath.ToSlash(line), "/Program Files/Go/src/")) ||
+			strings.HasPrefix(line, "--- FAIL:") ||
+			strings.HasPrefix(line, "FAIL")) {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				lines = append(lines, line)
+			}
+		}
+	}
+	if len(lines) > maximumLines {
+		lines = lines[len(lines)-maximumLines:]
+	}
+	summary := strings.Join(lines, " | ")
+	if len(summary) > maximumBytes {
+		summary = summary[:maximumBytes]
+	}
+	if summary == "" {
+		return "the fuzz command exited nonzero without diagnostic output"
+	}
+	return summary
 }
 
 // fuzzSecondsEach shares one fuzzing budget across the packages that have
@@ -678,30 +865,74 @@ func producedGoFiles(worktree string) ([]string, error) {
 // one go test invocation at a time, because that is the only way Go accepts.
 func packagesHoldingFuzzTargets(worktree string, files []string) []string {
 	holding := map[string]bool{}
-	for _, file := range files {
-		if !strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join(worktree, file))
-		if err != nil {
-			continue
-		}
-		if strings.Contains(string(body), "func Fuzz") {
-			holding[pathpkg.Dir(filepath.ToSlash(file))] = true
-		}
+	for _, target := range fuzzTargetsInFiles(worktree, files) {
+		holding[target.Package] = true
 	}
 	patterns := make([]string, 0, len(holding))
-	for directory := range holding {
-		if directory == "." || directory == "" {
-			patterns = append(patterns, ".")
-			continue
-		}
-		patterns = append(patterns, "./"+directory)
+	for pattern := range holding {
+		patterns = append(patterns, pattern)
 	}
 	// Sorted, so the stage reports the same thing twice for the same worktree
 	// and a failure names a package a reader can find again.
 	sort.Strings(patterns)
 	return patterns
+}
+
+type fuzzTarget struct {
+	Package string
+	Name    string
+}
+
+// fuzzTargetsInFiles returns real Go fuzz entry points, not textual mentions.
+// Go requires one target per -fuzz invocation when a package declares more
+// than one, so package identity alone is not enough to schedule the stage.
+func fuzzTargetsInFiles(worktree string, files []string) []fuzzTarget {
+	var targets []fuzzTarget
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(),
+			filepath.Join(worktree, file), nil, 0)
+		if err != nil {
+			continue
+		}
+		directory := pathpkg.Dir(filepath.ToSlash(file))
+		pattern := "."
+		if directory != "." && directory != "" {
+			pattern = "./" + directory
+		}
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Recv != nil || function.Name == nil ||
+				!strings.HasPrefix(function.Name.Name, "Fuzz") ||
+				function.Type == nil || function.Type.Params == nil ||
+				len(function.Type.Params.List) != 1 {
+				continue
+			}
+			star, ok := function.Type.Params.List[0].Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			selector, selectorOK := star.X.(*ast.SelectorExpr)
+			if !selectorOK {
+				continue
+			}
+			packageName, packageOK := selector.X.(*ast.Ident)
+			if !packageOK || packageName.Name != "testing" ||
+				selector.Sel == nil || selector.Sel.Name != "F" {
+				continue
+			}
+			targets = append(targets, fuzzTarget{Package: pattern, Name: function.Name.Name})
+		}
+	}
+	sort.Slice(targets, func(first, second int) bool {
+		if targets[first].Package != targets[second].Package {
+			return targets[first].Package < targets[second].Package
+		}
+		return targets[first].Name < targets[second].Name
+	})
+	return targets
 }
 
 // fuzzingCouldNotRun reports why the fuzzer never examined anything, or empty

@@ -2,12 +2,14 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"sort"
 	"strings"
+	"time"
 
 	"codeflux.dev/codeflux/internal/atomdoc"
 	"codeflux.dev/codeflux/internal/pipeline"
@@ -90,6 +92,68 @@ func (execution *AgentExecution) recallKnownAtoms(
 	scope agentScope,
 	worktree string,
 ) (stageOutcome, registrationOutcomes) {
+	return execution.recallKnownAtomsWithCandidates(
+		ctx, scope, worktree, execution.prepareRecallCandidates(ctx, scope))
+}
+
+// preparedRecallCandidates is the immutable, earlier-task half of recall.
+// Nothing in it depends on source this run will produce, so preparing it after
+// generation only lengthens the critical path. AgentExecution.Run starts this
+// work before its first model attempt and consumes the completed snapshot once
+// produced contracts exist. Focused callers retain recallKnownAtoms above,
+// which performs the same preparation synchronously.
+type preparedRecallCandidates struct {
+	contractIndex map[atomdoc.ContractHash][]knownFunction
+	shapeIndex    map[recallkey.SignatureShape][]knownFunction
+	artifacts     int
+	unparseable   int
+	elapsed       time.Duration
+	err           error
+}
+
+func (execution *AgentExecution) prepareRecallCandidates(
+	ctx context.Context,
+	scope agentScope,
+) preparedRecallCandidates {
+	started := time.Now()
+	if execution == nil || execution.repositories == nil {
+		return preparedRecallCandidates{
+			elapsed: time.Since(started),
+			err:     fmt.Errorf("no repository is attached to this run"),
+		}
+	}
+	known, err := execution.repositories.ListProjectSourceArtifactsExcludingTask(
+		ctx, scope.projectID, scope.taskID, 200)
+	if err != nil {
+		return preparedRecallCandidates{elapsed: time.Since(started), err: err}
+	}
+	contractIndex, shapeIndex, unparseable := indexKnownArtifactContracts(known)
+	return preparedRecallCandidates{
+		contractIndex: contractIndex,
+		shapeIndex:    shapeIndex,
+		artifacts:     len(known),
+		unparseable:   unparseable,
+		elapsed:       time.Since(started),
+	}
+}
+
+func (execution *AgentExecution) prepareRecallCandidatesAsync(
+	ctx context.Context,
+	scope agentScope,
+) <-chan preparedRecallCandidates {
+	prepared := make(chan preparedRecallCandidates, 1)
+	go func() {
+		prepared <- execution.prepareRecallCandidates(ctx, scope)
+	}()
+	return prepared
+}
+
+func (execution *AgentExecution) recallKnownAtomsWithCandidates(
+	ctx context.Context,
+	scope agentScope,
+	worktree string,
+	prepared preparedRecallCandidates,
+) (stageOutcome, registrationOutcomes) {
 	var registration registrationOutcomes
 	functions, err := readProducedFunctions(worktree)
 	if err != nil {
@@ -113,17 +177,14 @@ func (execution *AgentExecution) recallKnownAtoms(
 	// are excluded. Without that, a run matches against the file it wrote
 	// moments ago and reports that everything it needed already existed —
 	// which is true, and is the least useful true thing it could say.
-	known, err := execution.repositories.ListProjectSourceArtifactsExcludingTask(
-		ctx, scope.projectID, scope.taskID, 200)
-	if err != nil {
+	if prepared.err != nil {
 		return broke("the project's earlier work could not be read: "+
-				err.Error(), nil),
+				prepared.err.Error(), nil),
 			registration
 	}
 
-	contractIndex, shapeIndex, unparseable := indexKnownArtifactContracts(known)
-
-	decisions, bindErr := bindRecallDecisions(wanted, contractIndex, shapeIndex)
+	decisions, bindErr := bindRecallDecisions(
+		wanted, prepared.contractIndex, prepared.shapeIndex)
 	if bindErr != nil {
 		// This is the invariant that makes "binding" checkable rather than
 		// asserted: every contract this run needed must leave with a
@@ -151,7 +212,7 @@ func (execution *AgentExecution) recallKnownAtoms(
 	// match is downgraded to a written justification, so a run whose own
 	// tests did not pass cannot vouch, by a coincidental hash agreement,
 	// that its own atom demonstrated anything.
-	verificationChecked, verificationHeld := reVerificationHeldThisAttempt(ctx, execution, scope)
+	verificationChecked, verificationHeld, verifiedAtoms := reVerificationHeldThisAttempt(ctx, execution, scope)
 	decisions = admitReuseDecisions(decisions, verificationChecked, verificationHeld)
 
 	// PIPE-048/PIPE-049: this run's own produced work is registered now that
@@ -189,7 +250,7 @@ func (execution *AgentExecution) recallKnownAtoms(
 		tracef("memory", "registration withheld — atom verification did not hold")
 	} else {
 		atomRecords, moleculeRecords = execution.registerAndRecordProducedDeclarations(
-			ctx, scope, worktree, wanted, registry)
+			ctx, scope, worktree, wanted, registry, verifiedAtoms)
 	}
 	// Handed back so the run's own ledger records these stages, rather than
 	// leaving the ledger to declare them not-implemented while registration
@@ -206,19 +267,20 @@ func (execution *AgentExecution) recallKnownAtoms(
 
 	reused := reusedFunctionNames(decisions)
 	evidence := map[string]any{
-		"functions_needed":       len(wanted),
-		"decisions":              decisions,
-		"already_in_project":     reused,
-		"artifacts_searched":     len(known),
-		"unparseable_artifacts":  unparseable,
-		"reuse_regrets":          regrets,
-		"reuse_regret_count":     len(regrets),
-		"reverification_checked": verificationChecked,
-		"reverification_held":    verificationHeld,
-		"atoms_registered":       countRegistered(atomRecords),
-		"molecules_registered":   countRegistered(moleculeRecords),
+		"functions_needed":                     len(wanted),
+		"decisions":                            decisions,
+		"already_in_project":                   reused,
+		"artifacts_searched":                   prepared.artifacts,
+		"unparseable_artifacts":                prepared.unparseable,
+		"reuse_regrets":                        regrets,
+		"reuse_regret_count":                   len(regrets),
+		"reverification_checked":               verificationChecked,
+		"reverification_held":                  verificationHeld,
+		"atoms_registered":                     countRegistered(atomRecords),
+		"molecules_registered":                 countRegistered(moleculeRecords),
+		"candidate_preparation_elapsed_micros": prepared.elapsed.Microseconds(),
 	}
-	if len(known) == 0 {
+	if prepared.artifacts == 0 {
 		return held("the project holds no earlier work, so every contract "+
 			"carries a write decision and nothing was rebuilt unnecessarily",
 			evidence), registration
@@ -338,18 +400,23 @@ func bindRecallDecisions(
 		contract := normalizeWantedContract(function)
 		hash := recallkey.ComputeContractHash(contract)
 
-		if matches := contractIndex[hash]; len(matches) > 0 {
-			match := matches[0]
-			decisions[name] = recallDecision{
-				Decision:        "reuse",
-				MatchedFunction: match.Name,
-				MatchedArtifact: match.ArtifactID,
-				ContractHash:    hash.String(),
+		if !hash.IsZero() {
+			if matches := contractIndex[hash]; len(matches) > 0 {
+				match := matches[0]
+				decisions[name] = recallDecision{
+					Decision:        "reuse",
+					MatchedFunction: match.Name,
+					MatchedArtifact: match.ArtifactID,
+					ContractHash:    hash.String(),
+				}
+				continue
 			}
-			continue
 		}
 
 		justification := "no project function shares this contract"
+		if hash.IsZero() {
+			justification = "the declaration has no validated structured semantic identity; signature shape cannot authorize reuse"
+		}
 		if candidates := len(shapeIndex[contract.Shape()]); candidates > 0 {
 			justification = fmt.Sprintf(
 				"%d project function(s) share this signature's parameter and "+
@@ -386,10 +453,11 @@ func bindRecallDecisions(
 // not a second normalization pass.
 func normalizeWantedContract(function producedFunction) recallkey.NormalizedContract {
 	return recallkey.NormalizedContract{
-		Parameters:   function.Parameters,
-		Results:      function.Results,
-		ReturnsError: function.ReturnsError,
-		Effects:      effectsOf(function),
+		Parameters:       function.Parameters,
+		Results:          function.Results,
+		ReturnsError:     function.ReturnsError,
+		Effects:          effectsOf(function),
+		SemanticIdentity: function.SemanticIdentity,
 	}
 }
 
@@ -421,13 +489,16 @@ func indexKnownArtifactContracts(
 				ArtifactID: artifact.ID.String(),
 			}
 			contract := recallkey.NormalizedContract{
-				Parameters:   function.Parameters,
-				Results:      function.Results,
-				ReturnsError: function.ReturnsError,
-				Effects:      effectsOf(function),
+				Parameters:       function.Parameters,
+				Results:          function.Results,
+				ReturnsError:     function.ReturnsError,
+				Effects:          effectsOf(function),
+				SemanticIdentity: function.SemanticIdentity,
 			}
 			hash := recallkey.ComputeContractHash(contract)
-			contractIndex[hash] = append(contractIndex[hash], known)
+			if !hash.IsZero() {
+				contractIndex[hash] = append(contractIndex[hash], known)
+			}
 			shapeIndex[contract.Shape()] = append(shapeIndex[contract.Shape()], known)
 		}
 	}
@@ -447,11 +518,12 @@ func indexKnownArtifactContracts(
 // happening to agree.
 func parseKnownContracts(content string) ([]producedFunction, error) {
 	fileSet := token.NewFileSet()
-	tree, err := parser.ParseFile(fileSet, "", content, parser.SkipObjectResolution)
+	tree, err := parser.ParseFile(fileSet, "", content, parser.SkipObjectResolution|parser.ParseComments)
 	if err != nil {
 		return nil, err
 	}
 	var functions []producedFunction
+	documentationIdentities := documentedDeclarationIdentities(fileSet, tree)
 	for _, declaration := range tree.Decls {
 		function, isFunction := declaration.(*ast.FuncDecl)
 		if !isFunction || function.Name == nil {
@@ -465,11 +537,13 @@ func parseKnownContracts(content string) ([]producedFunction, error) {
 			}
 		}
 		functions = append(functions, producedFunction{
-			Name:         function.Name.Name,
-			Parameters:   fieldNames(function.Type.Params),
-			Results:      results,
-			ReturnsError: returnsError,
-			Pure:         !callsAnythingImpure(function),
+			Name:                  function.Name.Name,
+			Parameters:            fieldNames(function.Type.Params),
+			Results:               results,
+			ReturnsError:          returnsError,
+			Pure:                  !callsAnythingImpure(function),
+			SemanticIdentity:      documentationIdentities[function.Name.Name].semantic,
+			DocumentationIdentity: documentationIdentities[function.Name.Name].normalized,
 		})
 	}
 	return functions, nil
@@ -504,21 +578,30 @@ func reusedFunctionNames(decisions map[string]recallDecision) []string {
 // on.
 func reVerificationHeldThisAttempt(
 	ctx context.Context, execution *AgentExecution, scope agentScope,
-) (checked bool, held bool) {
+) (checked bool, held bool, verifiedAtoms map[string]bool) {
 	if execution == nil || execution.repositories == nil || scope.taskID.IsZero() {
-		return false, false
+		return false, false, nil
 	}
 	attempt := currentAttemptBestEffort(ctx, execution.repositories, scope.taskID)
 	records, err := execution.repositories.ListPipelineStages(ctx, scope.taskID, attempt)
 	if err != nil {
-		return false, false
+		return false, false, nil
 	}
 	for _, record := range records {
 		if record.Stage == pipeline.StageAtomVerification {
-			return true, record.State == pipeline.StateSatisfied
+			verified := map[string]bool{}
+			var evidence struct {
+				Verified map[string]any `json:"proven_by"`
+			}
+			if json.Unmarshal([]byte(record.EvidenceJSON), &evidence) == nil {
+				for name := range evidence.Verified {
+					verified[name] = true
+				}
+			}
+			return true, record.State == pipeline.StateSatisfied, verified
 		}
 	}
-	return false, false
+	return false, false, nil
 }
 
 // admitReuseDecisions applies PIPE-052's re-verification boundary on top of

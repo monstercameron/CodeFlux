@@ -255,6 +255,44 @@ func TestRecordTaskRequirementRejectsCallerForgedRiskDowngrade(t *testing.T) {
 	}
 }
 
+func TestGraphDependenciesDoNotImplyASoftwareDependencyChange(t *testing.T) {
+	analysis, err := AnalyzeTaskRequirement(
+		"Read a directed graph of tasks and dependencies, then print its longest path.",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if analysis.RiskLevel != domain.RiskLevelRoutine {
+		t.Fatalf("graph dependency risk = %s, want routine", analysis.RiskLevel)
+	}
+	changed, err := AnalyzeTaskRequirement("Upgrade dependency version in go.mod.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.RiskLevel != domain.RiskLevelElevated {
+		t.Fatalf("software dependency change risk = %s, want elevated", changed.RiskLevel)
+	}
+}
+
+func TestRiskWordsDoNotMatchInsideOrdinaryAlgorithmTerms(t *testing.T) {
+	analysis, err := AnalyzeTaskRequirement(
+		"Names beginning with a capital letter are variables; unify the query locally.",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if analysis.RiskLevel != domain.RiskLevelRoutine {
+		t.Fatalf("capital-letter algorithm risk = %s, want routine", analysis.RiskLevel)
+	}
+	api, err := AnalyzeTaskRequirement("Change the API endpoint contract.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if api.RiskLevel != domain.RiskLevelElevated {
+		t.Fatalf("API change risk = %s, want elevated", api.RiskLevel)
+	}
+}
+
 func TestRecordPlanRevisionRejectsDurableRequirementDowngrade(t *testing.T) {
 	for index, testCase := range []struct {
 		name   string

@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -139,11 +140,31 @@ func TestPIPE048_RegisterVerifiedAtomsWritesARealRegistryRow(t *testing.T) {
 		t.Fatalf("expected exactly one registered revision, got %d", len(revisions))
 	}
 	revision := revisions[0]
+	implementation, err := execution.repositories.GetAtomImplementationByDocumentationRevision(
+		context.Background(), revision.RevisionID)
+	if err != nil {
+		t.Fatalf("read registered atom implementation: %v", err)
+	}
+	if implementation.DeclarationName != "ReserveFundsForCheckout" ||
+		!strings.Contains(implementation.Implementation,
+			"func ReserveFundsForCheckout(amount int) (string, error)") {
+		t.Fatalf("registered implementation = %#v", implementation)
+	}
+	name, err := execution.repositories.GetCurrentAtomName(
+		context.Background(), revision.AtomVersion)
+	if err != nil {
+		t.Fatalf("read registered atom name: %v", err)
+	}
+	if name.CanonicalName.String() != "ReserveFundsForCheckout" ||
+		name.DisplayName.String() != "Reserve Funds For Checkout" {
+		t.Fatalf("registered atom name = %#v", name)
+	}
 
-	wantContract := normalizeWantedContract(producedFunction{
-		Name: "ReserveFundsForCheckout", Parameters: []string{"int"},
-		Results: []string{"string", "error"}, ReturnsError: true,
-	})
+	parsed, err := parseKnownContracts(atomRegistrationFixtureSource)
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("parse registered contract: functions=%d err=%v", len(parsed), err)
+	}
+	wantContract := normalizeWantedContract(parsed[0])
 	wantHash := recallkey.ComputeContractHash(wantContract)
 	if revision.ContractHash != wantHash {
 		t.Fatalf("registered contract hash = %s, want %s",
@@ -334,6 +355,10 @@ func TestPIPE048_RegistrationReusesTheSameAtomIdentityAcrossRuns(t *testing.T) {
 			len(firstRevisions), err)
 	}
 	firstAtomID := firstRevisions[0].AtomID
+	if _, found, err := execution.repositories.GetAtomSemanticContract(
+		context.Background(), firstRevisions[0].RevisionID); err != nil || !found {
+		t.Fatalf("read first semantic contract: found=%t err=%v", found, err)
+	}
 
 	// A second call, registering the identical produced contract again --
 	// atom_documentation_revisions carries no task scoping at all, so this
@@ -356,8 +381,12 @@ func TestPIPE048_RegistrationReusesTheSameAtomIdentityAcrossRuns(t *testing.T) {
 		}
 	}
 	if !foundSameAtom {
-		t.Fatalf("second registration did not extend the first run's atom identity %s: %+v",
-			firstAtomID, secondRevisions)
+		stored, _ := execution.repositories.GetAtomDocumentationRevision(
+			context.Background(), firstRevisions[0].RevisionID)
+		t.Fatalf("second registration did not extend the first run's atom identity %s: %+v; outcome=%s evidence=%#v",
+			firstAtomID, secondRevisions,
+			second.Detail+" status="+string(stored.ValidationStatus)+" reason="+stored.InvalidatedReason,
+			second.Evidence)
 	}
 }
 
@@ -418,11 +447,11 @@ func TestPIPE048_ChangedContractMintsADifferentAtomIdentity(t *testing.T) {
 //   Do not use when:
 //     The caller wants to capture the hold rather than release it.
 //   Semantics:
-//     Marks the named hold released, freeing its amount immediately.
+//     Reports whether the named hold was released, freeing its amount immediately.
 //   Inputs:
 //     - HoldID is the reservation identity returned by the original hold.
 //   Outputs:
-//     - None: this fixture reports success by returning without an error.
+//     - A boolean reporting whether the hold was released.
 //   Preconditions:
 //     - The hold must currently exist and not already be released.
 //   Postconditions:
@@ -430,7 +459,7 @@ func TestPIPE048_ChangedContractMintsADifferentAtomIdentity(t *testing.T) {
 //   Effects:
 //     - None: pure atom for this fixture's purposes.
 //   Failure semantics:
-//     - None: this fixture cannot fail.
+//     - A false result reports that no hold was released.
 //   Determinism:
 //     Fully deterministic: identical input always produces identical output.
 //   Idempotency and retry:
@@ -451,9 +480,15 @@ func TestPIPE048_ChangedContractMintsADifferentAtomIdentity(t *testing.T) {
 //     Covered by this test alone.
 //   Retrieval concepts:
 //     Hold release, reservation cancellation.
-func ReleaseFundsHoldByIdentity(holdID string) {
+func ReleaseFundsHoldByIdentity(holdID string) bool {
+	return true
 }
 `)
+	secondFunctions, err := readProducedFunctions(secondWorktree)
+	if err != nil || len(secondFunctions) != 1 || !worthAdmitting(secondFunctions[0]) {
+		t.Fatalf("changed-contract fixture is not eligible for registration: %+v (err %v)",
+			secondFunctions, err)
+	}
 	second, _ := execution.recallKnownAtoms(context.Background(), secondScope, secondWorktree)
 	if !second.Held {
 		t.Fatalf("second recall did not hold: %s", second.Detail)
@@ -502,20 +537,8 @@ func TestPIPE052_ReuseIsNotAdmittedWhenThisRunsVerificationFailed(t *testing.T) 
 	// already builds that full chain for the same reason.
 	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
 
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
-
-func ReserveFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
-
-	worktree := recallWorktree(t, `package reserve
-
-// AuthorizeAndHoldFunds is the same contract as ReserveFunds, renamed.
-func AuthorizeAndHoldFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
+	worktree := recallWorktree(t, semanticRecallSource("AuthorizeAndHoldFunds"))
 
 	// Attempt 1's own atom-verification is recorded failed, before recall
 	// runs -- exactly the order Run() (agent_execution.go) uses: examineStructure
@@ -569,19 +592,8 @@ func AuthorizeAndHoldFunds(amount int) (string, error) {
 func TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists(t *testing.T) {
 	execution, scope := recallFixture(t)
 
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
-
-func ReserveFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
-	worktree := recallWorktree(t, `package reserve
-
-// AuthorizeAndHoldFunds is the same contract as ReserveFunds, renamed.
-func AuthorizeAndHoldFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
+	worktree := recallWorktree(t, semanticRecallSource("AuthorizeAndHoldFunds"))
 
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
@@ -615,19 +627,8 @@ func AuthorizeAndHoldFunds(amount int) (string, error) {
 func TestPIPE052_ReuseIsAdmittedWhenThisRunsVerificationExplicitlyHeld(t *testing.T) {
 	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
 
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
-
-func ReserveFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
-	worktree := recallWorktree(t, `package reserve
-
-// AuthorizeAndHoldFunds is the same contract as ReserveFunds, renamed.
-func AuthorizeAndHoldFunds(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
+	worktree := recallWorktree(t, semanticRecallSource("AuthorizeAndHoldFunds"))
 
 	if _, err := execution.repositories.RecordPipelineStageResult(context.Background(),
 		storage.RecordPipelineStage{
@@ -680,58 +681,7 @@ func TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss(t *testing.T) {
 	// own task-exclusion logic does not filter it out.
 	seedScope := scope
 	seedScope.revision = "seed-fixture-revision"
-	seedWorktree := recallWorktree(t, `package reserve
-
-// NeverBuiltAgain is documented, registered once, and then never produced
-// again by any later run in this test.
-//
-//codeflux:atom
-// Codeflux atom documentation (schema v1):
-//   Purpose:
-//     Exist once, get registered, and never be produced again -- the
-//     fixture this test needs to prove a recall-miss.
-//   Use when:
-//     Never; this is a synthetic fixture.
-//   Do not use when:
-//     Always not-use; this is a synthetic fixture.
-//   Semantics:
-//     Returns a fixed reservation identity.
-//   Inputs:
-//     - Amount is an integer, unused beyond its type.
-//   Outputs:
-//     - A fixed reservation identity string.
-//   Preconditions:
-//     - None: any integer is accepted.
-//   Postconditions:
-//     - None beyond returning the fixed value.
-//   Effects:
-//     - None: pure atom for this fixture.
-//   Failure semantics:
-//     - None: this fixture cannot fail.
-//   Determinism:
-//     Fully deterministic: identical input always produces identical output.
-//   Idempotency and retry:
-//     Pure, so retrying is always safe.
-//   Reconciliation and compensation:
-//     None: nothing to reconcile for this fixture.
-//   Security and privacy:
-//     None: no sensitive data is involved.
-//   Dependencies and bindings:
-//     None: this fixture depends on nothing external.
-//   Complexity and limits:
-//     Constant time and space.
-//   Examples:
-//     - NeverBuiltAgain(1) returns "reservation".
-//     - NeverBuiltAgain(0) is a non-example only in spirit; no input is
-//       actually rejected.
-//   Verification:
-//     Covered by this test alone.
-//   Retrieval concepts:
-//     Synthetic fixture, recall-miss probe.
-func NeverBuiltAgain(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+	seedWorktree := recallWorktree(t, semanticRecallSource("NeverBuiltAgain"))
 	seeded, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree)
 	if !seeded.Held {
 		t.Fatalf("seeding recall did not hold: %s", seeded.Detail)
@@ -753,6 +703,8 @@ func NeverBuiltAgain(amount int) (string, error) {
 	}
 	secondScope.taskID = newTaskID
 
+	rebuildSource := strings.TrimPrefix(
+		semanticRecallSource("RebuildsTheRegisteredContract"), "package reserve\n\n")
 	worktree := recallWorktree(t, `package reserve
 
 // GenuinelyNovelWork shares no contract with anything the registry or the
@@ -763,10 +715,7 @@ func GenuinelyNovelWork(amount int, currency string) (bool, error) {
 
 // RebuildsTheRegisteredContract shares NeverBuiltAgain's exact contract but
 // was never itself registered -- only found by matching the registry.
-func RebuildsTheRegisteredContract(amount int) (string, error) {
-	return "reservation", nil
-}
-`)
+`+rebuildSource)
 
 	outcome, _ := execution.recallKnownAtoms(context.Background(), secondScope, worktree)
 	if !outcome.Held {
