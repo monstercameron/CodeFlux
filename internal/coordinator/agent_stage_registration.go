@@ -857,6 +857,7 @@ func recordRegistrationStageResult(
 		DetailRedacted: detail,
 		Evidence:       evidence,
 		StartedAt:      time.Now(),
+		Decision:       stageDecisionTelemetry(stage, state, detail, evidence, ""),
 	})
 }
 

@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -74,6 +75,9 @@ type pipelineLedger struct {
 	// contended, and a caller does not have to know or prove which path it
 	// is on to be safe.
 	mutex sync.Mutex
+	// candidateModel is the exact model/effort whose candidate the mechanical
+	// stage checks are evaluating. Empty means no model candidate exists yet.
+	candidateModel string
 }
 
 // duplicateStageWrite is one refused second write.
@@ -202,6 +206,15 @@ func (ledger *pipelineLedger) currentAttempt() uint64 {
 	return ledger.attempt
 }
 
+func (ledger *pipelineLedger) setCandidateModel(model string) {
+	if ledger == nil {
+		return
+	}
+	ledger.mutex.Lock()
+	ledger.candidateModel = model
+	ledger.mutex.Unlock()
+}
+
 // beginSequentialMeasurement resets the inferred sequential-stage clock after
 // a caller completes a concurrent frontier. Concurrent decisions carry their
 // own measured start times and deliberately do not advance stageStarted; if a
@@ -285,6 +298,7 @@ func (ledger *pipelineLedger) recordMeasured(
 		ledger.mutex.Unlock()
 		return
 	}
+	candidateModel := ledger.candidateModel
 	ledger.mutex.Unlock()
 	if ledger.repositories == nil {
 		return
@@ -304,6 +318,7 @@ func (ledger *pipelineLedger) recordMeasured(
 			TaskID: ledger.taskID, RunID: runID, Attempt: ledger.attempt,
 			Stage: stage, State: state, DetailRedacted: detail,
 			Evidence: evidence, StartedAt: started,
+			Decision: stageDecisionTelemetry(stage, state, detail, evidence, candidateModel),
 		},
 	); err != nil {
 		// A ledger that cannot be written must not stop the work it is
@@ -456,4 +471,54 @@ func (ledger *pipelineLedger) duplicateWrites() []duplicateStageWrite {
 	ledger.mutex.Lock()
 	defer ledger.mutex.Unlock()
 	return append([]duplicateStageWrite(nil), ledger.duplicates...)
+}
+
+// repairProgressVector snapshots the unresolved verification frontier at the
+// moment an attempt is sent back. Unknown semantic distance stays explicit;
+// the pipeline does not pretend a prose failure is a calibrated metric.
+func (ledger *pipelineLedger) repairProgressVector(
+	gate, failure string,
+	repeatCount, threshold int,
+	extra map[string]any,
+) map[string]any {
+	failed, blocked := []string{}, []string{}
+	ledger.mutex.Lock()
+	for number, decided := range ledger.history {
+		name := pipelineStageName(number)
+		switch decided.state {
+		case pipeline.StateFailed:
+			failed = append(failed, name)
+		case pipeline.StateBlocked:
+			blocked = append(blocked, name)
+		}
+	}
+	ledger.mutex.Unlock()
+	sort.Strings(failed)
+	sort.Strings(blocked)
+	contains := func(values []string, wanted string) int {
+		for _, value := range values {
+			if value == wanted {
+				return 1
+			}
+		}
+		return 0
+	}
+	vector := map[string]any{
+		"unresolved_stage_claims": append(append([]string{}, failed...), blocked...),
+		"failed_stages":           failed, "blocked_stages": blocked,
+		"unresolved_obligations": contains(failed, "composition-obligations") + contains(failed, "control-obligations"),
+		"property_failures":      contains(failed, "atom-property-tests") + contains(failed, "global-invariants"),
+		"mutation_failures":      contains(failed, "atom-mutation"),
+		"oracle_failures":        contains(failed, "acceptance-oracle") + contains(failed, "end-to-end-tests"),
+		"coverage_gaps":          contains(failed, "path-coverage"),
+		"new_regressions":        contains(failed, "integration-tests") + contains(failed, "repetition"),
+		"repeat_count":           repeatCount, "escalation_threshold": threshold,
+		"repeated_patch_topology": repeatCount > 1,
+		"semantic_distance":       "unknown",
+		"active_gate":             gate, "failure_fingerprint": failureFingerprint(failure),
+	}
+	for key, value := range extra {
+		vector[key] = value
+	}
+	return vector
 }

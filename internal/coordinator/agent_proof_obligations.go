@@ -139,8 +139,9 @@ func composeCompositionObligations(
 				"type-compatible one", len(molecule.Calls), molecule.Name)
 	}
 	evidence := map[string]any{
-		"compositions": len(statements),
-		"durable":      scope.available(),
+		"compositions":                       len(statements),
+		"durable":                            scope.available(),
+		"obligation_generation_completeness": "unknown-not-measured",
 	}
 	if len(statements) == 0 {
 		return skippedWith(
@@ -193,9 +194,10 @@ func composeControlObligations(
 			function.Branches, function.Name)
 	}
 	evidence := map[string]any{
-		"branching_functions": len(statements),
-		"decision_points":     paths,
-		"durable":             scope.available(),
+		"branching_functions":                len(statements),
+		"decision_points":                    paths,
+		"durable":                            scope.available(),
+		"obligation_generation_completeness": "unknown-not-measured",
 		"unit": "one branching function, not one individual path: a path has " +
 			"no identity of its own until something derives one",
 	}

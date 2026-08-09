@@ -165,7 +165,13 @@ func (repositories *Repositories) HasFailedPipelineStage(
 		 JOIN episodes AS episode ON episode.id = transition.episode_id
 		  WHERE episode.task_id = ? AND transition.gate = ?
 		    AND transition.outcome != 'converged'
-		)`, taskID, stageName, taskID, stageName).Scan(&found)
+		 UNION ALL
+		 SELECT 1 FROM episode_attempt_transitions AS transition
+		 JOIN episodes AS episode ON episode.id = transition.episode_id
+		 JOIN json_each(transition.progress_vector_json, '$.repair_categories') AS category
+		  WHERE episode.task_id = ? AND category.value = ?
+		    AND transition.outcome != 'converged'
+		)`, taskID, stageName, taskID, stageName, taskID, stageName).Scan(&found)
 	return found != 0, classify("audit lesson pipeline evidence", err)
 }
 

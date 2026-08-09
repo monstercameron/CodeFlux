@@ -250,9 +250,9 @@ var Flow = []Stage{
 	{StageAntiPatterns, "anti-patterns",
 		"the produced source contains no swallowed error, package-level mutable state, unchecked type assertion, panic outside main, shadowed name, untyped parameter, flag argument, or body nested past following"},
 	{StageAtomOptimization, "atom-optimization",
-		"the atom is rewritten to be simpler where it can be, and every test that passed before still passes with an unchanged result"},
+		"mechanically demonstrated avoidable hot-loop work is removed only after mutation evidence can protect behavior, every test that passed still passes, and otherwise an explicit no-change decision is retained"},
 	{StageAtomComplexity, "atom-complexity",
-		"the shipped atom carries a time and space bound that its structure implies and that measured growth across input sizes agrees with"},
+		"the shipped atom carries a time and space bound whose structure implies it, with measured multi-size time and allocation growth required to agree"},
 	{StageAtomDocumentation, "atom-documentation",
 		"each verified atom carries its purpose, inputs, outputs, and the algorithm it uses, with the metadata a later run needs to find and reuse it"},
 

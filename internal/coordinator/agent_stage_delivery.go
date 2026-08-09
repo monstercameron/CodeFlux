@@ -106,7 +106,10 @@ func describeContracts(worktree string) stageOutcome {
 	sort.Strings(undeclared)
 	sort.Strings(disagreements)
 	evidence := map[string]any{
-		"contracts": contracts,
+		"contracts":                        contracts,
+		"implementation_agreement_checked": true,
+		"task_intent_consistency":          "not-checked",
+		"semantic_completeness":            "not-checked",
 		// false now for the entries this can vouch for: a declared entry's
 		// effects field is text the author wrote before this check ever ran,
 		// not a re-derivation of what the check itself just observed.

@@ -245,6 +245,20 @@ func (execution *AgentExecution) recordAttemptTransition(
 	rung string,
 	outcome storage.EpisodeAttemptOutcome,
 ) {
+	execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempt, gate,
+		normalizedFailure, rung, outcome, attemptTransitionTelemetry{})
+}
+
+func (execution *AgentExecution) recordAttemptTransitionWithTelemetry(
+	ctx context.Context,
+	episode storage.Episode,
+	attempt int,
+	gate string,
+	normalizedFailure string,
+	rung string,
+	outcome storage.EpisodeAttemptOutcome,
+	telemetry attemptTransitionTelemetry,
+) {
 	if execution == nil || execution.repositories == nil || episode.ID.IsZero() {
 		return
 	}
@@ -263,8 +277,19 @@ func (execution *AgentExecution) recordAttemptTransition(
 	_, _ = execution.repositories.RecordEpisodeAttemptTransition(ctx, storage.RecordEpisodeAttemptTransition{
 		ID: id, EpisodeID: episode.ID, Attempt: uint64(attempt), Gate: gate,
 		NormalizedFailure: failure, Rung: rung, Outcome: outcome,
-		IdempotencyKey: id,
+		IdempotencyKey:           id,
+		RoutingRationaleRedacted: telemetry.Rationale,
+		RoutingActor:             "mechanical",
+		NextRung:                 telemetry.NextRung,
+		ProgressVector:           telemetry.ProgressVector,
+		TelemetrySchemaVersion:   1,
 	})
+}
+
+type attemptTransitionTelemetry struct {
+	Rationale      string
+	NextRung       string
+	ProgressVector map[string]any
 }
 
 // boundedAttemptTransitionFailure preserves the existence of a transition

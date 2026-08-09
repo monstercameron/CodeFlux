@@ -28,9 +28,10 @@ type outstanding struct {
 	// blockingSummary excludes compatible one-time enrichment. Convergence
 	// uses it so clearing registry prose cannot hide correctness debt that did
 	// not move; summary remains the complete instruction narration.
-	blockingSummary    string
-	blockingCategories int
-	instruction        string
+	blockingSummary       string
+	blockingCategories    int
+	blockingCategoryNames []string
+	instruction           string
 	// askedForCases records whether this instruction included synthesised
 	// cases, so the caller can count the round it has spent.
 	askedForCases bool
@@ -90,6 +91,43 @@ func (work outstanding) convergenceGate() string {
 		return "deterministic-refinement"
 	}
 	return work.gate
+}
+
+// progressFacts is the machine-readable counterpart of the repair prose. It
+// retains primitive category facts only; it does not infer semantic distance
+// or claim a defect count the underlying checks did not expose.
+func (work outstanding) progressFacts() map[string]any {
+	categorySet := map[string]bool{}
+	add := func(applies bool, name string) {
+		if applies {
+			categorySet[name] = true
+		}
+	}
+	for _, name := range work.blockingCategoryNames {
+		add(true, name)
+	}
+	add(work.askedForCases, "case-synthesis")
+	add(work.askedForDocumentation, "documentation")
+	add(work.askedForCoverage, "coverage")
+	add(work.askedForAdversarial, "adversarial")
+	add(work.askedForMutation, "mutation")
+	add(work.askedForFuzzTarget, "fuzz-target")
+	add(work.askedForFuzzRepair, "fuzz-repair")
+	add(work.askedForProperty, "test-structure")
+	if work.gate != "" {
+		add(true, work.gate)
+	}
+	categories := make([]string, 0, len(categorySet))
+	for name := range categorySet {
+		categories = append(categories, name)
+	}
+	sort.Strings(categories)
+	return map[string]any{
+		"repair_categories":    categories,
+		"blocking_categories":  work.blockingCategories,
+		"owed_cases":           work.owedCases,
+		"coverage_fingerprint": work.coverageFingerprint,
+	}
 }
 
 // fuzzOutcomeNeedsModelRepair distinguishes a stable program finding from an
@@ -192,6 +230,7 @@ func (execution *AgentExecution) outstandingWork(
 	var work outstanding
 	var parts []string
 	var summaries []string
+	var categoryNames []string
 	// satisfied is what this attempt has already established, carried into the
 	// instruction so the next one is told what its edit must not cost. Reaching
 	// here at all means the package built: outstandingWork is only asked after
@@ -225,6 +264,7 @@ func (execution *AgentExecution) outstandingWork(
 				"too much",
 			len(gaps.UntestedAtoms), len(gaps.UndocumentedAtoms),
 			len(gaps.TangledFunctions)))
+		categoryNames = append(categoryNames, "completeness")
 	} else if err == nil {
 		satisfied = append(satisfied,
 			"Every function has a test that names it and a doc comment.")
@@ -244,6 +284,7 @@ func (execution *AgentExecution) outstandingWork(
 		parts = append(parts, instruction)
 		summaries = append(summaries, fmt.Sprintf(
 			"%d mechanically proven failure-handling defect(s)", count))
+		categoryNames = append(categoryNames, "failure-handling")
 	}
 
 	if purity, err := inspectRequiredPurePackages(
@@ -257,6 +298,7 @@ func (execution *AgentExecution) outstandingWork(
 		summaries = append(summaries, fmt.Sprintf(
 			"%d of %d required pure package(s) exist",
 			len(purity.pure), purity.required))
+		categoryNames = append(categoryNames, "global-invariants")
 	} else if err == nil && purity.required > 0 {
 		satisfied = append(satisfied, fmt.Sprintf(
 			"At least %d non-command package(s) reach nothing outside themselves.",
@@ -301,6 +343,7 @@ func (execution *AgentExecution) outstandingWork(
 			parts = append(parts, untriedCaseInstruction(owed, testsPassed))
 			summaries = append(summaries, fmt.Sprintf(
 				"%d function(s) have inputs nothing tries", len(owed)))
+			categoryNames = append(categoryNames, "atom-case-synthesis")
 			work.askedForCases = true
 		}
 		work.owedCases = owedNow
@@ -365,11 +408,36 @@ func (execution *AgentExecution) outstandingWork(
 				propertyTestInstruction(outcome.Detail, testsPassed))
 			summaries = append(summaries,
 				"no test states a property over a set of inputs")
+			categoryNames = append(categoryNames, "atom-property-tests")
 		} else if outcome.Held {
 			satisfied = append(satisfied,
 				"At least one test examines a set of inputs rather than one "+
 					"example.")
 		}
+	}
+
+	// Performance is shaped before finalization. The final complexity stage
+	// executes the benchmarks; this cheap preflight makes sure the model is
+	// told to create the evidence while it can still act on the request.
+	if hotspots, hotspotErr := performanceHotspots(scope.worktree, attribution); hotspotErr == nil && len(hotspots) > 0 {
+		if work.gate == "" {
+			work.gate = "atom-optimization"
+			work.because = "avoidable work remains inside a hot loop"
+		}
+		parts = append(parts, performanceHotspotInstruction(hotspots, testsPassed))
+		summaries = append(summaries, fmt.Sprintf(
+			"%d mechanically demonstrated avoidable hot-loop cost(s)", len(hotspots)))
+		categoryNames = append(categoryNames, "atom-optimization")
+	}
+	if missing, benchmarkErr := missingPerformanceBenchmarkTargets(scope.worktree, attribution); benchmarkErr == nil && len(missing) > 0 {
+		if work.gate == "" {
+			work.gate = "atom-complexity"
+			work.because = "scalable code has no bounded growth measurement"
+		}
+		parts = append(parts, performanceBenchmarkInstruction(missing, testsPassed))
+		summaries = append(summaries, fmt.Sprintf(
+			"%d scalable atom(s) have no multi-size benchmark", len(missing)))
+		categoryNames = append(categoryNames, "atom-complexity")
 	}
 
 	// Uncovered changed lines, while there are still attempts to fix them.
@@ -404,6 +472,7 @@ func (execution *AgentExecution) outstandingWork(
 			parts = append(parts, uncoveredLineInstruction(uncovered))
 			summaries = append(summaries, fmt.Sprintf(
 				"%d changed line(s) no test executes", len(uncovered)))
+			categoryNames = append(categoryNames, "path-coverage")
 		}
 	} else {
 		satisfied = append(satisfied,
@@ -451,6 +520,7 @@ func (execution *AgentExecution) outstandingWork(
 			parts = append(parts, hostileInputInstruction(findings, testsPassed))
 			summaries = append(summaries, fmt.Sprintf(
 				"%d way(s) it mishandles unintended input", len(findings)))
+			categoryNames = append(categoryNames, "adversarial")
 		} else if probeErr == nil && probed > 0 {
 			satisfied = append(satisfied,
 				"Every produced command survives input nobody intended.")
@@ -483,6 +553,7 @@ func (execution *AgentExecution) outstandingWork(
 		parts = append(parts, fuzzTargetInstruction(missing, testsPassed))
 		summaries = append(summaries, fmt.Sprintf(
 			"%d decoding boundary(ies) with no fuzz target", len(missing)))
+		categoryNames = append(categoryNames, "atom-fuzz-target")
 	case fuzzRefinementRunTarget:
 		outcome := checkFuzzingWithRunner(
 			ctx, scope.worktree, execution.mediatedVerificationStageRunner)
@@ -495,6 +566,7 @@ func (execution *AgentExecution) outstandingWork(
 			parts = append(parts, reproducibleFuzzFailureInstruction(outcome.Detail))
 			summaries = append(summaries,
 				"a fuzz target found a reproducible defect")
+			categoryNames = append(categoryNames, "atom-fuzz-repair")
 		} else if outcome.Held {
 			satisfied = append(satisfied,
 				"Every produced fuzz target completed without a reproducible finding.")
@@ -527,6 +599,7 @@ func (execution *AgentExecution) outstandingWork(
 			parts = append(parts, survivingDefectInstruction(survivors, testsPassed))
 			summaries = append(summaries, fmt.Sprintf(
 				"%d deliberate defect(s) its tests did not notice", len(survivors)))
+			categoryNames = append(categoryNames, "atom-mutation")
 		} else if outcome.Held {
 			satisfied = append(satisfied,
 				"The tests notice a deliberate defect in what this run wrote.")
@@ -538,6 +611,7 @@ func (execution *AgentExecution) outstandingWork(
 	// tell whether correctness moved independently of registry prose.
 	work.blockingSummary = strings.Join(summaries, "; ")
 	work.blockingCategories = len(summaries)
+	work.blockingCategoryNames = append([]string(nil), categoryNames...)
 
 	// Only once per run, alongside everything else.
 	//
@@ -777,6 +851,24 @@ func propertyTestInstruction(detail string, testsPassed bool) string {
 		"\t}\n\n" +
 		"One loop, several inputs, one relationship asserted for every one of " +
 		"them. The relationship is the part to think about; the loop is not."
+}
+
+func performanceHotspotInstruction(findings []performanceHotspot, testsPassed bool) string {
+	var lines []string
+	for _, finding := range findings {
+		lines = append(lines, fmt.Sprintf("  %s:%d %s in %s — %s",
+			finding.File, finding.Line, finding.Kind, finding.Function, finding.Detail))
+	}
+	return validationPreamble(testsPassed) +
+		"the implementation repeats avoidable work inside a hot loop:\n\n" +
+		strings.Join(lines, "\n") +
+		"\n\nRemove the repeated work without changing ordering, duplicate, error, or output semantics. Keep the existing tests and benchmark the shipped core; a faster result is not acceptable if any semantic evidence is weakened."
+}
+
+func performanceBenchmarkInstruction(functions []string, testsPassed bool) string {
+	return validationPreamble(testsPassed) +
+		"these scalable core functions have no executable growth evidence: " +
+		strings.Join(functions, ", ") + ".\n\nFor each, add Benchmark<Name> in its package with numeric sub-benchmarks at sizes 1, 8, 64, and 512. Build inputs before the timed loop, call b.ReportAllocs, use b.ResetTimer after setup, call the real core in the timed loop, and keep its result observable. Do not benchmark process startup or replace correctness tests with benchmarks."
 }
 
 // hostileInputInstruction is what a run is told about input it mishandles.

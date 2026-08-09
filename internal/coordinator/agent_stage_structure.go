@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -1170,71 +1171,8 @@ func checkControlFlow(worktree string) stageOutcome {
 // established, so a run whose attribution failed to compute sees the old,
 // whole-worktree behaviour rather than a silently narrowed one.
 func checkComplexity(worktree string, attribution changeAttribution) stageOutcome {
-	// Enumerated from attribution's own file set, not producedGoFiles'
-	// git-status view: a run that has committed to its own worktree leaves
-	// git status clean, and readProducedFunctions would silently find
-	// nothing rather than correctly narrowing to what changed (PIPE-111's
-	// design caution).
-	functions, err := attributedFunctions(worktree, attribution)
-	if err != nil {
-		return broke("the produced source could not be parsed: "+err.Error(), nil)
-	}
-	scope := attributeDeclarations(functions, attribution)
-	labels := map[string]string{}
-	deepest := 0
-	touched := 0
-	for _, function := range functions {
-		if isTestScaffolding(function) {
-			continue
-		}
-		touched++
-		if !scope.Contains(function.Name) {
-			continue
-		}
-		labels[function.Name] = complexityLabel(function.LoopDepth)
-		if function.LoopDepth > deepest {
-			deepest = function.LoopDepth
-		}
-	}
-	if touched == 0 {
-		return skipped("the run produced no function to measure")
-	}
-	if len(labels) == 0 {
-		// The run produced functions, but none of them is one this run is
-		// answerable for — every candidate is pre-existing code in a touched
-		// file. That is a legitimate zero (PIPE-124's shape, applied here),
-		// distinct from having nothing to measure at all.
-		return skipped(
-			"none of the produced functions is a declaration this run changed, " +
-				"so there is nothing this run is answerable for measuring")
-	}
-	// The gate requires a bound that measured growth across input sizes agrees
-	// with. Nothing here runs the produced code at two sizes and compares, so
-	// the stage may not report satisfied: a structural label is a reading of
-	// the source, not a measurement of the program (PIPE-011).
-	//
-	// The space claim is gone. "bounded by the input it is given" was asserted
-	// for every function without anything having looked at allocation, which
-	// made it a claim about memory derived from loop nesting.
-	//
-	// The label's own limits are recorded beside it, because a label that is
-	// wrong in a named way is usable while an unqualified one is not: it is
-	// read from loop nesting, so recursion and a call to a library sort are
-	// both labelled O(1).
-	evidence := map[string]any{
-		"time_labels":          labels,
-		"deepest_loop_nesting": deepest,
-		"label_source":         "loop nesting in the produced source",
-		"label_limits": "recursion and calls into other functions are not " +
-			"followed, so a recursive function and a call to a library sort " +
-			"are both labelled O(1)",
-		"growth_measured": false,
-	}
-	return skippedWith(fmt.Sprintf(
-		"no growth measurement is performed by this build, so the structural "+
-			"label is unconfirmed; %d function(s) labelled from loop nesting, "+
-			"the deepest being %s",
-		len(labels), complexityLabel(deepest)), evidence)
+	return checkComplexityWithRunner(context.Background(), worktree, attribution,
+		directVerificationStageRunner)
 }
 
 // complexityLabel names the bound a loop nesting implies.

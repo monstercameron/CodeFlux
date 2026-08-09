@@ -174,7 +174,9 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 
 func maximumPositionals(command string) int {
 	switch command {
-	case "benchmark", "inspect-db", "replay", "seed":
+	case "inspect-db":
+		return 2
+	case "benchmark", "replay", "seed":
 		return 1
 	default:
 		return 0

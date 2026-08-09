@@ -50,4 +50,6 @@ var Catalog = []Descriptor{
 	{Number: 43, Name: "000043_atom_reuse_influence.sql", SHA256: "d674be5f1a8d7989eca89d95c057544997b6eabcd066b61506cc86ac3ae5d27a"},
 	{Number: 44, Name: "000044_atom_implementations.sql", SHA256: "7bfff0cf837ce3901b5700ed3c3f45a762a37c266a15974b4dd5f63bda2cb6be"},
 	{Number: 45, Name: "000045_atom_semantic_contracts.sql", SHA256: "02bddf46ad34e4283920aa737d192191d1f4dd9161d35d916b2ad671eddc0f2d"},
+	{Number: 46, Name: "000046_verification_decision_telemetry.sql", SHA256: "2d01007a0418bac5bba7e3e23b596155090a570ca6a37ccece66cd4795fb48ac"},
+	{Number: 47, Name: "000047_project_lesson_key_observations.sql", SHA256: "c997491ac11c5006284febd9eb8744399d6bc9a83e21b590ad3769e81ed78bd9"},
 }

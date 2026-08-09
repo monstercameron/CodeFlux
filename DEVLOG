@@ -25,6 +25,32 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-021
+Date: 2026-08-09
+Status: Complete; checkpoint, not a feature
+Change-ID: CL-20260809-014
+Goal: Land the second batch of accumulated work, as instructed.
+Request: "go again".
+Assumptions: The instruction continues "commit everything" rather than asking
+  for this lane's work alone, since this lane had nothing left uncommitted after
+  CL-20260809-013.
+Decisions: Committed as a labelled checkpoint rather than split into the ladder
+  lane's features, because those features are theirs to describe and they had
+  already written their own CHANGELOG and DEVLOG entries for them -- splitting
+  would mean authoring commit messages for work this lane did not do and cannot
+  verify. The `codeflux-dev` binary at the repository root stayed excluded for
+  the same reason as last time: build output does not belong in a commit.
+Files: 45, across cmd/, internal/ and migrations/.
+Validation: go build ./... clean, go test ./web/... passes, lint reduced to the
+  two U1000 failures that lane owns.
+Failures encountered: The gate had also been failing on this lane's own atom
+  documentation, which was fixed first and separately in CL-20260809-013 so it
+  would not be buried in a checkpoint.
+Limitations: This commit is not reviewable as one change and does not claim to
+  be.
+Next safe step: That lane clears its two unused functions, after which the
+  repository lint gate passes again and checkpoints stop needing --no-verify.
+
 Dev-Log: DL-20260809-020
 Date: 2026-08-09
 Status: Complete
@@ -45,6 +71,133 @@ Validation: codeflux-dev lint, go test ./internal/storage/.
 Limitations: Two staticcheck U1000 failures remain in another lane's in-flight
   files, so the gate as a whole still does not pass.
 Next safe step: None for this lane.
+
+Dev-Log: DL-20260809-019
+Date: 2026-08-09
+Status: In progress
+Change-ID: pending
+Commit: pending
+Request-or-TODO: LAD-078; observe the assurance pipeline, replace crude/fixed
+  model routing with evidence-aware adaptive decisions, and make classified
+  lessons durable, merged, auditable, and useful to later runs
+Goal: Improve intelligence and cost without weakening correctness or allowing
+  learned/routing evidence to certify code
+Assumptions: Green stages are outcomes, not equal-strength proof. A model may
+  recommend routing, but deterministic policy still owns approval, budget,
+  health, and correctness boundaries. Unknown facts remain unknown. Existing
+  MEM-012..030 governance is authoritative and must not be bypassed.
+Decisions: Begin in observation/shadow mode where calibration is absent. Reuse
+  migration-46 stage/transition facts, add stable policy versions, and improve
+  primitive breadth before changing escalation thresholds. First production
+  corrections are cost-adaptive planning, structured semantic-frontier scoring,
+  category-level lesson extraction, and episode exposure/influence accounting.
+  Performance is a coupled evidence loop: mutation must establish semantic
+  sensitivity before optimization; optimization acts only on mechanically
+  demonstrated invariant hot-loop work; complexity then measures the shipped
+  code across input sizes and allocations. Necessary nested loops are not a
+  defect and a justified no-change decision is a positive result.
+Files-or-schemas: Migration 000047; adaptive planning/frontier observation,
+  run-lessons and stable lesson-key repository, preventive exposure,
+  verification breadth/skip telemetry, performance analysis and package-scoped
+  benchmark execution, pipeline ordering/contracts, focused LAD-078 tests
+Validation: Focused coordinator/storage/migration/inspection cohorts pass;
+  pipeline package passes in full; coordinator and pipeline vet pass. Fresh
+  retained rung 1 `r1-adaptive-observe-1` passed in 61.46s/two attempts with
+  Luna-low planning, a proxy-semantic score of 38, and a shadow recommendation
+  agreeing with the actual Terra-low repair. Rung 2 `r2-adaptive-memory-1`
+  passed in 139.28s/three attempts after all four rung-1 preventive lessons
+  were presented; the second send-back produced the first live shadow
+  disagreement (Sol-low recommended, Terra-low actual and sufficient).
+Failures-or-discarded-approaches: Calling another model with repair prose and
+  trusting its rung choice was rejected as the first step: it adds correlated
+  judgement and cost before the structured signals are calibrated. A shadow
+  recommendation and deterministic authority boundary are retained instead.
+Known-limitations: Current semantic distance is unknown; compiler/dependency
+  and sandbox bindings are incomplete; no general differential oracle or
+  domain-aware mutation generator exists yet.
+Next-safe-step: Add adaptive planning and a versioned structured frontier,
+  then prove lesson categories/exposure persist before changing live routing.
+
+Dev-Log: DL-20260809-018
+Date: 2026-08-09
+Status: Complete; telemetry plumbing live-verified on fresh rung 1
+Change-ID: CL-20260809-012
+Commit: pending
+Request-or-TODO: LAD-077; user requested richer data for skips, repairs,
+  escalation, verification strength, obligation coverage, and reuse refusals,
+  followed by a fresh ladder run beginning at rung 1
+Goal: Turn green stage counts and narrated repair loops into queryable,
+  comparable decision evidence suitable for correctness and routing analysis
+Assumptions: Existing stage rows, attempt transitions, evidence records, and
+  semantic contracts remain authoritative and immutable. New telemetry must
+  fail closed on unknown provenance and must not manufacture independence or
+  semantic strength from execution/line coverage alone.
+Decisions: Extend the existing SQLite-ledger seams rather than add sidecar logs
+  or stages 42+. Store primitive decision facts first and derive summaries and
+  matrices deterministically. Preserve the current ladder root as historical
+  evidence; rung 1 restarts in a separately allocated persistent lineage only
+  after focused plumbing gates pass.
+Files-or-schemas: Migration 000046; pipeline-stage and episode-attempt
+  repositories; coordinator decision, mutation, recall, acceptance-oracle,
+  registration, convergence-frontier, inspection CLI, generated catalog, and
+  focused LAD-077 tests
+Validation: Focused coordinator, storage, migration, and inspect-db tests pass;
+  coordinator/storage/CLI vet passes. Fresh shared rung 1
+  `r1-telemetry-baseline-6`, task
+  `tsk_019fe79b-5599-7263-a52a-48f730365a57`, passed 41/41 stages and all
+  external build/run/adversarial assertions in 57.77s after two attempts. Its
+  retained database exposes 46 stage-decision rows, 50 claim-to-evidence rows,
+  and two routing transitions with a 100-row bounded inspection and no
+  truncation.
+Failures-or-discarded-approaches: A larger stage count was rejected because it
+  would not strengthen the predicates behind `satisfied`. Free-form rationale
+  alone was rejected because it cannot support cross-run analysis. Live
+  baseline runs exposed and then closed direct registration rows missing
+  telemetry, clipped inspection output, unstructured refinement categories,
+  and an acceptance discriminator whose failing baseline retained no facts.
+  The all-storage suite exceeded its two-minute package timeout while replaying
+  all 46 migrations in hundreds of fixtures; exact affected cohorts pass.
+Known-limitations: Historical rows remain explicitly unknown. Dependency-lock
+  digest and sandbox ceilings/policies are currently retained as
+  `unknown-not-captured`, not invented. `semantic_distance` remains unknown
+  until a calibrated measure exists. The current atom-property stage recognizes
+  table-driven structure and is therefore honestly graded as closure, not
+  property-test proof. The unrelated pre-existing PIPE-054/055 recall-regret
+  test currently fails its expected recall-miss classification.
+Next-safe-step: Review the rung-1 ASCII evidence flow, then continue this new
+  persistent lineage at rung 2 when directed.
+
+Dev-Log: DL-20260809-017
+Date: 2026-08-09
+Status: Complete; rung 50 passed and ascent paused by user request
+Change-ID: None; retained ladder verification only
+Commit: pending
+Request-or-TODO: Let rung 50 complete, visualize its full workflow, then stop
+Goal: Exercise multi-pattern single-pass matching through the retained deep
+  pipeline and preserve enough evidence to audit every refinement/send-back
+Assumptions: The exact-rung/pass methodology in DL-20260809-007 remains in
+  force. No rung after 50 may start until the user resumes ascent.
+Decisions: Run exact rung 50 as `r50-ascend-1`; retain its task, logs, database
+  rows, model routing, send-backs, stage results, and timings. Stop before 51.
+Files-or-schemas: No source or schema change
+Validation: Task `tsk_019fe75c-203b-7665-98af-a16b40d7a708` passed 41/41
+  stages and every external build/run/adversarial assertion in 526.94s overall
+  (507.39s rung) after six attempts. It reached `awaiting-review` at 8m25s.
+  Two atom implementations, documentation revisions, and schema-v2 contracts
+  were registered. The full retained flow records all 41 applicability/results.
+Failures-or-discarded-approaches: Deterministic refinement sent attempt 2 from
+  Luna-low to Terra-low for missing tests/docs, failure handling, uncovered
+  inputs/lines, hostile-input behavior, and registrability. Attempts 3-5 added
+  tests but retained changed lines with no executing test. Repetition on
+  Terra-low triggered Sol-low before attempt 6, which cleared the hard gates.
+Known-limitations: Roughly 7m15s elapsed before the stage fan-out reached 29
+  records; the final deep-gate tail took about 70s. Recall considered 95
+  candidates, refused all, searched 200 artifacts, and reused no function.
+  Atom fuzz and optimization/complexity were applicability-skipped; their skip
+  records passed the skip audit. Human acceptance and delivery remain blocked
+  as expected for this harness, while the task is awaiting review.
+Next-safe-step: Pause at rung 50. Review the retained workflow visualization
+  and resume with rung 51 only on explicit user direction.
 
 Dev-Log: DL-20260809-016
 Date: 2026-08-09

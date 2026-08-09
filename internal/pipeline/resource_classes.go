@@ -170,13 +170,9 @@ var ResourceClasses = []StageResourceClass{
 			"source with go/parser and looks for syntactic patterns; no " +
 			"exec.Command"},
 	{StageAtomOptimization, ResourceClassPureAST,
-		"checkSimplification (agent_stage_obligations.go) counts decision " +
-			"points per attributed function and reports candidates; it does " +
-			"not call os.WriteFile — PIPE-010 records that no rewrite is " +
-			"performed yet — and no exec.Command"},
-	{StageAtomComplexity, ResourceClassPureAST,
-		"checkComplexity (agent_stage_structure.go) labels loop nesting from " +
-			"the parsed tree; no exec.Command"},
+		"checkPerformanceOptimization parses attributed source and recognizes a bounded set of avoidable hot-loop costs; it does not mutate files or start a process"},
+	{StageAtomComplexity, ResourceClassSuiteRead,
+		"checkComplexityWithRunner executes bounded Go benchmarks through the mediated verification runner and parses time/allocation growth"},
 	{StageAtomDocumentation, ResourceClassPureAST,
 		"checkAtomDocumentation (agent_stage_structure.go, via " +
 			"documentedNamesCached) reads the shared producedFunctionCache, " +

@@ -60,8 +60,8 @@ var Checks = []StageCheck{
 	// this second, separate site.
 	{StageAtomVerification, "checkAtomVerification", true, ""},
 	{StageAtomMutation, "checkMutations", true, ""},
-	{StageAtomOptimization, "checkSimplification", false, ""},
-	{StageAtomComplexity, "checkComplexity", false, ""},
+	{StageAtomOptimization, "checkPerformanceOptimization", true, ""},
+	{StageAtomComplexity, "checkComplexityWithRunner", true, ""},
 	{StageMolecules, "checkMolecules", true, ""},
 	{StageCompositionObligations, "composeCompositionObligations", true, ""},
 	{StageMoleculeTests, "checkMoleculeTests", true, ""},

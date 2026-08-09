@@ -50,8 +50,42 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260809-013
+Change-ID: CL-20260809-014
 Commit: pending
+Date: 2026-08-09
+Type: CHECKPOINT -- explicitly requested collapse of another lane's work
+Request-or-TODO: User instruction: "go again", continuing "commit everything".
+  Labelled as a checkpoint here and in the subject because AGENTS.md requires
+  it, including what is failing at this revision.
+Outcome: 45 files committed in one commit. They are NOT one feature, and none
+  of them belong to the lane writing this entry. The tree held the ladder and
+  pipeline lane's next increment -- LAD-077 verification decision telemetry,
+  LAD-078 adaptive agent routing and performance measurement, project lesson
+  keys, and migrations 000046 and 000047 -- together with the CHANGELOG and
+  DEVLOG entries that lane had already written for it (CL-20260809-012,
+  DL-20260809-017 through DL-20260809-019).
+Affected-behavior: Not separable per feature at this revision. That lane's own
+  entries describe the work; this entry records only that it was released here
+  and by whom.
+Compatibility-or-migration: Adds migrations 000046_verification_decision_telemetry
+  and 000047_project_lesson_key_observations. A database opened by this revision
+  migrates forward; an older coordinator binary refuses it afterwards, which is
+  the intended failure.
+Verification: go build ./... is clean. go test ./web/... passes. FAILING AT THIS
+  REVISION, knowingly committed:
+    - internal/transport TestGeneratedClientsExecuteSyntheticJourney and
+      TestOpeningAWorkspaceIsRefusedRatherThanFaked, from the in-flight
+      OpenWorkspaceRequest.project_id work (AUDIT-016a). Unchanged since
+      CL-20260809-011.
+    - staticcheck U1000 on internal/coordinator/agent_stage_checks.go:465 and
+      internal/coordinator/engine_end_to_end_test.go:272, dead code in that
+      lane's own files, so the repository lint gate does not pass here.
+  go test ./internal/coordinator/ was NOT run: its ladder suites are long
+  running and their state belongs to the lane that owns them.
+Dev-Log: DL-20260809-021
+
+Change-ID: CL-20260809-013
+Commit: fe9d4ea
 Date: 2026-08-09
 Type: Fix -- an atom declared a required field inapplicable without saying why
 Request-or-TODO: FE-001 follow-up; repository lint gate
@@ -69,8 +103,33 @@ Verification: codeflux-dev lint no longer reports this atom. go test
   ./internal/storage/ passes.
 Dev-Log: DL-20260809-020
 
-Change-ID: CL-20260809-011
+Change-ID: CL-20260809-012
 Commit: pending
+Date: 2026-08-09
+Type: FEATURE -- decision and verification telemetry
+Request-or-TODO: LAD-077; retain richer skip, repair, escalation, evidence,
+  mutation, reuse-refusal, reproducibility, and claim-coverage data, then
+  restart the ladder from rung 1 without touching prior roots
+Outcome: Pipeline and attempt decisions are queryable as typed SQLite facts;
+  the final verification-coverage view maps claims to method, source, strength,
+  independence, rationale, model, evidence, reproducibility, and duration.
+  Fresh rung 1 passes with its complete decision lineage retained.
+Affected-behavior: Send-backs retain structured frontiers and repair categories;
+  mutation retains operator and viability details; acceptance discrimination
+  retains its baseline facts; recall retains per-candidate refusal taxonomy;
+  inspect-db accepts a bounded caller-selected limit through 500.
+Compatibility-or-migration: Schema advances from 45 to 46. Historical rows
+  migrate with explicit unknown/default telemetry and are never retroactively
+  assigned provenance or assurance they did not record.
+Verification: Focused LAD-077, MEM-002, PIPE-020, migration, and inspect-db
+  tests pass; coordinator/storage/CLI vet passes. Rung-1 task
+  `tsk_019fe79b-5599-7263-a52a-48f730365a57` passed 41/41 stages plus external
+  build/run/adversarial assertions in 57.77s; retained inspection reports 46
+  decisions, 50 claim-evidence rows, and two transitions without truncation.
+Dev-Log: DL-20260809-018
+
+Change-ID: CL-20260809-011
+Commit: 112dc01
 Date: 2026-08-09
 Type: CHECKPOINT -- explicitly requested collapse of concurrent lane work
 Request-or-TODO: User instruction: "seeing >200 changed files, commit

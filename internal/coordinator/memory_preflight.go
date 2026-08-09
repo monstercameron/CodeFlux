@@ -68,6 +68,7 @@ type presentedMemory struct {
 // rejectedMemory is one candidate that was not presented, and why.
 type rejectedMemory struct {
 	name   string
+	code   string
 	reason string
 }
 
@@ -109,14 +110,15 @@ func (execution *AgentExecution) runMemoryPreflight(
 			if name == "" {
 				name = atom.AtomID.String()
 			}
-			if reason, refused := refuseAtomForTask(atom, scope.requirement); refused {
+			if code, reason, refused := classifyAtomRefusalForTask(atom, scope.requirement); refused {
 				flight.rejected = append(flight.rejected,
-					rejectedMemory{name: traceOneLine(name, 60), reason: reason})
+					rejectedMemory{name: traceOneLine(name, 60), code: code, reason: reason})
 				continue
 			}
 			if len(atom.DependencyBindings) > 0 {
 				flight.rejected = append(flight.rejected, rejectedMemory{
 					name:   traceOneLine(name, 60),
+					code:   "dependency-binding-incompatible",
 					reason: "the candidate is a composition with dependencies; pre-work atom reuse currently admits only self-contained leaves",
 				})
 				continue
@@ -125,6 +127,7 @@ func (execution *AgentExecution) runMemoryPreflight(
 			if sourceErr != nil {
 				flight.rejected = append(flight.rejected, rejectedMemory{
 					name:   traceOneLine(name, 60),
+					code:   "source-unavailable",
 					reason: "prior source could not be read: " + sourceErr.Error(),
 				})
 				continue
@@ -132,6 +135,7 @@ func (execution *AgentExecution) runMemoryPreflight(
 			if len(matches) == 0 {
 				flight.rejected = append(flight.rejected, rejectedMemory{
 					name:   traceOneLine(name, 60),
+					code:   "implementation-binding-missing",
 					reason: "the admitted normalized documentation has no matching prior source artifact",
 				})
 				continue
@@ -140,6 +144,7 @@ func (execution *AgentExecution) runMemoryPreflight(
 			if len(match.source) > maximumReusableSourceBytes {
 				flight.rejected = append(flight.rejected, rejectedMemory{
 					name:   traceOneLine(name, 60),
+					code:   "context-budget-exceeded",
 					reason: "the matching implementation is too large for bounded pre-work context",
 				})
 				continue
@@ -168,6 +173,7 @@ func (execution *AgentExecution) runMemoryPreflight(
 			if index >= maximumReusableAtomsInContext {
 				flight.rejected = append(flight.rejected, rejectedMemory{
 					name:   candidate.item.name,
+					code:   "presentation-rank-limit",
 					reason: "ranked below the bounded reusable-atom presentation set",
 				})
 				continue
@@ -278,11 +284,18 @@ func atomRequirementOverlap(
 func refuseAtomForTask(
 	atom storage.AtomDocumentationDiscoveryText, requirement string,
 ) (string, bool) {
+	_, reason, refused := classifyAtomRefusalForTask(atom, requirement)
+	return reason, refused
+}
+
+func classifyAtomRefusalForTask(
+	atom storage.AtomDocumentationDiscoveryText, requirement string,
+) (string, string, bool) {
 	if strings.TrimSpace(atom.NormalizedInputHash) == "" {
-		return "no normalized documentation identity, so nothing pins its promised semantics", true
+		return "semantic-identity-missing", "no normalized documentation identity, so nothing pins its promised semantics", true
 	}
 	if strings.TrimSpace(atom.Fields["Purpose"]) == "" {
-		return "no purpose recorded, so its applicability cannot be stated", true
+		return "purpose-missing", "no purpose recorded, so its applicability cannot be stated", true
 	}
 	// Word overlap, for the same reason the lesson ranking uses it: docs/plan.md
 	// §0 holds the vector branch closed until a measured recall failure justifies
@@ -290,7 +303,7 @@ func refuseAtomForTask(
 	// vector writer first. This is the measurement that gate is waiting for.
 	wanted := meaningfulWords(requirement)
 	if len(wanted) == 0 {
-		return "", false
+		return "", "", false
 	}
 	overlap := 0
 	for word := range meaningfulWords(
@@ -305,7 +318,7 @@ func refuseAtomForTask(
 		minimumOverlap = 1
 	}
 	if overlap < minimumOverlap {
-		return fmt.Sprintf("shares only %d substantive requirement term(s); conservative pre-work reuse requires %d", overlap, minimumOverlap), true
+		return "semantic-domain-mismatch", fmt.Sprintf("shares only %d substantive requirement term(s); conservative pre-work reuse requires %d", overlap, minimumOverlap), true
 	}
 	conceptOverlap := 0
 	for word := range meaningfulWords(atom.Fields["Retrieval concepts"]) {
@@ -318,9 +331,9 @@ func refuseAtomForTask(
 		minimumConceptOverlap = 1
 	}
 	if conceptOverlap < minimumConceptOverlap {
-		return fmt.Sprintf("shares only %d retrieval-concept term(s) with the requirement; conservative pre-work reuse requires %d because generic purpose words cannot establish atom applicability", conceptOverlap, minimumConceptOverlap), true
+		return "retrieval-concept-mismatch", fmt.Sprintf("shares only %d retrieval-concept term(s) with the requirement; conservative pre-work reuse requires %d because generic purpose words cannot establish atom applicability", conceptOverlap, minimumConceptOverlap), true
 	}
-	return "", false
+	return "", "", false
 }
 
 // contextItems renders the preflight as something a run can decide about.
@@ -483,11 +496,25 @@ func (flight memoryPreflight) evidence() map[string]any {
 			"disposition":     map[bool]string{true: item.disposition, false: "retrieved-only"}[item.disposition != ""],
 		})
 	}
+	refused := make([]map[string]string, 0, len(flight.rejected))
+	refusalTaxonomy := map[string]int{}
+	for _, item := range flight.rejected {
+		code := item.code
+		if code == "" {
+			code = "unclassified"
+		}
+		refused = append(refused, map[string]string{
+			"name": item.name, "code": code, "reason": item.reason,
+		})
+		refusalTaxonomy[code]++
+	}
 	return map[string]any{
 		"candidates_considered": flight.candidates,
 		"candidates_presented":  len(flight.presented),
 		"candidates_refused":    len(flight.rejected),
 		"presented":             presented,
+		"refused":               refused,
+		"refusal_taxonomy":      refusalTaxonomy,
 		"advisory_presented":    0,
 	}
 }

@@ -250,6 +250,7 @@ func (execution *AgentExecution) Run(
 	preflight := execution.runMemoryPreflight(ctx, scope)
 	verifiedMemory := execution.loadEligibleMemoryPreflight(ctx, taskID)
 	preventiveLessons := execution.loadPreventiveLessons(ctx, scope)
+	execution.recordPreventiveLessonExposure(ctx, episode, preventiveLessons)
 	execution.say(ctx, scope, events.KindMessageFinal,
 		"Memory preflight: "+preflight.summary()+"; "+verifiedMemory.summary()+
 			"; "+preventiveLessons.summary()+".")
@@ -264,16 +265,20 @@ func (execution *AgentExecution) Run(
 	// paid for on every rung, on every attempt, by work that cannot recover it.
 	preworkContext := append(preflight.contextItems(), verifiedMemory.contextItems()...)
 	preworkContext = append(preworkContext, preventiveLessons.contextItems()...)
-	steps, planningNote := execution.planFromRequirement(
+	steps, planningNote, planningRoute := execution.planFromRequirement(
 		ctx, scope.worktree, scope.requirement, preworkContext)
 	steps = initialTaskPlanSteps(steps)
 	ledger.satisfied(ctx, pipeline.StageAtomicInstructions, planningNote,
 		map[string]any{
-			"planning_rung":      execution.settings.PlanningRung,
-			"steps":              len(steps),
-			"prework_reuse":      preflight.evidence(),
-			"verified_memory":    verifiedMemory.evidence(),
-			"preventive_lessons": preventiveLessons.evidence(),
+			"planning_rung":             planningRoute.Rung,
+			"configured_planning_rung":  planningRoute.ConfiguredRung,
+			"planning_routing_policy":   planningRoute.PolicyVersion,
+			"planning_difficulty_score": planningRoute.DifficultyScore,
+			"planning_routing_basis":    planningRoute.Basis,
+			"steps":                     len(steps),
+			"prework_reuse":             preflight.evidence(),
+			"verified_memory":           verifiedMemory.evidence(),
+			"preventive_lessons":        preventiveLessons.evidence(),
 		})
 
 	// The diagram is built from the same facts the run produces, as it produces
@@ -617,6 +622,7 @@ func (execution *AgentExecution) Run(
 		}
 	}
 
+	var structuredRepairFacts map[string]any
 	sendBack := func(gate string, instruction string, because string) {
 		tracef("sendback", "gate=%s because=%s", gate, because)
 		// What the next attempt may touch, decided from the gate rather than
@@ -645,6 +651,8 @@ func (execution *AgentExecution) Run(
 		// still learned it, and a lesson only a surviving run records is a
 		// lesson the worst runs never contribute.
 		execution.recordRunLesson(ctx, scope, gate, because, instruction)
+		execution.recordFrontierLessons(ctx, scope, gate, because, instruction,
+			structuredRepairFacts)
 		traceBlock("instruct", "what the next attempt is told:", instruction)
 		failure = instruction
 		sentBackBecause = because
@@ -676,6 +684,7 @@ func (execution *AgentExecution) Run(
 			convergenceAsked = ""
 		}
 		decision := progress.record(gate, because, askedFingerprint)
+		threshold := exactFailureThreshold(gate, execution.settings.StallBeforeEscalation)
 		// A gate a project has pinned to a particular rung selects it for the
 		// attempt it is sending back, whatever the ladder has reached. It only
 		// ever moves upward, so a pin cannot undo an escalation a run earned.
@@ -690,6 +699,28 @@ func (execution *AgentExecution) Run(
 		nextModel := decision.Routed
 		if decision.Escalated != "" {
 			nextModel = decision.Escalated
+		}
+		for key, value := range observeAdaptiveRouting(
+			execution.settings, rung, nextModel, gate, progress.repeats,
+			structuredRepairFacts,
+		) {
+			if structuredRepairFacts == nil {
+				structuredRepairFacts = map[string]any{}
+			}
+			structuredRepairFacts[key] = value
+		}
+		transitionTelemetry := attemptTransitionTelemetry{
+			Rationale: decision.Why,
+			NextRung:  nextModel,
+			ProgressVector: ledger.repairProgressVector(
+				gate, because, progress.repeats, threshold, structuredRepairFacts),
+		}
+		structuredRepairFacts = nil
+		if transitionTelemetry.Rationale == "" {
+			transitionTelemetry.Rationale = "the unresolved frontier remains actionable on the current model"
+		}
+		if transitionTelemetry.NextRung == "" {
+			transitionTelemetry.NextRung = progress.currentModel()
 		}
 		switch {
 		case nextModel != "" && execution.settings.NeedsApproval(nextModel):
@@ -707,19 +738,23 @@ func (execution *AgentExecution) Run(
 			}
 			stronger, buildErr := execution.escalate(nextModel)
 			if buildErr != nil {
+				transitionTelemetry.NextRung = progress.currentModel()
+				transitionTelemetry.Rationale += "; the requested rung could not be constructed, so routing stayed on the current rung"
 				execution.say(ctx, scope, events.KindMessageFinal,
 					"This run is stuck and the stronger model could not be "+
 						"built, so it continues on "+progress.currentModel()+
 						": "+buildErr.Error())
-				execution.recordAttemptTransition(ctx, episode, attempts, gate, instruction, rung, outcome)
+				execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempts, gate, instruction, rung, outcome, transitionTelemetry)
 				return
 			}
 			rebuilt, loopErr := buildLoop(stronger)
 			if loopErr != nil {
+				transitionTelemetry.NextRung = progress.currentModel()
+				transitionTelemetry.Rationale += "; the requested rung loop could not be constructed, so routing stayed on the current rung"
 				execution.say(ctx, scope, events.KindMessageFinal,
 					"This run is stuck and could not be moved to a stronger "+
 						"model: "+loopErr.Error())
-				execution.recordAttemptTransition(ctx, episode, attempts, gate, instruction, rung, outcome)
+				execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempts, gate, instruction, rung, outcome, transitionTelemetry)
 				return
 			}
 			loop = rebuilt
@@ -735,7 +770,7 @@ func (execution *AgentExecution) Run(
 			sentBackBecause = "the request is being broken into smaller pieces"
 			execution.say(ctx, scope, events.KindMessageFinal, decision.Why)
 		}
-		execution.recordAttemptTransition(ctx, episode, attempts, gate, instruction, rung, outcome)
+		execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempts, gate, instruction, rung, outcome, transitionTelemetry)
 	}
 	// The bound is the tracker's, not a flat count. A run that escalates or
 	// decomposes is granted a fresh allowance for the new approach, because
@@ -771,6 +806,7 @@ func (execution *AgentExecution) Run(
 			break
 		}
 		progress.beginAttempt()
+		ledger.setCandidateModel(progress.currentModel())
 		// Each attempt gets one wholesale write per file. The count is per
 		// attempt rather than per run, because a run that legitimately starts
 		// over on a later attempt should not be refused for what an earlier one
@@ -1232,6 +1268,7 @@ func (execution *AgentExecution) Run(
 				fuzzRepairRounds++
 			}
 			convergenceAsked = outstanding.convergenceReason()
+			structuredRepairFacts = outstanding.progressFacts()
 			sendBack(outstanding.convergenceGate(), outstanding.instruction,
 				outstanding.convergenceReason())
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
@@ -1333,8 +1370,14 @@ func (execution *AgentExecution) Run(
 			outcome.Kind == agentloop.OutcomeValidationComplete {
 			// MEM-002: the attempt that ends the loop by satisfying it,
 			// rather than being sent back for another one.
-			execution.recordAttemptTransition(ctx, episode, attempt, "convergence", "",
-				progress.currentModel(), storage.EpisodeAttemptOutcomeConverged)
+			execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempt, "convergence", "",
+				progress.currentModel(), storage.EpisodeAttemptOutcomeConverged,
+				attemptTransitionTelemetry{
+					Rationale: "all required attempt-loop gates converged",
+					NextRung:  progress.currentModel(),
+					ProgressVector: ledger.repairProgressVector("convergence", "", 0,
+						execution.settings.StallBeforeEscalation, nil),
+				})
 			break
 		}
 		// Nothing failed and nothing completed: another attempt would ask the
@@ -2260,6 +2303,8 @@ const neutralStyleDirective = `Write complete, working code.
 - Report failures rather than discarding them. A caller must be able to tell a failure from a result.
 - Match the conventions already in the repository: its naming, its error handling, its comment density.
 - Prefer the clearest expression of the task over the shortest or the cleverest.
+- Choose data structures from the operations the requirement needs. Do not repeatedly sort, compile patterns, or scan a collection for invariant membership inside a loop when that work can be performed once. Preallocate output when a trustworthy bound is already known; do not guess a large capacity.
+- For every core function whose work scales with a slice, string, map, or repeated input, add Benchmark<Name> using numeric sub-benchmarks at sizes 1, 8, 64, and 512. Build inputs before the timer, call b.ReportAllocs, keep the result observable, and benchmark the core rather than process startup. The benchmark is evidence, not a target: never weaken semantics to improve it.
 - Keep command integration tests fast and bounded. Build a command once per test package and reuse the binary, or test most cases through an importable core plus one representative command boundary. Do not invoke go run separately for every test case.
 - Change an existing file with apply-patch, not by rewriting it. Write the patch as "*** Update File: <path>", then "@@", then the lines to remove prefixed "-", the lines to add prefixed "+", and enough unprefixed context to identify one location. One apply-patch call changes exactly one file: when production code and tests both need edits, issue a separate call for each file. Use the whole-file tool to create a file, and to replace one only when most of it is genuinely changing.
 

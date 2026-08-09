@@ -169,55 +169,7 @@ func iteratesOverCases(function *ast.FuncDecl) bool {
 // find nothing rather than correctly narrowing to what changed (PIPE-111's
 // design caution).
 func checkSimplification(worktree string, attribution changeAttribution) stageOutcome {
-	functions, err := attributedFunctions(worktree, attribution)
-	if err != nil {
-		return broke("the produced source could not be parsed: "+err.Error(), nil)
-	}
-	scope := attributeDeclarations(functions, attribution)
-	// A function with many decision points is doing more than one thing. The
-	// threshold is loose on purpose: the aim is to name the genuinely tangled,
-	// not to have an opinion about every function.
-	const tangled = 8
-	var candidates []string
-	attributedCount := 0
-	for _, function := range functions {
-		if isTestScaffolding(function) || !scope.Contains(function.Name) {
-			continue
-		}
-		attributedCount++
-		if function.Branches >= tangled {
-			candidates = append(candidates, fmt.Sprintf(
-				"%s (%d decision points)", function.Name, function.Branches))
-		}
-	}
-	sort.Strings(candidates)
-	evidence := map[string]any{
-		"functions": attributedCount, "worth_simplifying": candidates,
-		"rewritten": false,
-	}
-	if len(functions) == 0 {
-		return skipped("the run produced nothing to simplify")
-	}
-	if attributedCount == 0 {
-		return skipped(
-			"none of the produced functions is a declaration this run changed, " +
-				"so there is nothing this run is answerable for simplifying")
-	}
-	// The gate says the atom is rewritten to be simpler where it can be. No
-	// rewrite is performed, so this stage may not report satisfied: doing so
-	// claimed a rewrite that never happened, in the ledger whose whole rule is
-	// that "we did not check this" and "this passed" must not render the same
-	// way (PIPE-010). The candidates are kept as evidence, because naming what
-	// is worth simplifying is the useful part of what the check did do.
-	if len(candidates) > 0 {
-		return skippedWith(fmt.Sprintf(
-			"no rewrite is performed by this build; %d function(s) are tangled "+
-				"enough to be worth simplifying: %s",
-			len(candidates), strings.Join(candidates, ", ")), evidence)
-	}
-	return skippedWith(
-		"no rewrite is performed by this build; no function is tangled enough "+
-			"to be worth rewriting in any case", evidence)
+	return checkPerformanceOptimization(worktree, attribution)
 }
 
 // checkControlTests requires the failure paths to be examined, not just the

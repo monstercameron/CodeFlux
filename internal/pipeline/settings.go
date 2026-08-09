@@ -80,14 +80,14 @@ type Settings struct {
 	// ladder has got to. It is for the stage a project knows is harder than
 	// the rest, so it does not have to fail its way up to it first.
 	StageModels map[string]string
-	// PlanningRung is what decides how the work is broken up, and it does not
-	// climb: it is at the top from the first request.
+	// PlanningRung is the configured planning capability ceiling. Planning does
+	// not climb through failed attempts: a deterministic cost/risk policy picks
+	// the cheapest suitable rung at the first request, up to this ceiling.
 	//
 	// Planning is a handful of tokens that every later attempt is spent
 	// against. A decomposition that misses a behaviour is paid for by every
-	// rung of the ladder, on every attempt, and no amount of effort further
-	// down recovers it. It is the one place where spending the most up front
-	// is cheaper than spending the least.
+	// later attempt, so protected and structurally broad tasks still receive
+	// more planning capability immediately while small routine tasks do not.
 	PlanningRung string
 	// ApprovalRungs are the rungs a run may not reach on its own.
 	//

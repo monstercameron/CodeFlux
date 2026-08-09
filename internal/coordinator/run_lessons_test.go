@@ -238,6 +238,109 @@ func TestPreventiveLessonPreflightAcceptsAnAttemptSendBack(t *testing.T) {
 	}
 }
 
+func TestLAD078_CombinedRepairExtractsAndAuditsEachClassifiedLesson(t *testing.T) {
+	ctx := t.Context()
+	execution, scope, taskID, _ := mustOpenRunEpisodeFixture(t)
+	if _, err := execution.repositories.RecordTaskExactFingerprintBinding(ctx,
+		storage.RecordTaskExactFingerprintBinding{
+			TaskID: taskID, FingerprintSchemaVersion: 1,
+			FingerprintHash: strings.Repeat("f", 64),
+		}); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode := execution.openRunEpisode(ctx, scope, taskID, runID, 1)
+	execution.recordAttemptTransitionWithTelemetry(ctx, episode, 1,
+		"deterministic-refinement", "two classified debts remain",
+		"gpt-5.6-luna:low", storage.EpisodeAttemptOutcomeSentBack,
+		attemptTransitionTelemetry{
+			Rationale: "the combined frontier remains open",
+			NextRung:  "gpt-5.6-terra:low",
+			ProgressVector: map[string]any{
+				"repair_categories": []string{"completeness", "failure-handling"},
+			},
+		})
+	execution.recordFrontierLessons(ctx, scope, "deterministic-refinement",
+		"two classified debts remain", "repair both",
+		map[string]any{"repair_categories": []string{"completeness", "failure-handling"}})
+	flight := execution.loadPreventiveLessons(ctx, scope)
+	if flight.considered != 2 || len(flight.presented) != 2 || flight.refused != 0 {
+		t.Fatalf("combined lesson preflight = %#v", flight)
+	}
+}
+
+func TestLAD078_PreventivePresentationMarksTheEpisodeExposed(t *testing.T) {
+	ctx := t.Context()
+	execution, scope, taskID, _ := mustOpenRunEpisodeFixture(t)
+	if _, err := execution.repositories.RecordTaskExactFingerprintBinding(ctx,
+		storage.RecordTaskExactFingerprintBinding{
+			TaskID: taskID, FingerprintSchemaVersion: 1,
+			FingerprintHash: strings.Repeat("a", 64),
+		}); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode := execution.openRunEpisode(ctx, scope, taskID, runID, 1)
+	if !execution.recordPreventiveLessonExposure(ctx, episode,
+		preventiveLessonPreflight{presented: []storage.ProjectLesson{{Statement: "verified"}}}) {
+		t.Fatal("preventive presentation was not recorded")
+	}
+	stored, err := execution.repositories.GetEpisode(ctx, episode.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AdvisoryExposure != domain.EpisodeAdvisoryExposureExposed {
+		t.Fatalf("episode exposure = %s", stored.AdvisoryExposure)
+	}
+}
+
+func TestLAD078_LessonKeyReconfirmsThenSupersedesAReformulation(t *testing.T) {
+	ctx := t.Context()
+	execution, scope, taskID, _ := mustOpenRunEpisodeFixture(t)
+	if _, err := execution.repositories.RecordPipelineStageResult(ctx,
+		storage.RecordPipelineStage{
+			TaskID: taskID, Attempt: 1, Stage: pipeline.StageAssembly,
+			State: pipeline.StateFailed, DetailRedacted: "build failed",
+		}); err != nil {
+		t.Fatal(err)
+	}
+	execution.recordRunLesson(ctx, scope, "assembly", "build failed", "first")
+	first, found, err := execution.repositories.LatestProjectLessonKeyObservation(
+		ctx, scope.projectID, "pipeline-stage-refusal/assembly")
+	if err != nil || !found || first.Action != "created" {
+		t.Fatalf("first key observation = %+v, found=%t, err=%v", first, found, err)
+	}
+	execution.recordRunLesson(ctx, scope, "assembly", "build failed", "second")
+	second, found, err := execution.repositories.LatestProjectLessonKeyObservation(
+		ctx, scope.projectID, "pipeline-stage-refusal/assembly")
+	if err != nil || !found || second.Action != "reconfirmed" ||
+		second.MemoryRevision != first.MemoryRevision || second.Ordinal != 2 {
+		t.Fatalf("reconfirmation = %+v, found=%t, err=%v", second, found, err)
+	}
+	execution.storeLesson(ctx, scope, "run-lesson:assembly:revised",
+		"Build and test the complete package before declaring it finished.",
+		"pipeline-stage-refusal/assembly", "revised evidence", "revised")
+	third, found, err := execution.repositories.LatestProjectLessonKeyObservation(
+		ctx, scope.projectID, "pipeline-stage-refusal/assembly")
+	if err != nil || !found || third.Action != "reformulated" ||
+		third.MemoryRevision == first.MemoryRevision || third.Ordinal != 3 {
+		t.Fatalf("reformulation = %+v, found=%t, err=%v", third, found, err)
+	}
+	prior, err := execution.repositories.GetMemoryArtifactRevision(ctx, first.MemoryRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior.Maturity != domain.MaturityStateInvalidated {
+		t.Fatalf("superseded lesson maturity = %s", prior.Maturity)
+	}
+}
+
 // TestAnUnrecognisedFailureTeachesNothing guards against the bloat: a lesson
 // invented from arbitrary output carries the file and line it happened at, so
 // it never merges with the same mistake made elsewhere.

@@ -25,6 +25,10 @@ type RecordPipelineStage struct {
 	// prose so a later reader can compare two runs rather than read two
 	// paragraphs.
 	Evidence map[string]any
+	// Decision records primitive telemetry facts. Callers may leave it empty;
+	// the repository then stores an explicit unknown/default rather than
+	// manufacturing provenance or assurance.
+	Decision PipelineDecisionTelemetry
 	// StartedAt is when this stage began (PIPE-006).
 	//
 	// Both timestamp columns used to receive the write time, so the schema
@@ -33,6 +37,23 @@ type RecordPipelineStage struct {
 	// which keeps a caller that does not track starts honest rather than
 	// inventing a span for it.
 	StartedAt time.Time
+}
+
+// PipelineDecisionTelemetry explains why a stage reached its verdict and how
+// much assurance its evidence carries. These are primitive facts; aggregate
+// claim-to-evidence matrices are derived from them.
+type PipelineDecisionTelemetry struct {
+	RationaleCode          string
+	RationaleRedacted      string
+	Actor                  string
+	CandidateModel         string
+	VerificationMethod     string
+	EvidenceSource         string
+	AssuranceStrength      string
+	Independence           string
+	Claims                 []string
+	Reproducibility        map[string]any
+	TelemetrySchemaVersion uint64
 }
 
 // PipelineStageRecord is one recorded stage.
@@ -62,6 +83,7 @@ type PipelineStageRecord struct {
 	// whether to accept the caller's start, so it is not subject to that
 	// ambiguity.
 	ElapsedMeasured bool
+	Decision        PipelineDecisionTelemetry
 }
 
 // Duration reports how long the stage took, or zero when no span was recorded.
@@ -118,6 +140,18 @@ func (repositories *Repositories) RecordPipelineStageResult(
 	if len(detail) > 4096 {
 		detail = detail[:4096]
 	}
+	decision, decisionErr := normalizePipelineDecisionTelemetry(input.Decision, input.State, stage.Name, detail)
+	if decisionErr != nil {
+		return PipelineStageRecord{}, decisionErr
+	}
+	claimsJSON, err := json.Marshal(decision.Claims)
+	if err != nil {
+		return PipelineStageRecord{}, fmt.Errorf("encode stage claims: %w", err)
+	}
+	reproducibilityJSON, err := json.Marshal(decision.Reproducibility)
+	if err != nil {
+		return PipelineStageRecord{}, fmt.Errorf("encode stage reproducibility: %w", err)
+	}
 
 	identity := digestOfStage(input.TaskID.String(), input.Attempt, input.Stage)
 	_, micros := repositories.timestamp()
@@ -138,12 +172,21 @@ func (repositories *Repositories) RecordPipelineStageResult(
 		`INSERT INTO pipeline_stage_records (
 			id, task_id, run_id, attempt, stage_number, stage_name, state,
 			gate_redacted, detail_redacted, evidence_json,
-			started_at_unix_micros, finished_at_unix_micros, elapsed_measured
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			started_at_unix_micros, finished_at_unix_micros, elapsed_measured,
+			rationale_code, decision_rationale_redacted, decision_actor,
+			candidate_model, verification_method, evidence_source,
+			assurance_strength, independence, claims_json,
+			reproducibility_json, telemetry_schema_version
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (task_id, attempt, stage_number) DO NOTHING`,
 		identity, input.TaskID, nullableRunID(input.RunID), input.Attempt,
 		int(input.Stage), stage.Name, string(input.State), stage.Gate,
 		detail, string(encoded), started, micros, boolInt(measured),
+		decision.RationaleCode, decision.RationaleRedacted, decision.Actor,
+		decision.CandidateModel, decision.VerificationMethod,
+		decision.EvidenceSource, decision.AssuranceStrength,
+		decision.Independence, string(claimsJSON),
+		string(reproducibilityJSON), decision.TelemetrySchemaVersion,
 	); err != nil {
 		return PipelineStageRecord{}, repositoryWriteError(
 			"record pipeline stage", err)
@@ -155,7 +198,69 @@ func (repositories *Repositories) RecordPipelineStageResult(
 		StartedAt:       time.UnixMicro(started).UTC(),
 		FinishedAt:      time.UnixMicro(micros).UTC(),
 		ElapsedMeasured: measured,
+		Decision:        decision,
 	}, nil
+}
+
+func normalizePipelineDecisionTelemetry(
+	value PipelineDecisionTelemetry,
+	state pipeline.State,
+	stageName, detail string,
+) (PipelineDecisionTelemetry, error) {
+	if value.RationaleCode == "" {
+		value.RationaleCode = map[pipeline.State]string{
+			pipeline.StateSatisfied: "gate-held", pipeline.StateFailed: "gate-failed",
+			pipeline.StateSkipped: "applicability-decline", pipeline.StateBlocked: "upstream-blocked",
+			pipeline.StateNotImplemented: "not-implemented",
+		}[state]
+	}
+	if value.RationaleRedacted == "" {
+		value.RationaleRedacted = detail
+		if value.RationaleRedacted == "" {
+			value.RationaleRedacted = "no additional rationale was recorded"
+		}
+	}
+	if value.Actor == "" {
+		value.Actor = "mechanical"
+	}
+	if value.VerificationMethod == "" {
+		value.VerificationMethod = "unknown"
+	}
+	if value.EvidenceSource == "" {
+		value.EvidenceSource = "mechanical-rule-check"
+	}
+	if value.AssuranceStrength == "" {
+		value.AssuranceStrength = "none"
+	}
+	if value.Independence == "" {
+		value.Independence = "unknown"
+	}
+	if len(value.Claims) == 0 {
+		value.Claims = []string{"stage:" + stageName + ":gate"}
+	}
+	if value.Reproducibility == nil {
+		value.Reproducibility = map[string]any{}
+	}
+	if value.TelemetrySchemaVersion == 0 {
+		value.TelemetrySchemaVersion = 1
+	}
+	for label, bounded := range map[string]struct {
+		value   string
+		maximum int
+	}{
+		"rationale code": {value.RationaleCode, 64}, "decision rationale": {value.RationaleRedacted, 4096},
+		"decision actor":      {value.Actor, 32},
+		"verification method": {value.VerificationMethod, 64}, "evidence source": {value.EvidenceSource, 64},
+		"assurance strength": {value.AssuranceStrength, 32}, "independence": {value.Independence, 32},
+	} {
+		if len(bounded.value) == 0 || len(bounded.value) > bounded.maximum {
+			return PipelineDecisionTelemetry{}, fmt.Errorf("pipeline %s is empty or exceeds %d bytes", label, bounded.maximum)
+		}
+	}
+	if len(value.CandidateModel) > 128 {
+		return PipelineDecisionTelemetry{}, errors.New("pipeline candidate model exceeds 128 bytes")
+	}
+	return value, nil
 }
 
 // pipelineStageReadLimit bounds one ledger read.
@@ -182,7 +287,11 @@ func (repositories *Repositories) ListPipelineStages(
 		ctx,
 		`SELECT task_id, attempt, stage_number, stage_name, state,
 			gate_redacted, detail_redacted, evidence_json,
-			started_at_unix_micros, finished_at_unix_micros, elapsed_measured
+			started_at_unix_micros, finished_at_unix_micros, elapsed_measured,
+			rationale_code, decision_rationale_redacted, decision_actor,
+			candidate_model, verification_method, evidence_source,
+			assurance_strength, independence, claims_json,
+			reproducibility_json, telemetry_schema_version
 		 FROM pipeline_stage_records
 		 WHERE task_id = ? AND attempt = ?
 		 ORDER BY stage_number
@@ -199,16 +308,28 @@ func (repositories *Repositories) ListPipelineStages(
 		var stageNumber int
 		var startedMicros, finishedMicros int64
 		var measured int
+		var claimsJSON, reproducibilityJSON string
 		if err := rows.Scan(&record.TaskID, &record.Attempt, &stageNumber,
 			&record.Name, &record.State, &record.Gate, &record.DetailRedacted,
 			&record.EvidenceJSON, &startedMicros, &finishedMicros,
-			&measured); err != nil {
+			&measured, &record.Decision.RationaleCode,
+			&record.Decision.RationaleRedacted, &record.Decision.Actor,
+			&record.Decision.CandidateModel, &record.Decision.VerificationMethod,
+			&record.Decision.EvidenceSource, &record.Decision.AssuranceStrength,
+			&record.Decision.Independence, &claimsJSON, &reproducibilityJSON,
+			&record.Decision.TelemetrySchemaVersion); err != nil {
 			return nil, classify("scan pipeline stage", err)
 		}
 		record.Stage = pipeline.Number(stageNumber)
 		record.StartedAt = time.UnixMicro(startedMicros).UTC()
 		record.FinishedAt = time.UnixMicro(finishedMicros).UTC()
 		record.ElapsedMeasured = measured != 0
+		if err := json.Unmarshal([]byte(claimsJSON), &record.Decision.Claims); err != nil {
+			return nil, classify("decode pipeline stage claims", err)
+		}
+		if err := json.Unmarshal([]byte(reproducibilityJSON), &record.Decision.Reproducibility); err != nil {
+			return nil, classify("decode pipeline stage reproducibility", err)
+		}
 		records = append(records, record)
 	}
 	return records, rows.Err()

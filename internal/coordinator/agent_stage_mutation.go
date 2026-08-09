@@ -312,6 +312,10 @@ func (execution *AgentExecution) checkMutations(
 	}
 
 	lowerBound := float64(caught) / float64(len(sample)) * 100
+	operatorCounts := make(map[string]int)
+	for _, candidate := range sample {
+		operatorCounts[candidate.From.String()+"->"+candidate.To.String()]++
+	}
 	evidenceBase := map[string]any{
 		"mutations_candidates":             len(candidates),
 		"mutations_sampled":                len(sample),
@@ -320,6 +324,14 @@ func (execution *AgentExecution) checkMutations(
 		"mutations_applied":                applied,
 		"mutations_caught":                 caught,
 		"mutations_discarded_uncompilable": discardedUncompilable,
+		"mutations_viable":                 applied,
+		"equivalent_mutants":               "unknown-not-classified",
+		"operator_counts":                  operatorCounts,
+		"mutation_score_threshold_percent": threshold,
+		"build_timeout_seconds":            int(mutationBuildTimeout.Seconds()),
+		"suite_timeout_seconds":            int(mutationSuiteTimeout.Seconds()),
+		"timeout_policy":                   "discard build failures; suite timeout rejects mutant",
+		"mutation_policy":                  "ast-operator-sample-v1",
 		"conclusive_pass":                  conclusivePass,
 		"whole_plan_lower_bound_percent":   lowerBound,
 		"attribution_established":          attribution.Established,

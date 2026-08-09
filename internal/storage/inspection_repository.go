@@ -18,16 +18,20 @@ import (
 type InspectionEntity string
 
 const (
-	InspectTask                 InspectionEntity = "task"
-	InspectRun                  InspectionEntity = "run"
-	InspectEvent                InspectionEntity = "event"
-	InspectApproval             InspectionEntity = "approval"
-	InspectCheckpoint           InspectionEntity = "checkpoint"
-	InspectPlan                 InspectionEntity = "plan"
-	InspectMemory               InspectionEntity = "memory-artifact"
-	InspectGraph                InspectionEntity = "graph-revision"
-	InspectAtomImplementation   InspectionEntity = "atom-implementation"
-	InspectAtomSemanticContract InspectionEntity = "atom-semantic-contract"
+	InspectTask                  InspectionEntity = "task"
+	InspectRun                   InspectionEntity = "run"
+	InspectEvent                 InspectionEntity = "event"
+	InspectApproval              InspectionEntity = "approval"
+	InspectCheckpoint            InspectionEntity = "checkpoint"
+	InspectPlan                  InspectionEntity = "plan"
+	InspectMemory                InspectionEntity = "memory-artifact"
+	InspectGraph                 InspectionEntity = "graph-revision"
+	InspectAtomImplementation    InspectionEntity = "atom-implementation"
+	InspectAtomSemanticContract  InspectionEntity = "atom-semantic-contract"
+	InspectPipelineStageDecision InspectionEntity = "pipeline-stage-decision"
+	InspectAttemptTransition     InspectionEntity = "attempt-transition"
+	InspectVerificationCoverage  InspectionEntity = "verification-coverage"
+	InspectProjectLessonKey      InspectionEntity = "project-lesson-key-observation"
 )
 
 // AllInspectionEntities returns every inspectable entity.
@@ -36,6 +40,8 @@ func AllInspectionEntities() []InspectionEntity {
 		InspectTask, InspectRun, InspectEvent, InspectApproval,
 		InspectCheckpoint, InspectPlan, InspectMemory, InspectGraph,
 		InspectAtomImplementation, InspectAtomSemanticContract,
+		InspectPipelineStageDecision, InspectAttemptTransition,
+		InspectVerificationCoverage, InspectProjectLessonKey,
 	}
 }
 
@@ -302,6 +308,81 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 			WHERE (? = '' OR documentation_revision_id = ?)
 			ORDER BY created_at_unix_micros DESC, documentation_revision_id LIMIT ?`
 		return statement, []any{query.ID, query.ID}, columns, nil
+
+	case InspectPipelineStageDecision:
+		columns := []string{
+			"id", "task_id", "attempt", "stage_number", "stage_name", "state",
+			"rationale_code", "decision_rationale_redacted", "decision_actor",
+			"candidate_model", "verification_method", "evidence_source",
+			"assurance_strength", "independence", "claims_json",
+			"evidence_json", "started_at_unix_micros", "finished_at_unix_micros",
+			"elapsed_measured", "duration_micros", "reproducibility_json",
+			"telemetry_schema_version",
+		}
+		statement := `SELECT id, task_id, attempt, stage_number, stage_name, state,
+			rationale_code, decision_rationale_redacted, decision_actor,
+			candidate_model, verification_method, evidence_source,
+			assurance_strength, independence, claims_json,
+			evidence_json, started_at_unix_micros, finished_at_unix_micros,
+			elapsed_measured,
+			CASE WHEN elapsed_measured = 1
+				THEN finished_at_unix_micros - started_at_unix_micros
+				ELSE NULL END,
+			reproducibility_json, telemetry_schema_version
+			FROM pipeline_stage_records
+			WHERE (? = '' OR id = ?) AND (? = '' OR task_id = ?)
+			ORDER BY finished_at_unix_micros DESC, stage_number LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
+
+	case InspectAttemptTransition:
+		columns := []string{
+			"id", "episode_id", "attempt", "ordinal", "gate", "rung", "outcome",
+			"routing_rationale_redacted", "routing_actor", "next_rung", "progress_vector_json",
+			"telemetry_schema_version", "recorded_at_unix_micros",
+		}
+		statement := `SELECT transition.id, transition.episode_id, transition.attempt,
+			transition.ordinal, transition.gate, transition.rung, transition.outcome,
+			transition.routing_rationale_redacted, transition.routing_actor, transition.next_rung,
+			transition.progress_vector_json, transition.telemetry_schema_version,
+			transition.recorded_at_unix_micros
+			FROM episode_attempt_transitions AS transition
+			JOIN episodes ON episodes.id = transition.episode_id
+			WHERE (? = '' OR transition.id = ?) AND (? = '' OR episodes.task_id = ?)
+			ORDER BY transition.recorded_at_unix_micros DESC LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
+
+	case InspectVerificationCoverage:
+		columns := []string{
+			"task_id", "attempt", "stage_number", "stage_name", "claim_id", "state",
+			"verification_method", "evidence_source", "assurance_strength",
+			"independence", "candidate_model", "rationale_code",
+			"decision_rationale_redacted", "started_at_unix_micros",
+			"finished_at_unix_micros", "elapsed_measured", "duration_micros",
+			"evidence_json", "reproducibility_json",
+		}
+		statement := `SELECT task_id, attempt, stage_number, stage_name, claim_id,
+			state, verification_method, evidence_source, assurance_strength,
+			independence, candidate_model, rationale_code,
+			decision_rationale_redacted, started_at_unix_micros,
+			finished_at_unix_micros, elapsed_measured, duration_micros,
+			evidence_json, reproducibility_json
+			FROM pipeline_verification_coverage
+			WHERE (? = '' OR task_id = ?) ORDER BY task_id, attempt DESC, stage_number LIMIT ?`
+		return statement, []any{query.TaskID, query.TaskID}, columns, nil
+
+	case InspectProjectLessonKey:
+		columns := []string{
+			"id", "project_id", "lesson_key", "memory_revision_id",
+			"classifier_version", "statement_hash", "task_id", "action",
+			"ordinal", "supersedes_observation_id", "created_at_unix_micros",
+		}
+		statement := `SELECT id, project_id, lesson_key, memory_revision_id,
+			classifier_version, statement_hash, task_id, action, ordinal,
+			supersedes_observation_id, created_at_unix_micros
+			FROM project_lesson_key_observations
+			WHERE (? = '' OR id = ?) AND (? = '' OR task_id = ?)
+			ORDER BY created_at_unix_micros DESC LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
 	}
 	return "", nil, nil, fmt.Errorf("entity %q has no inspection statement", query.Entity)
 }

@@ -283,23 +283,34 @@ func (execution *AgentExecution) checkAcceptanceOracle(
 			"there is nothing to prove discriminates")
 	}
 	outcome, _ := execution.checkAcceptance(ctx, worktree, requirement, examples)
+	evidence := outcome.Evidence
+	if evidence == nil {
+		evidence = map[string]any{}
+	}
+	evidence["acceptance_examples"] = len(examples)
+	evidence["named_test_examples"] = len(parseNamedTestExamples(requirement))
+	evidence["oracle_phase"] = "pre-synthesis repository baseline"
+	evidence["checker_shared_with_end_to_end"] = true
 	switch {
 	case outcome.Skipped:
+		evidence["baseline_outcome"] = "not-executable"
 		// checkAcceptance found nothing to run despite an example being present
 		// above — for instance a named test whose package does not exist yet.
 		// Treated the same as no example: nothing was proven either way.
-		return skipped(outcome.Detail)
+		return skippedWith(outcome.Detail, evidence)
 	case outcome.Held:
+		evidence["baseline_outcome"] = "already-held"
 		return broke(fmt.Sprintf(
 			"the acceptance example(s) already hold against the repository "+
 				"exactly as this run received it, before any of this run's own "+
 				"work: %s. An example that passes before the work starts is not "+
-				"evidence the work happened", outcome.Detail), outcome.Evidence)
+				"evidence the work happened", outcome.Detail), evidence)
 	default:
+		evidence["baseline_outcome"] = "rejected-as-required"
 		return held(fmt.Sprintf(
 			"every acceptance example fails against the repository before "+
 				"this run's own work, so the example(s) are shown to "+
-				"discriminate it: %s", outcome.Detail), outcome.Evidence)
+				"discriminate it: %s", outcome.Detail), evidence)
 	}
 }
 

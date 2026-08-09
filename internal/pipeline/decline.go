@@ -63,6 +63,12 @@ func ClassifyDecline(stage Number, state State) (class DeclineClass, ticket stri
 		return DeclineNoCheckByDesign, ""
 	}
 	if state == StateSkipped {
+		// Historical and genuinely inapplicable outcomes from a repaired §33
+		// stage still need the ticket that changed its contract, even though the
+		// repaired check may now satisfy on runs where evidence is available.
+		if resolved, ok := Section33Resolved[stage]; ok {
+			return DeclinePrincipled, resolved
+		}
 		return DeclinePrincipled, check.Unestablished
 	}
 	return DeclineUnimplemented, ""

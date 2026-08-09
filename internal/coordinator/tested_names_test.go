@@ -159,10 +159,9 @@ func Leaf() int { return 3 }
 // TestPIPE010_AtomOptimizationDoesNotClaimARewriteItNeverPerformed covers
 // PIPE-010.
 //
-// The gate says the atom is rewritten to be simpler where it can be. No
-// rewrite is performed, and the stage reported satisfied anyway — with
-// "rewritten": false in its own evidence. That is the exact failure the ledger
-// exists to prevent: "we did not check this" rendering as "this passed".
+// The repaired gate decides whether a demonstrated avoidable hot-loop cost
+// exists. A no-change decision may hold only when the scanner found none; it
+// must say that no rewrite occurred rather than inventing one.
 func TestPIPE010_AtomOptimizationDoesNotClaimARewriteItNeverPerformed(t *testing.T) {
 	for _, testCase := range []struct {
 		name   string
@@ -216,16 +215,11 @@ func Simple() int { return 1 }
 			})
 
 			outcome := checkSimplification(worktree, changeAttribution{})
-			if outcome.Held {
-				t.Error("atom-optimization reported satisfied while performing " +
-					"no rewrite, which claims the gate's action")
-			}
-			if !outcome.Skipped {
-				t.Errorf("atom-optimization is neither satisfied nor skipped: %+v",
-					outcome)
+			if !outcome.Held || outcome.Skipped {
+				t.Errorf("a source with no demonstrated performance hotspot did not retain an explicit no-change decision: %+v", outcome)
 			}
 			if len(outcome.Evidence) == 0 {
-				t.Error("the skip carries no evidence, so what the check did " +
+				t.Error("the decision carries no evidence, so what the check did " +
 					"find was thrown away")
 			}
 			if rewritten, present := outcome.Evidence["rewritten"]; !present ||
@@ -262,13 +256,16 @@ func Nested(values []int) int {
 `,
 	})
 
-	outcome := checkComplexity(worktree, changeAttribution{})
+	outcome := checkComplexityWithRunner(t.Context(), worktree, changeAttribution{},
+		func(context.Context, string, string, []string, time.Duration) (string, bool, bool, error) {
+			return "", true, false, nil
+		})
 	if outcome.Held {
 		t.Error("atom-complexity reported satisfied without measuring growth, " +
 			"which claims agreement the check never established")
 	}
-	if !outcome.Skipped {
-		t.Errorf("atom-complexity is neither satisfied nor skipped: %+v", outcome)
+	if outcome.Skipped {
+		t.Errorf("missing executable growth evidence is repairable debt, not inapplicability: %+v", outcome)
 	}
 	if _, asserted := outcome.Evidence["space_claim"]; asserted {
 		t.Error("a space claim is still asserted; nothing here examines allocation")

@@ -20,6 +20,7 @@ import (
 // bottom of a long list. The same reasoning already bounds the synthesised
 // case ladder.
 const maximumLessonsInContext = 4
+const preventiveLessonClassifierVersion = "preventive-lesson-v2"
 
 // preventiveLessonPreflight is the deliberately narrow read side of run
 // lessons. Observation-hypothesis is an untrusted tier in general, so merely
@@ -41,6 +42,22 @@ type preventiveLessonAudit struct {
 	Revision string `json:"revision_id"`
 	State    string `json:"state"`
 	Reason   string `json:"reason"`
+}
+
+// recordPreventiveLessonExposure binds presentation to the episode's
+// write-once clean/exposed cohort. Presentation is not claimed as influence;
+// it records only the fact that the run saw advisory preventive knowledge.
+func (execution *AgentExecution) recordPreventiveLessonExposure(
+	ctx context.Context,
+	episode storage.Episode,
+	flight preventiveLessonPreflight,
+) bool {
+	if execution == nil || execution.repositories == nil || episode.ID.IsZero() ||
+		len(flight.presented) == 0 {
+		return false
+	}
+	_, err := execution.repositories.RecordEpisodeAdvisoryExposure(ctx, episode.ID)
+	return err == nil
 }
 
 func (execution *AgentExecution) loadPreventiveLessons(
@@ -278,6 +295,23 @@ func (execution *AgentExecution) recordRunLesson(
 		traceOneLine(gate+": "+because, 512))
 }
 
+// recordFrontierLessons preserves each mechanically classified category in a
+// combined repair batch. The aggregate gate remains useful for routing, while
+// the categories are the reusable knowledge a later run can act on.
+func (execution *AgentExecution) recordFrontierLessons(
+	ctx context.Context,
+	scope agentScope,
+	aggregateGate, because, detail string,
+	facts map[string]any,
+) {
+	for _, category := range repairCategoryNames(facts) {
+		if category == aggregateGate {
+			continue
+		}
+		execution.recordRunLesson(ctx, scope, category, because, detail)
+	}
+}
+
 // recordToolLesson writes down a mistake a tool refused, as distinct from one a
 // gate refused.
 //
@@ -379,7 +413,9 @@ func (execution *AgentExecution) storeLesson(
 		return
 	}
 	digest := sha256.Sum256([]byte(evidenceText))
-	_, _ = execution.repositories.UpsertExtractedMemoryFact(ctx,
+	prior, priorFound, _ := execution.repositories.LatestProjectLessonKeyObservation(
+		ctx, scope.projectID, evidenceType)
+	outcome, upsertErr := execution.repositories.UpsertExtractedMemoryFact(ctx,
 		storage.UpsertExtractedMemoryFact{
 			ProjectID: scope.projectID,
 			Content: domain.MemoryArtifactContent{
@@ -394,6 +430,40 @@ func (execution *AgentExecution) storeLesson(
 				EvidenceType:    evidenceType,
 				SummaryRedacted: evidenceSummary,
 			},
+		})
+	if upsertErr != nil {
+		return
+	}
+	action := "created"
+	if priorFound {
+		action = "reconfirmed"
+		if prior.MemoryRevision != outcome.RevisionID {
+			action = "reformulated"
+			if previous, previousErr := execution.repositories.GetMemoryArtifactRevision(
+				ctx, prior.MemoryRevision); previousErr == nil && previous.Maturity.CanReachAuthority() {
+				_, _ = execution.repositories.TransitionMemoryArtifactMaturity(ctx,
+					storage.TransitionMemoryArtifactMaturity{
+						RevisionID: prior.MemoryRevision, From: previous.Maturity,
+						To:             domain.MaturityStateInvalidated,
+						ReasonKind:     storage.MemoryArtifactInvalidationReasonBindingChanged,
+						DetailRedacted: "the stable preventive classifier key now carries a revised formulation",
+						IdempotencyKey: "lesson-reformulation:" + evidenceType + ":" + prior.MemoryRevision.String(),
+					})
+			}
+		}
+	}
+	statementDigest := sha256.Sum256([]byte(strings.TrimSpace(statement)))
+	observationID, idErr := domain.NewEvidenceID()
+	if idErr != nil {
+		return
+	}
+	_, _ = execution.repositories.RecordProjectLessonKeyObservation(ctx,
+		storage.RecordProjectLessonKeyObservation{
+			ID: observationID.String(), ProjectID: scope.projectID,
+			LessonKey: evidenceType, MemoryRevision: outcome.RevisionID,
+			ClassifierVersion: preventiveLessonClassifierVersion,
+			StatementHash:     hex.EncodeToString(statementDigest[:]), TaskID: scope.taskID,
+			Action: action,
 		})
 }
 
@@ -443,6 +513,28 @@ var sharpLessons = map[string]string{
 		"and the repeated-element input, not only the ordinary one.",
 	"adversarial-review": "Never discard an error. A function that ignores " +
 		"what a call returns hides the failure it was meant to report.",
+	"failure-handling": "Propagate every operation error to the command boundary, " +
+		"report it, exit nonzero, and test the failure path with an injected " +
+		"failing dependency.",
+	"path-coverage": "Treat an uncovered changed branch as an unverified claim: " +
+		"add a discriminating test or retain a narrowly scoped proof that the " +
+		"branch is unreachable.",
+	"atom-mutation": "Strengthen tests around each surviving semantic mutation; " +
+		"executing the line is insufficient when a deliberately wrong result " +
+		"still passes.",
+	"atom-property-tests": "State behavior over a varied input set and assert the " +
+		"invariant for every case; a list of examples is closure evidence, not a " +
+		"general property proof.",
+	"atom-fuzz": "Keep a bounded fuzz target at every decoding boundary and turn " +
+		"each reproducible minimized input into a permanent regression case.",
+	"global-invariants": "Preserve declared capability and purity boundaries in " +
+		"the implementation and test the boundary independently of happy-path output.",
+	"atom-optimization": "Move loop-invariant compilation, sorting, and lookup " +
+		"preparation outside hot loops only when their inputs are invariant; preserve " +
+		"ordering, duplicate, error, and output semantics.",
+	"atom-complexity": "Benchmark each scalable core across numeric input sizes " +
+		"with setup outside the timer and allocations reported; structural labels do " +
+		"not substitute for measured growth.",
 }
 
 // rankLessonsForRequirement puts the lessons most likely to matter to this

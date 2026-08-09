@@ -20,7 +20,7 @@ var examineStructureUnconditionalStages = []pipeline.Number{
 	pipeline.StageContracts, pipeline.StageAtomCaseSynthesis,
 	pipeline.StageAtomExampleTests, pipeline.StageAtomPropertyTests,
 	pipeline.StageAtoms, pipeline.StageAtomVerification,
-	pipeline.StageAntiPatterns, pipeline.StageAtomComplexity,
+	pipeline.StageAntiPatterns,
 	pipeline.StageAtomDocumentation, pipeline.StageCompositionObligations,
 	pipeline.StageMoleculeTests, pipeline.StageMolecules,
 	pipeline.StageMoleculeVerification, pipeline.StageControlObligations,
@@ -43,7 +43,7 @@ var examineStructureUnconditionalStages = []pipeline.Number{
 var examineStructureVerifiedGatedStages = []pipeline.Number{
 	pipeline.StageAtomFuzz, pipeline.StageAtomMutation,
 	pipeline.StageRepetition, pipeline.StageNonFunctional,
-	pipeline.StageAtomOptimization,
+	pipeline.StageAtomOptimization, pipeline.StageAtomComplexity,
 }
 
 // examineStructure performs every stage that can be decided from what the run
@@ -179,8 +179,6 @@ func (execution *AgentExecution) examineStructureWithProfile(
 			return outcomeParts(checkMolecules(worktree, cache))
 		case pipeline.StageAntiPatterns:
 			return outcomeParts(checkAntiPatterns(worktree, attribution))
-		case pipeline.StageAtomComplexity:
-			return outcomeParts(checkComplexity(worktree, attribution))
 		case pipeline.StageContracts:
 			return outcomeParts(describeContracts(worktree))
 		case pipeline.StageAtomDocumentation:
@@ -290,6 +288,9 @@ func (execution *AgentExecution) examineStructureWithProfile(
 			return outcomeParts(execution.checkMutations(runCtx, worktree, attribution))
 		case pipeline.StageAtomOptimization:
 			return outcomeParts(checkSimplification(worktree, attribution))
+		case pipeline.StageAtomComplexity:
+			return outcomeParts(checkComplexityWithRunner(
+				runCtx, worktree, attribution, execution.mediatedVerificationStageRunner))
 		default:
 			return pipeline.StateFailed, fmt.Sprintf(
 				"stage %d has no check wired into examineStructure's "+

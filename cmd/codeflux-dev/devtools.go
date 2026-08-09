@@ -369,6 +369,20 @@ func runInspectDB(
 		return exitUsage
 	}
 	path := invocation.Positional[0]
+	perEntityLimit := 20
+	if len(invocation.Positional) > 2 {
+		fmt.Fprintf(stderr, "%s: expected <database> [limit]\n", label)
+		return exitUsage
+	}
+	if len(invocation.Positional) == 2 {
+		parsed, parseErr := strconv.Atoi(invocation.Positional[1])
+		if parseErr != nil || parsed < 1 || parsed > storage.MaximumInspectionLimit {
+			fmt.Fprintf(stderr, "%s: limit must be from 1 through %d\n",
+				label, storage.MaximumInspectionLimit)
+			return exitUsage
+		}
+		perEntityLimit = parsed
+	}
 
 	database, err := storage.Open(ctx, storage.OpenOptions{Path: path})
 	if err != nil {
@@ -402,7 +416,6 @@ func runInspectDB(
 	// Every declared entity is reported, including the empty ones. A summary
 	// that silently omits what it found none of cannot be told apart from one
 	// that never looked.
-	const perEntityLimit = 20
 	entities := make([]map[string]any, 0, len(storage.AllInspectionEntities()))
 	for _, entity := range storage.AllInspectionEntities() {
 		result, inspectErr := repositories.Inspect(ctx, storage.InspectionQuery{

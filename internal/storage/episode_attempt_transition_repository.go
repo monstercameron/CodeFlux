@@ -17,7 +17,9 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -66,29 +68,39 @@ func (value EpisodeAttemptOutcome) IsValid() bool {
 // back (nil exactly when Outcome is Converged), the rung it ran on, and the
 // outcome.
 type EpisodeAttemptTransition struct {
-	ID                string
-	EpisodeID         domain.EpisodeID
-	Attempt           uint64
-	Ordinal           uint64
-	Gate              string
-	NormalizedFailure *string
-	Rung              string
-	Outcome           EpisodeAttemptOutcome
-	IdempotencyKey    string
-	RecordedAt        time.Time
+	ID                       string
+	EpisodeID                domain.EpisodeID
+	Attempt                  uint64
+	Ordinal                  uint64
+	Gate                     string
+	NormalizedFailure        *string
+	Rung                     string
+	Outcome                  EpisodeAttemptOutcome
+	IdempotencyKey           string
+	RecordedAt               time.Time
+	RoutingRationaleRedacted string
+	RoutingActor             string
+	NextRung                 string
+	ProgressVectorJSON       string
+	TelemetrySchemaVersion   uint64
 }
 
 // RecordEpisodeAttemptTransition declares one input record for
 // (*Repositories).RecordEpisodeAttemptTransition.
 type RecordEpisodeAttemptTransition struct {
-	ID                string
-	EpisodeID         domain.EpisodeID
-	Attempt           uint64
-	Gate              string
-	NormalizedFailure *string
-	Rung              string
-	Outcome           EpisodeAttemptOutcome
-	IdempotencyKey    string
+	ID                       string
+	EpisodeID                domain.EpisodeID
+	Attempt                  uint64
+	Gate                     string
+	NormalizedFailure        *string
+	Rung                     string
+	Outcome                  EpisodeAttemptOutcome
+	IdempotencyKey           string
+	RoutingRationaleRedacted string
+	RoutingActor             string
+	NextRung                 string
+	ProgressVector           map[string]any
+	TelemetrySchemaVersion   uint64
 }
 
 // RecordEpisodeAttemptTransition persists one attempt's transition,
@@ -127,9 +139,36 @@ func (repositories *Repositories) RecordEpisodeAttemptTransition(
 			return EpisodeAttemptTransition{}, err
 		}
 	}
+	if input.RoutingRationaleRedacted == "" {
+		input.RoutingRationaleRedacted = "the attempt outcome followed the recorded gate verdict"
+	}
+	if err := validateBounded("attempt routing rationale", input.RoutingRationaleRedacted, 4096); err != nil {
+		return EpisodeAttemptTransition{}, err
+	}
+	if input.RoutingActor == "" {
+		input.RoutingActor = "mechanical"
+	}
+	if input.RoutingActor != "unknown" && input.RoutingActor != "mechanical" &&
+		input.RoutingActor != "model" && input.RoutingActor != "external" &&
+		input.RoutingActor != "human" {
+		return EpisodeAttemptTransition{}, errors.New("attempt routing actor is not declared")
+	}
+	if len(input.NextRung) > 64 {
+		return EpisodeAttemptTransition{}, errors.New("attempt next rung exceeds 64 bytes")
+	}
+	if input.ProgressVector == nil {
+		input.ProgressVector = map[string]any{}
+	}
+	progressJSON, err := json.Marshal(input.ProgressVector)
+	if err != nil {
+		return EpisodeAttemptTransition{}, fmt.Errorf("encode attempt progress vector: %w", err)
+	}
+	if input.TelemetrySchemaVersion == 0 {
+		input.TelemetrySchemaVersion = 1
+	}
 	now, micros := repositories.timestamp()
 	var record EpisodeAttemptTransition
-	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+	err = repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
 		existing, found, err := findEpisodeAttemptTransitionByIdempotency(ctx, transaction.sql, input.EpisodeID, input.IdempotencyKey)
 		if err != nil {
 			return err
@@ -157,10 +196,14 @@ func (repositories *Repositories) RecordEpisodeAttemptTransition(
 			ctx,
 			`INSERT INTO episode_attempt_transitions (
 				id, episode_id, attempt, ordinal, gate, normalized_failure, rung, outcome,
-				idempotency_key, recorded_at_unix_micros
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				idempotency_key, recorded_at_unix_micros,
+				routing_rationale_redacted, routing_actor, next_rung, progress_vector_json,
+				telemetry_schema_version
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			input.ID, input.EpisodeID, input.Attempt, ordinal, input.Gate, normalizedFailure,
 			input.Rung, input.Outcome, input.IdempotencyKey, micros,
+			input.RoutingRationaleRedacted, input.RoutingActor, input.NextRung, string(progressJSON),
+			input.TelemetrySchemaVersion,
 		); err != nil {
 			return repositoryWriteError("record episode attempt transition", err)
 		}
@@ -168,6 +211,10 @@ func (repositories *Repositories) RecordEpisodeAttemptTransition(
 			ID: input.ID, EpisodeID: input.EpisodeID, Attempt: input.Attempt, Ordinal: ordinal,
 			Gate: input.Gate, NormalizedFailure: input.NormalizedFailure, Rung: input.Rung,
 			Outcome: input.Outcome, IdempotencyKey: input.IdempotencyKey, RecordedAt: now,
+			RoutingRationaleRedacted: input.RoutingRationaleRedacted,
+			RoutingActor:             input.RoutingActor,
+			NextRung:                 input.NextRung, ProgressVectorJSON: string(progressJSON),
+			TelemetrySchemaVersion: input.TelemetrySchemaVersion,
 		}
 		return nil
 	})
@@ -198,7 +245,8 @@ func (repositories *Repositories) ListEpisodeAttemptTransitions(
 
 const episodeAttemptTransitionSelect = `SELECT
 	id, episode_id, attempt, ordinal, gate, normalized_failure, rung, outcome,
-	idempotency_key, recorded_at_unix_micros
+	idempotency_key, recorded_at_unix_micros, routing_rationale_redacted, routing_actor,
+	next_rung, progress_vector_json, telemetry_schema_version
  FROM episode_attempt_transitions`
 
 func findEpisodeAttemptTransitionByIdempotency(
@@ -239,6 +287,8 @@ func scanEpisodeAttemptTransitions(rows *sql.Rows) ([]EpisodeAttemptTransition, 
 		if err := rows.Scan(
 			&record.ID, &record.EpisodeID, &attempt, &ordinal, &record.Gate, &normalizedFailure,
 			&record.Rung, &outcome, &record.IdempotencyKey, &recordedMicros,
+			&record.RoutingRationaleRedacted, &record.RoutingActor, &record.NextRung,
+			&record.ProgressVectorJSON, &record.TelemetrySchemaVersion,
 		); err != nil {
 			return nil, classify("scan episode attempt transition", err)
 		}

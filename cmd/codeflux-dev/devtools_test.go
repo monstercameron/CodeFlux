@@ -166,6 +166,14 @@ func TestAUDIT029_InspectDBReportsAnUnmigratedDatabaseAsAState(t *testing.T) {
 	if code := runInspectDB(t.Context(), &stdout, &stderr, commandInvocation{}); code != exitUsage {
 		t.Fatalf("inspect-db with no path exited %d, want %d", code, exitUsage)
 	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runInspectDB(t.Context(), &stdout, &stderr, commandInvocation{
+		Positional: []string{filepath.Join(root, "fresh.sqlite3"), "501"},
+	}); code != exitUsage {
+		t.Fatalf("inspect-db with an unbounded limit exited %d, want %d", code, exitUsage)
+	}
 }
 
 func writeFixtureFile(t *testing.T, path string, content string) {

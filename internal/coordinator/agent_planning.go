@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/storage"
 )
@@ -37,16 +39,17 @@ func (execution *AgentExecution) planFromRequirement(
 	worktree string,
 	requirement string,
 	additionalContext ...[]agentloop.RepositoryContextItem,
-) ([]agentloop.PlanStep, string) {
+) ([]agentloop.PlanStep, string, planningRoute) {
 	parsed := agentPlanSteps(worktree, requirement)
-	if execution.escalate == nil || execution.settings.PlanningRung == "" {
+	route := choosePlanningRoute(execution.settings, requirement)
+	if execution.escalate == nil || route.Rung == "" {
 		return parsed, "parsed from the request, because no planning model is " +
-			"configured"
+			"configured", route
 	}
-	planner, err := execution.escalate(execution.settings.PlanningRung)
+	planner, err := execution.escalate(route.Rung)
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
-			"could not be built: " + err.Error()
+			"could not be built: " + err.Error(), route
 	}
 	contextItems := []agentloop.RepositoryContextItem{
 		agentContextItem("planning-request", planningInstruction()),
@@ -61,7 +64,7 @@ func (execution *AgentExecution) planFromRequirement(
 	})
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
-			"did not answer: " + err.Error()
+			"did not answer: " + err.Error(), route
 	}
 	// The schema first, the line parser as the fallback for a model that could
 	// not honour it.
@@ -71,7 +74,7 @@ func (execution *AgentExecution) planFromRequirement(
 	}
 	if len(behaviours) == 0 {
 		return parsed, "parsed from the request, because the planning model " +
-			"named no distinct behaviours"
+			"named no distinct behaviours", route
 	}
 	// The layout is the planner's only when the request did not give one.
 	//
@@ -88,8 +91,77 @@ func (execution *AgentExecution) planFromRequirement(
 		}
 	}
 	return stepsForBehaviours(worktree, behaviours, parsed),
-		"planned on " + execution.settings.PlanningRung + ": " +
-			counted(len(behaviours), "behaviour") + " named" + layout
+		"planned on " + route.Rung + ": " +
+			counted(len(behaviours), "behaviour") + " named" + layout, route
+}
+
+const planningRoutingPolicyVersion = "planning-cost-risk-v1"
+
+type planningRoute struct {
+	Rung            string
+	ConfiguredRung  string
+	PolicyVersion   string
+	DifficultyScore int
+	Basis           string
+}
+
+// choosePlanningRoute spends planning capability in proportion to observable
+// task shape. Protected work keeps the configured ceiling; a short routine
+// request starts at the bottom instead of paying Sol-high merely because
+// planning happens before generation.
+func choosePlanningRoute(settings pipeline.Settings, requirement string) planningRoute {
+	route := planningRoute{ConfiguredRung: settings.PlanningRung,
+		PolicyVersion: planningRoutingPolicyVersion}
+	analysis, err := storage.AnalyzeTaskRequirement(requirement)
+	if err != nil || len(settings.ModelLadder) == 0 {
+		route.Rung, route.Basis = settings.PlanningRung, "analysis-unavailable"
+		return route
+	}
+	score := 0
+	score += min(len(analysis.AcceptanceCriteria), 4)
+	score += min(len(analysis.ExplicitFiles), 4)
+	score += min(len(analysis.ExplicitSymbols), 4)
+	score += 2 * min(len(analysis.ExplicitCommands), 3)
+	if len(requirement) > 2000 {
+		score += 3
+	}
+	if len(requirement) > 8000 {
+		score += 4
+	}
+	route.DifficultyScore = score
+	index := 0
+	switch analysis.RiskLevel {
+	case domain.RiskLevelProtected:
+		index = len(settings.ModelLadder) - 1
+		route.Basis = "protected-risk"
+	case domain.RiskLevelElevated:
+		index = min(2, len(settings.ModelLadder)-1)
+		route.Basis = "elevated-risk"
+	default:
+		switch {
+		case score >= 8:
+			index, route.Basis = min(2, len(settings.ModelLadder)-1), "broad-routine-shape"
+		case score >= 4:
+			index, route.Basis = min(1, len(settings.ModelLadder)-1), "moderate-routine-shape"
+		default:
+			route.Basis = "small-routine-shape"
+		}
+	}
+	route.Rung = settings.ModelLadder[index]
+	// A project may configure a lower planning ceiling. Adaptive routing never
+	// silently spends above it.
+	configured := -1
+	for candidateIndex, rung := range settings.ModelLadder {
+		if rung == settings.PlanningRung {
+			configured = candidateIndex
+			break
+		}
+	}
+	if configured >= 0 && index > configured {
+		route.Rung = settings.ModelLadder[configured]
+		route.Basis += "+configured-ceiling"
+	}
+	return route
 }
 
 // requirementNamesNoFile reports that the request left the layout open.
