@@ -129,12 +129,10 @@ func TestPIPE137_ADeclaredContractThatAgreesHolds(t *testing.T) {
 	}
 }
 
-// TestPIPE137_NoDeclaredContractIsSkippedNotSatisfied covers the vacuity
-// guard: when nothing produced carries a //codeflux:atom declaration, there
-// is nothing yet to check agreement against, and PIPE-010/PIPE-011 already
-// established that a check unable to establish its gate records skipped, not
-// satisfied — never inventing a contract from the code to report a pass.
-func TestPIPE137_NoDeclaredContractIsSkippedNotSatisfied(t *testing.T) {
+// TestPIPE137_NoDeclaredCoreContractFails covers the non-vacuity rule: a
+// produced reusable/core function without a source contract is an unmet
+// obligation, not an inapplicable check that a final banner may call held.
+func TestPIPE137_NoDeclaredCoreContractFails(t *testing.T) {
 	worktree := testedNamesFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/contracts\n\ngo 1.26.0\n",
 		// initializeCoordinatorGitRepository already commits a base main.go
@@ -149,8 +147,8 @@ func TestPIPE137_NoDeclaredContractIsSkippedNotSatisfied(t *testing.T) {
 		t.Fatal("a run with no declared contract anywhere reported satisfied; " +
 			"nothing was checked, so nothing may be claimed held")
 	}
-	if !outcome.Skipped {
-		t.Errorf("an undeclared run is neither held nor skipped: %+v", outcome)
+	if outcome.Skipped {
+		t.Errorf("an undeclared produced core was called inapplicable: %+v", outcome)
 	}
 	if count, present := outcome.Evidence["declared_count"]; !present || count != 0 {
 		t.Errorf("declared_count is not recorded as zero: %+v", outcome.Evidence)

@@ -28,6 +28,17 @@ func stageDecisionTelemetry(
 		pipeline.StageControlObligations, pipeline.StageControlFlow,
 		pipeline.StageMoleculeVerification:
 		method, strength, independence = "contract-analysis", "supporting", "same-source"
+		// Agreement with generated contracts and discharge of generated
+		// obligations are useful closure facts, but they are not evidence that
+		// the generated semantic set completely captures user intent.
+		if stage == pipeline.StageContracts &&
+			(evidence["task_intent_consistency"] != "checked" ||
+				evidence["semantic_completeness"] != "checked") {
+			strength = "closure"
+		}
+		if evidence["obligation_generation_completeness"] == "unknown-not-measured" {
+			strength = "closure"
+		}
 	case pipeline.StageAtomExampleTests, pipeline.StageAtomVerification,
 		pipeline.StageMoleculeTests, pipeline.StageControlTests,
 		pipeline.StageIntegrationTests:
@@ -45,7 +56,9 @@ func stageDecisionTelemetry(
 		if (numericEvidence(evidence, "score_percent") >= 80 ||
 			numericEvidence(evidence, "whole_plan_lower_bound_percent") >= 80) &&
 			positiveEvidenceCount(evidence, "mutations_viable") >= 6 &&
-			mapEvidenceCount(evidence, "operator_counts") >= 2 {
+			mapEvidenceCount(evidence, "operator_counts") >= 2 &&
+			positiveEvidenceCount(evidence, "mutations_unrun") == 0 &&
+			sliceEvidenceCount(evidence, "survivors") == 0 {
 			strength = "strong"
 		}
 	case pipeline.StageAssembly, pipeline.StageProgram, pipeline.StagePlatformMatrix:
@@ -145,14 +158,47 @@ func evidenceBreadth(stage pipeline.Number, evidence map[string]any) map[string]
 	case pipeline.StageAtomMutation:
 		breadth["viable_mutants"] = positiveEvidenceCount(evidence, "mutations_viable")
 		breadth["operator_classes"] = mapEvidenceCount(evidence, "operator_counts")
+		breadth["unrun_mutants"] = positiveEvidenceCount(evidence, "mutations_unrun")
+		breadth["surviving_mutants"] = sliceEvidenceCount(evidence, "survivors")
 		breadth["domain_aware"] = false
 	case pipeline.StageAcceptanceOracle:
 		breadth["example_count"] = positiveEvidenceCount(evidence, "acceptance_examples")
 		breadth["reference_implementation"] = false
 	case pipeline.StagePlatformMatrix:
 		breadth["runtime_equivalence"] = false
+	case pipeline.StageAtomOptimization:
+		breadth["hotspot_count"] = positiveEvidenceCount(evidence, "hotspot_count")
+		breadth["decision"] = evidence["decision"]
+	case pipeline.StageAtomComplexity:
+		breadth["benchmark_samples"] = positiveEvidenceCount(evidence, "benchmark_samples")
+		breadth["scalable_atoms"] = positiveEvidenceCount(evidence, "scalable_atoms")
+		breadth["growth_measured"] = evidence["growth_measured"]
+		breadth["measurement_count"] = mapEvidenceCount(evidence, "measurements")
+		breadth["complexity_bases"] = evidence["complexity_bases"]
+	case pipeline.StageContracts:
+		breadth["declared_contracts"] = positiveEvidenceCount(evidence, "declared_count")
+		breadth["undeclared_contracts"] = positiveEvidenceCount(evidence, "undeclared_count")
+		breadth["task_intent_consistency"] = evidence["task_intent_consistency"]
+		breadth["semantic_completeness"] = evidence["semantic_completeness"]
+	case pipeline.StageCompositionObligations, pipeline.StageControlObligations,
+		pipeline.StageControlFlow, pipeline.StageMoleculeVerification:
+		breadth["obligation_generation_completeness"] = evidence["obligation_generation_completeness"]
+	case pipeline.StageAdversarial:
+		breadth["hostile_classes"] = sliceEvidenceCount(evidence, "hostile_classes")
+		breadth["commands_probed"] = positiveEvidenceCount(evidence, "commands_probed")
 	}
 	return breadth
+}
+
+func sliceEvidenceCount(evidence map[string]any, key string) int {
+	switch values := evidence[key].(type) {
+	case []string:
+		return len(values)
+	case []any:
+		return len(values)
+	default:
+		return 0
+	}
 }
 
 func mapEvidenceCount(evidence map[string]any, key string) int {
@@ -201,7 +247,15 @@ func numericEvidence(evidence map[string]any, key string) float64 {
 }
 
 func claimsForStage(stage pipeline.Number, evidence map[string]any) []string {
-	claims := []string{"stage:" + pipelineStageName(stage) + ":gate"}
+	gateClaim := "stage:" + pipelineStageName(stage) + ":gate"
+	switch stage {
+	case pipeline.StageContracts:
+		gateClaim = "stage:contracts:implementation-agreement"
+	case pipeline.StageCompositionObligations, pipeline.StageControlObligations,
+		pipeline.StageControlFlow, pipeline.StageMoleculeVerification:
+		gateClaim = "stage:" + pipelineStageName(stage) + ":generated-obligations-only"
+	}
+	claims := []string{gateClaim}
 	for _, key := range []string{"obligations", "raised", "discharged", "left_open", "properties", "invariants", "postconditions"} {
 		switch values := evidence[key].(type) {
 		case []string:

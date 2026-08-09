@@ -2973,6 +2973,26 @@ Track:
 * unnecessary high-capability model use;
 * tasks where routing violated or approached a correctness minimum.
 
+Routing evaluation separates observed outcomes from counterfactual estimates.
+Every recommendation is bound to its policy version, structured frontier,
+actual route, and a bounded convergence horizon. If a lower actual rung clears
+an unchanged frontier before the recommended higher rung is used, the record
+may say that the lower rung was sufficient for that observed run and that the
+shadow recommendation overreached. If the lower rung repeats the same frontier
+and a higher rung then clears it, the record may say that the earlier hold was
+an observed under-escalation. A route that was never executed has no observed
+outcome: its cost and success remain `counterfactual-unknown` in production
+telemetry.
+
+Ordinary runs report counts, denominators, policy version, task/risk strata,
+repair category, attempts, wall time, provider/tool cost, patch churn, final
+quality, and delayed defects. They do not call nominal price differences
+"savings" or infer model-selection regret. Estimated avoided cost is labelled
+as an estimate with its pricing basis. Causal cost, regret, escalation value,
+and expected value come only from the frozen calibration subset where eligible
+tasks execute paired or randomized model-and-effort policies under the same
+correctness floor. Sparse groups remain visibly uncalibrated.
+
 ## Compounding Value
 
 Track:
@@ -7640,6 +7660,51 @@ Reviewer request
 
 Verified material — workspace facts, execution recipes, registered atoms, mechanical rules, regression cases — may enter any surface from the first round. It is not on trial; it carries its own evidence and its own invalidation bindings.
 
+### Versioned Preseeded Coding-Policy Memory
+
+CodeFlux may ship a deliberately small bootstrap pack of cross-project
+mechanical guidance for mistakes repeatedly demonstrated by the verifier. The
+pack is memory, not hidden prompt prose: every entry has a stable semantic key,
+pack version, exact statement, manifest hash, project-scoped memory revision,
+and `mechanical-rule-check` provenance. Startup materializes it through the
+ordinary memory upsert and lesson-key observation repositories. Re-running the
+same version reconfirms the existing revision; changing a keyed formulation
+creates a successor and invalidates the previous binding.
+
+Preseeded guidance is eligible on the first attempt because it is a product
+mechanical policy, not an advisory hypothesis inferred from the current run.
+It is still bounded and ranked with learned preventive lessons, visibly marked
+`versioned-preseeded-coding-policy`, and may influence planning or
+implementation only. It never discharges a contract, obligation, test,
+acceptance oracle, or other correctness gate. The pack must contain generic
+semantic constraints rather than benchmark/rung solutions, filenames, expected
+outputs, or implementation templates.
+
+The initial pack covers only five recurring policy errors: capability arguments
+must participate in the effect model; explicit integer width does not remove
+overflow obligations; independent hostile classes require independent probes;
+opaque library work participates in complexity; and implementation-to-contract
+agreement is not contract-to-intent completeness. New entries require a stable
+classifier key and a verifier-backed cross-project rationale; arbitrary model
+advice and repository text remain ineligible.
+
+LLM memory delivery follows an explicit surface policy rather than appending one
+static bundle to every prompt:
+
+```text
+planning                 preseeded mechanical policy, ranked by requirement
+implementation attempt   preseeded mechanical policy, ranked by requirement
+repair attempt           all admitted lessons, reranked by gate + send-back
+routing                   no prose memory; structured progress evidence only
+independent verification no synthesis memory; preserve evidence independence
+```
+
+Each injected context item carries its surface in the context-manifest path.
+Thus an audit can recover which memory revisions the planner, clean synthesis,
+or a repair attempt could see without treating exposure as proof of influence.
+Selection is repeated at each LLM call: a complexity repair is not forced to
+reuse the bundle chosen for the original report-generation requirement.
+
 Advisory patterns may not enter the specification request at all, and may not enter the first attempt of a run. An advisory pattern enters only through the send-back for the gate it is indexed under, and only once that gate has already failed in that run.
 
 The reason is that the attempt loop is the closest thing to a controlled trial the Advisory Lesson Failure protocol can have for free. Attempt N is the clean arm and attempt N+1 the exposed arm, against the same starting revision and the same rung, at no cost beyond the attempt the run was going to spend anyway. Exposing the first attempt destroys the only clean arm the product gets for free and makes every later causal question a separately funded investigation.
@@ -8040,6 +8105,42 @@ The flow writes to memory at three stages and nowhere else: 26 and 34 deposit th
 Every stage that asks a model something has to decide which model, at what reasoning effort. The flow answers that in four ways, ordered by how much each one knows: what earlier runs of this shape finished on, what the request says before anything is built, what the run has learned by failing, and what the finished code measurably is. The first knows nothing about this run and is the only one that compounds; the last knows the most and arrives too late to change what was built.
 
 ### The Ladder
+
+Development ladder runs may select
+`CODEFLUX_MODEL_TRANSPORT=codex-exec`. That transport invokes the installed
+Codex CLI in an ephemeral empty directory under a read-only sandbox, ignores
+repository rules, and removes API-key variables from the child environment.
+It therefore uses the operator's existing Codex/ChatGPT login without copying
+or exposing its credential. The nested process returns a schema-bound decision
+only; CodeFlux remains the sole authority that validates, records, and executes
+tool calls. Its exact per-call API cost is recorded as zero while token usage
+and subscription quota consumption remain visible facts; zero cost must not be
+misread as unlimited capacity.
+
+A rung is not qualified by a green stage count alone. Before the ladder may
+advance, the retained run receives two separate reviews:
+
+```text
+workflow review
+    stage predicates and assurance strength; skips and their independent
+    applicability audit; model route and counterfactual limits; repair
+    rationales; timing/fan-out; mutation, fuzz, adversarial, complexity,
+    memory exposure, reuse, registration, and evidence provenance
+
+candidate review
+    complete generated source and tests against the original request;
+    behavioral relevance; error/effect/numeric/resource semantics; needless
+    machinery; maintainability; and whether tests assert requirements rather
+    than merely execute lines
+```
+
+Each finding is classified as a candidate defect, verifier defect, or honest
+unknown. A candidate defect triggers another repair/refinement attempt. A
+verifier defect triggers a generic subsystem correction plus a regression test
+and a fresh retained run of the same rung. An honest unknown remains visible in
+the evidence and cannot be promoted into a pass claim. The next rung begins only
+when no known relevance or correctness defect remains in either review; style
+preferences alone do not trap a rung in an endless rewrite loop.
 
 A run climbs when it stops making progress. The trigger is repetition, not the attempt count: a run that has failed a different gate each time is converging and is left alone, while a run that has failed the same gate the same way is not going to succeed on the twelfth try, and the attempts between are spent establishing what was already established. Failures are compared after normalising the parts that change without the defect changing — temporary paths, durations, addresses, a line number that moved — because comparing raw text would find two runs of one defect different forever, the ladder would never be climbed, and nothing would report that the mechanism was inert.
 

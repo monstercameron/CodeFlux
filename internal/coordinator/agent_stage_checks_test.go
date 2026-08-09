@@ -40,6 +40,37 @@ func writeWorktree(t *testing.T, files map[string]string) string {
 	return root
 }
 
+func TestComplexityIncludesRecognizedSortWork(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/sortcomplexity\n\ngo 1.26.0\n",
+		"lib.go": `package lib
+
+import "sort"
+
+func summarize(values []string) []string {
+	copyOfValues := append([]string(nil), values...)
+	for range values {}
+	sort.Strings(copyOfValues)
+	return copyOfValues
+}
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatalf("reading functions: %v", err)
+	}
+	for _, function := range functions {
+		if function.Name == "summarize" {
+			if function.TimeComplexity != "O(n + k log k)" {
+				t.Fatalf("sort work disappeared from complexity: %q (%s)",
+					function.TimeComplexity, function.ComplexityBasis)
+			}
+			return
+		}
+	}
+	t.Fatal("summarize was not parsed")
+}
+
 // TestPurityIsDecidedPerFunctionNotPerFile is the defect this check had.
 //
 // Purity was read off the file's imports, so one function that printed made

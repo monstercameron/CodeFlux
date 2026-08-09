@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"sync"
 	"time"
 )
 
@@ -109,14 +108,10 @@ type ScheduleOptions struct {
 // stage's declared dependency edges and resource class, and reports one
 // Decision per stage (PIPE-058a/PIPE-059).
 //
-// Stages are scheduled in waves: within a wave, every ready stage's Runner
-// is invoked in its own goroutine, and the call blocks until the whole wave
-// finishes before computing the next one. This is not the maximum
-// concurrency the graph allows — a stage waits for its whole wave even when
-// only its own declared requirements have actually finished — but it is
-// simple enough to schedule correctly and to prove correct (PIPE-064), and a
-// wave's width is exactly what a reader means by "how much of this ran at
-// once."
+// Ready stages are launched as capacity becomes available. Completion of one
+// prerequisite immediately unlocks its dependents; they do not wait for an
+// unrelated slow sibling from the same launch batch. OnWave observes each
+// launch batch, retained under its historical name for wire compatibility.
 //
 // A stage becomes ready once every stage it Requires has a Decision. A
 // stage whose Requires names one whose Decision.State is StateFailed or
@@ -158,9 +153,11 @@ func RunConcurrently(
 	}
 
 	decisions := make(map[Number]Decision, len(requirements))
-	for len(pending) > 0 {
+	running := make(map[Number]bool, len(requirements))
+	completed := make(chan Decision, len(requirements))
+	for len(pending) > 0 || len(running) > 0 {
 		ready, blocked := nextRoundStages(pending, requiresOf, decisions)
-		if len(ready) == 0 && len(blocked) == 0 {
+		if len(ready) == 0 && len(blocked) == 0 && len(running) == 0 {
 			// Nothing left can become ready or blocked: either every stage
 			// requirements declared has already run, or the table names a
 			// dependency it never declares itself, which this function
@@ -178,19 +175,58 @@ func RunConcurrently(
 			delete(pending, stage)
 		}
 
-		if len(ready) == 0 {
-			continue
+		launch := make([]Number, 0, len(ready))
+		exclusiveRunning := false
+		for stage := range running {
+			if classes[stage].Exclusive() {
+				exclusiveRunning = true
+				break
+			}
 		}
-		wave := ready
-		if exclusive := lowestExclusive(wave, classes); exclusive != 0 {
-			wave = []Number{exclusive}
+		if !exclusiveRunning {
+			if exclusive := lowestExclusive(ready, classes); exclusive != 0 {
+				// Once an exclusive stage becomes ready, allow existing readers
+				// to drain and run it before admitting more work. This preserves
+				// mutation isolation and prevents starvation.
+				if len(running) == 0 {
+					launch = append(launch, exclusive)
+				}
+			} else {
+				capacity := len(ready)
+				if options.MaxWorkers > 0 {
+					capacity = options.MaxWorkers - len(running)
+				}
+				if capacity > len(ready) {
+					capacity = len(ready)
+				}
+				if capacity > 0 {
+					launch = append(launch, ready[:capacity]...)
+				}
+			}
 		}
-		if options.OnWave != nil {
-			options.OnWave(append([]Number(nil), wave...))
+		if len(launch) > 0 && options.OnWave != nil {
+			options.OnWave(append([]Number(nil), launch...))
 		}
-		for stage, decision := range runWave(ctx, wave, run, options.MaxWorkers) {
-			decisions[stage] = decision
+		for _, stage := range launch {
 			delete(pending, stage)
+			running[stage] = true
+			go func(stage Number) {
+				started := time.Now()
+				state, detail, evidence := run(ctx, stage)
+				finished := time.Now()
+				if evidence == nil {
+					evidence = map[string]any{}
+				}
+				completed <- Decision{
+					Stage: stage, State: state, Detail: detail, Evidence: evidence,
+					StartedAt: started, FinishedAt: finished, Measured: true,
+				}
+			}(stage)
+		}
+		if len(running) > 0 {
+			decision := <-completed
+			delete(running, decision.Stage)
+			decisions[decision.Stage] = decision
 		}
 	}
 
@@ -286,57 +322,6 @@ func lowestExclusive(wave []Number, classes map[Number]ResourceClass) Number {
 		}
 	}
 	return 0
-}
-
-// runWave invokes run for every stage in wave concurrently, bounded by
-// maxWorkers, and returns one Decision per stage. Every goroutine it starts
-// is joined before runWave returns — there is no path out of this function
-// that leaves one running — and each is individually timed immediately
-// around its own run call, which is what makes every returned Decision's
-// span real rather than inferred from a neighbour (PIPE-006).
-func runWave(
-	ctx context.Context,
-	wave []Number,
-	run Runner,
-	maxWorkers int,
-) map[Number]Decision {
-	results := make(map[Number]Decision, len(wave))
-	if len(wave) == 0 {
-		return results
-	}
-
-	var mutex sync.Mutex
-	var group sync.WaitGroup
-	var semaphore chan struct{}
-	if maxWorkers > 0 {
-		semaphore = make(chan struct{}, maxWorkers)
-	}
-
-	for _, stage := range wave {
-		group.Add(1)
-		go func(stage Number) {
-			defer group.Done()
-			if semaphore != nil {
-				semaphore <- struct{}{}
-				defer func() { <-semaphore }()
-			}
-			started := time.Now()
-			state, detail, evidence := run(ctx, stage)
-			finished := time.Now()
-			if evidence == nil {
-				evidence = map[string]any{}
-			}
-			decision := Decision{
-				Stage: stage, State: state, Detail: detail, Evidence: evidence,
-				StartedAt: started, FinishedAt: finished, Measured: true,
-			}
-			mutex.Lock()
-			results[stage] = decision
-			mutex.Unlock()
-		}(stage)
-	}
-	group.Wait()
-	return results
 }
 
 // PlanWaves computes the wave partition RunConcurrently would produce if

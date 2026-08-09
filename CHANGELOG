@@ -50,6 +50,38 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-016
+Commit: pending
+Date: 2026-08-09
+Type: CHECKPOINT -- explicitly requested collapse of another lane's work
+Request-or-TODO: User instruction: "go again", continuing "commit everything".
+  Labelled as a checkpoint here and in the subject as AGENTS.md requires,
+  including what is failing at this revision.
+Outcome: 40 files committed in one commit. They are NOT one feature and none
+  belong to the lane writing this entry: they are the ladder and pipeline lane's
+  next increment -- adversarial exit parsing and grammar, cohesion, contract
+  assurance and evidence-breadth checks, numeric safety, routing outcome
+  analysis, preseeded lessons, skip-audit changes, scheduler changes, and a new
+  internal/codexmodel package.
+Affected-behavior: Not separable per feature at this revision, and NOT DESCRIBED
+  BY ITS AUTHORS: unlike CL-20260809-014, this batch arrived with no CHANGELOG
+  or DEVLOG entries of its own. What each change does is recoverable only from
+  the diff and from the TODO identifiers in the test names.
+Compatibility-or-migration: No new migration in this batch. docs/plan.md and
+  README.md changed alongside the code.
+Verification: go build ./... is clean. go test ./web/... and ./internal/pipeline/
+  pass. FAILING AT THIS REVISION, knowingly committed:
+    - internal/transport TestGeneratedClientsExecuteSyntheticJourney and
+      TestOpeningAWorkspaceIsRefusedRatherThanFaked (AUDIT-016a), unchanged
+      since CL-20260809-011.
+    - staticcheck: five ST1005 capitalized error strings in the new
+      internal/codexmodel/model.go, plus the two long-standing U1000 unused
+      functions in internal/coordinator. The repository lint gate does not pass
+      at this revision.
+  go test ./internal/coordinator/ was NOT run; its ladder suites are long
+  running and belong to the lane that owns them.
+Dev-Log: DL-20260809-023
+
 Change-ID: CL-20260809-015
 Commit: pending
 Date: 2026-08-09

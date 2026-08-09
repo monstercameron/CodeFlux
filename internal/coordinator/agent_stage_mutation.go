@@ -64,12 +64,13 @@ var operatorMutations = map[token.Token]operatorMutationRule{
 // replacement spliced in, nothing else in the file is touched or
 // reformatted.
 type astMutationCandidate struct {
-	File   string
-	Line   int
-	Offset int
-	From   token.Token
-	To     token.Token
-	Why    string
+	File     string
+	Function string
+	Line     int
+	Offset   int
+	From     token.Token
+	To       token.Token
+	Why      string
 }
 
 // discoverASTMutationCandidates walks one produced Go source file's syntax
@@ -101,25 +102,33 @@ func discoverASTMutationCandidates(
 		return nil
 	}
 	var candidates []astMutationCandidate
-	ast.Inspect(parsed, func(node ast.Node) bool {
-		binary, ok := node.(*ast.BinaryExpr)
-		if !ok {
-			return true
+	for _, declaration := range parsed.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Body == nil || function.Name.Name == "main" ||
+			function.Name.Name == "init" {
+			continue
 		}
-		rule, known := operatorMutations[binary.Op]
-		if !known {
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			binary, ok := node.(*ast.BinaryExpr)
+			if !ok {
+				return true
+			}
+			rule, known := operatorMutations[binary.Op]
+			if !known {
+				return true
+			}
+			position := fileSet.Position(binary.OpPos)
+			if !attribution.TouchesLine(file, position.Line) {
+				return true
+			}
+			candidates = append(candidates, astMutationCandidate{
+				File: file, Function: function.Name.Name,
+				Line: position.Line, Offset: position.Offset,
+				From: binary.Op, To: rule.To, Why: rule.Why,
+			})
 			return true
-		}
-		position := fileSet.Position(binary.OpPos)
-		if !attribution.TouchesLine(file, position.Line) {
-			return true
-		}
-		candidates = append(candidates, astMutationCandidate{
-			File: file, Line: position.Line, Offset: position.Offset,
-			From: binary.Op, To: rule.To, Why: rule.Why,
 		})
-		return true
-	})
+	}
 	return candidates
 }
 
@@ -259,7 +268,6 @@ func (execution *AgentExecution) checkMutations(
 	const threshold = 50.0
 
 	applied, caught, discardedUncompilable, evaluated := 0, 0, 0, 0
-	conclusivePass := false
 	var survivors []string
 	for _, candidate := range sample {
 		evaluated++
@@ -300,41 +308,37 @@ func (execution *AgentExecution) checkMutations(
 			return broke("a mutation could not be undone, so the worktree "+
 				"may hold deliberately broken code: "+restoreErr.Error(), nil)
 		}
-		// Count every unrun planned mutation as an applied survivor. If the
-		// caught share still meets the threshold under that deliberately worst
-		// case, no remaining result can turn this pass into a failure. Failure
-		// has no symmetric shortcut: an unrun mutant may fail to compile and
-		// shrink the eventual denominator, so only passes stop early.
-		if mutationPassIsConclusive(caught, len(sample), threshold) {
-			conclusivePass = true
-			break
-		}
 	}
 
 	lowerBound := float64(caught) / float64(len(sample)) * 100
 	operatorCounts := make(map[string]int)
+	mutationClasses := make(map[string]int)
 	for _, candidate := range sample {
 		operatorCounts[candidate.From.String()+"->"+candidate.To.String()]++
+		mutationClasses[mutationClass(candidate.From)]++
 	}
+	conclusivePass := evaluated == len(sample)
 	evidenceBase := map[string]any{
-		"mutations_candidates":             len(candidates),
-		"mutations_sampled":                len(sample),
-		"mutations_evaluated":              evaluated,
-		"mutations_unrun":                  len(sample) - evaluated,
-		"mutations_applied":                applied,
-		"mutations_caught":                 caught,
-		"mutations_discarded_uncompilable": discardedUncompilable,
-		"mutations_viable":                 applied,
-		"equivalent_mutants":               "unknown-not-classified",
-		"operator_counts":                  operatorCounts,
-		"mutation_score_threshold_percent": threshold,
-		"build_timeout_seconds":            int(mutationBuildTimeout.Seconds()),
-		"suite_timeout_seconds":            int(mutationSuiteTimeout.Seconds()),
-		"timeout_policy":                   "discard build failures; suite timeout rejects mutant",
-		"mutation_policy":                  "ast-operator-sample-v1",
-		"conclusive_pass":                  conclusivePass,
-		"whole_plan_lower_bound_percent":   lowerBound,
-		"attribution_established":          attribution.Established,
+		"mutations_candidates":              len(candidates),
+		"mutations_sampled":                 len(sample),
+		"mutations_evaluated":               evaluated,
+		"mutations_unrun":                   len(sample) - evaluated,
+		"mutations_applied":                 applied,
+		"mutations_caught":                  caught,
+		"mutations_discarded_uncompilable":  discardedUncompilable,
+		"mutations_viable":                  applied,
+		"equivalent_mutants":                "unknown-not-classified",
+		"operator_counts":                   operatorCounts,
+		"mutation_classes":                  mutationClasses,
+		"domain_specific_mutation_coverage": "not-yet-implemented; operator classes do not prove schema, ordering, effect, or dependency semantics",
+		"mutation_score_threshold_percent":  threshold,
+		"build_timeout_seconds":             int(mutationBuildTimeout.Seconds()),
+		"suite_timeout_seconds":             int(mutationSuiteTimeout.Seconds()),
+		"timeout_policy":                    "discard build failures; suite timeout rejects mutant",
+		"mutation_policy":                   "ast-operator-sample-v1",
+		"conclusive_pass":                   conclusivePass,
+		"whole_plan_lower_bound_percent":    lowerBound,
+		"attribution_established":           attribution.Established,
 	}
 	if applied == 0 {
 		if discardedUncompilable > 0 {
@@ -351,27 +355,36 @@ func (execution *AgentExecution) checkMutations(
 	score := float64(caught) / float64(applied) * 100
 	evidenceBase["score_percent"] = score
 	evidenceBase["survivors"] = survivors
-	if conclusivePass {
-		return held(fmt.Sprintf(
-			"the tests caught %d deliberate defects after evaluating %d of %d "+
-				"planned mutations; even if every unrun mutation survived, the "+
-				"score is at least %.0f%%",
-			caught, evaluated, len(sample), lowerBound), evidenceBase)
-	}
-	// A suite that catches nothing is worthless; one that catches most is
-	// doing its job. The threshold is deliberately low, because the point of
-	// the first version of this check is to catch the suite that detects
-	// nothing at all, and a high bar would make it fire on work that is merely
-	// imperfect.
-	if score < threshold {
+	// A known surviving viable mutant is an observed semantic hole, regardless
+	// of whether enough easier mutants were killed to clear an aggregate score.
+	// Keep the score as breadth telemetry, but never let it vote a concrete
+	// surviving defect out of existence.
+	if score < threshold || len(survivors) > 0 {
 		return broke(fmt.Sprintf(
 			"the tests caught %d of %d deliberate defects (%.0f%%), so they "+
 				"cannot be relied on to notice a real one: %s",
 			caught, applied, score, strings.Join(survivors, "; ")), evidenceBase)
 	}
 	return held(fmt.Sprintf(
-		"the tests caught %d of %d deliberate defects (%.0f%%)",
-		caught, applied, score), evidenceBase)
+		"the tests caught %d of %d viable deliberate defects (%.0f%%) after "+
+			"evaluating all %d planned mutations; operator-class breadth is "+
+			"recorded, while domain-specific mutation coverage remains unproved",
+		caught, applied, score, len(sample)), evidenceBase)
+}
+
+func mutationClass(operator token.Token) string {
+	switch operator {
+	case token.EQL, token.NEQ:
+		return "equality-semantics"
+	case token.LSS, token.GTR, token.LEQ, token.GEQ:
+		return "boundary-semantics"
+	case token.ADD, token.MUL:
+		return "arithmetic-semantics"
+	case token.LAND, token.LOR:
+		return "boolean-control-semantics"
+	default:
+		return "unclassified"
+	}
 }
 
 func mutationPassIsConclusive(caught, planned int, threshold float64) bool {

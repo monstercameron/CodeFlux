@@ -46,3 +46,23 @@ func TestLAD006_LadderRootLabelCannotEscapeArtifactRoot(t *testing.T) {
 		t.Fatalf("allocated root escaped artifact directory: %s", root)
 	}
 }
+
+func TestLAD078_LadderRootLeavesRoomForNestedTaskWorktrees(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "ladder")
+	root, err := allocateRetainedLadderRoot(
+		base, "isolated-rung-3-r3-routing-observe-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := filepath.Base(root)
+	if !strings.Contains(leaf, "isolated-rung-3") {
+		t.Fatalf("retained root lost its rung identity: %s", leaf)
+	}
+	// timestamp + separator + 16-byte label + separator + MkdirTemp suffix.
+	// Bounding the leaf, rather than one machine's absolute prefix, preserves
+	// the task-worktree path budget on every checkout location.
+	if len(leaf) > 44 {
+		t.Fatalf("retained root leaf consumes the nested worktree path budget: %s (%d bytes)",
+			leaf, len(leaf))
+	}
+}

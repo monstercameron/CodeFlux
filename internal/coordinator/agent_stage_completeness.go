@@ -184,7 +184,7 @@ func findCompletenessGaps(
 func functionIsUnreadable(function producedFunction, threshold int) bool {
 	lines := function.EndLine - function.StartLine + 1
 	return function.Branches >= threshold && function.ControlDepth >= 3 &&
-		lines >= threshold*6
+		lines >= threshold*6 && !function.Pure && len(function.Effects) >= 2
 }
 
 // documentedNamesInFiles reports which of the given files' produced

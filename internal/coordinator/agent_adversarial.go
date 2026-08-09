@@ -29,9 +29,11 @@ const adversarialProbeTimeout = 10 * time.Second
 
 // hostileRun is one way of using a program that nobody intended.
 type hostileRun struct {
-	name      string
-	arguments []string
-	stdin     string
+	name                  string
+	arguments             []string
+	stdin                 string
+	forbiddenLinePrefixes []string
+	maximumLinePrefixes   map[string]int
 }
 
 // hostileRuns are the inputs every produced command is tried against.
@@ -49,6 +51,23 @@ var hostileRuns = []hostileRun{
 	{name: "far more than expected",
 		arguments: []string{strings.Repeat("9", 4096)},
 		stdin:     strings.Repeat("x ", 20000) + "\n"},
+	{name: "structured-text line break",
+		stdin:                 `[{"name":"safe\nCODEFLUX_INJECTED_LINE","amount":1}]` + "\n",
+		forbiddenLinePrefixes: []string{"CODEFLUX_INJECTED_LINE"}},
+	{name: "structured-text reserved record collision",
+		stdin:               `[{"name":"TOTAL","amount":2}]` + "\n",
+		maximumLinePrefixes: map[string]int{"TOTAL ": 1}},
+	{name: "structured-text empty record name",
+		stdin:                 `[{"name":"","amount":3}]` + "\n",
+		forbiddenLinePrefixes: []string{" "}},
+}
+
+func hostileInputClasses() []string {
+	classes := make([]string, 0, len(hostileRuns))
+	for _, hostile := range hostileRuns {
+		classes = append(classes, hostile.name)
+	}
+	return classes
 }
 
 // probeProducedCommands builds and exercises every command the run produced.
@@ -160,6 +179,36 @@ func (execution *AgentExecution) probeOneCommand(
 			findings = append(findings, fmt.Sprintf(
 				"%s given %s: accepted it, printed nothing, and exited 0",
 				name, hostile.name))
+		case result.Succeeded:
+			findings = append(findings,
+				outputGrammarFindings(name, hostile, result.Combined)...)
+		}
+	}
+	return findings
+}
+
+func outputGrammarFindings(command string, hostile hostileRun, output string) []string {
+	counts := map[string]int{}
+	var findings []string
+	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
+		for _, prefix := range hostile.forbiddenLinePrefixes {
+			if strings.HasPrefix(line, prefix) {
+				findings = append(findings, fmt.Sprintf(
+					"%s given %s: an input value injected an output record beginning %q",
+					command, hostile.name, prefix))
+			}
+		}
+		for prefix := range hostile.maximumLinePrefixes {
+			if strings.HasPrefix(line, prefix) {
+				counts[prefix]++
+			}
+		}
+	}
+	for prefix, maximum := range hostile.maximumLinePrefixes {
+		if counts[prefix] > maximum {
+			findings = append(findings, fmt.Sprintf(
+				"%s given %s: input collided with reserved output prefix %q (%d records, maximum %d)",
+				command, hostile.name, prefix, counts[prefix], maximum))
 		}
 	}
 	return findings
@@ -278,7 +327,9 @@ func adversarialDetail(findings []string, probed int, err error) string {
 		return "the run produced no runnable command, so there was nothing to probe"
 	case len(findings) == 0:
 		return fmt.Sprintf(
-			"%d command(s) survived every hostile input", probed)
+			"%d command(s) survived %d hostile probe execution(s) across %d "+
+				"classes: %s", probed, probed*len(hostileRuns), len(hostileRuns),
+			strings.Join(hostileInputClasses(), ", "))
 	default:
 		return fmt.Sprintf("%d command(s) probed; %d finding(s): %s",
 			probed, len(findings), strings.Join(findings, "; "))

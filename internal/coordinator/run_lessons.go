@@ -21,6 +21,24 @@ import (
 // case ladder.
 const maximumLessonsInContext = 4
 const preventiveLessonClassifierVersion = "preventive-lesson-v2"
+const preseededLessonPackVersion = "coding-policy-v1"
+
+type preseededPreventiveLesson struct {
+	key       string
+	statement string
+}
+
+// preseededPreventiveLessons is the small built-in level-setting pack. These
+// are cross-project constraints repeatedly demonstrated by verifier failures,
+// not solutions to ladder examples. They remain advisory prompt context and
+// cannot discharge a contract, test, or acceptance gate.
+var preseededPreventiveLessons = []preseededPreventiveLesson{
+	{"capability-effects", "Treat reader, writer, clock, random, filesystem, network, and similar capability arguments as observable effects. Derive purity, retry, memoization, and parallel safety only after modeling how those capabilities are consumed."},
+	{"checked-integer-arithmetic", "Choosing int64 makes the numeric domain stable but does not prevent overflow. Check signed arithmetic before it occurs, return a classified error, and test both accepted boundaries and the first rejected value."},
+	{"independent-adversaries", "Exercise independent hostile-input classes in separate probes. One early rejection must not mask newline injection, reserved-record collision, empty identifiers, schema errors, or another later obligation."},
+	{"opaque-complexity", "Include opaque library work such as sorting, decoding, regular expressions, and hashing in complexity claims. Loop nesting alone is not an algorithmic bound."},
+	{"contract-scope", "Keep implementation-to-contract agreement separate from contract-to-intent soundness and completeness. Never promote a green agreement check into proof that no obligation was omitted."},
+}
 
 // preventiveLessonPreflight is the deliberately narrow read side of run
 // lessons. Observation-hypothesis is an untrusted tier in general, so merely
@@ -32,10 +50,54 @@ const preventiveLessonClassifierVersion = "preventive-lesson-v2"
 // occurrence without turning arbitrary failure prose or an agent explanation
 // into authority. Unknown observations remain stored and quarantined.
 type preventiveLessonPreflight struct {
-	considered int
-	presented  []storage.ProjectLesson
-	refused    int
-	audit      []preventiveLessonAudit
+	considered     int
+	eligible       []storage.ProjectLesson
+	presented      []storage.ProjectLesson
+	refused        int
+	quarantined    int
+	deduplicated   int
+	omittedByLimit int
+	audit          []preventiveLessonAudit
+}
+
+// llmMemorySurface names the reason an LLM is receiving project memory. The
+// policy is intentionally explicit: synthesis benefits from prior lessons,
+// while a supposedly independent judge must not inherit the candidate's
+// assumptions and correlated mistakes.
+type llmMemorySurface string
+
+const (
+	memorySurfacePlanning       llmMemorySurface = "planning"
+	memorySurfaceImplementation llmMemorySurface = "implementation"
+	memorySurfaceRepair         llmMemorySurface = "repair"
+	memorySurfaceRouting        llmMemorySurface = "routing"
+	memorySurfaceIndependent    llmMemorySurface = "independent-verification"
+)
+
+type llmMemoryPolicy struct {
+	Inject               bool
+	PreserveIndependence bool
+	Purpose              string
+}
+
+var llmMemoryPolicies = map[llmMemorySurface]llmMemoryPolicy{
+	memorySurfacePlanning:       {Inject: true, Purpose: "intent, contract, decomposition, and cost-shape mistakes"},
+	memorySurfaceImplementation: {Inject: true, Purpose: "construction constraints relevant to the requested program"},
+	memorySurfaceRepair:         {Inject: true, Purpose: "lessons reranked against the active gate and repair instruction"},
+	memorySurfaceRouting:        {Inject: false, Purpose: "routing consumes structured progress evidence, not advisory prose"},
+	memorySurfaceIndependent:    {Inject: false, PreserveIndependence: true, Purpose: "keep oracle and reviewer errors independent from synthesis context"},
+}
+
+func llmMemoryPolicyEvidence() map[string]map[string]any {
+	evidence := make(map[string]map[string]any, len(llmMemoryPolicies))
+	for surface, policy := range llmMemoryPolicies {
+		evidence[string(surface)] = map[string]any{
+			"inject":                policy.Inject,
+			"preserve_independence": policy.PreserveIndependence,
+			"purpose":               policy.Purpose,
+		}
+	}
+	return evidence
 }
 
 type preventiveLessonAudit struct {
@@ -80,6 +142,7 @@ func (execution *AgentExecution) loadPreventiveLessons(
 		statement := strings.TrimSpace(lesson.Statement)
 		if !trusted[statement] {
 			flight.refused++
+			flight.quarantined++
 			flight.audit = append(flight.audit, preventiveLessonAudit{
 				Revision: lesson.Revision.String(), State: "quarantined",
 				Reason: "text is not an exact deterministic classifier output",
@@ -91,6 +154,7 @@ func (execution *AgentExecution) loadPreventiveLessons(
 		verified, reason := execution.lessonMatchesWorkflow(ctx, lesson)
 		if !verified {
 			flight.refused++
+			flight.quarantined++
 			flight.audit = append(flight.audit, preventiveLessonAudit{
 				Revision: lesson.Revision.String(), State: "quarantined", Reason: reason,
 			})
@@ -99,6 +163,7 @@ func (execution *AgentExecution) loadPreventiveLessons(
 		}
 		if seen[statement] {
 			flight.refused++
+			flight.deduplicated++
 			flight.audit = append(flight.audit, preventiveLessonAudit{
 				Revision: lesson.Revision.String(), State: "deduplicated",
 				Reason: "an evidence-backed lesson with identical text is already selected",
@@ -107,14 +172,28 @@ func (execution *AgentExecution) loadPreventiveLessons(
 		}
 		seen[statement] = true
 		admitted = append(admitted, lesson)
+		origin, _, _, _ := preventiveLessonOrigin(statement)
+		basis := "exact classifier text is supported by its persisted workflow log"
+		if origin != "" && strings.HasPrefix(origin, "preseeded-coding-policy/") {
+			basis = "exact versioned preseed text is bound to its manifest hash"
+		}
 		flight.audit = append(flight.audit, preventiveLessonAudit{
 			Revision: lesson.Revision.String(), State: "admitted",
-			Reason: "exact classifier text is supported by its persisted workflow log",
+			Reason: basis,
 		})
 	}
 	admitted = rankLessonsForRequirement(admitted, scope.requirement)
+	flight.eligible = append([]storage.ProjectLesson(nil), admitted...)
 	if len(admitted) > maximumLessonsInContext {
-		flight.refused += len(admitted) - maximumLessonsInContext
+		omitted := admitted[maximumLessonsInContext:]
+		flight.omittedByLimit = len(omitted)
+		flight.refused += flight.omittedByLimit
+		for _, lesson := range omitted {
+			flight.audit = append(flight.audit, preventiveLessonAudit{
+				Revision: lesson.Revision.String(), State: "context-limit-omission",
+				Reason: "admitted but ranked below the bounded prompt context limit",
+			})
+		}
 		admitted = admitted[:maximumLessonsInContext]
 	}
 	flight.presented = admitted
@@ -134,6 +213,12 @@ func (execution *AgentExecution) lessonMatchesWorkflow(
 	wantType := kind + "/" + key
 	for _, evidence := range lesson.Evidence {
 		if evidence.EvidenceType != wantType || len(evidence.ContentHash) != 64 {
+			continue
+		}
+		if kind == "preseeded-coding-policy" {
+			if evidence.ContentHash == preseededLessonDigest(key, lesson.Statement) {
+				return true, ""
+			}
 			continue
 		}
 		var matched bool
@@ -176,6 +261,12 @@ func toolLessonMarkers(key, first string) []string {
 }
 
 func preventiveLessonOrigin(statement string) (kind, key, marker string, ok bool) {
+	for _, candidate := range preseededPreventiveLessons {
+		if strings.TrimSpace(candidate.statement) == statement {
+			return "preseeded-coding-policy", candidate.key,
+				"preseeded-coding-policy/" + candidate.key, true
+		}
+	}
 	for gate, candidate := range sharpLessons {
 		if strings.TrimSpace(candidate) == statement {
 			return "pipeline-stage-refusal", gate, "", true
@@ -207,7 +298,10 @@ func (execution *AgentExecution) quarantineUnauditedLesson(
 }
 
 func preventiveLessonStatements() map[string]bool {
-	statements := make(map[string]bool, len(sharpLessons)+len(toolFailureLessons))
+	statements := make(map[string]bool, len(sharpLessons)+len(toolFailureLessons)+len(preseededPreventiveLessons))
+	for _, lesson := range preseededPreventiveLessons {
+		statements[strings.TrimSpace(lesson.statement)] = true
+	}
 	for _, statement := range sharpLessons {
 		statements[strings.TrimSpace(statement)] = true
 	}
@@ -218,38 +312,171 @@ func preventiveLessonStatements() map[string]bool {
 }
 
 func (flight preventiveLessonPreflight) contextItems() []agentloop.RepositoryContextItem {
-	if len(flight.presented) == 0 {
+	items := flight.contextItemsForSurface(memorySurfaceImplementation, "")
+	if len(items) == 1 {
+		// Retain the historical generic path for callers that have not selected
+		// an LLM surface. Production prompt construction always selects one.
+		items[0].Path = "verified-preventive-constraints"
+	}
+	return items
+}
+
+// contextItemsForSurface selects memory at the point of use. In particular,
+// repair rounds are not stuck with the four lessons selected for the original
+// requirement: the failing gate and its exact instruction become the ranking
+// query. The context path records the exposure surface in the normal prompt
+// manifest, making later workflow audits able to distinguish planning advice
+// from repair advice.
+func (flight preventiveLessonPreflight) contextItemsForSurface(
+	surface llmMemorySurface, focus string,
+) []agentloop.RepositoryContextItem {
+	policy, known := llmMemoryPolicies[surface]
+	if !known || !policy.Inject {
+		return nil
+	}
+	selected := flight.eligible
+	if len(selected) == 0 {
+		selected = flight.presented
+	}
+	// Learned advisory observations require a contested gate before exposure.
+	// Only the versioned mechanical bootstrap pack is eligible while planning
+	// or constructing the clean first attempt.
+	if surface == memorySurfacePlanning || surface == memorySurfaceImplementation {
+		preseeded := make([]storage.ProjectLesson, 0, len(selected))
+		for _, lesson := range selected {
+			kind, _, _, ok := preventiveLessonOrigin(strings.TrimSpace(lesson.Statement))
+			if ok && kind == "preseeded-coding-policy" {
+				preseeded = append(preseeded, lesson)
+			}
+		}
+		selected = preseeded
+	}
+	if strings.TrimSpace(focus) != "" {
+		selected = rankLessonsForRequirement(
+			append([]storage.ProjectLesson(nil), selected...), focus)
+	}
+	if len(selected) > maximumLessonsInContext {
+		selected = selected[:maximumLessonsInContext]
+	}
+	if len(selected) == 0 {
 		return nil
 	}
 	var body strings.Builder
+	fmt.Fprintf(&body, "Memory exposure surface: %s. Purpose: %s.\n", surface, policy.Purpose)
 	body.WriteString("Preventive constraints learned from deterministic validation or tool refusals in earlier runs follow. These are exact classifier outputs, not agent explanations or arbitrary stored observations. Apply each relevant constraint before the first write; current requirements and verification remain authoritative.\n\n")
-	for _, lesson := range flight.presented {
+	for _, lesson := range selected {
 		fmt.Fprintf(&body, "- %s (memory revision %s)\n", lesson.Statement, lesson.Revision)
 	}
 	return []agentloop.RepositoryContextItem{
-		agentContextItem("verified-preventive-constraints", body.String()),
+		agentContextItem("verified-preventive-constraints/"+string(surface), body.String()),
 	}
 }
 
 func (flight preventiveLessonPreflight) summary() string {
-	return fmt.Sprintf("%d preventive lesson(s) considered, %d presented, %d quarantined",
-		flight.considered, len(flight.presented), flight.refused)
+	return fmt.Sprintf("%d preventive lesson(s) considered, %d presented, %d quarantined, %d deduplicated, %d omitted by context limit",
+		flight.considered, len(flight.presented), flight.quarantined,
+		flight.deduplicated, flight.omittedByLimit)
 }
 
 func (flight preventiveLessonPreflight) evidence() map[string]any {
 	presented := make([]map[string]string, 0, len(flight.presented))
 	for _, lesson := range flight.presented {
+		basis := "exact-deterministic-classifier-output"
+		if kind, _, _, ok := preventiveLessonOrigin(strings.TrimSpace(lesson.Statement)); ok &&
+			kind == "preseeded-coding-policy" {
+			basis = "versioned-preseeded-coding-policy"
+		}
 		presented = append(presented, map[string]string{
 			"revision_id": lesson.Revision.String(),
 			"statement":   lesson.Statement,
-			"basis":       "exact-deterministic-classifier-output",
+			"basis":       basis,
 		})
 	}
 	return map[string]any{
-		"considered":  flight.considered,
-		"presented":   presented,
-		"quarantined": flight.refused,
-		"audit":       flight.audit,
+		"considered":               flight.considered,
+		"presented":                presented,
+		"refused_total":            flight.refused,
+		"quarantined":              flight.quarantined,
+		"deduplicated":             flight.deduplicated,
+		"omitted_by_context_limit": flight.omittedByLimit,
+		"audit":                    flight.audit,
+	}
+}
+
+func preseededLessonDigest(key, statement string) string {
+	digest := sha256.Sum256([]byte(preseededLessonPackVersion + "\x00" + key + "\x00" + strings.TrimSpace(statement)))
+	return hex.EncodeToString(digest[:])
+}
+
+// ensurePreseededLessons materializes the versioned built-in pack in each
+// project through the ordinary memory upsert/key-observation machinery. A
+// changed formulation creates a new revision and invalidates the prior key;
+// unchanged startup is a reconfirmation rather than a duplicate.
+func (execution *AgentExecution) ensurePreseededLessons(
+	ctx context.Context,
+	scope agentScope,
+) {
+	if execution == nil || execution.repositories == nil || scope.projectID.IsZero() ||
+		scope.repositoryID.IsZero() || scope.taskID.IsZero() {
+		return
+	}
+	for _, lesson := range preseededPreventiveLessons {
+		content, err := domain.NewObservationHypothesisContent(scope.repositoryID, lesson.statement)
+		if err != nil {
+			continue
+		}
+		evidenceType := "preseeded-coding-policy/" + lesson.key
+		prior, priorFound, _ := execution.repositories.LatestProjectLessonKeyObservation(
+			ctx, scope.projectID, evidenceType)
+		outcome, err := execution.repositories.UpsertExtractedMemoryFact(ctx,
+			storage.UpsertExtractedMemoryFact{
+				ProjectID: scope.projectID,
+				Content: domain.MemoryArtifactContent{
+					Kind:                  domain.MemoryArtifactKindObservationHypothesis,
+					ObservationHypothesis: &content,
+				},
+				DeterministicSeed: "preseeded:" + preseededLessonPackVersion + ":" + lesson.key,
+				Evidence: &storage.UpsertExtractedMemoryFactEvidence{
+					Source: domain.EvidenceSourceKindMechanicalRuleCheck,
+					TaskID: scope.taskID, ContentHash: preseededLessonDigest(lesson.key, lesson.statement),
+					EvidenceType:    evidenceType,
+					SummaryRedacted: "versioned built-in coding-policy memory " + lesson.key,
+				},
+			})
+		if err != nil {
+			continue
+		}
+		action := "created"
+		if priorFound {
+			action = "reconfirmed"
+			if prior.MemoryRevision != outcome.RevisionID {
+				action = "reformulated"
+				if previous, getErr := execution.repositories.GetMemoryArtifactRevision(
+					ctx, prior.MemoryRevision); getErr == nil && previous.Maturity.CanReachAuthority() {
+					_, _ = execution.repositories.TransitionMemoryArtifactMaturity(ctx,
+						storage.TransitionMemoryArtifactMaturity{
+							RevisionID: prior.MemoryRevision, From: previous.Maturity,
+							To:             domain.MaturityStateInvalidated,
+							ReasonKind:     storage.MemoryArtifactInvalidationReasonBindingChanged,
+							DetailRedacted: "the versioned preseeded coding-policy formulation changed",
+							IdempotencyKey: "preseed-reformulation:" + evidenceType + ":" + prior.MemoryRevision.String(),
+						})
+				}
+			}
+		}
+		statementDigest := sha256.Sum256([]byte(strings.TrimSpace(lesson.statement)))
+		observationID, idErr := domain.NewEvidenceID()
+		if idErr != nil {
+			continue
+		}
+		_, _ = execution.repositories.RecordProjectLessonKeyObservation(ctx,
+			storage.RecordProjectLessonKeyObservation{
+				ID: observationID.String(), ProjectID: scope.projectID,
+				LessonKey: evidenceType, MemoryRevision: outcome.RevisionID,
+				ClassifierVersion: preseededLessonPackVersion,
+				StatementHash:     hex.EncodeToString(statementDigest[:]), TaskID: scope.taskID,
+				Action: action,
+			})
 	}
 }
 
@@ -500,6 +727,7 @@ func lessonStatement(gate, because, detail string) string {
 // lesson that differs per run is a lesson that never merges and fills the
 // context with restatements of one idea.
 var sharpLessons = map[string]string{
+	"contracts": "Declare primitive semantic facts for every produced core function in its source atom contract. Keep implementation agreement separate from task-intent soundness and completeness, and derive purity, retry, parallelism, and memoization instead of asserting them independently.",
 	"assembly": "Build the package before reporting the work finished. A run " +
 		"that does not compile has produced nothing.",
 	"acceptance": "Reproduce the acceptance examples exactly, byte for byte, " +

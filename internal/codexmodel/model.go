@@ -1,0 +1,467 @@
+// Package codexmodel implements the agent model boundary through the local
+// Codex CLI. It deliberately consumes the CLI's existing interactive login
+// instead of copying its credentials into CodeFlux or sending an API key.
+package codexmodel
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/providers"
+)
+
+const (
+	DefaultExecutable = "codex"
+	defaultTimeout    = 5 * time.Minute
+	maximumReplyBytes = 8 << 20
+)
+
+// Options configure one local Codex CLI model boundary.
+type Options struct {
+	Executable     string
+	Model          string
+	Effort         string
+	StyleDirective string
+	Timeout        time.Duration
+}
+
+// Model invokes an isolated, read-only Codex process for each model turn.
+// CodeFlux remains the only component allowed to execute proposed tools.
+type Model struct {
+	options  Options
+	identity providers.ModelIdentity
+	price    providers.TokenPrice
+}
+
+// New constructs a model that uses the current user's Codex login.
+func New(options Options) (*Model, error) {
+	if strings.TrimSpace(options.Model) == "" {
+		return nil, errors.New("a Codex model name is required")
+	}
+	if strings.TrimSpace(options.Executable) == "" {
+		options.Executable = DefaultExecutable
+	}
+	if options.Timeout <= 0 {
+		options.Timeout = defaultTimeout
+	}
+	if _, err := exec.LookPath(options.Executable); err != nil {
+		return nil, fmt.Errorf("find the Codex CLI: %w", err)
+	}
+	zero, err := providers.NewExactAmount("USD", 0, 1)
+	if err != nil {
+		return nil, err
+	}
+	price := providers.TokenPrice{
+		Input: zero, CachedInput: zero, CacheWrite: zero,
+		Output: zero, Reasoning: zero,
+	}
+	return &Model{
+		options: options,
+		identity: providers.ModelIdentity{
+			Provider: providers.ProviderIdentity{
+				Adapter: "codex-cli", AdapterVersion: "1",
+				Provider: "openai-codex", ProviderVersion: "chatgpt-auth",
+			},
+			Model: options.Model, Revision: options.Model,
+		},
+		price: price,
+	}, nil
+}
+
+func (model *Model) Identity() providers.ModelIdentity { return model.identity }
+
+// Price is zero because this transport does not make a metered API-key call.
+// The Codex subscription may still impose usage limits; those are quota, not a
+// per-request dollar charge that CodeFlux can truthfully calculate.
+func (model *Model) Price() providers.TokenPrice { return model.price }
+
+// ObserveThink obtains one structured decision from Codex. The child process
+// runs in a fresh empty directory, with read-only sandboxing and project rules
+// disabled. It can propose CodeFlux tools but cannot mutate the actual repo.
+func (model *Model) ObserveThink(
+	ctx context.Context,
+	input agent.ModelInput,
+) (agent.ModelTurn, error) {
+	requestID, err := domain.NewModelRequestID()
+	if err != nil {
+		return agent.ModelTurn{}, err
+	}
+	schema, structured, err := outputSchema(input)
+	if err != nil {
+		return agent.ModelTurn{}, err
+	}
+	prompt, err := model.prompt(input, structured)
+	if err != nil {
+		return agent.ModelTurn{}, fmt.Errorf("encode Codex observation: %w", err)
+	}
+
+	temporary, err := os.MkdirTemp("", "codeflux-codex-model-")
+	if err != nil {
+		return agent.ModelTurn{}, fmt.Errorf("create isolated Codex directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(temporary) }()
+	schemaPath := filepath.Join(temporary, "output.schema.json")
+	replyPath := filepath.Join(temporary, "reply.json")
+	if err := os.WriteFile(schemaPath, schema, 0o600); err != nil {
+		return agent.ModelTurn{}, fmt.Errorf("write Codex output schema: %w", err)
+	}
+
+	turnCtx, cancel := context.WithTimeout(ctx, model.options.Timeout)
+	defer cancel()
+	arguments := []string{
+		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+		"--sandbox", "read-only", "--skip-git-repo-check", "--json",
+		"--model", model.options.Model,
+		"--output-schema", schemaPath, "-o", replyPath, "-",
+	}
+	if effort := strings.TrimSpace(model.options.Effort); effort != "" {
+		arguments = append(arguments[:len(arguments)-1],
+			"-c", fmt.Sprintf("model_reasoning_effort=%q", effort), "-")
+	}
+	command := exec.CommandContext(turnCtx, model.options.Executable, arguments...)
+	command.Dir = temporary
+	command.Stdin = bytes.NewReader(prompt)
+	command.Env = environmentWithoutAPIKeys(os.Environ())
+	var stdout bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &boundedBuffer{maximum: 64 << 10}
+	runErr := command.Run()
+	usage, completed := usageFromJSONL(stdout.Bytes())
+	failure := failureFromJSONL(stdout.Bytes())
+	if turnCtx.Err() != nil {
+		return agent.ModelTurn{}, fmt.Errorf("Codex model turn exceeded %s: %w",
+			model.options.Timeout, turnCtx.Err())
+	}
+	reply, readErr := readBounded(replyPath, maximumReplyBytes)
+	if readErr != nil || !completed {
+		if runErr != nil {
+			if failure != "" {
+				return agent.ModelTurn{}, fmt.Errorf(
+					"Codex CLI ended before a completed structured turn: %w: %s",
+					runErr, failure)
+			}
+			return agent.ModelTurn{}, fmt.Errorf(
+				"Codex CLI ended before a completed structured turn: %w", runErr)
+		}
+		if readErr != nil {
+			return agent.ModelTurn{}, fmt.Errorf("read Codex structured reply: %w", readErr)
+		}
+		return agent.ModelTurn{}, errors.New("Codex CLI returned no completed turn event")
+	}
+	if structured {
+		if !json.Valid(reply) {
+			return agent.ModelTurn{}, errors.New("Codex structured reply is not valid JSON")
+		}
+		return agent.ModelTurn{
+			ModelRequestID: requestID, Model: model.identity,
+			MessageRedacted: string(reply),
+			Completion:      agent.CompletionImplementationComplete,
+			Usage:           usage, Cost: zeroCost(),
+		}, nil
+	}
+	return model.decodeWorkingTurn(requestID, input, reply, usage)
+}
+
+type promptEnvelope struct {
+	TaskGoal          string                                 `json:"task_goal"`
+	RepositoryContext []agent.RepositoryContextItem          `json:"repository_context"`
+	Plan              agent.PlanProjection                   `json:"plan"`
+	FactualEvents     []agent.FactualEvent                   `json:"factual_events"`
+	ApprovedTools     []providers.ToolDeclaration            `json:"approved_tools"`
+	PreviousResults   []agent.ToolFeedback                   `json:"previous_results"`
+	StructuredOutput  *providers.StructuredOutputRequirement `json:"structured_output,omitempty"`
+}
+
+func (model *Model) prompt(input agent.ModelInput, structured bool) ([]byte, error) {
+	envelope, err := json.Marshal(promptEnvelope{
+		TaskGoal: input.TaskGoal, RepositoryContext: input.RepositoryContext,
+		Plan: input.Plan, FactualEvents: input.FactualEvents,
+		ApprovedTools: input.ApprovedTools, PreviousResults: input.PreviousResults,
+		StructuredOutput: input.StructuredOutput,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var instruction string
+	if structured {
+		instruction = "Return only the requested structured result. Do not use tools."
+	} else {
+		instruction = "Return one decision object. Propose only approved CodeFlux tools; " +
+			"put each tool's arguments directly in the schema-typed arguments object. " +
+			"An empty tool_calls array means you consider implementation complete. Do not use your own tools."
+	}
+	if style := strings.TrimSpace(model.options.StyleDirective); style != "" {
+		instruction += " Repository code style: " + style
+	}
+	return []byte(instruction + "\n\nCODEFLUX_OBSERVATION_JSON:\n" + string(envelope)), nil
+}
+
+type workingReply struct {
+	MessageRedacted string `json:"message_redacted"`
+	ToolCalls       []struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"tool_calls"`
+}
+
+func (model *Model) decodeWorkingTurn(
+	requestID domain.ModelRequestID,
+	input agent.ModelInput,
+	reply []byte,
+	usage providers.Usage,
+) (agent.ModelTurn, error) {
+	var decoded workingReply
+	if err := json.Unmarshal(reply, &decoded); err != nil {
+		return agent.ModelTurn{}, fmt.Errorf("decode Codex working decision: %w", err)
+	}
+	turn := agent.ModelTurn{
+		ModelRequestID: requestID, Model: model.identity,
+		MessageRedacted: decoded.MessageRedacted, Usage: usage, Cost: zeroCost(),
+	}
+	claimed := map[string]bool{}
+	for index, proposed := range decoded.ToolCalls {
+		arguments := proposed.Arguments
+		if !json.Valid(arguments) {
+			return agent.ModelTurn{}, fmt.Errorf(
+				"decode Codex tool call %d: arguments is not valid JSON", index+1)
+		}
+		stepID := planStepFor(input, proposed.Name, arguments, claimed)
+		if stepID != "" {
+			claimed[stepID] = true
+		}
+		turn.ToolCalls = append(turn.ToolCalls, agent.ModelToolCall{
+			Call: providers.ToolCall{
+				ID:   fmt.Sprintf("codex-%s-%d", requestID.String(), index+1),
+				Name: proposed.Name, Arguments: arguments,
+			},
+			PlanStepID: stepID,
+		})
+	}
+	if len(turn.ToolCalls) == 0 {
+		turn.Completion = completionOf(decoded.MessageRedacted)
+	}
+	return turn, nil
+}
+
+func outputSchema(input agent.ModelInput) ([]byte, bool, error) {
+	if input.StructuredOutput != nil {
+		if !json.Valid(input.StructuredOutput.Schema) {
+			return nil, false, errors.New("structured-output schema is not valid JSON")
+		}
+		return append([]byte(nil), input.StructuredOutput.Schema...), true, nil
+	}
+	variants := make([]any, 0, len(input.ApprovedTools))
+	for _, tool := range input.ApprovedTools {
+		var argumentsSchema any
+		if err := json.Unmarshal(tool.InputSchema, &argumentsSchema); err != nil {
+			return nil, false, fmt.Errorf(
+				"approved tool %q has an invalid input schema: %w", tool.Name, err)
+		}
+		variants = append(variants, map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{
+				"name":      map[string]any{"type": "string", "const": tool.Name},
+				"arguments": argumentsSchema,
+			},
+			"required": []string{"name", "arguments"},
+		})
+	}
+	toolCalls := map[string]any{"type": "array"}
+	if len(variants) == 0 {
+		toolCalls["items"] = map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{}, "required": []string{},
+		}
+		toolCalls["maxItems"] = 0
+	} else {
+		toolCalls["items"] = map[string]any{"anyOf": variants}
+	}
+	schema := map[string]any{
+		"type": "object", "additionalProperties": false,
+		"properties": map[string]any{
+			"message_redacted": map[string]any{"type": "string"},
+			"tool_calls":       toolCalls,
+		},
+		"required": []string{"message_redacted", "tool_calls"},
+	}
+	encoded, err := json.Marshal(schema)
+	return encoded, false, err
+}
+
+func usageFromJSONL(output []byte) (providers.Usage, bool) {
+	var usage providers.Usage
+	completed := false
+	scanner := bufio.NewScanner(bytes.NewReader(output))
+	scanner.Buffer(make([]byte, 64<<10), maximumReplyBytes)
+	for scanner.Scan() {
+		var event struct {
+			Type  string `json:"type"`
+			Usage struct {
+				InputTokens       int64 `json:"input_tokens"`
+				CachedInputTokens int64 `json:"cached_input_tokens"`
+				OutputTokens      int64 `json:"output_tokens"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Type != "turn.completed" {
+			continue
+		}
+		completed = true
+		usage = providers.Usage{
+			Known: true, Source: providers.UsageSourceProvider,
+			InputTokens:       event.Usage.InputTokens,
+			CachedInputTokens: event.Usage.CachedInputTokens,
+			OutputTokens:      event.Usage.OutputTokens,
+		}
+	}
+	return usage, completed
+}
+
+func failureFromJSONL(output []byte) string {
+	scanner := bufio.NewScanner(bytes.NewReader(output))
+	scanner.Buffer(make([]byte, 64<<10), maximumReplyBytes)
+	for scanner.Scan() {
+		var event struct {
+			Type  string `json:"type"`
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Type == "turn.failed" {
+			return strings.TrimSpace(event.Error.Message)
+		}
+	}
+	return ""
+}
+
+func environmentWithoutAPIKeys(environment []string) []string {
+	blocked := map[string]bool{
+		"OPENAI_API_KEY": true, "OPENAI_KEY": true, "CODEX_API_KEY": true,
+	}
+	result := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		if !blocked[strings.ToUpper(name)] {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+func readBounded(filename string, limit int64) ([]byte, error) {
+	file, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	information, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if information.Size() > limit {
+		return nil, fmt.Errorf("reply is %d bytes; maximum is %d", information.Size(), limit)
+	}
+	return os.ReadFile(filename)
+}
+
+type boundedBuffer struct {
+	buffer  bytes.Buffer
+	maximum int
+}
+
+func (buffer *boundedBuffer) Write(value []byte) (int, error) {
+	original := len(value)
+	remaining := buffer.maximum - buffer.buffer.Len()
+	if remaining > 0 {
+		if len(value) > remaining {
+			value = value[:remaining]
+		}
+		_, _ = buffer.buffer.Write(value)
+	}
+	return original, nil
+}
+
+func completionOf(narration string) agent.CompletionSignal {
+	lowered := strings.ToLower(narration)
+	switch {
+	case strings.Contains(lowered, "needs direction"),
+		strings.Contains(lowered, "cannot proceed"),
+		strings.Contains(lowered, "need more information"):
+		return agent.CompletionNeedsDirection
+	case narration == "":
+		return agent.CompletionNone
+	default:
+		return agent.CompletionImplementationComplete
+	}
+}
+
+func planStepFor(
+	input agent.ModelInput,
+	tool string,
+	arguments json.RawMessage,
+	claimed map[string]bool,
+) string {
+	requested := pathArgumentOf(arguments)
+	var toolMatch string
+	for _, step := range input.Plan.Steps {
+		if !agent.StepMayAcceptAnotherCall(step.State) || claimed[step.ID] {
+			continue
+		}
+		accepts := false
+		for _, completion := range step.CompletionTools {
+			if string(completion) == tool {
+				accepts = true
+				break
+			}
+		}
+		if !accepts {
+			continue
+		}
+		if requested != "" {
+			for _, expected := range step.ExpectedFiles {
+				if expected == requested {
+					return step.ID
+				}
+			}
+		}
+		if toolMatch == "" {
+			toolMatch = step.ID
+		}
+	}
+	return toolMatch
+}
+
+func pathArgumentOf(arguments json.RawMessage) string {
+	var fields map[string]any
+	if json.Unmarshal(arguments, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"path", "file", "directory"} {
+		value, ok := fields[key].(string)
+		if !ok {
+			continue
+		}
+		canonical := path.Clean(strings.TrimSpace(strings.ReplaceAll(value, "\\", "/")))
+		if canonical != "." && canonical != ".." &&
+			!strings.HasPrefix(canonical, "../") && !strings.HasPrefix(canonical, "/") {
+			return canonical
+		}
+	}
+	return ""
+}
+
+func zeroCost() providers.ExactAmount {
+	amount, _ := providers.NewExactAmount("USD", 0, 1)
+	return amount
+}

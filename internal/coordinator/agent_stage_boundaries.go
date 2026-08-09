@@ -48,12 +48,13 @@ func decodingBoundaries(worktree string) ([]string, error) {
 		if parseErr != nil {
 			continue
 		}
+		imports := importMap(tree)
 		for _, declaration := range tree.Decls {
 			function, isFunction := declaration.(*ast.FuncDecl)
 			if !isFunction || function.Name == nil {
 				continue
 			}
-			if isDecodingBoundary(function) {
+			if isDecodingBoundary(function, imports) {
 				boundaries = append(boundaries, function.Name.Name)
 			}
 		}
@@ -62,14 +63,48 @@ func decodingBoundaries(worktree string) ([]string, error) {
 }
 
 // isDecodingBoundary applies the two signals to one declaration.
-func isDecodingBoundary(function *ast.FuncDecl) bool {
-	name := function.Name.Name
+func isDecodingBoundary(function *ast.FuncDecl, imports map[string]string) bool {
+	name := strings.ToLower(function.Name.Name)
 	for _, prefix := range decodingBoundaryPrefixes {
-		if strings.HasPrefix(name, prefix) {
+		if strings.HasPrefix(name, strings.ToLower(prefix)) {
 			return true
 		}
 	}
-	return takesRawInput(function) && returnsError(function)
+	if takesRawInput(function) && returnsError(function) {
+		return true
+	}
+	// Names and raw byte/string signatures are useful signals, but decoding
+	// through a capability is the stronger fact. In particular,
+	// readEntries(io.Reader) hands the reader to json.NewDecoder and must not
+	// disappear merely because its author used an unexported lower-case name.
+	decoderPackages := map[string]bool{
+		"encoding/csv": true, "encoding/gob": true, "encoding/json": true,
+		"encoding/xml": true,
+	}
+	found := false
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		base, ok := selector.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		path := imports[base.Name]
+		if decoderPackages[path] && (strings.HasPrefix(selector.Sel.Name, "NewDecoder") ||
+			strings.HasPrefix(selector.Sel.Name, "NewReader") ||
+			strings.HasPrefix(selector.Sel.Name, "Unmarshal")) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // takesRawInput reports whether any parameter is a string or []byte.

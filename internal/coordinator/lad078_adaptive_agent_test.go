@@ -59,6 +59,28 @@ func TestLAD078_OneMutantCannotEarnStrongAssurance(t *testing.T) {
 	}
 }
 
+func TestLAD078_UnrunOrSurvivingMutantsCannotEarnStrongAssurance(t *testing.T) {
+	for name, evidence := range map[string]map[string]any{
+		"survivor": {
+			"score_percent": 90.0, "mutations_viable": 10,
+			"operator_counts": map[string]int{"condition": 5, "boundary": 5},
+			"survivors":       []string{"boundary survived"},
+		},
+		"unrun": {
+			"score_percent": 100.0, "mutations_viable": 10, "mutations_unrun": 2,
+			"operator_counts": map[string]int{"condition": 5, "boundary": 5},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			decision := stageDecisionTelemetry(pipeline.StageAtomMutation,
+				pipeline.StateSatisfied, "partial mutation campaign", evidence, "")
+			if decision.AssuranceStrength != "supporting" {
+				t.Fatalf("partial mutation assurance = %q", decision.AssuranceStrength)
+			}
+		})
+	}
+}
+
 func TestLAD078_MissingMeasurementIsNotCalledInapplicable(t *testing.T) {
 	decision := stageDecisionTelemetry(
 		pipeline.StageAtomComplexity, pipeline.StateSkipped,

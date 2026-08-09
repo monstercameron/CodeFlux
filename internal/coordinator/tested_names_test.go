@@ -496,6 +496,35 @@ func main() {}
 	}
 }
 
+func TestPIPE014_LowercaseReaderDecoderIsAFuzzBoundary(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/readerboundary\n\ngo 1.26.0\n",
+		"main.go": `package main
+
+import (
+	"encoding/json"
+	"io"
+)
+
+func readEntries(input io.Reader) ([]string, error) {
+	var entries []string
+	err := json.NewDecoder(input).Decode(&entries)
+	return entries, err
+}
+`,
+	})
+	boundaries, err := decodingBoundaries(worktree)
+	if err != nil {
+		t.Fatalf("enumerating boundaries: %v", err)
+	}
+	for _, boundary := range boundaries {
+		if boundary == "readEntries" {
+			return
+		}
+	}
+	t.Fatalf("reader-backed JSON decoder was omitted: %v", boundaries)
+}
+
 // TestPIPE015_ControlTestsAreEstablishedPerBranchingFunction covers PIPE-015.
 //
 // checkControlTests counted `if` and `case` nodes in test files, so one

@@ -375,6 +375,16 @@ func checkGlobalInvariants(
 		"files_examined": len(files), "capabilities": named,
 		"declared_forbidden": forbidden, "exceeded": exceeded,
 	}
+	hazards, hazardErr := uncheckedIntegerAccumulations(worktree)
+	if hazardErr != nil {
+		return broke("arithmetic safety could not be inspected: "+hazardErr.Error(), evidence)
+	}
+	evidence["unchecked_integer_accumulations"] = hazards
+	if len(hazards) > 0 {
+		return broke(fmt.Sprintf(
+			"%d signed-integer accumulation(s) have no visible overflow classification",
+			len(hazards)), evidence)
+	}
 	if len(requirement) > 0 && requiredPurePackageMinimum(requirement[0]) > 0 {
 		purity, purityErr := inspectRequiredPurePackages(worktree, requirement[0])
 		if purityErr != nil {
@@ -612,7 +622,7 @@ func checkFuzzingWithRunner(
 		"decoding_boundary_count": len(boundaries),
 		"fuzz_targets":            len(targets),
 		"fuzz_worker_limit":       fuzzWorkerLimit,
-		"boundary_detection_rule": "a decoding verb in the name, or a string/[]byte parameter with an error result",
+		"boundary_detection_rule": "a case-insensitive decoding verb, a string/[]byte parameter with an error result, or a recognized decoder call",
 	}
 	if len(boundaries) == 0 {
 		return skippedWith(

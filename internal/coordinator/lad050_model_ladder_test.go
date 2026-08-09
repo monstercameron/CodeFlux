@@ -8,6 +8,30 @@ import (
 	"codeflux.dev/codeflux/internal/providers"
 )
 
+func TestLAD050CodexExecTransportUsesSubscriptionPricing(t *testing.T) {
+	t.Setenv(ModelTransportEnvironment, "codex-exec")
+	model, err := newDefaultAgentModel(
+		"this-api-key-must-not-be-used",
+		pipeline.Rung{Model: pipeline.ModelLuna, Effort: pipeline.EffortLow}.String(),
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity := model.Identity(); identity.Provider.Adapter != "codex-cli" ||
+		identity.Provider.ProviderVersion != "chatgpt-auth" {
+		t.Fatalf("Codex transport identity = %+v", identity)
+	}
+	priced, ok := model.(pricedModel)
+	if !ok {
+		t.Fatal("Codex transport does not expose its non-metered price")
+	}
+	if price := priced.Price(); !price.Input.Known || price.Input.Numerator != 0 ||
+		!price.Output.Known || price.Output.Numerator != 0 {
+		t.Fatalf("Codex subscription price = %+v", price)
+	}
+}
+
 func TestLAD050PublishedRatesAreBoundToEveryDefaultModel(t *testing.T) {
 	tests := []struct {
 		model                        string

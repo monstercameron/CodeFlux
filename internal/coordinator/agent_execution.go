@@ -12,6 +12,7 @@ import (
 	"time"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/codexmodel"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/events"
 	"codeflux.dev/codeflux/internal/executor"
@@ -249,6 +250,7 @@ func (execution *AgentExecution) Run(
 	// admits those only after their indexed gate has failed.
 	preflight := execution.runMemoryPreflight(ctx, scope)
 	verifiedMemory := execution.loadEligibleMemoryPreflight(ctx, taskID)
+	execution.ensurePreseededLessons(ctx, scope)
 	preventiveLessons := execution.loadPreventiveLessons(ctx, scope)
 	execution.recordPreventiveLessonExposure(ctx, episode, preventiveLessons)
 	execution.say(ctx, scope, events.KindMessageFinal,
@@ -264,7 +266,8 @@ func (execution *AgentExecution) Run(
 	// nothing to climb from, and a decomposition that misses a behaviour is
 	// paid for on every rung, on every attempt, by work that cannot recover it.
 	preworkContext := append(preflight.contextItems(), verifiedMemory.contextItems()...)
-	preworkContext = append(preworkContext, preventiveLessons.contextItems()...)
+	preworkContext = append(preworkContext, preventiveLessons.contextItemsForSurface(
+		memorySurfacePlanning, scope.requirement)...)
 	steps, planningNote, planningRoute := execution.planFromRequirement(
 		ctx, scope.worktree, scope.requirement, preworkContext)
 	steps = initialTaskPlanSteps(steps)
@@ -279,6 +282,7 @@ func (execution *AgentExecution) Run(
 			"prework_reuse":             preflight.evidence(),
 			"verified_memory":           verifiedMemory.evidence(),
 			"preventive_lessons":        preventiveLessons.evidence(),
+			"llm_memory_surface_policy": llmMemoryPolicyEvidence(),
 		})
 
 	// The diagram is built from the same facts the run produces, as it produces
@@ -891,7 +895,14 @@ func (execution *AgentExecution) Run(
 		// run has to make about each item.
 		context = append(context, preflight.contextItems()...)
 		context = append(context, verifiedMemory.contextItems()...)
-		context = append(context, preventiveLessons.contextItems()...)
+		memorySurface := memorySurfaceImplementation
+		memoryFocus := scope.requirement
+		if failure != "" {
+			memorySurface = memorySurfaceRepair
+			memoryFocus = sentBackBecause + "\n" + failure
+		}
+		context = append(context, preventiveLessons.contextItemsForSurface(
+			memorySurface, memoryFocus)...)
 		// The files this attempt is going to change, in full, with the revision
 		// a patch is written against — and the tests beside them, which are
 		// what must still pass afterwards.
@@ -1370,14 +1381,8 @@ func (execution *AgentExecution) Run(
 			outcome.Kind == agentloop.OutcomeValidationComplete {
 			// MEM-002: the attempt that ends the loop by satisfying it,
 			// rather than being sent back for another one.
-			execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempt, "convergence", "",
-				progress.currentModel(), storage.EpisodeAttemptOutcomeConverged,
-				attemptTransitionTelemetry{
-					Rationale: "all required attempt-loop gates converged",
-					NextRung:  progress.currentModel(),
-					ProgressVector: ledger.repairProgressVector("convergence", "", 0,
-						execution.settings.StallBeforeEscalation, nil),
-				})
+			execution.recordConvergenceTransition(
+				ctx, episode, attempt, progress.currentModel(), ledger)
 			break
 		}
 		// Nothing failed and nothing completed: another attempt would ask the
@@ -1578,7 +1583,10 @@ func (execution *AgentExecution) Run(
 		ledger.require(ctx, pipeline.StageAdversarial,
 			adversarialErr == nil && len(survived) == 0,
 			adversarialDetail(survived, probed, adversarialErr),
-			map[string]any{"commands_probed": probed, "findings": survived})
+			map[string]any{"commands_probed": probed, "findings": survived,
+				"hostile_classes":     hostileInputClasses(),
+				"hostile_class_count": len(hostileRuns),
+				"probe_executions":    probed * len(hostileRuns)})
 	} else {
 		ledger.blocked(ctx, pipeline.StageAdversarial,
 			"nothing that builds exists to probe")
@@ -1629,7 +1637,22 @@ func (execution *AgentExecution) Run(
 	// the work may then be handed over is a separate question, and the answer
 	// is no while anything is still failing.
 	bundle, clean := execution.assembleEvidence(ctx, taskID, ledger.currentAttempt())
+	if bundle.Evidence == nil {
+		bundle.Evidence = map[string]any{}
+	}
+	bundle.Evidence["model_terminal_outcome"] = string(outcome.Kind)
+	bundle.Evidence["post_termination_coherence"] = postTerminationCoherenceEvidence(
+		outcome.Kind, producedTreeDigest(scope.worktree), compiles, verified, clean)
 	ledger.decide(ctx, pipeline.StageEvidenceBundle, bundle)
+	// A model may spend its final allowed round making a valid change and
+	// return limit-reached. The coordinator still builds, tests, and checks the
+	// complete pipeline, so clean+verified is the authoritative convergence
+	// fact. Record it here too; the transition repository's idempotency key
+	// makes this a no-op when the ordinary completion branch already wrote it.
+	if clean && verified {
+		execution.recordConvergenceTransition(
+			ctx, episode, attempts, progress.currentModel(), ledger)
+	}
 	if len(verifiedMemory.presented) > 0 {
 		recorded, refused := execution.recordReportedInfluence(
 			ctx, episode, verifiedMemory, outcome.CompletionMessageRedacted)
@@ -1683,8 +1706,10 @@ func (execution *AgentExecution) Run(
 	// all written and before close() sweeps the flow. Left to the sweep it would
 	// record not-implemented for itself, which is the one verdict it exists to
 	// make impossible to reach by accident (PIPE-042).
+	skipAudit := checkSkipAudit(
+		ctx, execution.repositories, scope.taskID, ledger.currentAttempt())
 	ledger.decide(ctx, pipeline.StageSkipAudit,
-		checkSkipAudit(ctx, execution.repositories, scope.taskID, ledger.currentAttempt()))
+		validateSkipAuditApplicability(scope.worktree, skipAudit))
 
 	execution.reportGraphFailure(ctx, scope, recorder)
 	for _, journal := range journals {
@@ -1762,6 +1787,23 @@ func (execution *AgentExecution) Run(
 	traceBlock("final", "how this run ended:", report)
 	execution.say(ctx, scope, events.KindMessageFinal, report)
 	return nil
+}
+
+func (execution *AgentExecution) recordConvergenceTransition(
+	ctx context.Context,
+	episode storage.Episode,
+	attempt int,
+	rung string,
+	ledger *pipelineLedger,
+) {
+	execution.recordAttemptTransitionWithTelemetry(ctx, episode, attempt,
+		"convergence", "", rung, storage.EpisodeAttemptOutcomeConverged,
+		attemptTransitionTelemetry{
+			Rationale: "all required attempt-loop gates converged",
+			NextRung:  rung,
+			ProgressVector: ledger.repairProgressVector("convergence", "", 0,
+				execution.settings.StallBeforeEscalation, nil),
+		})
 }
 
 // initialTaskPlanSteps gives a new task one bounded replacement of each file
@@ -2016,7 +2058,7 @@ func buildAgentExecution(
 			directory = working
 		}
 		key := ReadProviderKey(directory)
-		if key == "" {
+		if key == "" && !usesCodexExecTransport() {
 			return nil, nil
 		}
 		style := settings.CodeStyle
@@ -2093,6 +2135,12 @@ func newDefaultAgentModelWithTimeout(
 	if err != nil {
 		return nil, err
 	}
+	if usesCodexExecTransport() {
+		return codexmodel.New(codexmodel.Options{
+			Model: rung.Model, Effort: rung.Effort,
+			StyleDirective: styleDirectiveFor(style), Timeout: timeout,
+		})
+	}
 	perMillionCents := func(cents int64) providers.ExactAmount {
 		amount, err := providers.NewExactAmount("USD", cents, 100_000_000)
 		if err != nil {
@@ -2127,6 +2175,16 @@ func newDefaultAgentModelWithTimeout(
 			Reasoning: perMillionCents(output),
 		},
 	})
+}
+
+// ModelTransportEnvironment selects how real fixed-model turns leave the
+// process. The default remains the metered Responses API; codex-exec uses the
+// operator's existing Codex login and never reads the repository API key.
+const ModelTransportEnvironment = "CODEFLUX_MODEL_TRANSPORT"
+
+func usesCodexExecTransport() bool {
+	return strings.EqualFold(
+		strings.TrimSpace(os.Getenv(ModelTransportEnvironment)), "codex-exec")
 }
 
 // graphPlanStepsOf renders plan steps for the diagram.
@@ -2304,7 +2362,7 @@ const neutralStyleDirective = `Write complete, working code.
 - Match the conventions already in the repository: its naming, its error handling, its comment density.
 - Prefer the clearest expression of the task over the shortest or the cleverest.
 - Choose data structures from the operations the requirement needs. Do not repeatedly sort, compile patterns, or scan a collection for invariant membership inside a loop when that work can be performed once. Preallocate output when a trustworthy bound is already known; do not guess a large capacity.
-- For every core function whose work scales with a slice, string, map, or repeated input, add Benchmark<Name> using numeric sub-benchmarks at sizes 1, 8, 64, and 512. Build inputs before the timer, call b.ReportAllocs, keep the result observable, and benchmark the core rather than process startup. The benchmark is evidence, not a target: never weaken semantics to improve it.
+- For every core function whose work scales with a slice, string, map, numeric loop bound, or repeated input, add Benchmark<Name> using numeric sub-benchmarks at sizes 1, 8, 64, and 512. Build inputs before the timer, call b.ReportAllocs, keep the result observable, and benchmark the core rather than process startup. The benchmark is evidence, not a target: never weaken semantics to improve it.
 - Keep command integration tests fast and bounded. Build a command once per test package and reuse the binary, or test most cases through an importable core plus one representative command boundary. Do not invoke go run separately for every test case.
 - Change an existing file with apply-patch, not by rewriting it. Write the patch as "*** Update File: <path>", then "@@", then the lines to remove prefixed "-", the lines to add prefixed "+", and enough unprefixed context to identify one location. One apply-patch call changes exactly one file: when production code and tests both need edits, issue a separate call for each file. Use the whole-file tool to create a file, and to replace one only when most of it is genuinely changing.
 
@@ -2355,6 +2413,28 @@ func validationDetail(narrator *narratingExecutor) string {
 			"leaves behind has not been checked as it stands"
 	default:
 		return "the project's own test command ran and passed in the worktree"
+	}
+}
+
+// postTerminationCoherenceEvidence makes model termination and candidate
+// coherence separate facts. In particular, limit-reached is never interpreted
+// as success: only the exact post-terminal tree plus independent compilation,
+// plan-bound verification, and a clean hard-gate bundle may make it reviewable.
+func postTerminationCoherenceEvidence(
+	kind agentloop.OutcomeKind,
+	treeDigest string,
+	compiles, verified, clean bool,
+) map[string]any {
+	limitReached := kind == agentloop.OutcomeLimitReached
+	return map[string]any{
+		"policy":                    "post-terminal-coherence-v1",
+		"applicable":                limitReached,
+		"current_tree_digest":       treeDigest,
+		"compilation_passed":        compiles,
+		"verification_passed":       verified,
+		"hard_gate_bundle_clean":    clean,
+		"coherent_for_human_review": limitReached && treeDigest != "" && compiles && verified && clean,
+		"rule":                      "a model limit cannot imply completion; only the post-terminal current tree, plan-bound validation, and clean hard-gate bundle may establish review coherence",
 	}
 }
 

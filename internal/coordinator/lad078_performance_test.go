@@ -13,14 +13,14 @@ func TestLAD078_OptimizationFlagsAvoidableWorkButNotNecessaryNestedLoops(t *test
 	worktree := testedNamesFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/performance\n\ngo 1.26.0\n",
 		"work.go": `package main
-import "sort"
+import sorter "sort"
 func Matrix(values [][]int) int {
 	total := 0
 	for _, row := range values { for _, value := range row { total += value } }
 	return total
 }
 func RepeatedSort(values []int, queries []int) {
-	for range queries { sort.Ints(values) }
+	for range queries { sorter.Ints(values) }
 }
 `,
 	})
@@ -145,5 +145,129 @@ func BenchmarkSum(b *testing.B) {
 		changeAttribution{}, directVerificationStageRunner)
 	if !outcome.Held {
 		t.Fatalf("real benchmark did not establish complexity: %+v", outcome)
+	}
+}
+
+func TestLAD078_PerformanceDecisionTelemetryRetainsMeasurementBreadth(t *testing.T) {
+	decision := stageDecisionTelemetry(pipeline.StageAtomComplexity,
+		pipeline.StateSatisfied, "growth agreed", map[string]any{
+			"benchmark_samples": 12, "scalable_atoms": 1, "growth_measured": true,
+			"measurements": map[string]any{"Sum": map[string]any{"time": 1.0}},
+		}, "gpt-5.6-terra:low")
+	breadth := decision.Reproducibility["evidence_breadth"].(map[string]any)
+	if breadth["benchmark_samples"] != 12 || breadth["measurement_count"] != 1 ||
+		breadth["growth_measured"] != true {
+		t.Fatalf("performance breadth = %#v", breadth)
+	}
+}
+
+func TestLAD078_NumericLoopBoundIsAScalablePerformanceDomain(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/numeric-growth\n\ngo 1.26.0\n",
+		"work.go": `package growth
+func EmitN(n int) int {
+	total := 0
+	for index := 0; index < n; index++ { total += index }
+	return total
+}
+
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(
+		worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "EmitN" {
+		t.Fatalf("missing numeric growth benchmarks = %v", missing)
+	}
+}
+
+func TestLAD078_ShallowBenchmarkIsStillOutstandingBeforeFinalization(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/shallowbenchmark\n\ngo 1.26.0\n",
+		"work.go": `package growth
+func Sum(values []int) int { total := 0; for _, value := range values { total += value }; return total }
+`,
+		"work_test.go": `package growth
+import "testing"
+func BenchmarkSum(b *testing.B) {
+	values := make([]int, 8)
+	for range b.N { _ = Sum(values) }
+}
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "Sum" {
+		t.Fatalf("shallow benchmark escaped preflight: %v", missing)
+	}
+}
+
+func TestLAD078_ReaderBackedComposedCoreIsScalable(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/reader-growth\n\ngo 1.26.0\n",
+		"work.go": `package growth
+import (
+	"io"
+	"sort"
+)
+func Process(input io.Reader) int {
+	bytes, _ := io.ReadAll(input)
+	values := append([]byte(nil), bytes...)
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	total := 0
+	for _, value := range values { total += int(value) }
+	return total
+}
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "Process" {
+		t.Fatalf("reader-backed scalable core escaped benchmark preflight: %v", missing)
+	}
+}
+
+func TestLAD078_ConstantOperatorStringIsNotAScalableDomain(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/operator-token\n\ngo 1.26.0\n",
+		"work.go": `package operator
+func Apply(operator string, left, right int) int {
+	if operator == "+" { return left + right }
+	return left - right
+}
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("constant-size operator token was called scalable: %v", missing)
+	}
+}
+
+func TestLAD078_OpaqueJSONTraversalMakesAStringScalable(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/json-growth\n\ngo 1.26.0\n",
+		"work.go": `package parsing
+import "encoding/json"
+func Parse(input string) error {
+	var value any
+	return json.Unmarshal([]byte(input), &value)
+}
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "Parse" {
+		t.Fatalf("opaque JSON traversal escaped complexity preflight: %v", missing)
 	}
 }

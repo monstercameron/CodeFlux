@@ -141,6 +141,35 @@ func TestPIPE042_ComputeSkipAuditClassifiesEveryNonEstablishingStage(t *testing.
 	}
 }
 
+func TestPIPE042_SkipAuditRejectsFuzzSkipWithDecoderBoundary(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/skipauditfuzz\n\ngo 1.26.0\n",
+		"main.go": `package main
+import (
+	"encoding/json"
+	"io"
+)
+func consume(input io.Reader) error {
+	var value any
+	return json.NewDecoder(input).Decode(&value)
+}
+`,
+	})
+	outcome := held("classified", map[string]any{
+		"entries": []map[string]any{{
+			"stage": int(pipeline.StageAtomFuzz),
+			"state": string(pipeline.StateSkipped),
+		}},
+	})
+	validated := validateSkipAuditApplicability(worktree, outcome)
+	if validated.Held {
+		t.Fatalf("bad fuzz skip survived its audit: %+v", validated)
+	}
+	if validated.Evidence["invalid_skip_stage"] != "atom-fuzz" {
+		t.Fatalf("invalid skip was not named: %+v", validated.Evidence)
+	}
+}
+
 // containsSubstring is a tiny helper so this file needs no extra import for
 // one substring check.
 func containsSubstring(text, substring string) bool {

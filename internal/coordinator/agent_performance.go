@@ -227,8 +227,25 @@ func scalableAtoms(worktree string, attribution changeAttribution) ([]producedFu
 		}
 		scalable := false
 		for _, parameter := range function.Parameters {
-			if strings.Contains(parameter, "[]") || strings.Contains(parameter, "string") ||
-				strings.Contains(parameter, "map[") {
+			if strings.Contains(parameter, "[]") ||
+				strings.Contains(parameter, "map[") || isScalableInputCapability(parameter) {
+				scalable = true
+				break
+			}
+			// A string is a scalable domain only when the implementation visibly
+			// traverses it or passes it to recognized opaque linear work. Token
+			// dispatch such as operator == "+" is constant-size semantics and
+			// does not owe a 512-byte benchmark merely because its type is string.
+			if strings.Contains(parameter, "string") && function.ExpectedTimeExponent > 0 {
+				scalable = true
+				break
+			}
+			// A numeric bound is a scalable input when the function traverses
+			// work in a loop. Rung 3's writeFizzBuzz(io.Writer, int) performs
+			// O(n) work but was called non-scalable because the first detector
+			// recognized only container lengths. Fixed arithmetic over numbers
+			// remains excluded by the loop-depth condition.
+			if function.LoopDepth > 0 && scalableNumericParameter(parameter) {
 				scalable = true
 				break
 			}
@@ -240,32 +257,91 @@ func scalableAtoms(worktree string, attribution changeAttribution) ([]producedFu
 	return atoms, nil
 }
 
+// isScalableInputCapability recognizes inputs whose size is hidden behind an
+// interface. A function that consumes io.Reader may process one byte or a
+// gigabyte even though its signature contains no slice/string parameter.
+// Rung 5 previously decoded, aggregated, and sorted an unbounded JSON reader
+// inside a molecule and was declared non-scalable solely because the bytes
+// arrived through a capability.
+func isScalableInputCapability(parameter string) bool {
+	parameter = strings.TrimSpace(strings.TrimPrefix(parameter, "..."))
+	return parameter == "io.Reader" || strings.HasSuffix(parameter, ".Reader")
+}
+
+func scalableNumericParameter(parameter string) bool {
+	parameter = strings.TrimSpace(parameter)
+	parameter = strings.TrimPrefix(parameter, "...")
+	switch parameter {
+	case "int", "int16", "int32", "int64", "uint", "uint16", "uint32", "uint64", "uintptr":
+		return true
+	default:
+		return false
+	}
+}
+
 func missingPerformanceBenchmarkTargets(worktree string, attribution changeAttribution) ([]string, error) {
 	atoms, err := scalableAtoms(worktree, attribution)
 	if err != nil {
 		return nil, err
 	}
-	functions, err := attributedFunctions(worktree, attribution)
+	files, err := attributionOrProducedFiles(worktree, attribution)
 	if err != nil {
 		return nil, err
 	}
-	present := map[string]bool{}
-	for _, function := range functions {
-		if strings.HasPrefix(function.Name, "Benchmark") {
-			key := filepath.ToSlash(filepath.Dir(function.File)) + ":" +
-				strings.ToLower(strings.TrimPrefix(function.Name, "Benchmark"))
-			present[key] = true
-		}
+	coverage, err := benchmarkSizeCoverage(worktree, files)
+	if err != nil {
+		return nil, err
 	}
 	var missing []string
 	for _, atom := range atoms {
 		key := filepath.ToSlash(filepath.Dir(atom.File)) + ":" + strings.ToLower(atom.Name)
-		if !present[key] {
+		if len(coverage[key]) < 4 {
 			missing = append(missing, atom.Name)
 		}
 	}
 	sort.Strings(missing)
 	return missing, nil
+}
+
+// benchmarkSizeCoverage verifies the cheap structural half of the executable
+// complexity gate before the model loop ends. Merely naming BenchmarkFoo is
+// insufficient: rung 5 produced shallow benchmarks that existed syntactically
+// but could not yield the required 1/8/64/512 growth series at finalization.
+func benchmarkSizeCoverage(worktree string, files []string) (map[string]map[int]bool, error) {
+	required := map[int]bool{1: true, 8: true, 64: true, 512: true}
+	coverage := map[string]map[int]bool{}
+	fileSet := token.NewFileSet()
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		tree, err := parser.ParseFile(fileSet, filepath.Join(worktree, file), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, declaration := range tree.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Body == nil || !strings.HasPrefix(function.Name.Name, "Benchmark") {
+				continue
+			}
+			key := filepath.ToSlash(filepath.Dir(file)) + ":" +
+				strings.ToLower(strings.TrimPrefix(function.Name.Name, "Benchmark"))
+			seen := map[int]bool{}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				literal, ok := node.(*ast.BasicLit)
+				if !ok || literal.Kind != token.INT {
+					return true
+				}
+				value, parseErr := strconv.Atoi(literal.Value)
+				if parseErr == nil && required[value] {
+					seen[value] = true
+				}
+				return true
+			})
+			coverage[key] = seen
+		}
+	}
+	return coverage, nil
 }
 
 func benchmarkGrowth(samples []benchmarkSample, field func(benchmarkSample) float64) (float64, int, int, float64) {
@@ -327,18 +403,25 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
 	}
 	labels := map[string]string{}
+	bases := map[string]string{}
 	for _, atom := range atoms {
-		labels[atom.Name] = complexityLabel(atom.LoopDepth)
+		labels[atom.Name] = atom.TimeComplexity
+		bases[atom.Name] = atom.ComplexityBasis
 	}
 	evidence := map[string]any{
-		"policy": performancePolicyVersion, "scalable_atoms": len(atoms),
+		"policy": performancePolicyVersion,
+		// Retain scalable_atoms for telemetry readers written against v1;
+		// scalable_cores is the accurate name because composed functions are
+		// intentionally included.
+		"scalable_atoms": len(atoms), "scalable_cores": len(atoms),
 		"time_labels": labels, "growth_measured": false,
-		"label_source": "deepest loop nesting in each attributed scalable atom",
-		"label_limits": "recursion and opaque library work require explicit measurement; structural labels alone are not accepted",
+		"complexity_bases": bases,
+		"label_source":     "explicit control structure plus recognized opaque standard-library growth",
+		"label_limits":     "recursion and opaque library work require explicit measurement; structural labels alone are not accepted",
 	}
 	if len(atoms) == 0 {
 		evidence["growth_measurement_applicable"] = false
-		return held("the run produced no attributed atom with a scalable input domain, so input-growth measurement is not applicable", evidence)
+		return held("the run produced no attributed core function with a scalable input domain, so input-growth measurement is not applicable", evidence)
 	}
 	packages := map[string]bool{}
 	for _, atom := range atoms {
@@ -382,24 +465,26 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 			missing = append(missing, atom.Name)
 			continue
 		}
-		structuralExponent := atom.LoopDepth
+		structuralExponent := atom.ExpectedTimeExponent
 		measurements[atom.Name] = map[string]any{
 			"samples": len(own), "minimum_size": minimum, "maximum_size": maximum,
 			"measured_time_exponent": timeExponent, "measured_space_exponent": spaceExponent,
 			"time_fit_r_squared": timeFit, "space_fit_r_squared": spaceFit,
-			"structural_time_exponent": structuralExponent,
+			"expected_time_exponent":   structuralExponent,
+			"expected_time_complexity": atom.TimeComplexity,
+			"complexity_basis":         atom.ComplexityBasis,
 		}
-		if timeExponent > float64(structuralExponent)+0.75 {
-			return broke(fmt.Sprintf("%s measured time growth %.2f exceeds its structural O(n^%d) expectation",
-				atom.Name, timeExponent, structuralExponent), map[string]any{"policy": performancePolicyVersion, "measurements": measurements})
+		if timeExponent > structuralExponent+0.75 {
+			return broke(fmt.Sprintf("%s measured time growth %.2f exceeds its structural %s expectation",
+				atom.Name, timeExponent, atom.TimeComplexity), map[string]any{"policy": performancePolicyVersion, "measurements": measurements})
 		}
 	}
 	evidence["measurements"] = measurements
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		evidence["missing_or_shallow_benchmarks"] = missing
-		return broke("scalable atoms need Benchmark<Name> sub-benchmarks at sizes 1, 8, 64, and 512, repeated three times: "+strings.Join(missing, ", "), evidence)
+		return broke("scalable core functions need Benchmark<Name> sub-benchmarks at sizes 1, 8, 64, and 512, repeated three times: "+strings.Join(missing, ", "), evidence)
 	}
 	evidence["growth_measured"] = true
-	return held(fmt.Sprintf("measured time and allocation growth for %d scalable atom(s) across bounded multi-size benchmarks", len(atoms)), evidence)
+	return held(fmt.Sprintf("measured time and allocation growth for %d scalable core function(s) across bounded multi-size benchmarks", len(atoms)), evidence)
 }

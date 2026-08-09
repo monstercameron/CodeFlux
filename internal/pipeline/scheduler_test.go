@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestPIPE058a_RestrictToStagesDropsEdgesOutsideTheSet proves
@@ -144,6 +145,50 @@ func TestPIPE064_ConcurrencyActuallyHappens(t *testing.T) {
 		if decision.State != StateSatisfied {
 			t.Errorf("stage %d = %v, want satisfied", decision.Stage, decision.State)
 		}
+	}
+}
+
+func TestSchedulerUnlocksDependentsBeforeUnrelatedSiblingFinishes(t *testing.T) {
+	requirements := []Requirement{
+		{StageInstructions, nil},
+		{StageClarification, nil},
+		{StageAtomicInstructions, []Number{StageInstructions}},
+	}
+	classes := map[Number]ResourceClass{
+		StageInstructions:       ResourceClassPureAST,
+		StageClarification:      ResourceClassPureAST,
+		StageAtomicInstructions: ResourceClassPureAST,
+	}
+	slowStarted := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	childStarted := make(chan struct{})
+	run := func(_ context.Context, stage Number) (State, string, map[string]any) {
+		switch stage {
+		case StageClarification:
+			close(slowStarted)
+			<-releaseSlow
+		case StageAtomicInstructions:
+			close(childStarted)
+		}
+		return StateSatisfied, "", nil
+	}
+	done := make(chan []Decision, 1)
+	go func() {
+		done <- RunConcurrently(context.Background(), requirements, classes, run,
+			ScheduleOptions{MaxWorkers: 2})
+	}()
+	<-slowStarted
+	select {
+	case <-childStarted:
+		// The fast root unlocked its child while the unrelated root remained.
+	case <-time.After(2 * time.Second):
+		close(releaseSlow)
+		<-done
+		t.Fatal("dependent waited for an unrelated sibling launch batch")
+	}
+	close(releaseSlow)
+	if decisions := <-done; len(decisions) != 3 {
+		t.Fatalf("got %d decisions, want 3", len(decisions))
 	}
 }
 

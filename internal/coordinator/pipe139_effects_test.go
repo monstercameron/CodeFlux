@@ -75,6 +75,28 @@ func TestPIPE139_AClockReadIsStillAnEffect(t *testing.T) {
 	}
 }
 
+func TestPIPE139_ConstructingAnErrorIsNotAnObservableEffect(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/errors\n\ngo 1.26.0\n",
+		"lib.go": `package lib
+import "fmt"
+func Validate(value int) error {
+	if value < 0 { return fmt.Errorf("negative value: %d", value) }
+	return nil
+}
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, function := range functions {
+		if function.Name == "Validate" && !function.Pure {
+			t.Fatalf("constructing an error was called an effect: %v", function.Effects)
+		}
+	}
+}
+
 // TestPIPE139_ARenamedImportIsStillResolved is the discrimination proof for
 // the other half of PIPE-139's complaint: the old check matched a bare
 // identifier against a fixed list of package names, so a renamed import
@@ -110,4 +132,42 @@ func TestPIPE139_ARenamedImportIsStillResolved(t *testing.T) {
 		t.Errorf("a renamed import's clock read was not resolved to an "+
 			"effect: %v", started.Effects)
 	}
+}
+
+func TestPIPE139_ConsumedReaderCapabilityIsAnEffect(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/readereffect\n\ngo 1.26.0\n",
+		"lib.go": `package lib
+
+import (
+	"encoding/json"
+	stream "io"
+)
+
+func readEntries(input stream.Reader) ([]string, error) {
+	var entries []string
+	err := json.NewDecoder(input).Decode(&entries)
+	return entries, err
+}
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatalf("reading produced functions: %v", err)
+	}
+	for _, function := range functions {
+		if function.Name != "readEntries" {
+			continue
+		}
+		if function.Pure {
+			t.Fatal("a consumed io.Reader capability was classified as pure")
+		}
+		for _, effect := range function.Effects {
+			if effect == "io.Reader.consume" {
+				return
+			}
+		}
+		t.Fatalf("reader consumption was not named in effects: %v", function.Effects)
+	}
+	t.Fatal("readEntries was not parsed")
 }

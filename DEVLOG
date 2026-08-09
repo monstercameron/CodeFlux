@@ -25,6 +25,33 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-023
+Date: 2026-08-09
+Status: Complete; checkpoint, not a feature
+Change-ID: CL-20260809-016
+Goal: Land the third batch of accumulated work, as instructed.
+Request: "go again".
+Assumptions: The instruction still means everything in the tree, not this lane's
+  work alone; this lane had nothing outstanding after CL-20260809-013.
+Decisions: Committed as a labelled checkpoint rather than split, for the same
+  reason as CL-20260809-014: these are another lane's features and theirs to
+  describe. This batch differs from that one in carrying no ledger entries from
+  its authors at all, which is recorded in the CHANGELOG entry rather than
+  papered over by writing descriptions this lane cannot vouch for.
+  The `codeflux-dev` binary at the repository root stayed excluded again.
+  A second agent is committing concurrently on this branch -- 9b96d8a landed
+  between two of this session's commands and swept up a pending CHANGELOG hash
+  back-fill, which is the mechanism working as designed.
+Files: 40, across internal/ and docs/, plus README.md.
+Validation: go build ./... clean; go test ./web/... and ./internal/pipeline/
+  pass; lint fails on five new ST1005 errors in internal/codexmodel and the two
+  known U1000s.
+Limitations: This commit is not reviewable as one change and does not claim to
+  be. The new internal/codexmodel package ships with lint failures.
+Next safe step: The owning lane lowercases its five error strings and clears the
+  two unused functions; the gate then passes and checkpoints stop needing
+  --no-verify.
+
 Dev-Log: DL-20260809-022
 Date: 2026-08-09
 Status: Complete

@@ -60,6 +60,7 @@ func describeContracts(worktree string) stageOutcome {
 
 	contracts := map[string]any{}
 	var undeclared []string
+	var requiredUndeclared []string
 	var disagreements []string
 	declaredCount := 0
 	for _, function := range functions {
@@ -67,15 +68,16 @@ func describeContracts(worktree string) stageOutcome {
 			continue
 		}
 		entry := map[string]any{
-			"file":       function.File,
-			"signature":  function.Signature,
-			"inputs":     function.Parameters,
-			"outputs":    function.Results,
-			"errors":     function.ReturnsError,
-			"exported":   function.Exported,
-			"calls":      function.Calls,
-			"branches":   function.Branches,
-			"complexity": complexityLabel(function.LoopDepth),
+			"file":             function.File,
+			"signature":        function.Signature,
+			"inputs":           function.Parameters,
+			"outputs":          function.Results,
+			"errors":           function.ReturnsError,
+			"exported":         function.Exported,
+			"calls":            function.Calls,
+			"branches":         function.Branches,
+			"complexity":       function.TimeComplexity,
+			"complexity_basis": function.ComplexityBasis,
 			// The observed half: what the body was actually seen to do,
 			// independent of anything declared about it.
 			"observed_effects": function.Effects,
@@ -86,6 +88,9 @@ func describeContracts(worktree string) stageOutcome {
 			entry["declared"] = false
 			contracts[function.Name] = entry
 			undeclared = append(undeclared, function.Name)
+			if function.Name != "main" && function.Name != "init" {
+				requiredUndeclared = append(requiredUndeclared, function.Name)
+			}
 			continue
 		}
 		declaredCount++
@@ -104,6 +109,7 @@ func describeContracts(worktree string) stageOutcome {
 		}
 	}
 	sort.Strings(undeclared)
+	sort.Strings(requiredUndeclared)
 	sort.Strings(disagreements)
 	evidence := map[string]any{
 		"contracts":                        contracts,
@@ -113,10 +119,11 @@ func describeContracts(worktree string) stageOutcome {
 		// false now for the entries this can vouch for: a declared entry's
 		// effects field is text the author wrote before this check ever ran,
 		// not a re-derivation of what the check itself just observed.
-		"derived_after":    false,
-		"declared_count":   declaredCount,
-		"undeclared_count": len(undeclared),
-		"undeclared":       undeclared,
+		"derived_after":       false,
+		"declared_count":      declaredCount,
+		"undeclared_count":    len(undeclared),
+		"undeclared":          undeclared,
+		"required_undeclared": requiredUndeclared,
 	}
 	if len(contracts) == 0 {
 		return skipped("the run produced no function to describe")
@@ -127,6 +134,11 @@ func describeContracts(worktree string) stageOutcome {
 			"%d unit(s) declare effects their implementation contradicts: %s",
 			len(disagreements), strings.Join(disagreements, "; ")), evidence)
 	}
+	if len(requiredUndeclared) > 0 {
+		return broke(fmt.Sprintf(
+			"%d produced non-entrypoint function(s) have no source-declared semantic contract: %s",
+			len(requiredUndeclared), strings.Join(requiredUndeclared, ", ")), evidence)
+	}
 	if declaredCount == 0 {
 		return skippedWith(fmt.Sprintf(
 			"%d function(s) produced, none carries a //codeflux:atom declared "+
@@ -134,8 +146,9 @@ func describeContracts(worktree string) stageOutcome {
 			evidence)
 	}
 	return held(fmt.Sprintf(
-		"%d of %d function contract(s) are declared in the source rather than "+
-			"read off it, and every declared one agrees with what its body does",
+		"implementation-agreement closure: %d of %d function contract(s) are "+
+			"declared in source and every declared one agrees with its body; "+
+			"task-intent consistency and semantic completeness remain unproved",
 		declaredCount, len(contracts)), evidence)
 }
 

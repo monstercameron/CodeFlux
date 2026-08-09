@@ -270,6 +270,16 @@ func (execution *AgentExecution) outstandingWork(
 			"Every function has a test that names it and a doc comment.")
 	}
 
+	if outcome := describeContracts(scope.worktree); !outcome.Held && !outcome.Skipped {
+		if work.gate == "" {
+			work.gate = "contracts"
+			work.because = "source-declared semantic contracts are missing or contradicted"
+		}
+		parts = append(parts, contractRepairInstruction(outcome, testsPassed))
+		summaries = append(summaries, outcome.Detail)
+		categoryNames = append(categoryNames, "contracts")
+	}
+
 	// Failure handling that syntax can prove is deterministic debt, not a
 	// critic opinion. Keeping it only in the later review lets a run spend its
 	// attempt budget on coverage/documentation and reach the last-attempt guard
@@ -285,6 +295,20 @@ func (execution *AgentExecution) outstandingWork(
 		summaries = append(summaries, fmt.Sprintf(
 			"%d mechanically proven failure-handling defect(s)", count))
 		categoryNames = append(categoryNames, "failure-handling")
+	}
+
+	if hazards, err := uncheckedIntegerAccumulations(scope.worktree); err == nil && len(hazards) > 0 {
+		if work.gate == "" {
+			work.gate = "arithmetic-safety"
+			work.because = "numeric accumulation can silently overflow"
+		}
+		parts = append(parts, arithmeticSafetyInstruction(hazards, testsPassed))
+		summaries = append(summaries, fmt.Sprintf(
+			"%d unchecked signed-integer accumulation(s)", len(hazards)))
+		categoryNames = append(categoryNames, "arithmetic-safety")
+	} else if err == nil {
+		satisfied = append(satisfied,
+			"No mechanically visible signed-integer accumulation remains unchecked.")
 	}
 
 	if purity, err := inspectRequiredPurePackages(
@@ -436,7 +460,7 @@ func (execution *AgentExecution) outstandingWork(
 		}
 		parts = append(parts, performanceBenchmarkInstruction(missing, testsPassed))
 		summaries = append(summaries, fmt.Sprintf(
-			"%d scalable atom(s) have no multi-size benchmark", len(missing)))
+			"%d scalable core function(s) have no multi-size benchmark", len(missing)))
 		categoryNames = append(categoryNames, "atom-complexity")
 	}
 
@@ -851,6 +875,17 @@ func propertyTestInstruction(detail string, testsPassed bool) string {
 		"\t}\n\n" +
 		"One loop, several inputs, one relationship asserted for every one of " +
 		"them. The relationship is the part to think about; the loop is not."
+}
+
+func contractRepairInstruction(outcome stageOutcome, testsPassed bool) string {
+	missing, _ := outcome.Evidence["required_undeclared"].([]string)
+	var target string
+	if len(missing) > 0 {
+		target = " The functions requiring declarations are: " + strings.Join(missing, ", ") + "."
+	}
+	return validationPreamble(testsPassed) + outcome.Detail + "." + target +
+		"\n\n" + atomDocumentationInstruction(missing) +
+		"\n\nWithin that exact schema, record primitive semantic facts: accepted input domain and ownership, preconditions, postconditions, observable reads/writes and capability effects, failure behavior, arithmetic boundaries, portability, resource growth, and verification obligations. Put arithmetic, portability, and resource facts under the canonical Complexity and limits or other applicable canonical field; do not invent extra field labels. Do not independently assert derived properties such as purity, retry safety, memoizability, or parallel safety; make them derivable from the primitive facts. Do not claim that implementation agreement proves the contract is complete or matches user intent. Preserve behavior and run the full suite after documentation changes."
 }
 
 func performanceHotspotInstruction(findings []performanceHotspot, testsPassed bool) string {

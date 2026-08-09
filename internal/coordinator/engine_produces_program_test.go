@@ -66,9 +66,12 @@ import (
 // to spread, whether there is an interface to substitute at, whether the same
 // input twice gives the same output, and whether anything was left on disk.
 //
-// It calls a real provider, so it costs money and needs a key. Without one it
-// skips rather than passing quietly: a green run that never reached a model
-// would be the most misleading result this file could produce.
+// It calls a real model, so the default Responses transport costs money and
+// needs a key. CODEFLUX_MODEL_TRANSPORT=codex-exec instead uses the current
+// user's Codex login and strips API-key variables from the child process.
+// Without either usable route it skips rather than passing quietly: a green
+// run that never reached a model would be the most misleading result this file
+// could produce.
 //
 // How the rungs relate to each other is chosen with CODEFLUX_LADDER; see
 // startLadder for what the two modes are for.
@@ -91,7 +94,7 @@ func TestTheEngineProducesProgramsThatBuildAndRun(t *testing.T) {
 	}
 	requireLadderOuterDeadline(t)
 	key := ReadProviderKey(repositoryRootForTest(t))
-	if key == "" {
+	if key == "" && !usesCodexExecTransport() {
 		t.Skip("no provider key: set OPENAI_API_KEY or put it in .env")
 	}
 	ladder := startLadder(t, key)
@@ -5840,7 +5843,17 @@ func allocateRetainedLadderRoot(base, label string) (string, error) {
 	if label == "" {
 		label = "run"
 	}
-	prefix := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + label + "-"
+	// The task worktree adds two UUID-sized directory components below this
+	// root. Git for Windows still rejects its internal $GIT_DIR when that full
+	// path grows too large, even with core.longpaths enabled. Keep the useful
+	// leading identity ("isolated-rung-3", for example), while MkdirTemp's
+	// random suffix supplies uniqueness and the database retains the full run
+	// ticket. Prior retained roots are never renamed or removed.
+	const maximumRetainedLabelBytes = 16
+	if len(label) > maximumRetainedLabelBytes {
+		label = label[:maximumRetainedLabelBytes]
+	}
+	prefix := time.Now().UTC().Format("20060102T150405Z") + "-" + label + "-"
 	return os.MkdirTemp(base, prefix)
 }
 
@@ -7137,6 +7150,7 @@ func (program generatedProgram) verifyFragments(t *testing.T, work producedWork)
 // claims from being read as one.
 func (engine engineFixture) reportFlow(t *testing.T, taskID domain.TaskID) {
 	t.Helper()
+	engine.reportRoutingOutcomes(t, taskID)
 	attempt, recorded, err := ladderFinishingStages(
 		context.Background(), engine.repositories, taskID)
 	if err != nil || len(recorded) == 0 {
@@ -7201,6 +7215,33 @@ func (engine engineFixture) reportFlow(t *testing.T, taskID domain.TaskID) {
 		fmt.Fprintf(&table, "\n      gate: %s", record.Gate)
 	}
 	t.Logf("the full flow ledger:%s", table.String())
+}
+
+// reportRoutingOutcomes makes decision quality visible beside stage outcomes.
+// It uses the immutable transition ledger and labels unexecuted alternatives
+// unknown, so a shadow disagreement cannot masquerade as measured savings.
+func (engine engineFixture) reportRoutingOutcomes(t *testing.T, taskID domain.TaskID) {
+	t.Helper()
+	episode, err := engine.repositories.GetEpisodeByTask(context.Background(), taskID)
+	if err != nil {
+		t.Logf("routing outcomes unavailable: %v", err)
+		return
+	}
+	transitions, err := engine.repositories.ListEpisodeAttemptTransitions(
+		context.Background(), episode.ID)
+	if err != nil {
+		t.Logf("routing outcomes unavailable: %v", err)
+		return
+	}
+	outcomes := deriveRoutingDecisionOutcomes(
+		transitions, pipeline.DefaultSettings().ModelLadder)
+	if len(outcomes) == 0 {
+		t.Log("routing outcomes: no shadow decision was recorded")
+		return
+	}
+	for _, outcome := range outcomes {
+		t.Logf("routing outcome: %s", describeRoutingDecisionOutcome(outcome))
+	}
 }
 
 // ladderFinishingStages reads the last attempt written by a terminal ladder

@@ -355,3 +355,22 @@ func TestPIPE130_TheSameFixtureWithAThoroughTestPassesMutation(t *testing.T) {
 		t.Fatalf("source was not restored before the conclusive stop:\n%s", content)
 	}
 }
+
+func TestAtomMutationDoesNotGradeEntrypointEffectHandling(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/atomscope\n\ngo 1.26.0\n",
+	})
+	writeAttributionFile(t, worktree, "main.go", `package main
+func Evaluate(value int) bool { return value == 1 }
+func main() { if Evaluate(1) != true { panic("bad") } }
+`, true)
+	writeAttributionFile(t, worktree, "main_test.go", `package main
+import "testing"
+func TestEvaluate(t *testing.T) { if !Evaluate(1) { t.Fatal("bad") } }
+`, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	candidates := discoverASTMutationCandidates(worktree, "main.go", attribution)
+	if len(candidates) != 1 || candidates[0].Function != "Evaluate" {
+		t.Fatalf("atom mutation candidates = %+v", candidates)
+	}
+}

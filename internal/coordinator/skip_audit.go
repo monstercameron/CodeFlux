@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
@@ -273,6 +274,42 @@ func checkSkipAuditWithProfile(
 		return skipped(computeErr.Error())
 	}
 	return held(skipAuditDetail(result), skipAuditEvidence(result))
+}
+
+// validateSkipAuditApplicability independently challenges applicability
+// claims that are cheap to recompute from source. Classification alone only
+// explains why a row says "skipped"; it does not prove that the skip was
+// legitimate. A decoding boundary paired with a skipped fuzz stage is a
+// verifier contradiction, so the audit itself fails rather than endorsing
+// the pipeline's earlier mistake.
+func validateSkipAuditApplicability(worktree string, outcome stageOutcome) stageOutcome {
+	if !outcome.Held || outcome.Evidence == nil {
+		return outcome
+	}
+	entries, _ := outcome.Evidence["entries"].([]map[string]any)
+	fuzzSkipped := false
+	for _, entry := range entries {
+		stage, ok := entry["stage"].(int)
+		if ok && pipeline.Number(stage) == pipeline.StageAtomFuzz {
+			fuzzSkipped = true
+			break
+		}
+	}
+	if !fuzzSkipped {
+		outcome.Evidence["applicability_rechecked"] = []string{"atom-fuzz"}
+		return outcome
+	}
+	boundaries, err := decodingBoundaries(worktree)
+	if err != nil {
+		return broke("skip applicability could not be independently rechecked: "+err.Error(), outcome.Evidence)
+	}
+	if len(boundaries) > 0 {
+		outcome.Evidence["invalid_skip_stage"] = "atom-fuzz"
+		outcome.Evidence["decoding_boundaries"] = boundaries
+		return broke("atom-fuzz was classified as skipped even though decoding boundaries exist: "+strings.Join(boundaries, ", "), outcome.Evidence)
+	}
+	outcome.Evidence["applicability_rechecked"] = []string{"atom-fuzz"}
+	return outcome
 }
 
 // skipAuditDetail renders the headline figure and its breakdown for a

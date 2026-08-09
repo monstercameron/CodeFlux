@@ -46,6 +46,13 @@ type producedFunction struct {
 	// LoopDepth is the deepest nesting of loops, which is the structural half
 	// of a complexity claim.
 	LoopDepth int
+	// TimeComplexity and ComplexityBasis include recognized opaque library
+	// work that loop nesting alone cannot see (for example sort.Strings).
+	// ExpectedTimeExponent is the conservative exponent used by the empirical
+	// growth gate; n log n is represented as 1.25 rather than mislabeled n.
+	TimeComplexity       string
+	ComplexityBasis      string
+	ExpectedTimeExponent float64
 	// ControlDepth is the deepest nesting of decisions and loops. Unlike the
 	// raw branch count, it distinguishes a broad flat dispatcher from control
 	// flow whose responsibilities are nested inside one another.
@@ -186,6 +193,9 @@ func parseProducedFunctions(
 		function.Calls, function.Branches, function.LoopDepth =
 			describeBody(item.body, declared)
 		function.ControlDepth = controlDepthOf(item.body)
+		function.TimeComplexity, function.ComplexityBasis,
+			function.ExpectedTimeExponent = complexityOf(
+			item.body, fileImports[item.function.File], function.LoopDepth)
 		function.Parameters = fieldNames(item.body.Type.Params)
 		function.Results = fieldNames(item.body.Type.Results)
 		function.ReturnsError = false
@@ -417,18 +427,21 @@ var pureConversionTypes = map[string]map[string]bool{
 // effectful, resolved through a curated list rather than treated as every
 // exported name in it (effectPackages, pureConversionTypes).
 //
-// Stated limit: a call through a value this cannot resolve to an import —
-// a method on a local variable, a struct field, or an injected interface —
-// is not examined here at all, so an effect reached only that way is
-// invisible to this check. Widening the rule to flag every such call was
-// tried and rejected: an ordinary local value most produced code holds
-// (a strings.Builder, a sync.WaitGroup, an error) is called through exactly
-// the same shape, and flagging all of them as impure would have traded this
-// false negative for a much larger false positive across ordinary code. That
-// gap is real and is left for a caller with actual type information to close.
+// Calls through arbitrary local values remain outside this syntax-only
+// analysis, because treating every method call as an effect would classify
+// strings.Builder and similar local state as impure. Declared io.Reader and
+// io.Writer parameters are the bounded exception: their type explicitly
+// declares an external capability, and capabilityParameterEffects records
+// consumption/emission when the value is actually used.
 func observedEffects(function *ast.FuncDecl, imports map[string]string) []string {
 	var effects []string
 	seen := map[string]bool{}
+	for parameter, effect := range capabilityParameterEffects(function, imports) {
+		if capabilityIsUsed(function, parameter) && !seen[effect] {
+			seen[effect] = true
+			effects = append(effects, effect)
+		}
+	}
 	ast.Inspect(function, func(node ast.Node) bool {
 		call, isCall := node.(*ast.CallExpr)
 		if !isCall {
@@ -451,10 +464,12 @@ func observedEffects(function *ast.FuncDecl, imports map[string]string) []string
 			// import path with time.Now() and nothing else.
 			return true
 		}
-		if path == "fmt" && strings.HasPrefix(selector.Sel.Name, "Sprint") {
-			// Formatting a string is not an effect; writing one out is. The
-			// distinction is which fmt function, because Sprintf builds a
-			// value and Println changes the world.
+		if path == "fmt" && (strings.HasPrefix(selector.Sel.Name, "Sprint") ||
+			selector.Sel.Name == "Errorf") {
+			// Formatting a string or error allocates a value but has no
+			// observable effect; writing one out does. The distinction is
+			// which fmt function, because Sprintf/Errorf build values while
+			// Println changes the world.
 			return true
 		}
 		name := path + "." + selector.Sel.Name
@@ -466,6 +481,68 @@ func observedEffects(function *ast.FuncDecl, imports map[string]string) []string
 	})
 	sort.Strings(effects)
 	return effects
+}
+
+// capabilityParameterEffects identifies observable IO capabilities carried
+// through arguments. Calls through an io.Reader/io.Writer are not pure merely
+// because the state being consumed or changed arrived as an interface value.
+// This is deliberately based on the declared capability and its actual use,
+// avoiding the false-positive-prone rule that every method call is an effect.
+func capabilityParameterEffects(
+	function *ast.FuncDecl,
+	imports map[string]string,
+) map[string]string {
+	result := map[string]string{}
+	if function == nil || function.Type == nil || function.Type.Params == nil {
+		return result
+	}
+	for _, field := range function.Type.Params.List {
+		selector, ok := field.Type.(*ast.SelectorExpr)
+		if !ok {
+			continue
+		}
+		base, ok := selector.X.(*ast.Ident)
+		if !ok || imports[base.Name] != "io" {
+			continue
+		}
+		var effect string
+		switch selector.Sel.Name {
+		case "Reader", "ByteReader", "RuneReader", "ReaderAt", "ReadSeeker", "ReadCloser", "ReadWriteCloser", "ReadWriter":
+			effect = "io.Reader.consume"
+		case "Writer", "WriterAt", "WriteCloser", "WriteSeeker":
+			effect = "io.Writer.emit"
+		default:
+			continue
+		}
+		for _, name := range field.Names {
+			result[name.Name] = effect
+		}
+	}
+	return result
+}
+
+func capabilityIsUsed(function *ast.FuncDecl, parameter string) bool {
+	used := false
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if base, ok := selector.X.(*ast.Ident); ok && base.Name == parameter {
+				used = true
+				return false
+			}
+		}
+		for _, argument := range call.Args {
+			if identifier, ok := argument.(*ast.Ident); ok && identifier.Name == parameter {
+				used = true
+				return false
+			}
+		}
+		return true
+	})
+	return used
 }
 
 // observedDiscardedEffects names imported effect calls whose results are
@@ -1186,6 +1263,73 @@ func complexityLabel(depth int) string {
 		return "O(n^2)"
 	default:
 		return fmt.Sprintf("O(n^%d)", depth)
+	}
+}
+
+// complexityOf combines visible control structure with a small, reviewable
+// set of standard-library operations whose growth is hidden behind a call.
+// It is still a structural expectation rather than a proof, but it cannot
+// report O(n) for code that visibly traverses input and then sorts k results.
+func complexityOf(
+	function *ast.FuncDecl,
+	imports map[string]string,
+	loopDepth int,
+) (label string, basis string, exponent float64) {
+	label = complexityLabel(loopDepth)
+	basis = "deepest explicit loop nesting"
+	exponent = float64(loopDepth)
+	hasSort := false
+	hasOpaqueLinearWork := false
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		base, ok := selector.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		path := imports[base.Name]
+		if path == "sort" || (path == "slices" && strings.HasPrefix(selector.Sel.Name, "Sort")) {
+			hasSort = true
+		}
+		name := path + "." + selector.Sel.Name
+		switch name {
+		case "encoding/json.Unmarshal", "encoding/xml.Unmarshal",
+			"io.ReadAll", "strings.Split", "strings.Fields",
+			"strings.Contains", "strings.ContainsAny", "strings.Index",
+			"bytes.Split", "bytes.Contains", "bytes.Index":
+			hasOpaqueLinearWork = true
+		}
+		return true
+	})
+	if !hasSort && !hasOpaqueLinearWork {
+		return label, basis, exponent
+	}
+	if hasOpaqueLinearWork && loopDepth == 0 && !hasSort {
+		return "O(n)", "recognized opaque standard-library input traversal", 1
+	}
+	exponent = 1.25
+	basis = "explicit traversal plus recognized standard-library comparison sort"
+	switch loopDepth {
+	case 0:
+		if hasOpaqueLinearWork {
+			return "O(n + n log n)",
+				"recognized opaque input traversal plus standard-library comparison sort",
+				exponent
+		}
+		return "O(n log n)", "recognized standard-library comparison sort", exponent
+	case 1:
+		return "O(n + k log k)", basis, exponent
+	default:
+		if float64(loopDepth) > exponent {
+			exponent = float64(loopDepth)
+		}
+		return fmt.Sprintf("O(n^%d + k log k)", loopDepth), basis, exponent
 	}
 }
 
