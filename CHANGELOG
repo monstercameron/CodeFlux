@@ -50,6 +50,26 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-008
+Commit: pending
+Date: 2026-08-09
+Type: Fix -- a long value painted over its neighbours
+Request-or-TODO: FE route sweep (found by screenshot, not by markup)
+Outcome: Each readout in the application bar's instrument strip carries a width
+  ceiling in characters, so no single value can consume the row.
+Affected-behavior: The strip's items had a floor -- min-width: 0, which lets a
+  flex item shrink -- and no ceiling. Shrinking only happens when the row runs
+  out of room and this row never did, because the strip is free-width: a long
+  value grew its group instead, and the workspace readout was drawn straight
+  across the model and spend groups, clipping them to "mai", "98/" and
+  "of $50.00". The full value stays on the control's accessible name and in the
+  panel it opens.
+Compatibility-or-migration: None. Presentation only.
+Verification: Two tests in web/frontend/shell: the workspace readout no longer
+  folds to the same class as the branch beside it, and every readout kind
+  declares a ceiling. Both were confirmed to fail with the ceiling removed.
+Dev-Log: DL-20260809-011
+
 Change-ID: CL-20260809-007
 Commit: pending
 Date: 2026-08-09

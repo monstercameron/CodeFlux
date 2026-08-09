@@ -25,6 +25,34 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-011
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-008
+Goal: Stop one long readout painting over the rest of the instrument strip.
+Request: Visible only in a screenshot; every assertion on the rendered text
+  passed the whole time, which is why it survived earlier route sweeps.
+Assumptions: A repository is recognisable from twenty-two characters, and a
+  branch or worktree status from fourteen; both are shorter than the values that
+  caused the overlap and longer than the values people actually use.
+Decisions: The ceiling is in ch rather than px because what is being bounded is
+  a name. It is applied to the value span and not to an ancestor: the strip
+  deliberately clips nothing, since each instrument's disclosure panel is
+  absolutely positioned below the bar and a clipping ancestor trims it away
+  whatever z-index it declares.
+Files: web/frontend/shell/reference_chrome.go,
+  web/frontend/shell/instrument_ceiling_test.go.
+Validation: go test ./web/frontend/shell/, plus a screenshot of the corrected
+  strip on /code and /atoms.
+Failures encountered: The tests can only assert class identity -- css.New mints
+  a hashed class and RenderToString emits no stylesheet -- so the guard is that
+  the workspace readout and the branch readout no longer fold to one class. That
+  is enough for the regression and is recorded here as a limitation of the
+  assertion, not a gap in the fix.
+Limitations: A value longer than its ceiling is readable only through the
+  control's accessible name or its panel.
+Next safe step: None required.
+
 Dev-Log: DL-20260809-010
 Date: 2026-08-09
 Status: Complete

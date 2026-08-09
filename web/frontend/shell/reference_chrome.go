@@ -593,6 +593,20 @@ func contextValueClass(kind string, tokens design.Tokens) string {
 	return css.New(rules...).String()
 }
 
+// contextValueCeiling is how much of the strip one readout may take.
+//
+// In characters rather than pixels, because what is being bounded is a name:
+// twenty-two characters of a repository is enough to recognise one, and the
+// full value is on the control's accessible name and in the panel it opens.
+// The branch and worktree readouts get less because they say less -- a branch
+// is usually a word, and a worktree status is one.
+func contextValueCeiling(kind string) css.Rule {
+	if kind == "repository" {
+		return css.MaxWidth(css.Ch(22))
+	}
+	return css.MaxWidth(css.Ch(14))
+}
+
 // contextControlProps configures one instrument in the bar.
 type contextControlProps struct {
 	Kind       string
@@ -667,6 +681,13 @@ func ContextControl(props contextControlProps) ui.Node {
 				Text: props.Label,
 				Class: css.New(
 					css.MinWidth(css.Zero),
+					// A ceiling as well as a floor. Shrinking is what a flex item
+					// does when the row runs out of room, and this row never did:
+					// the strip is free-width, so a long value grew the group
+					// instead and the readout ran straight over the model and
+					// spend groups beside it. Seen on the ladder, whose repository
+					// is a 46-character timestamped directory name.
+					contextValueCeiling(props.Kind),
 					css.Overflow.Hidden,
 					css.WhiteSpace.NoWrap,
 					css.TextOverflowEllipsis(),
