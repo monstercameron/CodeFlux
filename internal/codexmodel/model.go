@@ -403,7 +403,15 @@ func initialEditPaths(input agent.ModelInput) []string {
 
 func isSeedStub(content string) bool {
 	normalized := strings.Join(strings.Fields(content), " ")
-	return normalized == "package main func main() {}"
+	if normalized == "package main func main() {}" {
+		return true
+	}
+	// Deterministic layout materialization creates a package-only file so
+	// source and test ownership is concrete before synthesis. It is a seed,
+	// not an existing implementation: keep the initial whole-file write route
+	// available so the first model turn can replace it atomically.
+	fields := strings.Fields(normalized)
+	return len(fields) == 2 && fields[0] == "package"
 }
 
 func availableTools(input agent.ModelInput) []providers.ToolDeclaration {
@@ -575,7 +583,7 @@ func planStepFor(
 	requested := pathArgumentOf(arguments)
 	var toolMatch string
 	for _, step := range input.Plan.Steps {
-		if !agent.StepMayAcceptAnotherCall(step.State) || claimed[step.ID] {
+		if !agent.StepMayAcceptAnotherCall(step.State) {
 			continue
 		}
 		accepts := false
@@ -591,9 +599,15 @@ func planStepFor(
 		if requested != "" {
 			for _, expected := range step.ExpectedFiles {
 				if expected == requested {
+					// Exact path ownership stays unambiguous when an earlier
+					// call in this turn used the same step. The agent loop permits
+					// sequential corrections to a plan-owned file.
 					return step.ID
 				}
 			}
+		}
+		if claimed[step.ID] {
+			continue
 		}
 		if toolMatch == "" {
 			toolMatch = step.ID

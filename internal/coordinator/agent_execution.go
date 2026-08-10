@@ -316,6 +316,12 @@ func (execution *AgentExecution) Run(
 	// filesystem — attempt one creates a file, attempt three patches the file
 	// attempt one wrote. What must not follow anything is which files they are.
 	layout := filesInSteps(steps)
+	fileLayout, layoutErr := materializePlannedLayout(scope.worktree, steps)
+	if layoutErr != nil {
+		ledger.failed(ctx, pipeline.StageDecompositionCover,
+			"the planned file layout could not be materialized: "+layoutErr.Error())
+		return layoutErr
+	}
 	if planErr == nil {
 		ledger.satisfied(ctx, pipeline.StageAtomicInstructions,
 			"the request was split into the plan steps the run carried out",
@@ -337,6 +343,7 @@ func (execution *AgentExecution) Run(
 		decompositionDetail(uncovered, unasked),
 		map[string]any{
 			"steps": len(steps), "uncovered": uncovered, "unasked": unasked,
+			"deterministic_file_layout": fileLayout.evidence(),
 		})
 
 	execution.publishPlan(ctx, scope, steps)
@@ -472,6 +479,8 @@ func (execution *AgentExecution) Run(
 	// The last state of the worktree that was known good, kept beside it so
 	// nothing the run does can see or edit its own safety net.
 	checkpoint := newVerifiedCheckpoint(scope.worktree)
+	var bestOutstanding outstanding
+	bestFrontierKnown := false
 
 	caseRounds := 0
 	documentationRounds := 0
@@ -509,6 +518,13 @@ func (execution *AgentExecution) Run(
 	unfinished := ""
 	sentBackBecause := "the tests did not pass"
 	failure := ""
+	// The semantic frontier is deliberately separate from the instruction the
+	// next attempt reads. An attempt can fail to land a valid tool call while
+	// repairing that frontier; the tool failure adds execution guidance, but it
+	// must not replace the open obligation or reset its escalation history.
+	activeRepairGate := ""
+	activeRepairInstruction := ""
+	activeRepairBecause := ""
 	attempts := 0
 	// The tracker watches for a run repeating itself rather than converging,
 	// and moves it up the model ladder when it is. sendBack routes every way a
@@ -660,6 +676,9 @@ func (execution *AgentExecution) Run(
 		traceBlock("instruct", "what the next attempt is told:", instruction)
 		failure = instruction
 		sentBackBecause = because
+		activeRepairGate = gate
+		activeRepairInstruction = instruction
+		activeRepairBecause = because
 		// The rung THIS attempt actually ran on, captured before anything
 		// below might move progress to a new one for the NEXT attempt
 		// (MEM-002: the transition records what happened to the attempt
@@ -889,6 +908,7 @@ func (execution *AgentExecution) Run(
 					"context: "+selection.Reason)
 		}
 		context := selection.Items
+		context = append(context, fileLayout.contextItem())
 		// What this project has already built and already got wrong, put in
 		// front of the run before it plans rather than reported to it after it
 		// has finished. Gathered once above; shaped here into the decision the
@@ -1101,11 +1121,35 @@ func (execution *AgentExecution) Run(
 			attemptOutcome, attemptTreeBefore,
 			producedTreeDigest(scope.worktree), steps,
 		) {
-			sendBack("implementation",
-				"the attempt reached its loop limit without landing any planned file "+
-					"change. Read the rejected tool results, correct their syntax or "+
-					"arguments, and make one valid planned change before completing.",
-				"it made no valid worktree change")
+			gate, instruction, because := unchangedAttemptSendBack(
+				activeRepairGate, activeRepairInstruction, activeRepairBecause,
+				attemptOutcome)
+			// Keep convergence keyed to the semantic obligation. Otherwise the
+			// execution advisory changes the fingerprint and a stalled repair can
+			// appear to be new work, losing an earned escalation.
+			if activeRepairInstruction != "" {
+				convergenceAsked = activeRepairInstruction
+			}
+			baseGate := activeRepairGate
+			baseInstruction := activeRepairInstruction
+			baseBecause := activeRepairBecause
+			if structuredRepairFacts == nil {
+				structuredRepairFacts = map[string]any{}
+			}
+			structuredRepairFacts["attempt_worktree_changed"] = false
+			structuredRepairFacts["attempt_execution_outcome"] = "limit-reached-no-valid-change"
+			structuredRepairFacts["attempt_execution_reason"] = attemptOutcome.Reason
+			structuredRepairFacts["attempt_model_rounds"] = attemptOutcome.Rounds
+			structuredRepairFacts["attempt_tool_calls"] = attemptOutcome.ToolCalls
+			sendBack(gate, instruction, because)
+			// sendBack stores the full next-attempt prompt. Preserve the clean
+			// frontier separately so another rejected attempt does not recursively
+			// grow the advisory or dilute the semantic failure.
+			if baseGate != "" {
+				activeRepairGate = baseGate
+				activeRepairInstruction = baseInstruction
+				activeRepairBecause = baseBecause
+			}
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 				"Attempt %d reached its loop limit without a valid file change. Trying again.",
 				attempt))
@@ -1121,9 +1165,12 @@ func (execution *AgentExecution) Run(
 		assemblyStarted = ledger.clock()
 		assembled = execution.assemble(ctx, scope.worktree)
 		if assembled != nil {
-			sendBack("assembly",
-				"the code does not compile:\n"+assembled.Error(),
-				"it did not compile")
+			regression := "the code does not compile:\n" + assembled.Error()
+			gate, instruction, because := resumeAfterRejectedRefinement(
+				bestOutstanding, bestFrontierKnown, regression,
+				discardRefinement(checkpoint, scope.worktree, narrator),
+				"assembly", regression, "it did not compile")
+			sendBack(gate, instruction, because)
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 				"Attempt %d produced code that does not compile. Fixing it.",
 				attempt))
@@ -1162,12 +1209,12 @@ func (execution *AgentExecution) Run(
 		// will exist.
 		testsHeld, testFailure := revalidateAfterWrite(ctx, scope.worktree)
 		if !testsHeld {
-			sendBack("integration-tests",
-				"the tests do not pass. Fix this before anything else; it is "+
-					"the only thing being asked for in this attempt:\n\n"+
-					testFailure+
-					discardRefinement(checkpoint, scope.worktree, narrator),
-				"its tests do not pass")
+			regression := "the tests do not pass:\n\n" + testFailure
+			gate, instruction, because := resumeAfterRejectedRefinement(
+				bestOutstanding, bestFrontierKnown, regression,
+				discardRefinement(checkpoint, scope.worktree, narrator),
+				"integration-tests", regression, "its tests do not pass")
+			sendBack(gate, instruction, because)
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 				"Attempt %d: the tests do not pass (%s). Fixing that first.",
 				attempt, firstMeaningfulLine(testFailure)))
@@ -1186,12 +1233,13 @@ func (execution *AgentExecution) Run(
 		if _, acceptanceFailures := execution.checkAcceptance(
 			ctx, scope.worktree, scope.requirement, acceptanceExamples,
 		); len(acceptanceFailures) > 0 {
-			sendBack("acceptance",
-				"it does not do what was asked. Fix this before anything else; "+
-					"it is the only thing being asked for in this attempt:\n\n"+
-					acceptanceInstruction(acceptanceExamples, acceptanceFailures)+
-					discardRefinement(checkpoint, scope.worktree, narrator),
-				"it did not do what was asked")
+			regression := "it does not do what was asked:\n\n" +
+				acceptanceInstruction(acceptanceExamples, acceptanceFailures)
+			gate, instruction, because := resumeAfterRejectedRefinement(
+				bestOutstanding, bestFrontierKnown, regression,
+				discardRefinement(checkpoint, scope.worktree, narrator),
+				"acceptance", regression, "it did not do what was asked")
+			sendBack(gate, instruction, because)
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 				"Attempt %d: %s Fixing that first.",
 				attempt, acceptanceFailures[0]))
@@ -1216,17 +1264,65 @@ func (execution *AgentExecution) Run(
 			continue
 		}
 
-		// Compiles, tests pass, does what was asked. That is worth keeping
-		// before anything is allowed to refine it.
+		// Compiles, tests pass, does what was asked. Before replacing the last
+		// good checkpoint, compare the whole deterministic frontier with the
+		// one that checkpoint carried. A repair is not progress when it merely
+		// trades two uncovered lines for eight, or closes one category by
+		// opening another.
 		//
 		// Every attempt edits the same worktree in place, so a run that reached
 		// a good state and was then sent back for coverage could rewrite its
 		// way out of it and report, six attempts later, a failure it had
 		// already solved once. The copy is what makes "refine" mean refine
 		// rather than gamble.
-		if err := checkpoint.capture(scope.worktree,
-			"compiled, tests passed, acceptance matched"); err != nil {
-			tracef("checkpoint", "could not capture: %v", err)
+		candidateOutstanding := outstanding{}
+		frontierRegression := []string(nil)
+		if checkpoint.taken && bestFrontierKnown {
+			candidateOutstanding = execution.outstandingWork(
+				ctx, scope, caseRounds, documentationRounds, coverageRounds,
+				coverageFingerprint, propertyRounds, adversarialRounds,
+				mutationRounds, fuzzTargetRounds, fuzzRepairRounds, true)
+			frontierRegression = semanticFrontierRegression(
+				bestOutstanding, candidateOutstanding)
+		}
+
+		if len(frontierRegression) == 0 {
+			if err := checkpoint.capture(scope.worktree,
+				"compiled, tests passed, acceptance matched"); err != nil {
+				tracef("checkpoint", "could not capture: %v", err)
+			}
+		} else {
+			candidateSummary := candidateOutstanding.summary
+			candidateOutstanding = rejectedSemanticRefinement(
+				bestOutstanding, candidateSummary, frontierRegression,
+				discardRefinement(checkpoint, scope.worktree, narrator))
+			tracef("checkpoint", "rejected non-monotonic refinement: %s",
+				strings.Join(frontierRegression, "; "))
+		}
+
+		// Documentation is a projection of facts already measured from the
+		// implementation, so synthesize it here before semantic gates inspect
+		// the candidate. Leaving this until finalization made the model spend
+		// repeated repair attempts writing contract prose which the coordinator
+		// can derive deterministically, and allowed those edits to reopen gates
+		// that were already green. enrichVerifiedWork is transactional: it
+		// rebuilds, retests, rechecks acceptance, persists the exact enriched
+		// bytes, advances the checkpoint, or restores the prior revision.
+		if len(frontierRegression) == 0 && checkpoint.taken {
+			if enriched := execution.enrichVerifiedWork(
+				ctx, scope, checkpoint,
+			); enriched > 0 {
+				// The helper independently tested the exact tree now on disk. Keep
+				// narration state aligned so final certification does not treat the
+				// verified comment-only revision as an untested write.
+				narrator.ranValidation = true
+				narrator.validationFailed = false
+				narrator.filesChangedSinceValidation = false
+				narrator.writesSinceLastTest = 0
+				narrator.unchangedTestsInARow = 0
+				narrator.lastTestFingerprint = producedTreeDigest(scope.worktree)
+				narrator.lastTestFailed = false
+			}
 		}
 
 		// Finish deterministic refinement before asking the critic to judge the
@@ -1234,11 +1330,17 @@ func (execution *AgentExecution) Run(
 		// into one instruction. Reviewing first spends a provider round on a tree
 		// we already know cannot ship, then reviews its repair again before
 		// revealing the structural debt.
-		outstanding := execution.outstandingWork(
-			ctx, scope, caseRounds, documentationRounds, coverageRounds,
-			coverageFingerprint,
-			propertyRounds, adversarialRounds, mutationRounds,
-			fuzzTargetRounds, fuzzRepairRounds, true)
+		outstanding := candidateOutstanding
+		if len(frontierRegression) == 0 && (!bestFrontierKnown || !outstanding.any()) {
+			outstanding = execution.outstandingWork(
+				ctx, scope, caseRounds, documentationRounds, coverageRounds,
+				coverageFingerprint, propertyRounds, adversarialRounds,
+				mutationRounds, fuzzTargetRounds, fuzzRepairRounds, true)
+		}
+		if len(frontierRegression) == 0 {
+			bestOutstanding = outstanding
+			bestFrontierKnown = true
+		}
 		if outstanding.coverageFingerprint == "" {
 			// Clearing the debt ends the prior streak. If a later edit
 			// reintroduces the same locations, it is a regression and must be
@@ -1841,6 +1943,45 @@ func retryUnchangedLimitedAttempt(
 ) bool {
 	return outcome.Kind == agentloop.OutcomeLimitReached &&
 		before != "" && before == after && anyStepWritesAFile(steps)
+}
+
+const unchangedAttemptGuidance = "The last attempt reached its loop limit without " +
+	"landing any planned file change. Read the rejected tool results, correct their " +
+	"syntax or arguments, and make one valid planned change before completing."
+
+// unchangedAttemptSendBack keeps an already-open semantic frontier authoritative
+// when the model fails at tool execution. With no frontier (the initial synthesis
+// case), implementation is the honest fallback gate.
+func unchangedAttemptSendBack(
+	activeGate string,
+	activeInstruction string,
+	activeBecause string,
+	outcome agentloop.LoopOutcome,
+) (gate string, instruction string, because string) {
+	guidance := unchangedAttemptGuidance
+	if outcome.ToolCalls == 0 {
+		reason := strings.TrimSpace(outcome.Reason)
+		if reason == "" {
+			reason = "no execution reason was recorded"
+		}
+		guidance = "The last attempt ended without making any tool call (" +
+			reason + "). Begin with one exact planned file path and make the " +
+			"smallest valid planned change before reasoning about later files."
+	}
+	if strings.TrimSpace(activeGate) == "" ||
+		strings.TrimSpace(activeInstruction) == "" {
+		gate := "implementation"
+		if outcome.ToolCalls == 0 {
+			gate = "implementation-no-action"
+		}
+		return gate, guidance,
+			"it made no valid worktree change"
+	}
+	if strings.TrimSpace(activeBecause) == "" {
+		activeBecause = "the semantic obligation remains unresolved"
+	}
+	return activeGate, activeInstruction + "\n\n" + guidance,
+		activeBecause
 }
 
 // retryUnchangedDirectionAttempt refuses to turn a model's unsupported request
@@ -2619,7 +2760,37 @@ func revalidateAfterWrite(ctx context.Context, worktree string) (bool, string) {
 	}
 	return false, "files were written after the run's own last test, so the " +
 		"suite was run again here and did not pass: " +
-		firstMeaningfulLine(string(output))
+		meaningfulFailureExcerpt(string(output))
+}
+
+// meaningfulFailureExcerpt retains enough adjacent diagnostics to act on.
+// Returning only Go's first non-status line often returned the package header
+// ("# module/package") and discarded the following file:line compiler error;
+// for test failures it discarded the assertion message after "--- FAIL". A
+// bounded excerpt costs little context and prevents blind repair turns.
+func meaningfulFailureExcerpt(output string) string {
+	const maxLines = 8
+	const maxBytes = 1200
+	lines := make([]string, 0, maxLines)
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "?") ||
+			strings.HasPrefix(trimmed, "ok ") || trimmed == "FAIL" {
+			continue
+		}
+		lines = append(lines, trimmed)
+		if len(lines) == maxLines {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return "the suite reported no readable failure"
+	}
+	excerpt := strings.Join(lines, "\n")
+	if len(excerpt) > maxBytes {
+		return excerpt[:maxBytes]
+	}
+	return excerpt
 }
 
 // firstMeaningfulLine is the first line of command output worth quoting.

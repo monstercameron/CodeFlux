@@ -105,6 +105,70 @@ func TestADerivedSchemaReachesTheRegistry(t *testing.T) {
 	}
 }
 
+func TestDerivedContractsCoverStatefulVoidAndComposedDeclarations(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/contracts\n\ngo 1.26.0\n",
+		"cache.go": `package cache
+import "fmt"
+type cache struct { values map[string]string }
+func New(capacity int) (*cache, error) {
+	if capacity <= 0 { return nil, fmt.Errorf("capacity must be positive") }
+	return &cache{values: map[string]string{}}, nil
+}
+
+func (c *cache) Put(key, value string) { c.values[key] = value }
+func (c *cache) Get(key string) (string, bool) { value, ok := c.values[key]; return value, ok }
+func process(c *cache, key, value string) string { c.Put(key, value); got, _ := c.Get(key); return got }
+func main() {}
+`,
+	})
+	produced, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Get", "New", "Put", "process"}
+	if missing := declarationsWithoutSemanticDocumentation(worktree, produced); strings.Join(missing, ",") != strings.Join(want, ",") {
+		t.Fatalf("contract population = %v, want %v", missing, want)
+	}
+	if documented, deriveErr := deriveAtomDocumentation(worktree, produced); deriveErr != nil || documented != len(want) {
+		t.Fatalf("derive contracts = %d, %v", documented, deriveErr)
+	}
+	reparsed, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing := declarationsWithoutSemanticDocumentation(worktree, reparsed); len(missing) != 0 {
+		t.Fatalf("mechanical enrichment left contract debt: %v", missing)
+	}
+	if outcome := describeContracts(worktree); !outcome.Held {
+		t.Fatalf("contract gate did not accept enriched declarations: %s", outcome.Detail)
+	}
+}
+
+func TestImportedSelectorDoesNotBecomeARecursiveLocalDependency(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/contracts\n\ngo 1.26.0\n",
+		"cache.go": `package cache
+import "container/list"
+type Cache struct { order *list.List }
+func New() *Cache { return &Cache{order: list.New()} }
+`,
+	})
+	produced, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(produced) != 1 || len(produced[0].Calls) != 0 {
+		t.Fatalf("list.New became a local call graph edge: %+v", produced)
+	}
+	if _, err := deriveAtomDocumentation(worktree, produced); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := describeContracts(worktree); !outcome.Held {
+		t.Fatalf("generated constructor contract was rejected: %s", outcome.Detail)
+	}
+}
+
 // TestADerivedSchemaCarriesTheFactsTheRunMeasured checks the fields are answers
 // rather than headings.
 //

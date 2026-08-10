@@ -207,12 +207,36 @@ func fileNamesOf(steps []agentloop.PlanStep) []string {
 // TestAPlanningAnswerIsReadFromItsSchema covers the structured path.
 func TestAPlanningAnswerIsReadFromItsSchema(t *testing.T) {
 	behaviours, _, ok := decodedBehaviours(
-		`{"behaviours":["print the greeting","refuse an empty name"]}`)
+		`{"behaviours":["print the greeting","refuse an empty name"],"files":[]}`)
 	if !ok || len(behaviours) != 2 {
 		t.Fatalf("a schema-shaped answer decoded to %v (ok=%t)", behaviours, ok)
 	}
 	if behaviours[0] != "print the greeting" {
 		t.Errorf("the first behaviour reads %q", behaviours[0])
+	}
+}
+
+func TestPlannerFilePurposeReachesSourceAndDerivedTest(t *testing.T) {
+	answer := `{"behaviours":["maintain LRU recency"],"files":[{"path":"main.go","purpose":"own lruCache, get, and put behavior"}]}`
+	behaviours, files, ok := decodedPlanningAnswer(answer)
+	if !ok || len(files) != 1 {
+		t.Fatalf("structured answer = %v, %v, %t", behaviours, files, ok)
+	}
+	layout := layoutFromPlanner(plannerFilePaths(files))
+	if len(layout) != 2 || layout[0] != "main.go" || layout[1] != "main_test.go" {
+		t.Fatalf("deterministic layout = %v", layout)
+	}
+	steps := stepsForBehaviours(t.TempDir(), behaviours,
+		agentPlanStepsForFiles(t.TempDir(), "build it", layout))
+	steps = attachPlannerFileGuidance(steps, files)
+	for _, step := range steps {
+		if len(step.ExpectedFiles) != 1 {
+			continue
+		}
+		if !strings.Contains(step.SummaryRedacted, "lruCache, get, and put") {
+			t.Errorf("%s lost its planner responsibility: %s",
+				step.ExpectedFiles[0], step.SummaryRedacted)
+		}
 	}
 }
 

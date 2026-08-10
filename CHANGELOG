@@ -50,8 +50,34 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260810-001
+Change-ID: CL-20260810-002
 Commit: pending
+Date: 2026-08-10
+Type: CHECKPOINT -- explicitly requested collapse of another lane's work
+Request-or-TODO: User instruction: "go again", continuing "commit everything".
+Outcome: 37 files committed in one commit. They are NOT one feature and none
+  belong to the lane writing this entry: convergence, execution, planning,
+  registration and structure stages, declared and semantic atom contracts,
+  documentation derivation, discard refinement, planned layout, frontier tests,
+  the inspection repository, and the codexmodel and openaimodel packages.
+Affected-behavior: Not separable per feature at this revision.
+Compatibility-or-migration: No migration in this batch.
+Verification: go build ./... is clean. go test ./web/..., ./internal/codexmodel/
+  and ./internal/openaimodel/ pass. FAILING AT THIS REVISION, knowingly
+  committed:
+    - internal/transport, two tests (AUDIT-016a), unchanged since
+      CL-20260809-011.
+    - staticcheck: six ST1005 in internal/codexmodel/model.go and two U1000
+      unused functions in internal/coordinator. Unchanged for a third
+      consecutive checkpoint.
+  The gofmt stage of the gate was cleared separately in CL-20260810-001, so the
+  eight failures above are now the whole of what the gate reports rather than
+  what it reports first.
+  go test ./internal/coordinator/ was NOT run.
+Dev-Log: DL-20260810-002
+
+Change-ID: CL-20260810-001
+Commit: cf0c8d1
 Date: 2026-08-10
 Type: Fix -- restore the gofmt gate
 Request-or-TODO: Repository lint gate
@@ -68,7 +94,7 @@ Verification: gofmt -l reports nothing for internal/atomdoc and internal/storage
 Dev-Log: DL-20260810-001
 
 Change-ID: CL-20260809-023
-Commit: pending
+Commit: aa32d18
 Date: 2026-08-09
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", continuing "commit everything".

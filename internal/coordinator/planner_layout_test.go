@@ -127,6 +127,16 @@ func TestNoLayoutNamedLeavesThePlanAlone(t *testing.T) {
 	}
 }
 
+func TestPlannerTestPathsCannotBecomeIndependentLayoutOwners(t *testing.T) {
+	files := layoutFromPlanner([]string{"main.go", "main_test.go"})
+	if !slices.Equal(files, []string{"main.go", "main_test.go"}) {
+		t.Fatalf("test path was not deterministically derived once: %v", files)
+	}
+	if files := layoutFromPlanner([]string{"main_test.go"}); files != nil {
+		t.Fatalf("a test-only plan was accepted: %v", files)
+	}
+}
+
 // TestARequestThatNamesAFileKeepsIt pins the precedence.
 //
 // requirementNamesNoFile is what gates the planner's layout, and it reads the

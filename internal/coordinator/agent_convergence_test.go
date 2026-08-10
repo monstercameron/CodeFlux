@@ -44,6 +44,22 @@ func TestARunMakingProgressIsLeftAlone(t *testing.T) {
 	}
 }
 
+func TestImplementationNoActionEscalatesAfterOneCompleteEmptyLoop(t *testing.T) {
+	tracker := newConvergence(escalationSettings(3))
+	decision := tracker.record(
+		"implementation-no-action",
+		"it made no valid worktree change",
+		"the model made zero tool calls",
+	)
+	if decision.Escalated == "" {
+		t.Fatalf("one complete no-action loop did not escalate: %+v", decision)
+	}
+	if decision.Escalated != pipeline.DefaultSettings().ModelLadder[1] {
+		t.Fatalf("no-action escalation = %q, want next rung %q",
+			decision.Escalated, pipeline.DefaultSettings().ModelLadder[1])
+	}
+}
+
 // TestARunRepeatingItselfIsEscalated is the case escalation exists for.
 //
 // The gate is deliberately not one of regressionProneGates. Those have half the

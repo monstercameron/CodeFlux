@@ -214,7 +214,7 @@ func parseProducedFunctions(
 		function.ReceiverReads, function.ReceiverWrites,
 			function.ReceiverWriteUnknown = observedReceiverAccess(item.body)
 		function.Calls, function.Branches, function.LoopDepth =
-			describeBody(item.body, declared)
+			describeBody(item.body, declared, fileImports[item.function.File])
 		function.ControlDepth = controlDepthOf(item.body)
 		function.DispatchCases = largestDispatchCaseCount(item.body)
 		function.TimeComplexity, function.ComplexityBasis,
@@ -883,6 +883,7 @@ func staticallyInfallibleWriterType(
 func describeBody(
 	function *ast.FuncDecl,
 	declared map[string]bool,
+	imports map[string]string,
 ) (calls []string, branches int, loopDepth int) {
 	seen := map[string]bool{}
 	var walk func(node ast.Node, depth int)
@@ -897,17 +898,19 @@ func describeBody(
 			// through methods therefore showed zero calls and was classified
 			// as atomic, and every phase B and C gate rests on that split.
 			//
-			// declared holds every produced FuncDecl name, methods included,
-			// so a selector is matched on its name. A package-qualified call
-			// whose function happens to share a produced name counts too; that
-			// errs toward finding a call, which is the direction that avoids
-			// calling a composed program atomic.
+			// declared holds every produced FuncDecl name, methods included.
+			// A selector rooted at an imported package is not one of those
+			// methods: list.New must not become a recursive call to the local
+			// constructor New merely because their final identifiers coincide.
 			var callee string
 			switch target := typed.Fun.(type) {
 			case *ast.Ident:
 				callee = target.Name
 			case *ast.SelectorExpr:
-				callee = target.Sel.Name
+				base, packageQualified := target.X.(*ast.Ident)
+				if !packageQualified || imports[base.Name] == "" {
+					callee = target.Sel.Name
+				}
 			}
 			if callee != "" && declared[callee] && !seen[callee] {
 				seen[callee] = true

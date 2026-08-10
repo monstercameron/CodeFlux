@@ -29,7 +29,7 @@ import (
 func deriveAtomDocumentation(
 	worktree string, functions []producedFunction,
 ) (int, error) {
-	missing := atomsWithoutRegistrableDocumentation(worktree, functions)
+	missing := declarationsWithoutSemanticDocumentation(worktree, functions)
 	if len(missing) == 0 {
 		return 0, nil
 	}
@@ -83,6 +83,21 @@ func deriveAtomDocumentation(
 		}
 		if err := os.WriteFile(path, []byte(rewritten), 0o644); err != nil {
 			return documented, err
+		}
+		declared, contractErr := declaredContracts(worktree, []string{file})
+		if contractErr != nil {
+			_ = os.WriteFile(path, original, 0o644)
+			return documented, fmt.Errorf(
+				"generated atom documentation for %s is invalid: %w",
+				file, contractErr)
+		}
+		for _, function := range inFile {
+			if _, present := declared[function.Name]; !present {
+				_ = os.WriteFile(path, original, 0o644)
+				return documented, fmt.Errorf(
+					"generated atom documentation for %s was not attached to %s",
+					file, function.Name)
+			}
 		}
 	}
 	return documented, nil
@@ -268,6 +283,11 @@ func derivedComplexity(function producedFunction) string {
 		return "unknown: the cost is dominated by what it calls, which this " +
 			"has not measured. Its own body has " +
 			loopDescription(function.LoopDepth) + "."
+	}
+	if function.TimeComplexity != "" {
+		return "structural expectation " + function.TimeComplexity + " from " +
+			function.ComplexityBasis + "; the complexity stage must confirm growth " +
+			"empirically before this becomes performance evidence."
 	}
 	switch function.LoopDepth {
 	case 0:

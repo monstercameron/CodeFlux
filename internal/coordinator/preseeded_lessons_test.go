@@ -17,7 +17,8 @@ func TestPreseededLessonsUseTheGovernedMemoryPath(t *testing.T) {
 	if len(flight.presented) == 0 || len(flight.presented) > maximumLessonsInContext {
 		t.Fatalf("bounded preseed presentation = %#v", flight.presented)
 	}
-	if flight.quarantined != 0 || flight.omittedByLimit != 1 {
+	if flight.quarantined != 0 ||
+		flight.omittedByLimit != len(preseededPreventiveLessons)-maximumLessonsInContext {
 		t.Fatalf("bounded omission was mislabeled: %#v", flight)
 	}
 	for _, audit := range flight.audit {
@@ -33,7 +34,7 @@ func TestPreseededLessonsUseTheGovernedMemoryPath(t *testing.T) {
 		}
 	}
 
-	// Startup is idempotent: it reconfirms the same five facts rather than
+	// Startup is idempotent: it reconfirms the same versioned facts rather than
 	// creating a second pack.
 	execution.ensurePreseededLessons(t.Context(), scope)
 	again := execution.loadPreventiveLessons(t.Context(), scope)
@@ -73,5 +74,36 @@ func TestPreventiveLessonsAreRerankedForTheRepairSurface(t *testing.T) {
 	if !strings.Contains(items[0].ContentRedacted, "opaque library work such as sorting") {
 		t.Fatalf("repair did not rerank complexity memory against the active gate: %s",
 			items[0].ContentRedacted)
+	}
+}
+
+func TestPreseededExecutionLessonsReachRelevantImplementationStages(t *testing.T) {
+	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
+	scope.requirement = "write a multi-file command-line program with a runner that returns errors"
+	execution.ensurePreseededLessons(t.Context(), scope)
+	flight := execution.loadPreventiveLessons(t.Context(), scope)
+	items := flight.contextItemsForSurface(memorySurfaceImplementation, scope.requirement)
+	if len(items) != 1 {
+		t.Fatalf("implementation memory context = %#v", items)
+	}
+	for _, wanted := range []string{
+		"exact planned file path",
+		"never discard an error returned by the program runner",
+	} {
+		if !strings.Contains(items[0].ContentRedacted, wanted) {
+			t.Fatalf("relevant preseed %q was omitted:\n%s", wanted, items[0].ContentRedacted)
+		}
+	}
+}
+
+func TestCheckedArithmeticPreseedRanksIntoNumericImplementationContext(t *testing.T) {
+	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
+	scope.requirement = "compute the integer mean and maximum of command-line arguments"
+	execution.ensurePreseededLessons(t.Context(), scope)
+	flight := execution.loadPreventiveLessons(t.Context(), scope)
+	items := flight.contextItemsForSurface(memorySurfaceImplementation, scope.requirement)
+	if len(items) != 1 || !strings.Contains(items[0].ContentRedacted,
+		"integer sum, mean, average, accumulation, or aggregation") {
+		t.Fatalf("numeric task omitted checked-arithmetic memory: %#v", items)
 	}
 }

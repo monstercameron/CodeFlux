@@ -1,0 +1,38 @@
+package coordinator
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRollbackResumesTheSurvivingFrontierNotTheVanishedRegression(t *testing.T) {
+	best := outstanding{
+		gate: "path-coverage", instruction: "cover main.go:245",
+	}
+	gate, instruction, because := resumeAfterRejectedRefinement(
+		best, true, `tests printed an extra "PASS" line`,
+		"\ncheckpoint restored", "integration-tests", "fix tests", "tests failed")
+	if gate != "path-coverage" {
+		t.Fatalf("gate = %q", gate)
+	}
+	for _, wanted := range []string{
+		"extra", "checkpoint restored", "regression is gone", "cover main.go:245",
+	} {
+		if !strings.Contains(instruction, wanted) {
+			t.Errorf("instruction omitted %q: %s", wanted, instruction)
+		}
+	}
+	if !strings.Contains(because, "verified checkpoint") {
+		t.Fatalf("routing rationale = %q", because)
+	}
+}
+
+func TestRollbackWithoutCheckpointKeepsTheConcreteFailureActive(t *testing.T) {
+	gate, instruction, because := resumeAfterRejectedRefinement(
+		outstanding{}, false, "compile regression", "", "assembly",
+		"fix compile regression", "it did not compile")
+	if gate != "assembly" || instruction != "fix compile regression" ||
+		because != "it did not compile" {
+		t.Fatalf("fallback = %q, %q, %q", gate, instruction, because)
+	}
+}

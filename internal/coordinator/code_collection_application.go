@@ -1050,7 +1050,7 @@ func measureDeclaration(declaration *ast.FuncDecl) transport.CodeSymbolStructure
 	if declaration == nil || declaration.Body == nil {
 		return transport.CodeSymbolStructure{}
 	}
-	_, branches, loopDepth := describeBody(declaration, map[string]bool{})
+	_, branches, loopDepth := describeBody(declaration, map[string]bool{}, nil)
 	return transport.CodeSymbolStructure{
 		Measured:  true,
 		TimeBound: complexityLabel(loopDepth),

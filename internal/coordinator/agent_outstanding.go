@@ -68,6 +68,140 @@ type outstanding struct {
 // any reports whether the run owes anything.
 func (work outstanding) any() bool { return work.instruction != "" }
 
+// semanticFrontierRegression compares proof obligations as a set, not as the
+// last gate name. A candidate may replace the checkpoint only when it
+// preserves every closed category and, for changed-line coverage, reduces the
+// exact uncovered-location set. This rejects the coverage/integration cycles
+// where each individual attempt looks locally actionable while the run moves
+// sideways or backward.
+func semanticFrontierRegression(previous, candidate outstanding) []string {
+	if !previous.any() {
+		if candidate.any() {
+			return []string{"a fully closed deterministic frontier was reopened"}
+		}
+		return nil
+	}
+	if !candidate.any() {
+		return nil
+	}
+	var reasons []string
+	priorCategories := map[string]bool{}
+	for _, category := range previous.blockingCategoryNames {
+		priorCategories[category] = true
+	}
+	for _, category := range candidate.blockingCategoryNames {
+		if !priorCategories[category] &&
+			!evidenceStrengtheningTransition(previous, candidate, category) {
+			reasons = append(reasons, "new obligation category "+category)
+		}
+	}
+	if candidate.blockingCategories > previous.blockingCategories {
+		reasons = append(reasons, fmt.Sprintf(
+			"blocking categories grew from %d to %d",
+			previous.blockingCategories, candidate.blockingCategories))
+	}
+	if candidate.owedCases > previous.owedCases {
+		reasons = append(reasons, fmt.Sprintf(
+			"untried cases grew from %d to %d", previous.owedCases,
+			candidate.owedCases))
+	}
+	if previous.coverageFingerprint != "" &&
+		!fingerprintSubset(candidate.coverageFingerprint,
+			previous.coverageFingerprint) {
+		reasons = append(reasons,
+			"changed-line coverage debt did not shrink as a set")
+	}
+	return reasons
+}
+
+// evidenceStrengtheningTransition distinguishes a reopened obligation from a
+// verifier becoming executable and discovering a concrete defect. Rolling the
+// latter back discards stronger evidence: Rung 13 added its required fuzz
+// target, found a reproducible failure, and monotonicity restored the old tree
+// solely because "repair" was a new category.
+//
+// Fuzz repair may replace (not accompany) the prior missing-target obligation.
+// Mutation is intentionally deferred until cheaper debt is closed, so its first
+// executable result may replace the prior frontier as the sole newly discovered
+// category. Other new categories remain regressions; in particular, a fuzz
+// failure with no preceding target obligation means an already-green verifier
+// was broken by the candidate.
+func evidenceStrengtheningTransition(
+	previous outstanding,
+	candidate outstanding,
+	category string,
+) bool {
+	prior := stringSet(previous.blockingCategoryNames)
+	current := stringSet(candidate.blockingCategoryNames)
+	switch category {
+	case "atom-fuzz-repair":
+		return prior["atom-fuzz-target"] && !current["atom-fuzz-target"]
+	case "atom-mutation":
+		for priorCategory := range prior {
+			if current[priorCategory] {
+				return false
+			}
+		}
+		return len(prior) > 0
+	default:
+		return false
+	}
+}
+
+func stringSet(values []string) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value] = true
+	}
+	return set
+}
+
+func fingerprintSubset(candidate, previous string) bool {
+	if candidate == "" {
+		return true
+	}
+	prior := map[string]bool{}
+	for _, item := range strings.Split(previous, "\x00") {
+		if item != "" {
+			prior[item] = true
+		}
+	}
+	for _, item := range strings.Split(candidate, "\x00") {
+		if item != "" && !prior[item] {
+			return false
+		}
+	}
+	return true
+}
+
+func semanticFrontierRegressionInstruction(
+	reasons []string, candidateSummary, preservedInstruction string,
+) string {
+	return "The last repair was rejected because it was non-monotonic: " +
+		strings.Join(reasons, "; ") + ". It left this frontier: " +
+		candidateSummary +
+		"\n\nThe prior verified frontier has been restored. Fix that complete " +
+		"preserved obligation set without reopening a green gate or increasing " +
+		"the uncovered-location set:\n\n" + preservedInstruction
+}
+
+// rejectedSemanticRefinement restores the obligation that still exists on the
+// restored checkpoint. The rejected candidate's expanded frontier is negative
+// evidence and prompt context, not a new gate: routing it as
+// "frontier-regression" used to discard the real convergence history and could
+// move a repair from Terra back to Luna immediately after a costly rejection.
+func rejectedSemanticRefinement(
+	best outstanding,
+	candidateSummary string,
+	reasons []string,
+	restoreNote string,
+) outstanding {
+	preserved := best
+	preserved.instruction = semanticFrontierRegressionInstruction(
+		reasons, candidateSummary, best.instruction) + restoreNote
+	return preserved
+}
+
 // convergenceReason identifies the combined batch, not merely the last check
 // that appended to it. Counts and categories changing means the candidate is
 // changing; an identical summary means the same locally proven debt remains.

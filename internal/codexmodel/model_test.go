@@ -107,16 +107,19 @@ func TestInitialEditPathsRetainsOnlyMissingOrSeedFiles(t *testing.T) {
 	input := agent.ModelInput{
 		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
 			State: agent.StepPending, MaterialEdit: true,
-			ExpectedFiles:   []string{"main.go", "main_test.go", "new.go"},
+			ExpectedFiles: []string{
+				"internal/lru/lru.go", "main.go", "main_test.go", "new.go",
+			},
 			CompletionTools: []executor.ToolName{executor.ToolApplyEdit},
 		}}},
 		RepositoryContext: []agent.RepositoryContextItem{
+			{Path: "internal/lru/lru.go", ContentRedacted: "package lru\n"},
 			{Path: "main.go", ContentRedacted: "package main\r\n\r\nfunc main() {}\r\n"},
 			{Path: "main_test.go", ContentRedacted: "package main\nfunc TestMain() {}\n"},
 		},
 	}
 	paths := initialEditPaths(input)
-	if !slices.Equal(paths, []string{"main.go", "new.go"}) {
+	if !slices.Equal(paths, []string{"internal/lru/lru.go", "main.go", "new.go"}) {
 		t.Fatalf("initial edit paths = %v", paths)
 	}
 }

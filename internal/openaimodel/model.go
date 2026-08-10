@@ -587,10 +587,11 @@ func planStepFor(
 	for _, step := range input.Plan.Steps {
 		// A completed step can still take another call — refinement patches a
 		// file more than once — so only a failed or skipped step is passed
-		// over here, along with any step already claimed earlier in this turn.
+		// over here. A claimed step remains eligible for an exact path match;
+		// only pathless fallback attribution needs an unclaimed step.
 		// Dropping the call instead produced a turn indistinguishable from one
 		// where the model said nothing, and cost the whole attempt.
-		if !agent.StepMayAcceptAnotherCall(step.State) || claimed[step.ID] {
+		if !agent.StepMayAcceptAnotherCall(step.State) {
 			continue
 		}
 		accepts := false
@@ -609,6 +610,9 @@ func planStepFor(
 					return step.ID
 				}
 			}
+		}
+		if claimed[step.ID] {
+			continue
 		}
 		if toolMatch == "" {
 			toolMatch = step.ID

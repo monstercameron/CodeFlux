@@ -30,6 +30,7 @@ const (
 	InspectAtomSemanticContract  InspectionEntity = "atom-semantic-contract"
 	InspectPipelineStageDecision InspectionEntity = "pipeline-stage-decision"
 	InspectAttemptTransition     InspectionEntity = "attempt-transition"
+	InspectAgentToolResult       InspectionEntity = "agent-tool-result"
 	InspectVerificationCoverage  InspectionEntity = "verification-coverage"
 	InspectProjectLessonKey      InspectionEntity = "project-lesson-key-observation"
 )
@@ -41,6 +42,7 @@ func AllInspectionEntities() []InspectionEntity {
 		InspectCheckpoint, InspectPlan, InspectMemory, InspectGraph,
 		InspectAtomImplementation, InspectAtomSemanticContract,
 		InspectPipelineStageDecision, InspectAttemptTransition,
+		InspectAgentToolResult,
 		InspectVerificationCoverage, InspectProjectLessonKey,
 	}
 }
@@ -350,6 +352,24 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 			JOIN episodes ON episodes.id = transition.episode_id
 			WHERE (? = '' OR transition.id = ?) AND (? = '' OR episodes.task_id = ?)
 			ORDER BY transition.recorded_at_unix_micros DESC LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
+
+	case InspectAgentToolResult:
+		columns := []string{
+			"id", "task_id", "run_id", "plan_revision", "plan_step_id",
+			"model_request_id", "tool_name", "tool_schema_version",
+			"arguments_redacted_json", "state", "result_redacted_json",
+			"created_at_unix_micros",
+		}
+		statement := `SELECT result.id, request.task_id, request.run_id,
+			request.plan_revision, request.plan_step_id, request.model_request_id,
+			request.tool_name, request.tool_schema_version,
+			request.arguments_redacted_json, result.state,
+			result.result_redacted_json, result.created_at_unix_micros
+			FROM agent_tool_results AS result
+			JOIN agent_tool_requests AS request ON request.id = result.tool_request_id
+			WHERE (? = '' OR result.id = ?) AND (? = '' OR request.task_id = ?)
+			ORDER BY result.created_at_unix_micros, result.id LIMIT ?`
 		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
 
 	case InspectVerificationCoverage:

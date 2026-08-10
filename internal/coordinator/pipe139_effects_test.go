@@ -1,6 +1,12 @@
 package coordinator
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"codeflux.dev/codeflux/internal/atomdoc"
+	"codeflux.dev/codeflux/internal/storage"
+)
 
 // TestPIPE139_ATypeConversionIsNotReadAsAnEffect is the discrimination proof
 // for one half of PIPE-139's complaint: the old callsAnythingImpure treated
@@ -149,6 +155,7 @@ func readEntries(input stream.Reader) ([]string, error) {
 	err := json.NewDecoder(input).Decode(&entries)
 	return entries, err
 }
+
 `,
 	})
 	functions, err := readProducedFunctions(worktree)
@@ -170,4 +177,99 @@ func readEntries(input stream.Reader) ([]string, error) {
 		t.Fatalf("reader consumption was not named in effects: %v", function.Effects)
 	}
 	t.Fatal("readEntries was not parsed")
+}
+
+func TestReceiverMutationIsAPrimitiveEffectAndFailsReuseClosed(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/receiver\n\ngo 1.26.0\n",
+		"cache.go": `package cache
+import "container/list"
+type entry struct { key, value string }
+type cache struct { items map[string]*list.Element; order *list.List }
+func newCache() *cache { return &cache{items: map[string]*list.Element{}, order: list.New()} }
+func (c *cache) put(key, value string) { c.items[key] = c.order.PushFront(&entry{key:key, value:value}) }
+func (c *cache) get(key string) (string, bool) {
+	element, ok := c.items[key]
+	if !ok { return "", false }
+	c.order.MoveToFront(element)
+	return element.Value.(*entry).value, true
+}
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]producedFunction{}
+	for _, function := range functions {
+		byName[function.Name] = function
+	}
+	if !byName["newCache"].Pure {
+		t.Fatalf("fresh construction was classified impure: %+v", byName["newCache"])
+	}
+	for _, name := range []string{"get", "put"} {
+		function := byName[name]
+		if function.Pure || !function.ReceiverReads || !function.ReceiverWrites ||
+			function.ReceiverType != "cache" || !function.ReceiverPointer {
+			t.Fatalf("%s receiver facts = %+v", name, function)
+		}
+		if !containsEffectPrefix(function.Effects, "receiver.cache.write") {
+			t.Fatalf("%s effects do not expose receiver mutation: %v", name, function.Effects)
+		}
+		contract, contractErr := atomdoc.EvaluateSemanticContract(
+			semanticFactsForFunction(function, atomdoc.Document{}))
+		if contractErr != nil {
+			t.Fatalf("evaluate %s contract: %v", name, contractErr)
+		}
+		if contract.Derived.Pure || contract.Derived.InputPreserving ||
+			contract.Derived.RetrySafe || contract.Derived.ParallelSafe ||
+			contract.Derived.Memoizable || contract.Derived.SpeculativeExecutionSafe {
+			t.Fatalf("%s derived unsafe permissions: %+v", name, contract.Derived)
+		}
+		comment := atomSchemaComment(function)
+		for _, forbidden := range []string{"safe to retry", "changes nothing", "Effects:\n//     - None"} {
+			if strings.Contains(comment, forbidden) {
+				t.Fatalf("%s documentation contains unsafe claim %q:\n%s", name, forbidden, comment)
+			}
+		}
+	}
+
+	// A reference-like explicit argument must not downgrade a receiver write
+	// from known-yes to unknown in the aggregate mutation fact.
+	withAliasedArgument := byName["put"]
+	withAliasedArgument.Parameters = []string{"map[string]string"}
+	facts := semanticFactsForFunction(withAliasedArgument, atomdoc.Document{})
+	if facts.Effects.InputMutation.State != atomdoc.KnowledgeYes {
+		t.Fatalf("known receiver mutation was downgraded by an aliased argument: %+v",
+			facts.Effects.InputMutation)
+	}
+
+	// Registry re-evaluation must classify the immutable stored declaration
+	// exactly as the live-source path did; otherwise persisted atoms could gain
+	// unsafe permissions after the worktree disappears.
+	stored, err := producedFunctionFromStoredImplementation(storage.AtomImplementation{
+		DeclarationName: "get",
+		Implementation: `func (c *cache) get(key string) (string, bool) {
+	element, ok := c.items[key]
+	if !ok { return "", false }
+	c.order.MoveToFront(element)
+	return element.Value.(*entry).value, true
+}`,
+	})
+	if err != nil {
+		t.Fatalf("parse stored method: %v", err)
+	}
+	if stored.Pure || !stored.ReceiverWrites ||
+		!containsEffectPrefix(stored.Effects, "receiver.cache.write") {
+		t.Fatalf("stored method lost receiver effects: %+v", stored)
+	}
+}
+
+func containsEffectPrefix(effects []string, prefix string) bool {
+	for _, effect := range effects {
+		if strings.HasPrefix(effect, prefix) {
+			return true
+		}
+	}
+	return false
 }

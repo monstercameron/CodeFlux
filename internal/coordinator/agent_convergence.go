@@ -130,7 +130,17 @@ var intensiveNoProgressGates = map[string]bool{
 	"path-coverage": true,
 }
 
+var immediateNoProgressGates = map[string]bool{
+	// A complete model loop that proposes no tool call has supplied no
+	// candidate evidence to refine. Rungs 13 and 14 each spent three Luna
+	// attempts proving this before Terra acted on the unchanged four-file plan.
+	"implementation-no-action": true,
+}
+
 func exactFailureThreshold(gate string, configured int) int {
+	if immediateNoProgressGates[gate] {
+		return 1
+	}
 	if (regressionProneGates[gate] || intensiveNoProgressGates[gate]) &&
 		configured > 2 {
 		return 2

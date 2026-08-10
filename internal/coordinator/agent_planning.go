@@ -68,7 +68,7 @@ func (execution *AgentExecution) planFromRequirement(
 	}
 	// The schema first, the line parser as the fallback for a model that could
 	// not honour it.
-	behaviours, named, structured := decodedBehaviours(turn.MessageRedacted)
+	behaviours, plannedFiles, structured := decodedPlanningAnswer(turn.MessageRedacted)
 	if !structured {
 		behaviours = parseBehaviours(turn.MessageRedacted)
 	}
@@ -85,12 +85,14 @@ func (execution *AgentExecution) planFromRequirement(
 	// answered with a constant.
 	layout := ""
 	if requirementNamesNoFile(requirement) {
-		if files := layoutFromPlanner(named); len(files) > 0 {
+		if files := layoutFromPlanner(plannerFilePaths(plannedFiles)); len(files) > 0 {
 			parsed = agentPlanStepsForFiles(worktree, requirement, files)
 			layout = ", laid out in " + counted(len(files), "file")
 		}
 	}
-	return stepsForBehaviours(worktree, behaviours, parsed),
+	steps := stepsForBehaviours(worktree, behaviours, parsed)
+	steps = attachPlannerFileGuidance(steps, plannedFiles)
+	return steps,
 		"planned on " + route.Rung + ": " +
 			counted(len(behaviours), "behaviour") + " named" + layout, route
 }
@@ -243,8 +245,10 @@ func planningInstruction() string {
 		"Then say which files the work goes in, as module-relative paths " +
 			"ending .go. Group it the way the request describes: code that one " +
 			"part imports from another has to be in a package that part can " +
-			"import, and a package cannot import a command. Name only source " +
-			"files — a test file is added beside each one for you. If the " +
+			"import, and a package cannot import a command. For every source " +
+			"file give a short purpose naming the behaviours and symbols it owns. " +
+			"Name only source files and never name a _test.go file — a test file " +
+			"is added beside each source deterministically. If the " +
 			"request already says where the work goes, answer with no files at " +
 			"all. Order the layout by dependency: reusable packages before their " +
 			"importing commands. Before answering, verify that every task contract " +
@@ -410,8 +414,21 @@ func behaviourSchema() *providers.StructuredOutputRequirement {
     "files": {
       "type": "array",
       "items": {
-        "type": "string",
-        "description": "a module-relative path ending .go, such as internal/stats/stats.go or cmd/report/main.go. Empty when the request already says where the work goes."
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "a module-relative source path ending .go, such as internal/stats/stats.go or cmd/report/main.go; never a _test.go path"
+          },
+          "purpose": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "the requested behaviours and named symbols this source file owns"
+          }
+        },
+        "required": ["path", "purpose"],
+        "additionalProperties": false
       }
     }
   },
@@ -428,10 +445,15 @@ func behaviourSchema() *providers.StructuredOutputRequirement {
 // planner cannot honour a schema should get a worse decomposition rather than
 // no plan — which is the same reasoning that makes the whole planning call a
 // fallback rather than an error path.
-func decodedBehaviours(answer string) ([]string, []string, bool) {
+type plannerFileGuidance struct {
+	Path    string `json:"path"`
+	Purpose string `json:"purpose"`
+}
+
+func decodedPlanningAnswer(answer string) ([]string, []plannerFileGuidance, bool) {
 	var decoded struct {
-		Behaviours []string `json:"behaviours"`
-		Files      []string `json:"files"`
+		Behaviours []string              `json:"behaviours"`
+		Files      []plannerFileGuidance `json:"files"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(answer)), &decoded); err != nil {
 		return nil, nil, false
@@ -442,7 +464,66 @@ func decodedBehaviours(answer string) ([]string, []string, bool) {
 			behaviours = append(behaviours, trimmed)
 		}
 	}
+	for index := range decoded.Files {
+		decoded.Files[index].Path = strings.TrimSpace(decoded.Files[index].Path)
+		decoded.Files[index].Purpose = boundedPlannerPurpose(decoded.Files[index].Purpose)
+	}
 	return behaviours, decoded.Files, len(behaviours) > 0
+}
+
+// decodedBehaviours remains the small compatibility seam used by callers that
+// need only paths. The structured planner retains the richer responsibilities.
+func decodedBehaviours(answer string) ([]string, []string, bool) {
+	behaviours, files, ok := decodedPlanningAnswer(answer)
+	return behaviours, plannerFilePaths(files), ok
+}
+
+func plannerFilePaths(files []plannerFileGuidance) []string {
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		paths = append(paths, file.Path)
+	}
+	return paths
+}
+
+func boundedPlannerPurpose(purpose string) string {
+	const maximumPurposeBytes = 300
+	purpose = strings.TrimSpace(purpose)
+	if len(purpose) > maximumPurposeBytes {
+		purpose = purpose[:maximumPurposeBytes]
+	}
+	return purpose
+}
+
+// attachPlannerFileGuidance carries architecture into generation without
+// letting prose decide paths or packages. A derived test owns verification of
+// the same responsibility as its source file.
+func attachPlannerFileGuidance(
+	steps []agentloop.PlanStep, files []plannerFileGuidance,
+) []agentloop.PlanStep {
+	guidance := make(map[string]string, len(files)*2)
+	for _, file := range files {
+		path, ok := canonicalPlannedPath(file.Path)
+		if !ok || strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		purpose := boundedPlannerPurpose(file.Purpose)
+		if purpose == "" {
+			continue
+		}
+		guidance[path] = purpose
+		guidance[strings.TrimSuffix(path, ".go")+"_test.go"] =
+			"verify " + purpose
+	}
+	for index := range steps {
+		if len(steps[index].ExpectedFiles) != 1 {
+			continue
+		}
+		if purpose := guidance[steps[index].ExpectedFiles[0]]; purpose != "" {
+			steps[index].SummaryRedacted += "\n" + fileResponsibilityMarker + purpose
+		}
+	}
+	return steps
 }
 
 // maximumPlannedFiles bounds a layout.
@@ -478,6 +559,12 @@ func layoutFromPlanner(named []string) []string {
 		path, ok := canonicalPlannedPath(raw)
 		if !ok {
 			return nil
+		}
+		// Tests are coordinator-owned projections of source responsibility.
+		// Ignore a redundant planner test path instead of allowing it to become
+		// an independently planned file with no implementation owner.
+		if strings.HasSuffix(path, "_test.go") {
+			continue
 		}
 		if seen[path] {
 			continue

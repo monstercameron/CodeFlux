@@ -25,6 +25,28 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260810-002
+Date: 2026-08-10
+Status: Complete; checkpoint, not a feature
+Change-ID: CL-20260810-002
+Goal: Land the sixth batch of accumulated work, as instructed.
+Request: "go again".
+Decisions: Committed as a labelled checkpoint, as with CL-20260809-014, -016,
+  -019 and -023. The `codeflux-dev` binary at the repository root was excluded
+  for the sixth time; it has been the same decision every round since
+  CL-20260809-011 and would stop being one if the file were deleted or moved
+  under .artifacts/.
+Observation: the lint debt is unchanged at eight for a third checkpoint. It is
+  no longer growing, and it is no longer being masked by an earlier gate stage,
+  but nothing has cleared it.
+Files: 37, across cmd/, internal/codexmodel/, internal/coordinator/,
+  internal/openaimodel/ and internal/storage/.
+Validation: go build ./... clean; go test ./web/..., ./internal/codexmodel/ and
+  ./internal/openaimodel/ pass.
+Limitations: Not reviewable as one change.
+Next safe step: Unchanged -- clear the eight, or agree the gate is suspended for
+  this branch while the ladder work settles.
+
 Dev-Log: DL-20260810-001
 Date: 2026-08-10
 Status: Complete
@@ -84,18 +106,170 @@ Assumptions: Receiver state is a semantic input. Explicit or possible writes
   deterministic/retry/memoization permissions unless stronger evidence exists.
 Decisions: Interrupt the fresh Rung 13 before registration; add primitive
   receiver-read/write facts and mechanically derive composition permissions;
-  move deterministic atom-documentation enrichment immediately after the
-  build/test/acceptance checkpoint and before semantic refinement.
-Files-or-schemas: In progress; semantic-contract JSON gains additive primitive
-  fields but the SQLite schema is unchanged.
-Validation: In progress.
+  move deterministic documentation for every non-entrypoint declaration
+  immediately after the build/test/acceptance checkpoint and before semantic
+  refinement; reject non-monotonic repairs before they replace the checkpoint;
+  turn structured planner file purposes into a deterministic, materialized
+  path/package/source-test contract before synthesis begins.
+Files-or-schemas: Semantic-contract JSON uses additive receiver-read/write and
+  fresh-allocation primitive fields; SQLite is unchanged. The attempt loop now
+  retains the best semantic frontier as well as the behavioral checkpoint.
+  Planning's `files` entries now contain a bounded path and purpose; tests are
+  derived beside source rather than independently proposed by the model.
+Validation: Receiver/LRU, persisted-implementation, semantic derivation,
+  deterministic enrichment, and frontier-regression tests pass; atomdoc tests,
+  planner-layout/materialization tests, storage integration tests, and vet
+  pass. The full coordinator package still
+  has unrelated baseline failures and its PIPE-019a worker test timed out at the
+  package's ten-minute ceiling; those failures are recorded rather than hidden.
 Failures-or-discarded-approaches: The first launch never reached Go because the
   execution wrapper ignored its workdir; the explicit-location relaunch was
   intentionally stopped after the P0 was identified. Its retained artifact is
-  `20260810T021008Z-isolated-rung-13-3170898808`.
-Known-limitations: In progress.
-Next-safe-step: Add discriminating LRU receiver tests, repair effect derivation,
-  then resume Rung 13 only after the unsafe purity path is closed.
+  `20260810T021008Z-isolated-rung-13-3170898808`. A second retained run,
+  `20260810T023632Z-isolated-rung-13-68137061`, was stopped after 8 attempts:
+  its two-line coverage frontier expanded to eight, then a repair broke build.
+  This exposed that registry-only enrichment did not cover stateful, void, and
+  composed declarations and that behavioral checkpoints alone permit semantic
+  regression; both generic defects are now covered by tests.
+  A third retained run, `20260810T025954Z-isolated-rung-13-2503418156`, was
+  stopped after five attempts: only root `main_test.go` landed, while the
+  implementation symbols never landed, producing seven undefined-symbol
+  errors. The old bounded diagnostic reduced this to the package header, so
+  Luna repeated blindly. Failure excerpts now retain file/line/assertion data,
+  and deterministic layout makes package ownership and every file's source or
+  test responsibility explicit before the first attempt.
+  The post-layout retained run
+  `20260810T032313Z-isolated-rung-13-1134603846` proved the structural change:
+  Luna filled both source and test files across `internal/lru` and `cmd/lru`
+  before the first build, and the semantic frontier shrank 7 -> 2 -> 1 without
+  reopening closed categories. It was then stopped rather than charged for
+  blind retries when Codex emitted multiple patches for `internal/lru/lru.go`
+  in one turn and the adapter rejected the second as already claimed. Exact
+  path ownership may now reuse a step in both model adapters; pathless calls
+  remain one-per-step. The first layout evidence also repeated the complete
+  behavior list four times, so future contexts persist and inject only the
+  planner's bounded per-file responsibility.
+  The next retained probe,
+  `20260810T034334Z-isolated-rung-13-274136608`, was stopped after the
+  deterministic package scaffolds remained unchanged through Luna's first
+  attempt. Codex-auth's initial-write classifier recognized only the old
+  `package main; func main(){}` seed and treated package-only scaffolds as
+  finished source. Package-only planned files are now explicitly replaceable
+  seeds, covered by the transport's initial-path test.
+  Retained run `20260810T034713Z-isolated-rung-13-1240941561` then reached a
+  valid one-package checkpoint, reduced its deterministic frontier 7 -> 1 and
+  its uncovered set 11 -> 7, before a coverage repair added a stray `PASS`
+  output. Rollback correctly restored the passing checkpoint but incorrectly
+  routed the next attempt to fix that now-absent test regression. Build, test,
+  and acceptance rollback now retain the regression as negative evidence while
+  resuming the checkpoint's actual outstanding frontier and routing class.
+  Retained run `20260810T040218Z-isolated-rung-13-3375369687` exposed why
+  `New` repeatedly appeared contractless despite carrying a directive:
+  `list.New()` was recorded as a recursive local `New` edge, generating the
+  two-word field `Dependencies and bindings: calls New`, which the schema
+  correctly rejected as non-substantive. Imported selectors are now excluded
+  from local composition edges. Generated contracts are validated immediately,
+  and invalid declared contracts report their identifier and exact parser or
+  schema error instead of masquerading as absent documentation.
+  Retained run `20260810T041615Z-isolated-rung-13-1532606867` reached a valid
+  checkpoint after Luna corrected its own concrete compiler errors. Terra then
+  proposed a non-monotonic coverage repair, which was correctly rejected and
+  caused the repeated semantic frontier to escalate to Sol-low. Sol-low reached
+  its tool-loop limit without landing the planned file change; the coordinator
+  then incorrectly replaced that semantic frontier with `implementation` and
+  routed the next attempt back to Luna-low. The run was stopped with its SQLite
+  history and worktree intact. A no-change attempt now preserves the clean
+  semantic gate, instruction, reason, convergence fingerprint, and earned
+  escalation; the tool failure is recorded separately as execution telemetry
+  and one non-accumulating prompt constraint.
+  Fresh retained run `20260810T043207Z-isolated-rung-13-89404329` reached a
+  passing checkpoint and reduced its semantic frontier from three categories
+  to one, then its exact changed-line set from four locations to two. A later
+  coverage repair introduced `runMain` and grew the frontier from one category
+  to four; rollback correctly rejected it, but relabelled the surviving work
+  as `frontier-regression` and routed Terra-low back to Luna-low. The run was
+  stopped with its database and worktree intact. Rejected semantic candidates
+  now retain the restored frontier's gate and convergence reason; the expanded
+  candidate summary and rejection reasons remain negative prompt evidence only.
+  Fresh retained run `20260810T044647Z-isolated-rung-13-4058066514`
+  demonstrated the corrected route live: an exact-set coverage rejection kept
+  `deterministic-refinement` and escalated Terra-low to Sol-low; a later
+  rejection remained on Sol-low. Sol then created the required fuzz target and
+  the target found a reproducible defect. The monotonicity guard incorrectly
+  classified that stronger evidence as a new `atom-fuzz-repair` regression and
+  restored the pre-fuzz checkpoint, so the run was stopped intact. Frontier
+  comparison now admits the explicit target-to-repair transition and the first
+  deferred mutation finding, while refusing a fuzz failure that lacks the
+  corresponding prior evidence obligation.
+  Retained run `20260810T050217Z-isolated-rung-13-3254786929` was stopped after
+  an initial no-change attempt and a second Luna attempt that had already
+  written the complete four-file planned layout. Direct independent checks of
+  that retained tree show `go test ./...` passes and the command prints the
+  exact acceptance transcript. It is therefore recorded as behaviorally
+  accepted but certification incomplete, not restarted again. Ladder research
+  now continues to later isolated rungs while incomplete certifications and
+  generic harness defects are batched. A separate open blocker tracks durable
+  persistence of the process-local verified semantic checkpoint/frontier so a
+  future binary can resume certification rather than repeat synthesis.
+  Rung 14's first three Luna-low attempts then completed with zero tool calls;
+  after the old three-repeat threshold, Terra-low wrote all four planned files
+  immediately. The deterministic report previously displayed the same generic
+  “rejected tool results” advice for both cases and had no tool journal. A new
+  fixed read-only inspection and report section expose every durable tool
+  request/result with attribution and bounded payloads. No-action retries now
+  persist their real loop reason, round count, and zero-call count and use the
+  one-strike `implementation-no-action` gate; attempts with rejected tools keep
+  the ordinary implementation gate and repair allowance.
+  Two cross-project observations now ship in governed preseed pack v2: a
+  multi-file implementation turn starts with one exact-path tool call and
+  orders dependency source before consumers/tests; a command entrypoint never
+  discards its runner's error and instead reports stderr plus a nonzero exit.
+  Retained Rung 15, `20260810T052930Z-isolated-rung-15-1710096499`, is the
+  first live comparison for that pack. Luna-low received four relevance-ranked
+  memories (including both v2 additions), made nine useful tool calls in its
+  first implementation turn, and populated the complete four-file plan; the
+  analogous first Luna turns on Rungs 13 and 14 made zero tool calls. Luna fixed
+  its spacing regression on attempt two, Terra-low closed the four-category
+  semantic frontier on attempt three, and the first deferred mutation finding
+  was retained and repaired on attempt four rather than rolled back. The final
+  tree passes its tests, exact acceptance transcript, hostile-input probes, and
+  35 applicable automated gates; two atoms and one molecule were registered
+  with implementation rows. The task nevertheless ended `paused` after 17m43s
+  because completion evidence did not transition it to awaiting review; its
+  durable run row also remained `running`. Preserve this as behaviorally
+  accepted/certification incomplete and investigate terminal completion state
+  generically rather than restarting the rung.
+  Rung 16's first planning report then exposed a retrieval-quality miss: an
+  integer mean/max task ranked the checked-arithmetic memory fifth because the
+  lesson used only inflected verbs, so it fell outside the four-item bound and
+  Luna emitted an unchecked `int` accumulator. Preseed pack v3 adds the exact
+  semantic vocabulary sum/mean/average/accumulation/aggregation; a focused
+  test proves that general numeric requirements now retrieve it. This changes
+  future runs only; Rung 16 continues on the already-built v2 binary so its
+  evidence remains attributable.
+  Relevance tests prove both are selected for a matching implementation task;
+  the existing memory-surface policy still excludes them from independent
+  verification and caps the combined context at four lessons.
+  Rung 14 retained at
+  `20260810T050858Z-isolated-rung-14-678584907` is behaviorally accepted but
+  certification incomplete: the command builds, its restored-checkpoint suite
+  passes, and the exact cheapest-path oracle matches. Certification correctly
+  failed because `main` discarded `run` errors, making seven hostile-input
+  classes exit zero without a diagnostic. Sol-low attempted the combined
+  repair, but its command test failed and rollback preserved the last verified
+  behavioral revision. This run also supplied the evidence for the command
+  error-exit preseed and the zero-action routing optimization; it is queued for
+  the later incomplete-certification batch rather than immediately restarted.
+Known-limitations: Receiver method calls are conservatively classified as
+  writes without whole-program/type-aware read-only proof. Frontier comparison
+  has exact identities for coverage locations but only category identities for
+  other obligations until PIPE-143 gives every obligation a stable ID. Layout
+  materialization makes structural ownership deterministic; model-written file
+  contents still land through the durable per-step tool journal rather than an
+  untracked all-files provider call.
+Next-safe-step: Rerun isolated Rung 13 with semantic-frontier-preserving
+  no-change routing, then inspect receiver facts and registration at the first
+  full certification checkpoint.
 
 Dev-Log: DL-20260809-030
 Date: 2026-08-09

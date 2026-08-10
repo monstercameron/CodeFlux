@@ -69,7 +69,32 @@ func discardRefinement(
 	note.WriteString(
 		"So you are starting from working code, not from what you just " +
 			"wrote. Read the files before changing them — they are not what " +
-			"you left. Make the smallest change that addresses the failure " +
-			"above, and change nothing else.")
+			"you left. Do not repair a regression that vanished with the " +
+			"discarded candidate; resume the still-open obligation stated next.")
 	return note.String()
+}
+
+// resumeAfterRejectedRefinement keeps the active frontier aligned with the
+// tree that survives rollback. A rejected candidate's failure is useful
+// negative evidence, but it is no longer an outstanding repair on the restored
+// tree. The previously verified frontier remains the work to perform.
+func resumeAfterRejectedRefinement(
+	best outstanding,
+	bestKnown bool,
+	regression string,
+	restoreNote string,
+	fallbackGate string,
+	fallbackInstruction string,
+	fallbackBecause string,
+) (string, string, string) {
+	if restoreNote == "" || !bestKnown || !best.any() {
+		return fallbackGate, fallbackInstruction + restoreNote, fallbackBecause
+	}
+	return best.gate,
+		"The last refinement was rejected because it introduced this regression:\n\n" +
+			strings.TrimSpace(regression) + restoreNote +
+			"\n\nThe regression is gone with that discarded candidate. The actual " +
+			"frontier is still:\n\n" + best.instruction,
+		"it introduced a regression while addressing " + best.gate +
+			"; the verified checkpoint was restored and that frontier remains"
 }

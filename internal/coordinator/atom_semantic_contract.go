@@ -43,18 +43,24 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 		receiverMutation := receiverWrites
 		inputs = append(inputs, atomdoc.InputFact{
 			Name: "receiver", Type: receiverSemanticType(function),
-			Role: "method receiver state used by " + function.Name,
+			Role:      "method receiver state used by " + function.Name,
 			Ownership: "caller-owned receiver state", MutationAllowed: receiverMutation,
 			AliasingConstraints: receiverAliasingDescription(function),
-			ValidDomain: "receiver values satisfying declared invariants",
-			SizeConstraints: "not established beyond receiver resource limits",
+			ValidDomain:         "receiver values satisfying declared invariants",
+			SizeConstraints:     "not established beyond receiver resource limits",
 		})
 	}
 	for index, parameter := range function.Parameters {
 		mutation := knownNo("the parameter type is passed by value and has no mutable referent")
 		if referenceLikeType(parameter) {
 			mutation = unknown("structural analysis has not proven writes through aliases of this parameter")
-			inputMutation = unknown("at least one input may refer to mutable caller-owned state")
+			// A known receiver write is stronger than an unresolved argument
+			// alias. Do not let a later parameter downgrade "mutation occurs" to
+			// merely "mutation may occur"; the aggregate is used to derive every
+			// reuse and composition permission.
+			if inputMutation.State != atomdoc.KnowledgeYes {
+				inputMutation = unknown("at least one input may refer to mutable caller-owned state")
+			}
 		}
 		inputs = append(inputs, atomdoc.InputFact{
 			Name: fmt.Sprintf("argument_%d", index+1), Type: parameter,
@@ -175,10 +181,10 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 		},
 		Effects: atomdoc.EffectFacts{
 			InputMutation: inputMutation, ReceiverReads: receiverReads,
-			ReceiverWrites: receiverWrites,
-			LocalMutation: unknown("local allocation and mutation are not observable but are not yet classified"),
+			ReceiverWrites:  receiverWrites,
+			LocalMutation:   unknown("local allocation and mutation are not observable but are not yet classified"),
 			FreshAllocation: unknown("allocation escape analysis has not classified fresh results"),
-			ExternalReads: externalReads, ExternalWrites: externalWrites,
+			ExternalReads:   externalReads, ExternalWrites: externalWrites,
 			GlobalReads: globalReads, GlobalWrites: globalWrites,
 			Atomicity: "not established for observable effects", Rollback: "not established for observable effects",
 		},

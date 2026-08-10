@@ -249,6 +249,31 @@ func TestRunReportInspectionRetainsTheRepairFailure(t *testing.T) {
 	}
 }
 
+func TestRunReportInspectionExposesBoundedToolRequestsAndResults(t *testing.T) {
+	statement, _, columns, err := inspectionStatement(InspectionQuery{
+		Entity: InspectAgentToolResult, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{
+		"agent_tool_results", "agent_tool_requests", "request.task_id",
+		"request.arguments_redacted_json", "result.result_redacted_json",
+	} {
+		if !strings.Contains(statement, fragment) {
+			t.Fatalf("tool-result inspection omits %q:\n%s", fragment, statement)
+		}
+	}
+	for _, column := range []string{
+		"plan_step_id", "model_request_id", "tool_name", "state",
+		"arguments_redacted_json", "result_redacted_json",
+	} {
+		if !inspectionColumnsContain(columns, column) {
+			t.Fatalf("tool-result columns omit %q: %v", column, columns)
+		}
+	}
+}
+
 func inspectionColumnsContain(values []string, target string) bool {
 	for _, value := range values {
 		if value == target {

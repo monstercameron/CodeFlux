@@ -32,6 +32,53 @@ import (
 func atomsWithoutRegistrableDocumentation(
 	worktree string, functions []producedFunction,
 ) []string {
+	documented := documentedDeclarationNames(worktree, functions)
+
+	var missing []string
+	for _, function := range functions {
+		if isTestScaffolding(function) || function.Name == "main" {
+			continue
+		}
+		// An atom is a function that composes nothing: it is a leaf, and
+		// leaves are what a later run reuses. A composing function is
+		// registered by the molecule stage on its own terms.
+		if len(function.Calls) > 0 || documented[function.Name] {
+			continue
+		}
+		if !worthAdmitting(function) {
+			continue
+		}
+		missing = append(missing, function.Name)
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// declarationsWithoutSemanticDocumentation is the wider contract-gate
+// population. Registration deliberately remembers only useful leaf atoms,
+// while contract agreement requires every produced non-entrypoint declaration
+// to state its semantics, including stateful methods, void procedures, and
+// composing functions. Mechanical enrichment must cover this wider set or the
+// model is still asked to author contract prose after the completion floor.
+func declarationsWithoutSemanticDocumentation(
+	worktree string, functions []producedFunction,
+) []string {
+	documented := documentedDeclarationNames(worktree, functions)
+	var missing []string
+	for _, function := range functions {
+		if isTestScaffolding(function) || function.Name == "main" ||
+			function.Name == "init" || documented[function.Name] {
+			continue
+		}
+		missing = append(missing, function.Name)
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+func documentedDeclarationNames(
+	worktree string, functions []producedFunction,
+) map[string]bool {
 	documented := map[string]bool{}
 	seenFile := map[string]bool{}
 	for _, function := range functions {
@@ -53,25 +100,7 @@ func atomsWithoutRegistrableDocumentation(
 			documented[candidate.Identifier] = true
 		}
 	}
-
-	var missing []string
-	for _, function := range functions {
-		if isTestScaffolding(function) || function.Name == "main" {
-			continue
-		}
-		// An atom is a function that composes nothing: it is a leaf, and
-		// leaves are what a later run reuses. A composing function is
-		// registered by the molecule stage on its own terms.
-		if len(function.Calls) > 0 || documented[function.Name] {
-			continue
-		}
-		if !worthAdmitting(function) {
-			continue
-		}
-		missing = append(missing, function.Name)
-	}
-	sort.Strings(missing)
-	return missing
+	return documented
 }
 
 // worthAdmitting decides whether a function is worth nineteen fields of

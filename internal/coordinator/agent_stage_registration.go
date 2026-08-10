@@ -240,21 +240,36 @@ func producedFunctionFromStoredImplementation(
 			continue
 		}
 		results := fieldNames(function.Type.Results)
+		receiverType, receiverPointer, _ := receiverDescription(function)
+		receiverReads, receiverWrites, receiverWriteUnknown := observedReceiverAccess(function)
+		externalImpure := callsAnythingImpure(function)
 		produced := producedFunction{
 			Name: function.Name.Name, Parameters: fieldNames(function.Type.Params),
 			Results: results, Exported: ast.IsExported(function.Name.Name),
-			Pure: !callsAnythingImpure(function), ControlDepth: controlDepthOf(function),
-			DispatchCases: largestDispatchCaseCount(function),
+			ReceiverType: receiverType, ReceiverPointer: receiverPointer,
+			ReceiverReads: receiverReads, ReceiverWrites: receiverWrites,
+			ReceiverWriteUnknown: receiverWriteUnknown,
+			Pure:                 !externalImpure && !receiverWrites && !receiverWriteUnknown,
+			ControlDepth:         controlDepthOf(function),
+			DispatchCases:        largestDispatchCaseCount(function),
 			ExecutableLines: files.Position(function.End()).Line -
 				files.Position(function.Pos()).Line + 1,
 		}
 		produced.Calls, produced.Branches, produced.LoopDepth = describeBody(
-			function, map[string]bool{function.Name.Name: true})
+			function, map[string]bool{function.Name.Name: true}, nil)
 		for _, result := range results {
 			produced.ReturnsError = produced.ReturnsError || result == "error"
 		}
-		if !produced.Pure {
-			produced.Effects = []string{"unclassified_external_call"}
+		if externalImpure {
+			produced.Effects = append(produced.Effects, "unclassified_external_call")
+		}
+		if receiverWrites || receiverWriteUnknown {
+			kind := "write"
+			if !receiverWrites {
+				kind = "write-possible"
+			}
+			produced.Effects = append(produced.Effects,
+				"receiver."+receiverType+"."+kind)
 		}
 		return produced, nil
 	}

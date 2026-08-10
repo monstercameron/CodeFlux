@@ -21,7 +21,7 @@ import (
 // case ladder.
 const maximumLessonsInContext = 4
 const preventiveLessonClassifierVersion = "preventive-lesson-v2"
-const preseededLessonPackVersion = "coding-policy-v1"
+const preseededLessonPackVersion = "coding-policy-v3"
 
 type preseededPreventiveLesson struct {
 	key       string
@@ -34,10 +34,12 @@ type preseededPreventiveLesson struct {
 // cannot discharge a contract, test, or acceptance gate.
 var preseededPreventiveLessons = []preseededPreventiveLesson{
 	{"capability-effects", "Treat reader, writer, clock, random, filesystem, network, and similar capability arguments as observable effects. Derive purity, retry, memoization, and parallel safety only after modeling how those capabilities are consumed."},
-	{"checked-integer-arithmetic", "Choosing int64 makes the numeric domain stable but does not prevent overflow. Check signed arithmetic before it occurs, return a classified error, and test both accepted boundaries and the first rejected value."},
+	{"checked-integer-arithmetic", "For an integer sum, mean, average, accumulation, or aggregation, choosing int64 makes the numeric domain stable but does not prevent overflow. Check signed arithmetic before it occurs, return a classified error, and test both accepted boundaries and the first rejected value."},
 	{"independent-adversaries", "Exercise independent hostile-input classes in separate probes. One early rejection must not mask newline injection, reserved-record collision, empty identifiers, schema errors, or another later obligation."},
 	{"opaque-complexity", "Include opaque library work such as sorting, decoding, regular expressions, and hashing in complexity claims. Loop nesting alone is not an algorithmic bound."},
 	{"contract-scope", "Keep implementation-to-contract agreement separate from contract-to-intent soundness and completeness. Never promote a green agreement check into proof that no obligation was omitted."},
+	{"multi-file-first-action", "For a planned multi-file program, act before narrating: make one valid tool call against an exact planned file path. Implement dependency source files before consumers and their tests, then validate the whole plan; do not spend an implementation turn restating the plan."},
+	{"command-error-exit", "At a command boundary, never discard an error returned by the program runner. Write a concise diagnostic to stderr and exit nonzero; keep successful stdout limited to the requested output, and test both the failure status and output channel."},
 }
 
 // preventiveLessonPreflight is the deliberately narrow read side of run

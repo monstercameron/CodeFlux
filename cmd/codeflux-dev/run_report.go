@@ -64,6 +64,19 @@ type runReportSource struct {
 	SizeBytes int
 }
 
+type runReportToolResult struct {
+	ID             string
+	PlanRevision   string
+	PlanStepID     string
+	ModelRequestID string
+	ToolName       string
+	SchemaVersion  string
+	ArgumentsJSON  string
+	State          string
+	ResultJSON     string
+	RecordedAt     time.Time
+}
+
 type runReportData struct {
 	DatabasePath string
 	SourceRoot   string
@@ -71,6 +84,7 @@ type runReportData struct {
 	Run          runReportRun
 	Attempts     []runReportAttempt
 	Transitions  []runReportTransition
+	ToolResults  []runReportToolResult
 	Sources      []runReportSource
 	SourceNotes  []string
 }
@@ -258,7 +272,40 @@ func loadRunReportData(
 		}
 		return data.Transitions[i].Ordinal < data.Transitions[j].Ordinal
 	})
+	tools, err := repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectAgentToolResult, TaskID: taskID.String(),
+		Limit: runReportTransitionLimit,
+	})
+	if err != nil {
+		return runReportData{}, fmt.Errorf("inspect agent tool results: %w", err)
+	}
+	if tools.Truncated {
+		return runReportData{}, fmt.Errorf(
+			"agent tool result count exceeds report bound %d",
+			runReportTransitionLimit)
+	}
+	for _, row := range tools.Rows {
+		tool, parseErr := parseRunReportToolResult(row.Fields)
+		if parseErr != nil {
+			return runReportData{}, parseErr
+		}
+		data.ToolResults = append(data.ToolResults, tool)
+	}
 	return data, nil
+}
+
+func parseRunReportToolResult(fields map[string]string) (runReportToolResult, error) {
+	recordedAt, err := parseReportMicros(fields["created_at_unix_micros"])
+	if err != nil {
+		return runReportToolResult{}, fmt.Errorf("parse agent tool result time: %w", err)
+	}
+	return runReportToolResult{
+		ID: fields["id"], PlanRevision: fields["plan_revision"],
+		PlanStepID: fields["plan_step_id"], ModelRequestID: fields["model_request_id"],
+		ToolName: fields["tool_name"], SchemaVersion: fields["tool_schema_version"],
+		ArgumentsJSON: fields["arguments_redacted_json"], State: fields["state"],
+		ResultJSON: fields["result_redacted_json"], RecordedAt: recordedAt,
+	}, nil
 }
 
 func parseRunReportTransition(fields map[string]string) (runReportTransition, error) {
@@ -463,6 +510,25 @@ func writeRunReport(output io.Writer, data runReportData) error {
 				canonicalReportJSON(stage.EvidenceJSON)); err != nil {
 				return err
 			}
+		}
+	}
+
+	if err := write("\nTOOL JOURNAL\n------------\nEvery model-originated tool result is shown in durable chronological order.\n"); err != nil {
+		return err
+	}
+	if len(data.ToolResults) == 0 {
+		if err := write("(no completed tool calls recorded)\n"); err != nil {
+			return err
+		}
+	}
+	for index, tool := range data.ToolResults {
+		if err := write("\n+-- tool %03d  %s  [%s]\n|   at: %s\n|   plan: revision %s step %s\n|   model request: %s\n|   schema: %s\n|   arguments: %s\n|   result: %s\n",
+			index+1, tool.ToolName, strings.ToUpper(tool.State),
+			tool.RecordedAt.Format(time.RFC3339Nano), tool.PlanRevision,
+			tool.PlanStepID, tool.ModelRequestID, tool.SchemaVersion,
+			canonicalReportJSON(tool.ArgumentsJSON),
+			canonicalReportJSON(tool.ResultJSON)); err != nil {
+			return err
 		}
 	}
 

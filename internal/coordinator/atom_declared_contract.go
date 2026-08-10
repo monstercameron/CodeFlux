@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"fmt"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -33,6 +34,7 @@ func declaredContracts(
 	worktree string, files []string,
 ) (map[string]atomdoc.Document, error) {
 	documents := map[string]atomdoc.Document{}
+	var invalid []string
 	fileSet := token.NewFileSet()
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {
@@ -62,14 +64,20 @@ func declaredContracts(
 		for _, candidate := range candidates {
 			parsed, parseCommentErr := atomdoc.ParseAtomDocumentationComment(candidate)
 			if parseCommentErr != nil {
+				invalid = append(invalid, candidate.Identifier+": "+parseCommentErr.Error())
 				continue
 			}
 			document, validateErr := atomdoc.ValidateAtomDocumentationSchema(parsed.Fields)
 			if validateErr != nil {
+				invalid = append(invalid, candidate.Identifier+": "+validateErr.Error())
 				continue
 			}
 			documents[candidate.Identifier] = document
 		}
+	}
+	if len(invalid) > 0 {
+		return documents, fmt.Errorf("invalid declared contract(s): %s",
+			strings.Join(invalid, "; "))
 	}
 	return documents, nil
 }
