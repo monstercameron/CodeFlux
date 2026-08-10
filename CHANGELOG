@@ -50,6 +50,31 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-018
+Commit: pending
+Date: 2026-08-09
+Type: DOCUMENTATION -- README alignment and an honesty correction
+Request-or-TODO: User instruction: "re-review the recent changes to the agentic
+  coding engine and rewrite the readme and the plans with my goals to better
+  align the readme for codeflux", then, after review, the decision that atoms
+  remain the headline identity, and finally "actually dont touch plan.md".
+Outcome: README.md only. The two bets are now stated as separable claims --
+  decomposition, and reuse -- with the dependency between them named and a kill
+  criterion for each. The reuse section carries an explicit "built, not
+  demonstrated" note citing LAD-002, and Project status gains a table saying
+  which bet is exercised and which has never fired. The stage arithmetic is
+  corrected: a run carries 41 stages and reuse excuses 11 of them, where the
+  previous text implied eleven stages were the whole of establishing an atom.
+Affected-behavior: None. Documentation only.
+Compatibility-or-migration: None. docs/plan.md was deliberately left untouched on
+  instruction; the README therefore leads with an emphasis the plan's Section 2
+  does not yet share, and that divergence is known rather than accidental.
+Verification: No code changed, so the pre-commit gate skips format, lint and
+  tests by design. Stage count checked against TODOS.md, where "all 41 stages"
+  is the recurring figure; the 11-stage reuse saving checked against plan.md,
+  which excuses stages 16 through 26. The LAD-002 quotations are taken verbatim
+  from that ticket.
+
 Change-ID: CL-20260809-017
 Commit: pending
 Date: 2026-08-09

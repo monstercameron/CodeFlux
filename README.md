@@ -41,20 +41,37 @@ the pieces that discharge it.
 
 **Correctness is the dimension being optimized.** Everything else is downstream
 of it. Cost is the interesting consequence: a verified atom is project capital,
-so the next task that needs it recalls it instead of rebuilding it. When an atom
-is reused, the eleven stages that established it collapse into one obligation —
-it must still pass the *new* run's tests, derived from the *new* contract. Reuse
-without that re-verification would just inherit the old blind spot.
+so the next task that needs it recalls it instead of rebuilding it. A run carries
+41 stages; reusing an atom excuses 11 of them — the ones that would have
+established it — and replaces all 11 with a single obligation: it must still pass
+the *new* run's tests, derived from the *new* contract. Reuse without that
+re-verification would just inherit the old blind spot, in every program that
+touched the atom, invisibly. The saving is one test run, not the whole atom.
 
 That is also where the cost theory lives. If a program can be assembled from
 atoms that are already verified, assembly is a smaller job than authorship, and
 a cheaper model may be able to do it. Whether that holds is not settled.
 
-**This is a bet, and it is written down as one.** Two of them, really:
-functional decomposition into pure atoms, and the claim that verified reuse
-compounds. The plan gives atom reuse an explicit kill criterion — if it produces
-no measurable improvement in defects, review time, or total cost, it goes. The
-prototype exists to find out.
+**This is a bet, and it is written down as one.** Two of them, and they fail
+separately:
+
+1. **Decomposition.** Building from pure, separately verified units produces more
+   correct programs than writing one in a pass and checking it afterwards.
+2. **Reuse.** A verified atom is project capital, so marginal cost falls as a
+   project accumulates atoms.
+
+The second depends on the first and not the reverse. Decomposition can be worth
+its cost even if nothing is ever reused; reuse is worthless if the units being
+reused were not worth trusting. Keeping them apart is what lets one be abandoned
+without the other.
+
+Both carry an explicit kill criterion. If reuse produces no measurable
+improvement in defects, review time, or total cost once the registry holds enough
+compatible atoms to exercise, reuse goes and decomposition stays on its own
+merits. If decomposition also fails to beat a disciplined one-pass agent at equal
+correctness, the bet has lost and this README is wrong. The prototype exists to
+find out — see [Project status](#project-status) for which half is currently
+evidence and which is still design.
 
 Two habits hold the rest together. Authority comes from what an action *is* —
 the tool, its ordered arguments, its declared effects — not from what the model
@@ -133,6 +150,15 @@ a new one — but only if it still passes the tests the new run derived from the
 new contract. An atom that fails re-verification is rebuilt. Molecules are
 registered the same way, because a registry holding only leaf functions makes
 every run rebuild the joins.
+
+> **This half is built, not demonstrated.** Runs decompose, establish atoms with
+> evidence, and register them — that part is exercised. But no run has yet
+> *recalled* an atom that another run wrote. Ladder runs have reported `0 of N
+> produced atoms reached the registry` and a recall stage that searched
+> `0 earlier artifacts`; two runs on 2026-08-08 did register their atoms, so
+> registration works at least sometimes. Until a run reuses one, compounding is a
+> design and the paragraph above describes intended behaviour. Tracked as
+> `LAD-002`.
 
 ### It never edits your checkout
 
@@ -521,6 +547,18 @@ slice and prototype exit, is roughly half done.
 
 Expect breaking changes. Expect the database schema to move. Do not point this
 at a repository you cannot afford to review carefully.
+
+**Where the two bets actually stand**, since the [idea](#the-idea) is the reason
+to read any of this:
+
+| Bet | State |
+| --- | --- |
+| Decomposition into verified atoms | **Exercised.** Runs plan a layout from the requirement, produce atoms with contracts and evidence, and pass the full 41-stage gate set. Not yet measured against a one-pass baseline. |
+| Verified reuse compounds | **Built, not demonstrated.** No run has recalled an atom another run wrote (`LAD-002`). Registration works at least sometimes; recall has never fired. |
+
+Neither has been measured against a control arm yet, so nothing here is a
+performance claim. The number that would settle it — marginal cost per
+comparable task, falling as atoms accumulate — does not exist.
 
 ### Supported platforms
 

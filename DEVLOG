@@ -25,6 +25,41 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-025
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-018
+Goal: Re-review the recent engine work and align the README with it, keeping
+  atoms as the product identity.
+Request: See CL-20260809-018.
+Decisions: The review's main finding was not a framing problem but an accuracy
+  one. The README described cross-run atom recall as working behaviour; LAD-002
+  is open and reports runs where zero produced atoms reached the registry and the
+  recall stage searched zero earlier artifacts. Two runs on 2026-08-08 did
+  register their atoms, so the accurate statement is "registration works at least
+  sometimes, recall has never fired" -- not "the registry never fills", which
+  would have been the easy overcorrection.
+  The README was edited surgically rather than rewritten. It is already
+  atoms-first, specific, and honest in voice; a wholesale rewrite would have cost
+  that voice to arrive at the same position.
+  Splitting the single bet into two separable claims is the substantive change:
+  reuse can be abandoned without abandoning decomposition, and the previous text
+  bundled them so that killing one implied killing both.
+Files: 3 -- README.md, CHANGELOG, and this file.
+Validation: Documentation only. Anchor targets for the two new cross-references
+  confirmed present. Stage counts checked against TODOS.md and plan.md rather
+  than restated from memory.
+Failures encountered: Four edits to docs/plan.md restructuring Section 2 around
+  the atom thesis were written and then reverted in full on instruction. The
+  revert was done with git checkout after confirming all four hunks in the
+  working tree were mine, since an earlier survey had shown another lane's edits
+  in that file and a blind checkout would have destroyed them; by then those had
+  been swept into the checkpoint commits.
+Limitations: plan.md Section 2 still leads with adaptive execution as the primary
+  thesis while the README now leads with atoms. Reconciling them is deferred.
+  Neither bet has been measured against a control arm, so the README makes no
+  performance claim and none should be added until Section 3's arms are run.
+
 Dev-Log: DL-20260809-024
 Date: 2026-08-09
 Status: Complete
@@ -393,8 +428,22 @@ Known-limitations: Current semantic distance is unknown; compiler/dependency
   and Example entrypoint unless the active failure names the removed entrypoint.
   The check evaluates patches in memory before they land and leaves malformed
   source to normal syntax validation. Focused preservation tests and
-  coordinator/Codex vet pass.
-Next-safe-step: Advance to rung 11 with test-loss protection active; continue
+  coordinator/Codex vet pass. Isolated rung 11
+  `20260810T000514Z-isolated-rung-11-1185509627` reached its 20-minute bound
+  after seven attempts. It produced a relevant, acceptance-correct two-source
+  account command program, cleared contracts, hostile input, coverage, and
+  compilation, then correctly refused certification because two viable
+  mutations survived. Routing reduced eight semantic categories to one on
+  Terra, downgraded a compile repair to Luna, and escalated the recurring
+  one-line coverage frontier to Sol-low. The final mutation repair exposed a
+  new overfit: the model read `account.go` from a test and asserted the exact
+  overflow-guard source string instead of testing observable behavior.
+  Mutation repair instructions and the durable category lesson now explicitly
+  prohibit implementation-source/token assertions and require public-behavior
+  discrimination. Focused instruction/preservation tests and vet pass. The
+  failed rung database and worktree remain intact; no atoms were registered.
+Next-safe-step: Advance to rung 12 with test-loss and behavioral-mutation
+  guidance active; continue
   treating contract/obligation completeness, verifier self-correction,
   domain-aware mutation, and runtime platform breadth as open research rather
   than inferred successes.
