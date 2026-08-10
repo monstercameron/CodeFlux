@@ -50,6 +50,23 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-022
+Commit: pending
+Date: 2026-08-09
+Type: DOCUMENTATION -- asset directory rename
+Request-or-TODO: User instruction to give every Flux repository the same layout:
+  "for each flux project readme like you did for codeflux add the main image to
+  the readme and store the other assets in a design/branding folder".
+Outcome: design/brand renamed to design/branding, and the README's image path
+  updated to match. The other four Flux repositories were given the same
+  design/branding layout in their own commits, so the five now agree.
+Affected-behavior: None. Static assets and one markdown path.
+Compatibility-or-migration: A raw.githubusercontent link to the old design/brand
+  path stops resolving. Nothing in this repository referenced it, and the
+  README's own reference moved in the same commit.
+Verification: git mv preserves history; the README's single asset path was
+  updated and confirmed to point at a file that exists.
+
 Change-ID: CL-20260809-021
 Commit: pending
 Date: 2026-08-09

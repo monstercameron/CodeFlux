@@ -25,6 +25,24 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-029
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-022
+Goal: One asset-directory convention across all five Flux repositories.
+Request: See CL-20260809-022.
+Decisions: This repository had design/brand from the earlier pass; the
+  instruction named design/branding. Renaming this one rather than making the
+  other four match a name nobody asked for keeps the convention the one that was
+  actually requested. design/ was already where image material lives here, so
+  only the leaf changed.
+  git mv rather than delete-and-add, so the rename stays visible in history.
+Files: 5 -- four renamed assets and README.md.
+Validation: Documentation only; the pre-commit gate skips format, lint and tests
+  by design.
+Failures encountered: None.
+Limitations: None.
+
 Dev-Log: DL-20260809-028
 Date: 2026-08-09
 Status: Complete
@@ -532,8 +550,33 @@ Known-limitations: Current semantic distance is unknown; compiler/dependency
   prohibit implementation-source/token assertions and require public-behavior
   discrimination. Focused instruction/preservation tests and vet pass. The
   failed rung database and worktree remain intact; no atoms were registered.
-Next-safe-step: Advance to rung 12 with test-loss and behavioral-mutation
-  guidance active; continue
+  Isolated rung 12 `20260810T002804Z-isolated-rung-12-2633119738` stopped at
+  19m26s after six attempts. It produced an acceptance-correct infix parser,
+  performed all 41 stages, and persisted two draft atom names, documentation
+  revisions, implementations, and semantic contracts. It was not certified:
+  three mutation survivors remained and the last repair left the ordinary
+  suite failing. The behavioral-only instruction succeeded in preventing the
+  rung-11 source-string anti-pattern, but mutation repair still edited both
+  tests and production code. Mutation-survivor rounds are now mechanically
+  test-only: the original candidate already passed before deliberate damage,
+  so a survivor proves weak discrimination rather than authorizing production
+  rewrites. A newly failing behavioral test can open a separately classified
+  production repair on the following gate. Focused scope tests and vet pass.
+  The first isolated rung-13 run
+  `20260810T004842Z-isolated-rung-13-2339973501` was deliberately stopped with
+  its database/worktree retained after six transitions. Luna planned in 7.1s
+  and produced a relevant LRU cache; Terra cleared contracts, failure handling,
+  and property debt, then cohesion repeatedly split the stream dispatcher and
+  moved rather than removed the same tangle finding. The size predicate used
+  the attribution span beginning at the atom doc comment, so a ~24-line body
+  with a full semantic contract appeared to be a 100+-line implementation.
+  Produced-function facts now retain a separate executable-line count from
+  `func` through the body. Attribution keeps its documentation-inclusive span,
+  while cohesion uses executable lines and can no longer penalize richer atom
+  docs. Focused cohesion/scope/preservation tests and vet pass; task-owned Go
+  and Codex processes were stopped explicitly after retention.
+Next-safe-step: Retry rung 13 with executable-only cohesion sizing, test-loss,
+  behavioral-mutation guidance, and test-only mutation repair active; continue
   treating contract/obligation completeness, verifier self-correction,
   domain-aware mutation, and runtime platform breadth as open research rather
   than inferred successes.

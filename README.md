@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="design/brand/codeflux-poster.webp" alt="CodeFlux — verified atoms, better software" width="820">
+<img src="design/branding/codeflux-poster.webp" alt="CodeFlux — verified atoms, better software" width="820">
 
 # CodeFlux
 
