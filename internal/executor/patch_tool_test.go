@@ -20,6 +20,23 @@ func run() error {
 }
 `
 
+func TestApplyPatchMatchesCRLFSourceAndPreservesItsLineEndings(t *testing.T) {
+	existing := "package main\r\n\r\nfunc main() {}\r\n"
+	request, err := ParsePatch("*** Update File: main.go\n@@\n package main\n \n-func main() {}\n+func main() { run() }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	patched, _, err := ApplyPatch(existing, request)
+	if err != nil {
+		t.Fatalf("LF patch did not match CRLF source: %v", err)
+	}
+	want := "package main\r\n\r\nfunc main() { run() }\r\n"
+	if patched != want {
+		t.Fatalf("patched CRLF source = %q, want %q", patched, want)
+	}
+}
+
 // TestAPatchChangesOnlyWhatItNames is the whole point: a comment repair should
 // move one line, not replace the file.
 func TestAPatchChangesOnlyWhatItNames(t *testing.T) {

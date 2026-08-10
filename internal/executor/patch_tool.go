@@ -94,6 +94,21 @@ func ParsePatch(raw string) (PatchRequest, error) {
 	// refused with both of them rather than silently applied to one.
 	var alsoNamed []string
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	// A model occasionally abbreviates the final envelope marker to "***".
+	// Left untreated, the forgiving context parser below folds that line into
+	// the hunk and searches for source ending in a line no valid Go file can
+	// contain. Recognize it only when it is the final nonblank line; an interior
+	// "***" remains ordinary context, and callers can always prefix a literal
+	// context line with a space.
+	for index := len(lines) - 1; index >= 0; index-- {
+		if strings.TrimSpace(lines[index]) == "" {
+			continue
+		}
+		if strings.TrimSpace(lines[index]) == "***" {
+			lines[index] = "*** End Patch"
+		}
+		break
+	}
 
 	var current *PatchHunk
 	var before, after []string
@@ -300,7 +315,14 @@ func patchHeaderPath(line string) string {
 // the model nor the coordinator asked for, and the run's next decision is made
 // about that state.
 func ApplyPatch(existing string, request PatchRequest) (string, PatchOutcome, error) {
-	patched := existing
+	// Patch syntax is normalized to LF by ParsePatch, while Windows-generated
+	// scaffolds commonly arrive as CRLF. Match in one canonical representation
+	// and restore a consistently CRLF source file afterward. Mixed-newline files
+	// stay mixed/normalized rather than guessing which individual added line
+	// should inherit which delimiter.
+	consistentCRLF := strings.Contains(existing, "\r\n") &&
+		!strings.Contains(strings.ReplaceAll(existing, "\r\n", ""), "\n")
+	patched := strings.ReplaceAll(existing, "\r\n", "\n")
 	// Hunks are ordered, and each one is looked for after the last one landed.
 	//
 	// Searching the whole file for every hunk independently asks a question a
@@ -390,6 +412,9 @@ func ApplyPatch(existing string, request PatchRequest) (string, PatchOutcome, er
 	for _, hunk := range request.Hunks {
 		added += hunk.Added
 		removed += hunk.Removed
+	}
+	if consistentCRLF {
+		patched = strings.ReplaceAll(patched, "\n", "\r\n")
 	}
 	return patched, PatchOutcome{
 		Path:        request.Path,

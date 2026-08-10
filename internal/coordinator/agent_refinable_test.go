@@ -26,7 +26,7 @@ var refinementGates = map[string]string{
 	pipeline.StageNameAssembly:         "assembly",
 	pipeline.StageNameAtomVerification: "completeness",
 	"atom-documentation":               "completeness",
-	"atom-optimization":                "completeness",
+	"atom-optimization":                "atom-optimization",
 	"atom-case-synthesis":              "atom-case-synthesis",
 	pipeline.StageNameEndToEndTests:    "acceptance",
 	pipeline.StageNameAdversarial:      "adversarial",
@@ -44,7 +44,7 @@ var refinementGates = map[string]string{
 	"atom-example-tests":      "", // subsumed by atom-verification's gate
 	"atom-property-tests":     "", // subsumed by atom-case-synthesis's gate
 	"atom-fuzz":               "", // skips when there is no boundary to fuzz
-	"atom-complexity":         "", // a label on structure, not a defect
+	"atom-complexity":         "atom-complexity",
 	"composition-obligations": "", // derived from the code that was written
 	"molecule-tests":          "", // subsumed by atom-verification's gate
 	"molecules":               "", // subsumed by atom-verification's gate

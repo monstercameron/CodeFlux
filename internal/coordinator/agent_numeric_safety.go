@@ -19,8 +19,8 @@ type arithmeticHazard struct {
 
 // uncheckedIntegerAccumulations finds mechanically visible accumulation in
 // signed integer domains. It intentionally reports only syntax it can defend:
-// compound addition/subtraction into an integer-valued map, or compound
-// arithmetic fed by an integer struct field. Checked arithmetic normally
+// compound addition/subtraction into an integer-valued map or slice, or
+// compound arithmetic fed by an integer struct field. Checked arithmetic normally
 // uses an explicit bound followed by assignment or a checked helper and does
 // not match this shape.
 func uncheckedIntegerAccumulations(worktree string) ([]arithmeticHazard, error) {
@@ -114,7 +114,8 @@ func uncheckedIntegerAccumulations(worktree string) ([]arithmeticHazard, error) 
 				unsafeShape := false
 				for _, left := range assignment.Lhs {
 					if indexed, ok := left.(*ast.IndexExpr); ok {
-						if base, ok := indexed.X.(*ast.Ident); ok && integerMaps[base.Name] {
+						if base, ok := indexed.X.(*ast.Ident); ok &&
+							(integerMaps[base.Name] || integerSlices[base.Name]) {
 							unsafeShape = true
 						}
 					}
@@ -133,6 +134,8 @@ func uncheckedIntegerAccumulations(worktree string) ([]arithmeticHazard, error) 
 				}
 				return true
 			})
+			hazards = append(hazards,
+				invalidSignedMultiplicationGuards(fileSet, file, tree, function)...)
 		}
 	}
 	sort.Slice(hazards, func(i, j int) bool {
@@ -142,6 +145,135 @@ func uncheckedIntegerAccumulations(worktree string) ([]arithmeticHazard, error) 
 		return hazards[i].Line < hazards[j].Line
 	})
 	return hazards, nil
+}
+
+// invalidSignedMultiplicationGuards recognizes a tempting but false signed
+// overflow check. For signed a*b, comparing a with MaxInt/b and MinInt/b
+// without first partitioning b by sign rejects ordinary values when b is
+// negative (for example -2 * -3). Merely mentioning numeric bounds is not a
+// proof that the guard is correct.
+//
+// This is intentionally narrow: both signed operands, the raw bound/divisor
+// pattern, and the absence of a sign partition on that divisor must all be
+// visible. Other checked-multiply implementations remain outside this rule
+// rather than being guessed wrong.
+func invalidSignedMultiplicationGuards(
+	fileSet *token.FileSet,
+	file string,
+	tree *ast.File,
+	function *ast.FuncDecl,
+) []arithmeticHazard {
+	imports := importMap(tree)
+	var hazards []arithmeticHazard
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		literal, ok := node.(*ast.FuncLit)
+		if !ok || literal.Body == nil {
+			return true
+		}
+		signed := signedFieldListNames(literal.Type.Params)
+		if len(signed) < 2 {
+			return true
+		}
+		ast.Inspect(literal.Body, func(inner ast.Node) bool {
+			binary, ok := inner.(*ast.BinaryExpr)
+			if !ok || binary.Op != token.MUL {
+				return true
+			}
+			left, leftOK := binary.X.(*ast.Ident)
+			right, rightOK := binary.Y.(*ast.Ident)
+			if !leftOK || !rightOK || !signed[left.Name] || !signed[right.Name] {
+				return true
+			}
+			for _, divisor := range []string{left.Name, right.Name} {
+				if rawSignedDivisionBounds(literal.Body, imports, divisor) &&
+					!hasSignPartition(literal.Body, divisor) {
+					hazards = append(hazards, arithmeticHazard{
+						File: file, Line: fileSet.Position(binary.OpPos).Line,
+						Function: function.Name.Name,
+						Detail:   "signed multiplication uses raw MaxInt/MinInt division bounds without partitioning the divisor by sign",
+					})
+					break
+				}
+			}
+			return true
+		})
+		return false
+	})
+	return hazards
+}
+
+func signedFieldListNames(fields *ast.FieldList) map[string]bool {
+	result := map[string]bool{}
+	if fields == nil {
+		return result
+	}
+	for _, field := range fields.List {
+		identifier, ok := field.Type.(*ast.Ident)
+		if !ok || !signedIntegerType(identifier.Name) {
+			continue
+		}
+		for _, name := range field.Names {
+			result[name.Name] = true
+		}
+	}
+	return result
+}
+
+func rawSignedDivisionBounds(body *ast.BlockStmt, imports map[string]string, divisor string) bool {
+	foundMax, foundMin := false, false
+	ast.Inspect(body, func(node ast.Node) bool {
+		binary, ok := node.(*ast.BinaryExpr)
+		if !ok || binary.Op != token.QUO {
+			return true
+		}
+		denominator, ok := binary.Y.(*ast.Ident)
+		if !ok || denominator.Name != divisor {
+			return true
+		}
+		selector, ok := binary.X.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		base, ok := selector.X.(*ast.Ident)
+		if !ok || imports[base.Name] != "math" {
+			return true
+		}
+		foundMax = foundMax || strings.HasPrefix(selector.Sel.Name, "MaxInt")
+		foundMin = foundMin || strings.HasPrefix(selector.Sel.Name, "MinInt")
+		return true
+	})
+	return foundMax && foundMin
+}
+
+func hasSignPartition(body *ast.BlockStmt, name string) bool {
+	found := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		binary, ok := node.(*ast.BinaryExpr)
+		if !ok || (binary.Op != token.LSS && binary.Op != token.GTR &&
+			binary.Op != token.LEQ && binary.Op != token.GEQ) {
+			return true
+		}
+		if (identName(binary.X) == name && isIntegerZero(binary.Y)) ||
+			(identName(binary.Y) == name && isIntegerZero(binary.X)) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func identName(expression ast.Expr) string {
+	identifier, _ := expression.(*ast.Ident)
+	if identifier == nil {
+		return ""
+	}
+	return identifier.Name
+}
+
+func isIntegerZero(expression ast.Expr) bool {
+	literal, ok := expression.(*ast.BasicLit)
+	return ok && literal.Kind == token.INT && literal.Value == "0"
 }
 
 func signedParameterNames(function *ast.FuncDecl) map[string]bool {

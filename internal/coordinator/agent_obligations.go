@@ -57,17 +57,16 @@ func needsOwnTest(function producedFunction) bool {
 	return function.Exported || function.CommandBoundary
 }
 
-// needsDocComment reports whether a function owes a doc comment.
-//
-// main is not exempt. It was exempt in the gate and required by the ledger,
-// which is the exact contradiction this file exists to end: the record kept
-// reporting an undocumented main that the loop was forbidden from asking for,
-// so no number of attempts could ever have closed it. Of the two rules,
-// requiring it is the one worth keeping — main is where a reader starts, and a
-// program whose entry point says nothing about what it does is the least
-// helpful place for the flow to make an exception.
+// needsDocComment reports whether a declaration is an addressable boundary.
+// Exported functions, command runners, and main are where callers or
+// maintainers begin. Private cursor helpers and marker methods may still merit
+// selective explanation, but decomposition must not turn every local function
+// into independent certification debt.
 func needsDocComment(function producedFunction) bool {
-	return !isTestScaffolding(function)
+	if isTestScaffolding(function) {
+		return false
+	}
+	return function.Name == "main" || needsOwnTest(function)
 }
 
 // needsVerification reports whether a function must be proven by a test that
@@ -80,6 +79,20 @@ func needsDocComment(function producedFunction) bool {
 // functions are in scope, or the stricter one accuses work the weaker one
 // never asked about.
 func needsVerification(function producedFunction) bool {
+	return needsOwnTest(function)
+}
+
+// needsDeclaredSemanticContract bounds the expensive behavioral-type schema to
+// declarations a later caller can address. Observable exported and command
+// boundaries owe an independent declaration. Private leaves may opt in by
+// carrying authored atom documentation, but the pipeline does not proactively
+// demand nineteen prose fields for code another package cannot name. Private
+// machinery remains visible in observed facts, coverage, mutation, fuzz, and
+// composition evidence.
+func needsDeclaredSemanticContract(function producedFunction) bool {
+	if isTestScaffolding(function) || function.Name == "main" || function.Name == "init" {
+		return false
+	}
 	return needsOwnTest(function)
 }
 

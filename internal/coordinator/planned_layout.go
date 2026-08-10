@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -25,6 +26,89 @@ type plannedLayoutFile struct {
 	Package  string
 	Test     bool
 	Guidance string
+}
+
+// unmaterializedPrerequisite returns the source scaffold which must be filled
+// before target can be written. Tests depend on planned production source in
+// their package. Production consumers depend only on earlier planned packages
+// they actually import, so independent source atoms can still fan out.
+func (layout plannedLayout) unmaterializedPrerequisite(
+	worktree, target, proposed string,
+) string {
+	if strings.TrimSpace(proposed) == "" {
+		return ""
+	}
+	target = filepath.ToSlash(filepath.Clean(filepath.FromSlash(target)))
+	targetIndex := -1
+	for index, file := range layout.Files {
+		if file.Path == target {
+			targetIndex = index
+			break
+		}
+	}
+	if targetIndex < 0 {
+		return ""
+	}
+	targetFile := layout.Files[targetIndex]
+	targetDirectory := filepath.ToSlash(filepath.Dir(targetFile.Path))
+	imports := goImports(proposed)
+	module := modulePathOf(worktree)
+	for index, candidate := range layout.Files {
+		if index >= targetIndex || candidate.Test || candidate.Path == target {
+			continue
+		}
+		candidateDirectory := filepath.ToSlash(filepath.Dir(candidate.Path))
+		depends := targetFile.Test && candidateDirectory == targetDirectory
+		if !depends && module != "" && candidateDirectory != "." {
+			_, depends = imports[module+"/"+candidateDirectory]
+		}
+		if depends && goFileIsPackageScaffold(filepath.Join(
+			worktree, filepath.FromSlash(candidate.Path))) {
+			return candidate.Path
+		}
+	}
+	return ""
+}
+
+func goImports(source string) map[string]struct{} {
+	imports := map[string]struct{}{}
+	tree, err := parser.ParseFile(token.NewFileSet(), "proposed.go", source,
+		parser.ImportsOnly)
+	if err != nil {
+		return imports
+	}
+	for _, declaration := range tree.Imports {
+		path, err := strconv.Unquote(declaration.Path.Value)
+		if err == nil {
+			imports[path] = struct{}{}
+		}
+	}
+	return imports
+}
+
+func modulePathOf(worktree string) string {
+	contents, err := os.ReadFile(filepath.Join(worktree, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(contents), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "module" {
+			return fields[1]
+		}
+	}
+	return ""
+}
+
+func goFileIsPackageScaffold(path string) bool {
+	tree, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly)
+	if err != nil {
+		return false
+	}
+	// PackageClauseOnly deliberately leaves Decls empty for every file. Parse
+	// the full file after cheaply proving it has a valid package clause.
+	tree, err = parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	return err == nil && len(tree.Decls) == 0
 }
 
 const fileResponsibilityMarker = "File responsibility: "
@@ -203,6 +287,43 @@ func (layout plannedLayout) contextItem() agentloop.RepositoryContextItem {
 			file.Path, file.Package, kind, file.Guidance)
 	}
 	return agentContextItem("deterministic-file-layout", strings.TrimSpace(text.String()))
+}
+
+// readyScaffoldContext names the dependency-ready initial writes explicitly.
+// Merely saying that a longer list is in dependency order proved too weak:
+// models repeatedly selected a command or test from the middle, correctly got
+// refused by the write boundary, and exhausted a whole attempt before returning
+// to the source the plan already put first. Independent reusable sources remain
+// available together so this hint does not serialize atom construction.
+func (layout plannedLayout) readyScaffoldContext(worktree string) agentloop.RepositoryContextItem {
+	var reusable, commands, tests []string
+	for _, file := range layout.Files {
+		absolute := filepath.Join(worktree, filepath.FromSlash(file.Path))
+		if !goFileIsPackageScaffold(absolute) {
+			continue
+		}
+		switch {
+		case file.Test:
+			tests = append(tests, file.Path)
+		case isCommandPath(file.Path):
+			commands = append(commands, file.Path)
+		default:
+			reusable = append(reusable, file.Path)
+		}
+	}
+	ready := reusable
+	if len(ready) == 0 {
+		ready = commands
+	}
+	if len(ready) == 0 {
+		ready = tests
+	}
+	if len(ready) == 0 {
+		return agentloop.RepositoryContextItem{}
+	}
+	return agentContextItem("dependency-ready-files",
+		"The dependency-ready scaffold file(s) for the next whole-file write are: "+
+			strings.Join(ready, ", ")+". Start with one of these exact paths. Do not write a later command or test scaffold first; the write boundary will refuse it until these sources are implemented.")
 }
 
 func (layout plannedLayout) evidence() []map[string]any {

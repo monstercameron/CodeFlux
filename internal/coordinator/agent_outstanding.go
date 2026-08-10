@@ -3,9 +3,13 @@ package coordinator
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -31,7 +35,13 @@ type outstanding struct {
 	blockingSummary       string
 	blockingCategories    int
 	blockingCategoryNames []string
-	instruction           string
+	// blockingCategoryDebt is the structured number of unresolved findings in
+	// each category. Category names alone cannot distinguish a repair that
+	// halves two concrete findings from a sideways edit. Keep this primitive
+	// beside the prose so convergence never has to infer progress by parsing an
+	// instruction intended for a model.
+	blockingCategoryDebt map[string]int
+	instruction          string
 	// askedForCases records whether this instruction included synthesised
 	// cases, so the caller can count the round it has spent.
 	askedForCases bool
@@ -108,10 +118,25 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 			"untried cases grew from %d to %d", previous.owedCases,
 			candidate.owedCases))
 	}
+	debtReduced := false
+	for category, priorDebt := range previous.blockingCategoryDebt {
+		candidateDebt, present := candidate.blockingCategoryDebt[category]
+		if !present {
+			continue
+		}
+		if candidateDebt > priorDebt {
+			reasons = append(reasons, fmt.Sprintf(
+				"%s debt grew from %d to %d", category, priorDebt,
+				candidateDebt))
+		}
+		if candidateDebt < priorDebt {
+			debtReduced = true
+		}
+	}
 	if previous.coverageFingerprint != "" &&
 		!fingerprintSubset(candidate.coverageFingerprint,
 			previous.coverageFingerprint) &&
-		!(closedObligationCategory(previous, candidate) &&
+		!((closedObligationCategory(previous, candidate) || debtReduced) &&
 			fingerprintCardinality(candidate.coverageFingerprint) <=
 				fingerprintCardinality(previous.coverageFingerprint)) {
 		reasons = append(reasons,
@@ -124,11 +149,26 @@ func closedObligationCategory(previous, candidate outstanding) bool {
 	prior := stringSet(previous.blockingCategoryNames)
 	current := stringSet(candidate.blockingCategoryNames)
 	for category := range current {
-		if !prior[category] {
+		if !prior[category] &&
+			!evidenceStrengtheningTransition(previous, candidate, category) {
 			return false
 		}
 	}
-	return len(current) < len(prior)
+	closed := false
+	for category := range prior {
+		if current[category] {
+			continue
+		}
+		// A missing fuzz target did not close when the executable target found
+		// a defect; it became stronger evidence. Other categories that vanished
+		// in the same candidate really did close and should still authorize a
+		// Pareto improvement with line-shifted coverage locations.
+		if category == "atom-fuzz-target" && current["atom-fuzz-repair"] {
+			continue
+		}
+		closed = true
+	}
+	return closed
 }
 
 func fingerprintCardinality(fingerprint string) int {
@@ -300,13 +340,114 @@ func fuzzOutcomeNeedsModelRepair(outcome stageOutcome) bool {
 	return !outcome.Held && !outcome.Skipped && result == "reproducible-finding"
 }
 
-func reproducibleFuzzFailureInstruction(detail string) string {
+func reproducibleFuzzFailureInstruction(detail, oracleIssue string) string {
+	if strings.TrimSpace(oracleIssue) != "" {
+		return "A Go fuzz target found a replayable assertion failure, but a " +
+			"deterministic oracle audit found that the failing assertion adds a " +
+			"semantic rule the task did not require: " + oracleIssue + ". This is " +
+			"test-oracle debt, not an established production root cause. Keep the " +
+			"fuzz target and saved testdata/fuzz input, but replace only the " +
+			"unsupported assertion with a property derived from the task and rerun " +
+			"the ordinary suite. Do not change production merely to satisfy the " +
+			"invented rule.\n\nReproducible finding:\n\n" + detail
+	}
 	return "A Go fuzz target found a failure and an isolated single-worker " +
 		"replay reproduced it. The minimized input is now part of the package's " +
 		"testdata/fuzz corpus, so run the ordinary suite to replay it, then fix " +
 		"the production root cause. Keep the fuzz target, saved regression input, " +
 		"and its assertion intact; do not make the gate pass by deleting or " +
 		"weakening evidence.\n\nReproducible finding:\n\n" + detail
+}
+
+func unsupportedFuzzOracleInstruction(oracleIssue string) string {
+	return "A deterministic oracle audit found a fuzz assertion that adds a " +
+		"semantic rule the task did not require: " + oracleIssue + ". Repair the " +
+		"test oracle before executing the fuzzer. Keep the fuzz target, replace " +
+		"only the unsupported assertion with a property derived from the task, " +
+		"and do not change production to satisfy the invented rule."
+}
+
+// unsupportedFuzzOracleReason recognizes a narrow, mechanically demonstrable
+// oracle overreach: requiring a parsed decimal integer to reproduce the exact
+// input spelling. Parsing "00" as zero is valid unless the task separately
+// requires canonical numeric text. A reproducible assertion is strong evidence
+// that the assertion fired; it is not evidence that the assertion is sound.
+func unsupportedFuzzOracleReason(worktree, requirement, detail string) string {
+	lowerRequirement := strings.ToLower(requirement)
+	for _, authorization := range []string{
+		"canonical", "normalized numeric", "normalised numeric", "leading zero",
+		"exact numeric spelling", "minimal decimal",
+	} {
+		if strings.Contains(lowerRequirement, authorization) {
+			return ""
+		}
+	}
+	files, err := producedGoFiles(worktree)
+	if err != nil {
+		return ""
+	}
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		tree, parseErr := parser.ParseFile(token.NewFileSet(),
+			filepath.Join(worktree, filepath.FromSlash(file)), nil, 0)
+		if parseErr != nil {
+			continue
+		}
+		for _, declaration := range tree.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Body == nil ||
+				!strings.HasPrefix(function.Name.Name, "Fuzz") ||
+				(strings.TrimSpace(detail) != "" &&
+					!strings.Contains(strings.ToLower(detail), strings.ToLower(function.Name.Name))) {
+				continue
+			}
+			unsupported := false
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				comparison, ok := node.(*ast.BinaryExpr)
+				if !ok || (comparison.Op != token.EQL && comparison.Op != token.NEQ) {
+					return true
+				}
+				if canonicalNumericCallComparedToInput(comparison.X, comparison.Y) ||
+					canonicalNumericCallComparedToInput(comparison.Y, comparison.X) {
+					unsupported = true
+					return false
+				}
+				return true
+			})
+			if unsupported {
+				return "it requires successful decimal parsing to round-trip to the " +
+					"identical input text, which rejects equivalent spellings such as leading zeros"
+			}
+		}
+	}
+	return ""
+}
+
+func canonicalNumericCallComparedToInput(formatted, original ast.Expr) bool {
+	input, ok := original.(*ast.Ident)
+	if !ok || (input.Name != "input" && input.Name != "text" && input.Name != "encoded") {
+		return false
+	}
+	call, ok := formatted.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	base, ok := selector.X.(*ast.Ident)
+	if !ok || base.Name != "strconv" {
+		return false
+	}
+	switch selector.Sel.Name {
+	case "FormatInt", "FormatUint", "Itoa":
+		return true
+	default:
+		return false
+	}
 }
 
 // outstandingWork collects every gap that can be described to the next attempt.
@@ -392,6 +533,7 @@ func (execution *AgentExecution) outstandingWork(
 	var parts []string
 	var summaries []string
 	var categoryNames []string
+	categoryDebt := map[string]int{}
 	// satisfied is what this attempt has already established, carried into the
 	// instruction so the next one is told what its edit must not cost. Reaching
 	// here at all means the package built: outstandingWork is only asked after
@@ -426,6 +568,8 @@ func (execution *AgentExecution) outstandingWork(
 			len(gaps.UntestedAtoms), len(gaps.UndocumentedAtoms),
 			len(gaps.TangledFunctions)))
 		categoryNames = append(categoryNames, "completeness")
+		categoryDebt["completeness"] = len(gaps.UntestedAtoms) +
+			len(gaps.UndocumentedAtoms) + len(gaps.TangledFunctions)
 	} else if err == nil {
 		satisfied = append(satisfied,
 			"Every function has a test that names it and a doc comment.")
@@ -439,6 +583,7 @@ func (execution *AgentExecution) outstandingWork(
 		parts = append(parts, contractRepairInstruction(outcome, testsPassed))
 		summaries = append(summaries, outcome.Detail)
 		categoryNames = append(categoryNames, "contracts")
+		categoryDebt["contracts"] = 1
 	}
 
 	// Failure handling that syntax can prove is deterministic debt, not a
@@ -456,6 +601,28 @@ func (execution *AgentExecution) outstandingWork(
 		summaries = append(summaries, fmt.Sprintf(
 			"%d mechanically proven failure-handling defect(s)", count))
 		categoryNames = append(categoryNames, "failure-handling")
+		categoryDebt["failure-handling"] = count
+	}
+
+	// Anti-patterns are a hard final gate, so their attributed deterministic
+	// findings must be actionable before the model loop closes. Rung 30 reached
+	// finalization with a diagnostic-write discard that no prior attempt had
+	// ever been shown; a gate first revealed after the last repair is only an
+	// accusation, not a verification workflow.
+	if outcome := checkAntiPatterns(scope.worktree, attribution); !outcome.Held &&
+		!outcome.Skipped {
+		count, _ := outcome.Evidence["count"].(int)
+		if count < 1 {
+			count = 1
+		}
+		if work.gate == "" {
+			work.gate = "anti-patterns"
+			work.because = "a deterministic source defect remains"
+		}
+		parts = append(parts, antiPatternRepairInstruction(outcome, testsPassed))
+		summaries = append(summaries, outcome.Detail)
+		categoryNames = append(categoryNames, "anti-patterns")
+		categoryDebt["anti-patterns"] = count
 	}
 
 	if hazards, err := uncheckedIntegerAccumulations(scope.worktree); err == nil && len(hazards) > 0 {
@@ -467,6 +634,7 @@ func (execution *AgentExecution) outstandingWork(
 		summaries = append(summaries, fmt.Sprintf(
 			"%d unchecked signed-integer accumulation(s)", len(hazards)))
 		categoryNames = append(categoryNames, "arithmetic-safety")
+		categoryDebt["arithmetic-safety"] = len(hazards)
 	} else if err == nil {
 		satisfied = append(satisfied,
 			"No mechanically visible signed-integer accumulation remains unchecked.")
@@ -484,6 +652,7 @@ func (execution *AgentExecution) outstandingWork(
 			"%d of %d required pure package(s) exist",
 			len(purity.pure), purity.required))
 		categoryNames = append(categoryNames, "global-invariants")
+		categoryDebt["global-invariants"] = purity.required - len(purity.pure)
 	} else if err == nil && purity.required > 0 {
 		satisfied = append(satisfied, fmt.Sprintf(
 			"At least %d non-command package(s) reach nothing outside themselves.",
@@ -529,6 +698,7 @@ func (execution *AgentExecution) outstandingWork(
 			summaries = append(summaries, fmt.Sprintf(
 				"%d function(s) have inputs nothing tries", len(owed)))
 			categoryNames = append(categoryNames, "atom-case-synthesis")
+			categoryDebt["atom-case-synthesis"] = owedNow
 			work.askedForCases = true
 		}
 		work.owedCases = owedNow
@@ -594,6 +764,7 @@ func (execution *AgentExecution) outstandingWork(
 			summaries = append(summaries,
 				"no test states a property over a set of inputs")
 			categoryNames = append(categoryNames, "atom-property-tests")
+			categoryDebt["atom-property-tests"] = 1
 		} else if outcome.Held {
 			satisfied = append(satisfied,
 				"At least one test examines a set of inputs rather than one "+
@@ -613,8 +784,9 @@ func (execution *AgentExecution) outstandingWork(
 		summaries = append(summaries, fmt.Sprintf(
 			"%d mechanically demonstrated avoidable hot-loop cost(s)", len(hotspots)))
 		categoryNames = append(categoryNames, "atom-optimization")
+		categoryDebt["atom-optimization"] = len(hotspots)
 	}
-	if missing, benchmarkErr := missingPerformanceBenchmarkTargets(scope.worktree, attribution); benchmarkErr == nil && len(missing) > 0 {
+	if missing, benchmarkErr := missingPerformanceBenchmarkRequirements(scope.worktree, attribution); benchmarkErr == nil && len(missing) > 0 {
 		if work.gate == "" {
 			work.gate = "atom-complexity"
 			work.because = "scalable code has no bounded growth measurement"
@@ -623,6 +795,7 @@ func (execution *AgentExecution) outstandingWork(
 		summaries = append(summaries, fmt.Sprintf(
 			"%d scalable core function(s) have no multi-size benchmark", len(missing)))
 		categoryNames = append(categoryNames, "atom-complexity")
+		categoryDebt["atom-complexity"] = len(missing)
 	}
 
 	// Uncovered changed lines, while there are still attempts to fix them.
@@ -658,6 +831,7 @@ func (execution *AgentExecution) outstandingWork(
 			summaries = append(summaries, fmt.Sprintf(
 				"%d changed line(s) no test executes", len(uncovered)))
 			categoryNames = append(categoryNames, "path-coverage")
+			categoryDebt["path-coverage"] = len(uncovered)
 		}
 	} else {
 		satisfied = append(satisfied,
@@ -706,6 +880,7 @@ func (execution *AgentExecution) outstandingWork(
 			summaries = append(summaries, fmt.Sprintf(
 				"%d way(s) it mishandles unintended input", len(findings)))
 			categoryNames = append(categoryNames, "adversarial")
+			categoryDebt["adversarial"] = len(findings)
 		} else if probeErr == nil && probed > 0 {
 			satisfied = append(satisfied,
 				"Every produced command survives input nobody intended.")
@@ -730,31 +905,53 @@ func (execution *AgentExecution) outstandingWork(
 	// check below now supplies that feedback during refinement; the final hard
 	// gate still reruns it independently before delivery.
 	missing := boundariesWithoutFuzzTargets(scope.worktree)
-	switch decideFuzzRefinement(missing, fuzzTargetRounds, fuzzRepairRounds) {
-	case fuzzRefinementCreateTarget:
-		work.gate = "atom-fuzz"
-		work.because = "a decoding boundary has nothing fuzzing it"
-		work.askedForFuzzTarget = true
-		parts = append(parts, fuzzTargetInstruction(missing, testsPassed))
-		summaries = append(summaries, fmt.Sprintf(
-			"%d decoding boundary(ies) with no fuzz target", len(missing)))
-		categoryNames = append(categoryNames, "atom-fuzz-target")
-	case fuzzRefinementRunTarget:
-		outcome := checkFuzzingWithRunner(
-			ctx, scope.worktree, execution.mediatedVerificationStageRunner)
-		if fuzzOutcomeNeedsModelRepair(outcome) {
-			if work.gate == "" {
-				work.gate = "atom-fuzz"
-				work.because = "a fuzz target found a reproducible defect"
+	oracleIssue := ""
+	if len(missing) == 0 {
+		oracleIssue = unsupportedFuzzOracleReason(
+			scope.worktree, scope.requirement, "")
+	}
+	if oracleIssue != "" {
+		if work.gate == "" {
+			work.gate = "atom-fuzz"
+			work.because = "a fuzz target contains an unsupported oracle"
+		}
+		work.askedForFuzzRepair = true
+		parts = append(parts, unsupportedFuzzOracleInstruction(oracleIssue))
+		summaries = append(summaries, "a fuzz target contains an unsupported oracle")
+		categoryNames = append(categoryNames, "atom-fuzz-oracle")
+		categoryDebt["atom-fuzz-oracle"] = 1
+	} else {
+		switch decideFuzzRefinement(missing, fuzzTargetRounds, fuzzRepairRounds) {
+		case fuzzRefinementCreateTarget:
+			work.gate = "atom-fuzz"
+			work.because = "a decoding boundary has nothing fuzzing it"
+			work.askedForFuzzTarget = true
+			parts = append(parts, fuzzTargetInstruction(missing, testsPassed))
+			summaries = append(summaries, fmt.Sprintf(
+				"%d decoding boundary(ies) with no fuzz target", len(missing)))
+			categoryNames = append(categoryNames, "atom-fuzz-target")
+			categoryDebt["atom-fuzz-target"] = len(missing)
+		case fuzzRefinementRunTarget:
+			outcome := checkFuzzingWithRunner(
+				ctx, scope.worktree, execution.mediatedVerificationStageRunner)
+			if fuzzOutcomeNeedsModelRepair(outcome) {
+				if work.gate == "" {
+					work.gate = "atom-fuzz"
+					work.because = "a fuzz target found a reproducible defect"
+				}
+				work.askedForFuzzRepair = true
+				oracleIssue := unsupportedFuzzOracleReason(
+					scope.worktree, scope.requirement, outcome.Detail)
+				parts = append(parts,
+					reproducibleFuzzFailureInstruction(outcome.Detail, oracleIssue))
+				summaries = append(summaries,
+					"a fuzz target found a reproducible defect")
+				categoryNames = append(categoryNames, "atom-fuzz-repair")
+				categoryDebt["atom-fuzz-repair"] = 1
+			} else if outcome.Held {
+				satisfied = append(satisfied,
+					"Every produced fuzz target completed without a reproducible finding.")
 			}
-			work.askedForFuzzRepair = true
-			parts = append(parts, reproducibleFuzzFailureInstruction(outcome.Detail))
-			summaries = append(summaries,
-				"a fuzz target found a reproducible defect")
-			categoryNames = append(categoryNames, "atom-fuzz-repair")
-		} else if outcome.Held {
-			satisfied = append(satisfied,
-				"Every produced fuzz target completed without a reproducible finding.")
 		}
 	}
 
@@ -785,6 +982,7 @@ func (execution *AgentExecution) outstandingWork(
 			summaries = append(summaries, fmt.Sprintf(
 				"%d deliberate defect(s) its tests did not notice", len(survivors)))
 			categoryNames = append(categoryNames, "atom-mutation")
+			categoryDebt["atom-mutation"] = len(survivors)
 		} else if outcome.Held {
 			satisfied = append(satisfied,
 				"The tests notice a deliberate defect in what this run wrote.")
@@ -797,6 +995,7 @@ func (execution *AgentExecution) outstandingWork(
 	work.blockingSummary = strings.Join(summaries, "; ")
 	work.blockingCategories = len(summaries)
 	work.blockingCategoryNames = append([]string(nil), categoryNames...)
+	work.blockingCategoryDebt = categoryDebt
 
 	// Only once per run, alongside everything else.
 	//
@@ -849,13 +1048,23 @@ func (execution *AgentExecution) outstandingWork(
 	return work
 }
 
+func antiPatternRepairInstruction(outcome stageOutcome, testsPassed bool) string {
+	return validationPreamble(testsPassed) + " " + outcome.Detail +
+		". Repair each exact attributed location without suppressing the check or " +
+		"dropping already-satisfied behavior, tests, contracts, or error propagation."
+}
+
 // documentationRefinementAvailable keeps registry enrichment bounded to one
-// ask while allowing that ask to share a deterministic repair batch. The
-// boolean is deliberately ignored: numbered combined instructions and their
-// invariant block make compatible code, test, and documentation work one
-// attempt rather than a guaranteed serial provider turn.
-func documentationRefinementAvailable(_ bool, documentationRounds int) bool {
-	return documentationRounds == 0
+// fallback ask, after correctness work is closed.
+//
+// Documentation is normally projected mechanically from a verified candidate
+// by enrichVerifiedWork. Asking for it while behavioral, test, fuzz, or
+// coverage debt is still open makes a repair needlessly rewrite large comment
+// blocks and increases the surface on which an otherwise useful patch can be
+// rejected. Keep the LLM path only as a fallback when mechanical enrichment
+// left documentation as the sole remaining debt.
+func documentationRefinementAvailable(hasBlockingDebt bool, documentationRounds int) bool {
+	return !hasBlockingDebt && documentationRounds == 0
 }
 
 // coverageRefinementAvailable states the ordering invariant explicitly:
@@ -1061,10 +1270,22 @@ func performanceHotspotInstruction(findings []performanceHotspot, testsPassed bo
 		"\n\nRemove the repeated work without changing ordering, duplicate, error, or output semantics. Keep the existing tests and benchmark the shipped core; a faster result is not acceptable if any semantic evidence is weakened."
 }
 
-func performanceBenchmarkInstruction(functions []string, testsPassed bool) string {
+func performanceBenchmarkInstruction(requirements []performanceBenchmarkRequirement, testsPassed bool) string {
+	functions := make([]string, 0, len(requirements))
+	var ladders []string
+	for _, requirement := range requirements {
+		functions = append(functions, requirement.Function)
+		formatted := make([]string, 0, len(requirement.Sizes))
+		for _, size := range requirement.Sizes {
+			formatted = append(formatted, strconv.Itoa(size))
+		}
+		ladders = append(ladders, "  "+requirement.Function+": "+strings.Join(formatted, ", "))
+	}
 	return validationPreamble(testsPassed) +
 		"these scalable core functions have no executable growth evidence: " +
-		strings.Join(functions, ", ") + ".\n\nFor each, add Benchmark<Name> in its package with numeric sub-benchmarks at sizes 1, 8, 64, and 512. Build inputs before the timed loop, call b.ReportAllocs, use b.ResetTimer after setup, call the real core in the timed loop, and keep its result observable. Do not benchmark process startup or replace correctness tests with benchmarks."
+		strings.Join(functions, ", ") + ".\n\nUse these exponent-bounded numeric sub-benchmark sizes:\n" +
+		strings.Join(ladders, "\n") +
+		"\n\nFor each, add Benchmark<Name> in its package. Encode the size numerically with strconv.Itoa(size) or fmt.Sprintf(\"%d\", size), and make that size actually shape the prepared input; changing only the label is not growth evidence. Build inputs before the timed loop, call b.ReportAllocs, use b.ResetTimer after setup, call the real core in the timed loop, and keep its result observable. Do not benchmark process startup or replace correctness tests with benchmarks."
 }
 
 // hostileInputInstruction is what a run is told about input it mishandles.
@@ -1116,7 +1337,13 @@ func survivingDefectInstruction(survivors []string, testsPassed bool) string {
 		"\nAdd or strengthen a test so each one would fail. Assert the value " +
 			"the code produces, not merely that it produced something: a test " +
 			"that runs a function and checks nothing about the answer passes " +
-			"whatever the function does. Exercise the public behavior that the " +
+			"whatever the function does. Derive the smallest distinguishing " +
+			"input from the original and mutated expressions: for a boolean " +
+			"operator, make exactly the operand truth values that cause those " +
+			"expressions to disagree; for a boundary or arithmetic operator, " +
+			"use the nearest value whose result differs. Stay on that named " +
+			"survivor instead of adding coverage for unrelated inputs. Exercise " +
+			"the public behavior that the " +
 			"mutated expression affects. Do not read the implementation source, " +
 			"search for the original expression, or assert an exact code/token " +
 			"shape: those tests overfit this mutant without proving semantics. " +

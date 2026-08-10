@@ -143,6 +143,24 @@ func TestMutationRepairRequiresBehaviorRatherThanSourceShape(t *testing.T) {
 	}
 }
 
+// TestMutationRepairNamesTheMinimalDiscriminator keeps survivor repair focused
+// on the semantic difference the mutation demonstrated. Rung 21 named an
+// OR-to-AND survivor, but the repair wandered into unrelated nil-writer cases.
+func TestMutationRepairNamesTheMinimalDiscriminator(t *testing.T) {
+	instruction := survivingDefectInstruction([]string{
+		`main.go:133: original left == "0" || right == "0"; mutant left == "0" && right == "0"`,
+	}, true)
+	for _, required := range []string{
+		"smallest distinguishing input",
+		"exactly the operand truth values",
+		"Stay on that named survivor",
+	} {
+		if !strings.Contains(instruction, required) {
+			t.Errorf("mutation repair omitted %q:\n%s", required, instruction)
+		}
+	}
+}
+
 func TestCoverageRepairAllowsRequiredSimplification(t *testing.T) {
 	instruction := uncoveredLineInstruction([]string{"main.go:12"})
 	for _, required := range []string{

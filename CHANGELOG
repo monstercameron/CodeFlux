@@ -50,8 +50,57 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260810-003
+Change-ID: CL-20260810-005
 Commit: pending
+Date: 2026-08-10
+Type: CHECKPOINT -- explicitly requested collapse of another lane's work
+Request-or-TODO: User instruction: "go again", then "bypass" when the lint gate
+  was about to be consulted.
+Outcome: 47 files committed in one commit. They are NOT one feature and none
+  belong to the lane writing this entry: adversarial review, convergence,
+  execution, narration, numeric safety, obligations, outstanding work,
+  performance, planning, the cases/delivery/mutation/structure stages, atom
+  documentation asking, planned layout, preseeded and run lessons, and the
+  executor's file and patch tools.
+Affected-behavior: Not separable per feature at this revision.
+Compatibility-or-migration: No migration in this batch.
+Verification: go build ./... is clean. THE LINT GATE WAS NOT RUN for this
+  revision: the user answered "bypass" when it was about to be consulted, so
+  this entry cannot state what it would have reported. As of the previous
+  checkpoint (CL-20260810-003) it reported six ST1005 in
+  internal/codexmodel/model.go and two U1000 unused functions in
+  internal/coordinator, and internal/transport failed two AUDIT-016a tests;
+  none of those were addressed by this lane, and this batch touches
+  internal/executor and internal/coordinator, so the count may have moved in
+  either direction unobserved.
+  No test suite was run for this revision either.
+Dev-Log: DL-20260810-048
+
+Change-ID: CL-20260810-004
+Commit: pending
+Date: 2026-08-10
+Type: CHECKPOINT -- explicitly requested commit of all current code
+Request-or-TODO: User instruction: "commit all the fucking code"; completed
+  PIPE-139y through PIPE-139by.
+Outcome: Checkpoint the accumulated ladder-pipeline refinements through the
+  retained Rung 32 control, including deterministic tool boundaries, adaptive
+  planning and routing, contextual preventive memories, semantic verification,
+  mutation and performance evidence, planned layout enforcement, and their
+  focused regressions.
+Affected-behavior: Codeflux more accurately routes compact semantic work,
+  rejects malformed or unsafe edits transactionally, keeps repair evidence
+  monotonic, selects relevant memories, and avoids several false verification
+  debts observed while ascending Rungs 19 through 32.
+Compatibility-or-migration: No database migration. Preventive-memory pack and
+  classifier versions advance in place; retained ladder databases and reports
+  remain untouched under `.artifacts/`.
+Verification: Pending checkpoint verification; the commit will record the
+  exact test, vet, and diff-hygiene results.
+Dev-Log: DL-20260810-047; detailed feature records DL-20260810-004 through
+  DL-20260810-046.
+
+Change-ID: CL-20260810-003
+Commit: 8704bcf
 Date: 2026-08-10
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", continuing "commit everything".

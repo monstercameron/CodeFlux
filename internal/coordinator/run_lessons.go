@@ -20,8 +20,8 @@ import (
 // bottom of a long list. The same reasoning already bounds the synthesised
 // case ladder.
 const maximumLessonsInContext = 4
-const preventiveLessonClassifierVersion = "preventive-lesson-v2"
-const preseededLessonPackVersion = "coding-policy-v3"
+const preventiveLessonClassifierVersion = "preventive-lesson-v3"
+const preseededLessonPackVersion = "coding-policy-v15"
 
 type preseededPreventiveLesson struct {
 	key       string
@@ -34,12 +34,20 @@ type preseededPreventiveLesson struct {
 // cannot discharge a contract, test, or acceptance gate.
 var preseededPreventiveLessons = []preseededPreventiveLesson{
 	{"capability-effects", "Treat reader, writer, clock, random, filesystem, network, and similar capability arguments as observable effects. Derive purity, retry, memoization, and parallel safety only after modeling how those capabilities are consumed."},
-	{"checked-integer-arithmetic", "For an integer sum, mean, average, accumulation, or aggregation, choosing int64 makes the numeric domain stable but does not prevent overflow. Check signed arithmetic before it occurs, return a classified error, and test both accepted boundaries and the first rejected value."},
+	{"checked-integer-arithmetic", "For integer or exact rational arithmetic that must avoid floating point, including a sum, mean, average, accumulation, aggregation, mathematical sequence, combinatorial count, matrix exponentiation, or language primitive, choosing int64 or uint64 makes the numeric domain stable but does not prevent overflow. For an unbounded mathematical result, use arbitrary precision or declare and enforce the maximum accepted input before arithmetic. Check bounded signed arithmetic before it occurs; for multiplication use a sign-correct checked operation rather than one unsigned-style division bound. Exercise zero, both sign quadrants where applicable, negative-by-negative, MinInt multiplied by -1, accepted boundaries, and the first rejected value. Normalize fractions when relevant and return a classified error."},
 	{"independent-adversaries", "Exercise independent hostile-input classes in separate probes. One early rejection must not mask newline injection, reserved-record collision, empty identifiers, schema errors, or another later obligation."},
 	{"opaque-complexity", "Include opaque library work such as sorting, decoding, regular expressions, and hashing in complexity claims. Loop nesting alone is not an algorithmic bound."},
 	{"contract-scope", "Keep implementation-to-contract agreement separate from contract-to-intent soundness and completeness. Never promote a green agreement check into proof that no obligation was omitted."},
 	{"multi-file-first-action", "For a planned multi-file program, act before narrating: make one valid tool call against an exact planned file path. Implement dependency source files before consumers and their tests, then validate the whole plan; do not spend an implementation turn restating the plan."},
 	{"command-error-exit", "At a command boundary, never discard an error returned by the program runner. Write a concise diagnostic to stderr and exit nonzero; keep successful stdout limited to the requested output, and test both the failure status and output channel."},
+	{"command-capability-injection", "For a command that reads input or writes output, make the testable runner accept explicit reader and writer capabilities; accept only capabilities the runner actually uses. Return failures to the thin main adapter, which alone binds os.Stdin, os.Stdout, and os.Stderr; do not pass a diagnostic writer that is merely reserved or validated but never used. Test with in-memory capabilities instead of mutating process-global streams, and compile each test file before stacking later edits."},
+	{"protocol-preconditions", "For a method or callback implementing a library, framework, or interface protocol, preserve the protocol's caller-guaranteed preconditions instead of inventing behavior for impossible direct calls. Verify it through the protocol and boundary-valid cases; classify values the protocol forbids as programmer error unless the task explicitly widens the contract."},
+	{"import-shadowing", "Before adding or using an imported package, inspect parameters, receivers, and local variables for the same identifier. Rename the local capability or value instead of shadowing the package, then compile immediately after import edits before stacking further patches."},
+	{"semantic-equivalence-tests", "When results admit multiple equivalent representations, such as alpha-renamed binders, unordered collections, or generated identifiers, test the semantic equivalence relation or a deterministic canonical form instead of one arbitrary spelling or order. Validate the equivalence or canonicalization independently; never change correct behavior merely to satisfy a representation-specific expected string."},
+	{"bounded-combinatorial-search", "For combinatorial search, keep the worst-case state space explicit and generate assignments incrementally with early contradiction checks or domain-appropriate pruning instead of blindly enumerating every complete state. Do not claim a polynomial bound for exponential work. Define a task-compatible cancellation or resource limit when available, and benchmark adversarial unsatisfiable inputs by the dimension that grows the search space, not only by a fixed state space with more records."},
+	{"language-evaluation-semantics", "For a programming-language evaluator, represent lexical environments and closures explicitly. Evaluate special forms with their own arity and evaluation rules instead of eager primitive dispatch; make recursive definitions observe the intended environment; return classified parse, unbound-name, arity, type, and arithmetic failures. Test lexical capture, recursion, untaken branches, malformed syntax, and wrong primitive operands independently."},
+	{"automata-construction-semantics", "For a finite-automaton compiler, define the pattern grammar and precedence explicitly, build concatenation, alternation, repetition, and grouping without conflating syntax with literal input, and reject malformed patterns deterministically. Compute epsilon closure at the initial and every transition boundary; canonicalize each NFA-state subset before interning DFA states so equivalent subsets share one state. State whether matching consumes the whole input or searches within it. Test empty-language and empty-string distinctions, precedence, nested repetition, malformed syntax, dead transitions, and overlapping closures; use a trusted differential oracle where its semantics overlap, and measure pattern-driven state growth separately from input scanning."},
+	{"persistent-state-history", "For persistent or versioned state, distinguish any internal empty root from externally visible version numbering: if the first update must produce version 1, do not expose an internal root as version 1. Define whether each update extends the latest version or an explicitly selected base, and whether branching is allowed. Never mutate storage reachable from an earlier version; verify cross-version isolation by changing the same key and adding a different key after a snapshot, then reading every affected historical version. Choose copying, structural sharing, a tree, or a log according to measured update, lookup, and retained-history growth rather than calling a mutable container immutable."},
 }
 
 // preventiveLessonPreflight is the deliberately narrow read side of run
@@ -336,6 +344,28 @@ func (flight preventiveLessonPreflight) contextItemsForSurface(
 	if !known || !policy.Inject {
 		return nil
 	}
+	selected := flight.selectedForSurface(surface, focus)
+	if len(selected) == 0 {
+		return nil
+	}
+	var body strings.Builder
+	fmt.Fprintf(&body, "Memory exposure surface: %s. Purpose: %s.\n", surface, policy.Purpose)
+	body.WriteString("Preventive constraints learned from deterministic validation or tool refusals in earlier runs follow. These are exact classifier outputs, not agent explanations or arbitrary stored observations. Apply each relevant constraint before the first write; current requirements and verification remain authoritative.\n\n")
+	for _, lesson := range selected {
+		fmt.Fprintf(&body, "- %s (memory revision %s)\n", lesson.Statement, lesson.Revision)
+	}
+	return []agentloop.RepositoryContextItem{
+		agentContextItem("verified-preventive-constraints/"+string(surface), body.String()),
+	}
+}
+
+func (flight preventiveLessonPreflight) selectedForSurface(
+	surface llmMemorySurface, focus string,
+) []storage.ProjectLesson {
+	policy, known := llmMemoryPolicies[surface]
+	if !known || !policy.Inject {
+		return nil
+	}
 	selected := flight.eligible
 	if len(selected) == 0 {
 		selected = flight.presented
@@ -354,23 +384,74 @@ func (flight preventiveLessonPreflight) contextItemsForSurface(
 		selected = preseeded
 	}
 	if strings.TrimSpace(focus) != "" {
+		applicable := make([]storage.ProjectLesson, 0, len(selected))
+		for _, lesson := range selected {
+			if preventivePreseedApplicable(lesson, focus) {
+				applicable = append(applicable, lesson)
+			}
+		}
+		selected = applicable
+	}
+	if strings.TrimSpace(focus) != "" {
 		selected = rankLessonsForRequirement(
 			append([]storage.ProjectLesson(nil), selected...), focus)
 	}
 	if len(selected) > maximumLessonsInContext {
 		selected = selected[:maximumLessonsInContext]
 	}
-	if len(selected) == 0 {
-		return nil
+	return selected
+}
+
+// preventivePreseedApplicable applies a coarse governed topic gate before
+// fuzzy ranking. Word overlap is useful within a semantic family, but generic
+// words such as first, value, or package let specialized advice displace a
+// relevant lesson on unrelated work. Learned observations are not filtered
+// here; only the versioned bootstrap keys have deterministic topic rules.
+func preventivePreseedApplicable(lesson storage.ProjectLesson, focus string) bool {
+	kind, key, _, ok := preventiveLessonOrigin(strings.TrimSpace(lesson.Statement))
+	if !ok || kind != "preseeded-coding-policy" {
+		return true
 	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "Memory exposure surface: %s. Purpose: %s.\n", surface, policy.Purpose)
-	body.WriteString("Preventive constraints learned from deterministic validation or tool refusals in earlier runs follow. These are exact classifier outputs, not agent explanations or arbitrary stored observations. Apply each relevant constraint before the first write; current requirements and verification remain authoritative.\n\n")
-	for _, lesson := range selected {
-		fmt.Fprintf(&body, "- %s (memory revision %s)\n", lesson.Statement, lesson.Revision)
+	lower := strings.ToLower(focus)
+	has := func(phrases ...string) bool {
+		for _, phrase := range phrases {
+			if strings.Contains(lower, phrase) {
+				return true
+			}
+		}
+		return false
 	}
-	return []agentloop.RepositoryContextItem{
-		agentContextItem("verified-preventive-constraints/"+string(surface), body.String()),
+	switch key {
+	case "multi-file-first-action":
+		return has("multi-file", "multiple files", "more than one file", "package and command", "across packages", "real import", "cmd/", "internal/")
+	case "command-error-exit", "command-capability-injection":
+		return has("command", "standard input", "standard output", "stdin", "stdout", "reader", "writer")
+	case "checked-integer-arithmetic":
+		return has("integer", "int64", "uint64", "rational", "fraction", "arithmetic", "overflow", "underflow", "sum", "total", "mean", "average", "aggregate", "accumulate", "coefficient", "floating point", "linear system", "linear equation", "fibonacci", "factorial", "mathematical sequence", "combinatorial count", "matrix exponentiation", "repeated squaring")
+	case "protocol-preconditions":
+		return has("protocol", "interface", "callback", "framework", "heap.", "implements")
+	case "import-shadowing":
+		return has("import", "compiler", "compile error", "undefined", "not used", "shadow", "package identifier")
+	case "opaque-complexity":
+		return has("complexity", "performance", "benchmark", "sorting", "sort.", "decoding", "decoder", "regular expression", "regexp", "hashing", "hot loop")
+	case "capability-effects":
+		return has("reader", "writer", "clock", "random", "filesystem", "network", "database", "capability", "stream")
+	case "contract-scope":
+		return has("contract", "obligation", "semantic", "atom", "reuse", "intent", "specification")
+	case "independent-adversaries":
+		return has("hostile", "adversarial", "security", "injection", "malformed", "invalid input", "schema", "collision")
+	case "semantic-equivalence-tests":
+		return has("equivalent", "equivalence", "alpha", "binder", "bound variable", "lambda calculus", "capture", "canonical", "unordered", "generated identifier", "fresh name")
+	case "bounded-combinatorial-search":
+		return has("constraint satisfaction", "satisfiability", "sat solver", "cnf", "dpll", "backtracking", "combinatorial search", "assignment", "state space")
+	case "language-evaluation-semantics":
+		return has("lisp", "scheme", "interpreter", "language evaluator", "special form", "lambda", "lexical environment", "closure", "unbound name", "arity")
+	case "automata-construction-semantics":
+		return has("automaton", "automata", "nfa", "dfa", "subset construction", "thompson construction", "epsilon closure", "regular expression compiler", "compile a pattern")
+	case "persistent-state-history":
+		return has("persistent", "immutable map", "immutable state", "versioned", "earlier version", "historical version", "version history", "snapshot", "structural sharing")
+	default:
+		return true
 	}
 }
 
@@ -381,8 +462,23 @@ func (flight preventiveLessonPreflight) summary() string {
 }
 
 func (flight preventiveLessonPreflight) evidence() map[string]any {
-	presented := make([]map[string]string, 0, len(flight.presented))
-	for _, lesson := range flight.presented {
+	return flight.evidenceWithPresented(flight.presented)
+}
+
+func (flight preventiveLessonPreflight) evidenceForSurface(
+	surface llmMemorySurface, focus string,
+) map[string]any {
+	evidence := flight.evidenceWithPresented(flight.selectedForSurface(surface, focus))
+	evidence["selection_surface"] = string(surface)
+	evidence["selection_focus_bytes"] = len(strings.TrimSpace(focus))
+	return evidence
+}
+
+func (flight preventiveLessonPreflight) evidenceWithPresented(
+	lessons []storage.ProjectLesson,
+) map[string]any {
+	presented := make([]map[string]string, 0, len(lessons))
+	for _, lesson := range lessons {
 		basis := "exact-deterministic-classifier-output"
 		if kind, _, _, ok := preventiveLessonOrigin(strings.TrimSpace(lesson.Statement)); ok &&
 			kind == "preseeded-coding-policy" {

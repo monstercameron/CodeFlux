@@ -56,6 +56,35 @@ func TestTrailingTextAfterTheEndMarkerIsNotContext(t *testing.T) {
 	}
 }
 
+// TestABareFinalAsteriskMarkerClosesTheEnvelope covers the bounded recovery
+// accepted by ParsePatch. The shorthand is recognized only at the end, where
+// it cannot be valid Go context and its only useful interpretation is the
+// omitted "End Patch" text.
+func TestABareFinalAsteriskMarkerClosesTheEnvelope(t *testing.T) {
+	raw := "*** Begin Patch\n" +
+		"*** Update File: main.go\n" +
+		"@@\n" +
+		"-func old() {}\n" +
+		"+func new() {}\n" +
+		"***\n"
+
+	request, err := ParsePatch(raw)
+	if err != nil {
+		t.Fatalf("the trailing shorthand has one safe interpretation: %v", err)
+	}
+	if len(request.Hunks) != 1 {
+		t.Fatalf("want one hunk, got %d", len(request.Hunks))
+	}
+	if strings.Contains(request.Hunks[0].Before, "***") ||
+		strings.Contains(request.Hunks[0].After, "***") {
+		t.Fatal("the abbreviated envelope marker became source context")
+	}
+	patched, _, err := ApplyPatch("package main\n\nfunc old() {}\n", request)
+	if err != nil || !strings.Contains(patched, "func new() {}") {
+		t.Fatalf("normalized patch = %q, %v", patched, err)
+	}
+}
+
 // TestASecondEnvelopeReopensThePatch is the control on the end marker.
 //
 // Ignoring everything after "*** End Patch" is right for trailing junk and

@@ -100,3 +100,87 @@ func TestPlannedLayoutPreservesDependencyOrder(t *testing.T) {
 		t.Fatalf("context reordered consumer before dependency:\n%s", context)
 	}
 }
+
+func TestPlannedLayoutNamesAllAndOnlyDependencyReadyScaffolds(t *testing.T) {
+	worktree := t.TempDir()
+	steps := []agentloop.PlanStep{
+		{ID: "one", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"internal/one/one.go"}},
+		{ID: "two", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"internal/two/two.go"}},
+		{ID: "command", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"cmd/app/main.go"}},
+		{ID: "test", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"internal/one/one_test.go"}},
+	}
+	layout, err := materializePlannedLayout(worktree, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := layout.readyScaffoldContext(worktree).ContentRedacted
+	for _, wanted := range []string{"internal/one/one.go", "internal/two/two.go"} {
+		if !strings.Contains(context, wanted) {
+			t.Fatalf("ready context omitted %q: %s", wanted, context)
+		}
+	}
+	for _, refused := range []string{"cmd/app/main.go", "internal/one/one_test.go"} {
+		if strings.Contains(context, refused) {
+			t.Fatalf("ready context prematurely offered %q: %s", refused, context)
+		}
+	}
+
+	for _, source := range []string{"internal/one/one.go", "internal/two/two.go"} {
+		absolute := filepath.Join(worktree, filepath.FromSlash(source))
+		if err := os.WriteFile(absolute, []byte("package ready\nfunc Ready() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := layout.readyScaffoldContext(worktree).ContentRedacted
+	if !strings.Contains(next, "cmd/app/main.go") || strings.Contains(next, "one_test.go") {
+		t.Fatalf("command did not become the next ready layer: %s", next)
+	}
+}
+
+func TestPlannedLayoutBlocksOnlyRealUnmaterializedDependencies(t *testing.T) {
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, "go.mod"),
+		[]byte("module example.test/app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps := []agentloop.PlanStep{
+		{ID: "library", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"internal/intervals/intervals.go"}},
+		{ID: "independent", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"internal/format/format.go"}},
+		{ID: "command", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"cmd/count/main.go"}},
+		{ID: "library-tests", Kind: agentloop.StepKindEdit, ExpectedFiles: []string{"internal/intervals/intervals_test.go"}},
+	}
+	layout, err := materializePlannedLayout(worktree, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	consumer := "package main\nimport \"example.test/app/internal/intervals\"\nvar _ = intervals.Count\n"
+	if got := layout.unmaterializedPrerequisite(worktree,
+		"cmd/count/main.go", consumer); got != "internal/intervals/intervals.go" {
+		t.Fatalf("consumer prerequisite = %q", got)
+	}
+	testSource := "package intervals\nfunc TestCount() {}\n"
+	if got := layout.unmaterializedPrerequisite(worktree,
+		"internal/intervals/intervals_test.go", testSource); got != "internal/intervals/intervals.go" {
+		t.Fatalf("test prerequisite = %q", got)
+	}
+	independent := "package format\nfunc Render() string { return \"\" }\n"
+	if got := layout.unmaterializedPrerequisite(worktree,
+		"internal/format/format.go", independent); got != "" {
+		t.Fatalf("independent source was serialized behind %q", got)
+	}
+
+	implemented := []byte("package intervals\nfunc Count() {}\n")
+	if err := os.WriteFile(filepath.Join(worktree, "internal", "intervals", "intervals.go"),
+		implemented, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := layout.unmaterializedPrerequisite(worktree,
+		"cmd/count/main.go", consumer); got != "" {
+		t.Fatalf("implemented dependency still blocked consumer: %q", got)
+	}
+	if got := layout.unmaterializedPrerequisite(worktree,
+		"internal/intervals/intervals_test.go", testSource); got != "" {
+		t.Fatalf("implemented source still blocked tests: %q", got)
+	}
+}

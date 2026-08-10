@@ -121,3 +121,17 @@ func TestCleanCodeIsLeftAlone(t *testing.T) {
 		t.Errorf("clean code was reported as containing anti-patterns: %+v", found)
 	}
 }
+
+func TestAntiPatternRepairInstructionMakesLateGateActionable(t *testing.T) {
+	outcome := broke("1 anti-pattern on cmd/tool/main.go:14: a returned value is discarded with _",
+		map[string]any{"count": 1})
+	instruction := antiPatternRepairInstruction(outcome, true)
+	for _, wanted := range []string{
+		"tests pass", "cmd/tool/main.go:14", "each exact attributed location",
+		"error propagation",
+	} {
+		if !strings.Contains(instruction, wanted) {
+			t.Fatalf("anti-pattern repair omitted %q: %s", wanted, instruction)
+		}
+	}
+}

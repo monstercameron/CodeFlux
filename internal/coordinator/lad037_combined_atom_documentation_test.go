@@ -2,9 +2,12 @@ package coordinator
 
 import "testing"
 
-func TestLAD037_ExistingDebtDoesNotSuppressOneTimeAtomDocumentation(t *testing.T) {
-	if !documentationRefinementAvailable(true, 0) {
-		t.Fatal("ordinary deterministic debt must not force a documentation-only attempt")
+func TestLAD037_ExistingDebtDefersAtomDocumentation(t *testing.T) {
+	if documentationRefinementAvailable(true, 0) {
+		t.Fatal("documentation must not be bundled into active correctness repair")
+	}
+	if !documentationRefinementAvailable(false, 0) {
+		t.Fatal("documentation fallback must remain available after correctness closes")
 	}
 }
 

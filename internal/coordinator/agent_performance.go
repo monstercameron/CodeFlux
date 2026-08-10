@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const performancePolicyVersion = "performance-evidence-v1"
+const performancePolicyVersion = "performance-evidence-v5"
 
 type performanceHotspot struct {
 	Function string
@@ -199,12 +199,17 @@ type benchmarkSample struct {
 	Bytes   float64
 }
 
-var benchmarkLine = regexp.MustCompile(`(?m)^Benchmark([^/\s]+)/([0-9]+)(?:-[0-9]+)?\s+\d+\s+([0-9.]+)\s+ns/op\s+([0-9.]+)\s+B/op`)
+type performanceBenchmarkRequirement struct {
+	Function string
+	Sizes    []int
+}
+
+var benchmarkLine = regexp.MustCompile(`(?m)^Benchmark([^/\s]+)/([^\s]+)\s+\d+\s+([0-9.]+)\s+ns/op\s+([0-9.]+)\s+B/op`)
 
 func parsePerformanceBenchmarks(output, packageName string) []benchmarkSample {
 	var samples []benchmarkSample
 	for _, match := range benchmarkLine.FindAllStringSubmatch(output, -1) {
-		size, sizeErr := strconv.Atoi(match[2])
+		size, sizeErr := parseBenchmarkSizeLabel(match[2])
 		nanos, nanosErr := strconv.ParseFloat(match[3], 64)
 		bytesPerOp, bytesErr := strconv.ParseFloat(match[4], 64)
 		if sizeErr == nil && nanosErr == nil && bytesErr == nil && size > 0 {
@@ -212,6 +217,22 @@ func parsePerformanceBenchmarks(output, packageName string) []benchmarkSample {
 		}
 	}
 	return samples
+}
+
+// parseBenchmarkSizeLabel reads the input size from ordinary Go sub-benchmark
+// names. The benchmark contract cares about the numeric series, not whether a
+// test author spells it /1, /size=1, /size:1, or /size/1. Go appends the CPU
+// count as -N, which is transport metadata rather than part of the input size.
+func parseBenchmarkSizeLabel(label string) (int, error) {
+	if dash := strings.LastIndex(label, "-"); dash >= 0 {
+		if _, err := strconv.Atoi(label[dash+1:]); err == nil {
+			label = label[:dash]
+		}
+	}
+	if separator := strings.LastIndexAny(label, "=:/"); separator >= 0 {
+		label = label[separator+1:]
+	}
+	return strconv.Atoi(label)
 }
 
 func scalableAtoms(worktree string, attribution changeAttribution) ([]producedFunction, error) {
@@ -222,7 +243,8 @@ func scalableAtoms(worktree string, attribution changeAttribution) ([]producedFu
 	scope := attributeDeclarations(functions, attribution)
 	var atoms []producedFunction
 	for _, function := range functions {
-		if isTestScaffolding(function) || !scope.Contains(function.Name) || function.Name == "main" {
+		if isTestScaffolding(function) || !scope.Contains(function.Name) ||
+			function.Name == "main" || !needsOwnTest(function) {
 			continue
 		}
 		scalable := false
@@ -280,6 +302,22 @@ func scalableNumericParameter(parameter string) bool {
 }
 
 func missingPerformanceBenchmarkTargets(worktree string, attribution changeAttribution) ([]string, error) {
+	requirements, err := missingPerformanceBenchmarkRequirements(worktree, attribution)
+	if err != nil {
+		return nil, err
+	}
+	missing := make([]string, 0, len(requirements))
+	for _, requirement := range requirements {
+		missing = append(missing, requirement.Function)
+	}
+	return missing, nil
+}
+
+// missingPerformanceBenchmarkRequirements keeps the repair instruction and
+// the executable verifier on the same complexity-aware size policy. Returning
+// only names made the v2 verifier require bounded quadratic/cubic ladders while
+// the repair prompt still demanded the old linear 1/8/64/512 ladder.
+func missingPerformanceBenchmarkRequirements(worktree string, attribution changeAttribution) ([]performanceBenchmarkRequirement, error) {
 	atoms, err := scalableAtoms(worktree, attribution)
 	if err != nil {
 		return nil, err
@@ -292,23 +330,50 @@ func missingPerformanceBenchmarkTargets(worktree string, attribution changeAttri
 	if err != nil {
 		return nil, err
 	}
-	var missing []string
+	var missing []performanceBenchmarkRequirement
 	for _, atom := range atoms {
 		key := filepath.ToSlash(filepath.Dir(atom.File)) + ":" + strings.ToLower(atom.Name)
-		if len(coverage[key]) < 4 {
-			missing = append(missing, atom.Name)
+		required := benchmarkSizesForExponent(atom.ExpectedTimeExponent)
+		if !benchmarkCoversSizes(coverage[key], required) {
+			missing = append(missing, performanceBenchmarkRequirement{
+				Function: atom.Name,
+				Sizes:    append([]int(nil), required...),
+			})
 		}
 	}
-	sort.Strings(missing)
+	sort.Slice(missing, func(i, j int) bool { return missing[i].Function < missing[j].Function })
 	return missing, nil
+}
+
+// benchmarkSizesForExponent holds the implied work span roughly bounded while
+// retaining four logarithmically separated measurements. Applying a linear
+// input ladder to cubic work turns a verification probe into a denial of
+// service without adding useful slope evidence.
+func benchmarkSizesForExponent(exponent float64) []int {
+	switch {
+	case exponent > 2.5:
+		return []int{1, 2, 4, 8}
+	case exponent > 1.5:
+		return []int{1, 4, 16, 64}
+	default:
+		return []int{1, 8, 64, 512}
+	}
+}
+
+func benchmarkCoversSizes(seen map[int]bool, required []int) bool {
+	for _, size := range required {
+		if !seen[size] {
+			return false
+		}
+	}
+	return true
 }
 
 // benchmarkSizeCoverage verifies the cheap structural half of the executable
 // complexity gate before the model loop ends. Merely naming BenchmarkFoo is
 // insufficient: rung 5 produced shallow benchmarks that existed syntactically
-// but could not yield the required 1/8/64/512 growth series at finalization.
+// but could not yield a multi-size growth series at finalization.
 func benchmarkSizeCoverage(worktree string, files []string) (map[string]map[int]bool, error) {
-	required := map[int]bool{1: true, 8: true, 64: true, 512: true}
 	coverage := map[string]map[int]bool{}
 	fileSet := token.NewFileSet()
 	for _, file := range files {
@@ -324,24 +389,187 @@ func benchmarkSizeCoverage(worktree string, files []string) (map[string]map[int]
 			if !ok || function.Body == nil || !strings.HasPrefix(function.Name.Name, "Benchmark") {
 				continue
 			}
-			key := filepath.ToSlash(filepath.Dir(file)) + ":" +
-				strings.ToLower(strings.TrimPrefix(function.Name.Name, "Benchmark"))
-			seen := map[int]bool{}
-			ast.Inspect(function.Body, func(node ast.Node) bool {
-				literal, ok := node.(*ast.BasicLit)
-				if !ok || literal.Kind != token.INT {
-					return true
+			sizes := structurallyMeasuredBenchmarkSizes(function.Body, importMap(tree))
+			targets := []string{strings.TrimPrefix(function.Name.Name, "Benchmark")}
+			targets = append(targets, directlyCalledFunctions(function.Body)...)
+			for _, target := range targets {
+				key := filepath.ToSlash(filepath.Dir(file)) + ":" + strings.ToLower(target)
+				if coverage[key] == nil {
+					coverage[key] = map[int]bool{}
 				}
-				value, parseErr := strconv.Atoi(literal.Value)
-				if parseErr == nil && required[value] {
-					seen[value] = true
+				for size := range sizes {
+					coverage[key][size] = true
 				}
-				return true
-			})
-			coverage[key] = seen
+			}
 		}
 	}
 	return coverage, nil
+}
+
+// directlyCalledFunctions associates growth evidence with what a benchmark
+// actually invokes, not only with the suffix chosen for Benchmark<Name>.
+// Selector calls are deliberately excluded: b.Run must never masquerade as a
+// benchmark of a local function named run, and resolving method receivers is a
+// separate type-aware problem.
+func directlyCalledFunctions(body *ast.BlockStmt) []string {
+	set := map[string]bool{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		name, ok := call.Fun.(*ast.Ident)
+		if ok && name.Name != "len" && name.Name != "cap" && name.Name != "make" &&
+			name.Name != "append" && name.Name != "new" && name.Name != "delete" {
+			set[name.Name] = true
+		}
+		return true
+	})
+	result := make([]string, 0, len(set))
+	for name := range set {
+		result = append(result, name)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func benchmarkAssociations(worktree string, files []string) (map[string]map[string]bool, error) {
+	associations := map[string]map[string]bool{}
+	fileSet := token.NewFileSet()
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		tree, err := parser.ParseFile(fileSet, filepath.Join(worktree, file), nil,
+			parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, declaration := range tree.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Body == nil || !strings.HasPrefix(function.Name.Name, "Benchmark") {
+				continue
+			}
+			key := filepath.ToSlash(filepath.Dir(file)) + ":" +
+				strings.ToLower(strings.TrimPrefix(function.Name.Name, "Benchmark"))
+			if associations[key] == nil {
+				associations[key] = map[string]bool{}
+			}
+			for _, called := range directlyCalledFunctions(function.Body) {
+				associations[key][strings.ToLower(called)] = true
+			}
+		}
+	}
+	return associations, nil
+}
+
+// structurallyMeasuredBenchmarkSizes accepts a size ladder only when its loop
+// variable both labels the sub-benchmark numerically and shapes the prepared
+// workload. Counting every integer literal let a benchmark advertise four
+// sizes while executing the same constant input four times.
+func structurallyMeasuredBenchmarkSizes(body *ast.BlockStmt, imports map[string]string) map[int]bool {
+	seen := map[int]bool{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		loop, ok := node.(*ast.RangeStmt)
+		if !ok {
+			return true
+		}
+		sizeName, ok := loop.Value.(*ast.Ident)
+		if !ok || sizeName.Name == "_" {
+			return true
+		}
+		literal, ok := loop.X.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		var sizes []int
+		for _, element := range literal.Elts {
+			integer, ok := element.(*ast.BasicLit)
+			if !ok || integer.Kind != token.INT {
+				continue
+			}
+			value, err := strconv.Atoi(integer.Value)
+			if err == nil && value > 0 {
+				sizes = append(sizes, value)
+			}
+		}
+		if len(sizes) == 0 || !benchmarkRunUsesNumericSize(loop.Body, sizeName.Name, imports) ||
+			identifierUses(loop.Body, sizeName.Name) < 2 {
+			return true
+		}
+		for _, size := range sizes {
+			seen[size] = true
+		}
+		return true
+	})
+	return seen
+}
+
+func identifierUses(node ast.Node, name string) int {
+	count := 0
+	ast.Inspect(node, func(inner ast.Node) bool {
+		if identifier, ok := inner.(*ast.Ident); ok && identifier.Name == name {
+			count++
+		}
+		return true
+	})
+	return count
+}
+
+func benchmarkRunUsesNumericSize(body *ast.BlockStmt, sizeName string, imports map[string]string) bool {
+	valid := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != "Run" {
+			return true
+		}
+		labelCall, ok := call.Args[0].(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		labelSelector, ok := labelCall.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		base, ok := labelSelector.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		path := imports[base.Name]
+		switch {
+		case path == "strconv" && labelSelector.Sel.Name == "Itoa":
+			valid = expressionNames(labelCall.Args, sizeName)
+		case path == "fmt" && labelSelector.Sel.Name == "Sprint":
+			valid = expressionNames(labelCall.Args, sizeName)
+		case path == "fmt" && labelSelector.Sel.Name == "Sprintf" && len(labelCall.Args) >= 2:
+			format, literal := labelCall.Args[0].(*ast.BasicLit)
+			valid = literal && strings.Contains(format.Value, "%d") &&
+				expressionNames(labelCall.Args[1:], sizeName)
+		}
+		return !valid
+	})
+	return valid
+}
+
+func expressionNames(expressions []ast.Expr, name string) bool {
+	for _, expression := range expressions {
+		found := false
+		ast.Inspect(expression, func(node ast.Node) bool {
+			if identifier, ok := node.(*ast.Ident); ok && identifier.Name == name {
+				found = true
+				return false
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 func benchmarkGrowth(samples []benchmarkSample, field func(benchmarkSample) float64) (float64, int, int, float64) {
@@ -423,6 +651,14 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		evidence["growth_measurement_applicable"] = false
 		return held("the run produced no attributed core function with a scalable input domain, so input-growth measurement is not applicable", evidence)
 	}
+	files, filesErr := attributionOrProducedFiles(worktree, attribution)
+	if filesErr != nil {
+		return broke("the produced benchmark files could not be enumerated: "+filesErr.Error(), evidence)
+	}
+	associations, associationErr := benchmarkAssociations(worktree, files)
+	if associationErr != nil {
+		return broke("the produced benchmarks could not be parsed: "+associationErr.Error(), evidence)
+	}
 	packages := map[string]bool{}
 	for _, atom := range atoms {
 		packages[filepath.ToSlash(filepath.Dir(atom.File))] = true
@@ -451,17 +687,33 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 	evidence["benchmark_samples"] = len(samples)
 	var missing []string
 	measurements := map[string]any{}
+	requiredSizes := map[string][]int{}
 	for _, atom := range atoms {
 		var own []benchmarkSample
 		atomPackage := filepath.ToSlash(filepath.Dir(atom.File))
 		for _, sample := range samples {
-			if sample.Package == atomPackage && strings.EqualFold(sample.Target, atom.Name) {
+			associationKey := sample.Package + ":" + strings.ToLower(sample.Target)
+			if sample.Package == atomPackage &&
+				(strings.EqualFold(sample.Target, atom.Name) ||
+					associations[associationKey][strings.ToLower(atom.Name)]) {
 				own = append(own, sample)
 			}
 		}
 		timeExponent, minimum, maximum, timeFit := benchmarkGrowth(own, func(sample benchmarkSample) float64 { return sample.Nanos })
 		spaceExponent, _, _, spaceFit := benchmarkGrowth(own, func(sample benchmarkSample) float64 { return sample.Bytes })
-		if len(own) < 12 || minimum == 0 || maximum/minimum < 64 {
+		required := benchmarkSizesForExponent(atom.ExpectedTimeExponent)
+		requiredSizes[atom.Name] = required
+		counts := map[int]int{}
+		for _, sample := range own {
+			counts[sample.Size]++
+		}
+		complete := true
+		for _, size := range required {
+			if counts[size] < 3 {
+				complete = false
+			}
+		}
+		if !complete || minimum == 0 {
 			missing = append(missing, atom.Name)
 			continue
 		}
@@ -480,10 +732,11 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		}
 	}
 	evidence["measurements"] = measurements
+	evidence["required_sizes"] = requiredSizes
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		evidence["missing_or_shallow_benchmarks"] = missing
-		return broke("scalable core functions need Benchmark<Name> sub-benchmarks at sizes 1, 8, 64, and 512, repeated three times: "+strings.Join(missing, ", "), evidence)
+		return broke("scalable core functions need four exponent-bounded Benchmark<Name> sizes repeated three times: "+strings.Join(missing, ", "), evidence)
 	}
 	evidence["growth_measured"] = true
 	return held(fmt.Sprintf("measured time and allocation growth for %d scalable core function(s) across bounded multi-size benchmarks", len(atoms)), evidence)

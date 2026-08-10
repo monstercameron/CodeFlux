@@ -154,3 +154,49 @@ func TestPIPE137_NoDeclaredCoreContractFails(t *testing.T) {
 		t.Errorf("declared_count is not recorded as zero: %+v", outcome.Evidence)
 	}
 }
+
+func TestPrivateStateMachinePlumbingDoesNotMultiplyContractProse(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/contracts\n\ngo 1.26.0\n",
+		"main.go": `package main
+
+type parser struct{ position int }
+
+func main() { _ = run() }
+func run() error { p := parser{}; p.consume(); return nil }
+func (p *parser) consume() { p.position++ }
+func Canonicalize(input string) string { return input }
+`,
+	})
+	outcome := describeContracts(worktree)
+	required, _ := outcome.Evidence["required_undeclared"].([]string)
+	if strings.Join(required, ",") != "Canonicalize,run" {
+		t.Fatalf("required undeclared contracts = %v, want exported boundary and run only", required)
+	}
+	private, _ := outcome.Evidence["private_implementation_undeclared"].([]string)
+	if strings.Join(private, ",") != "consume" {
+		t.Fatalf("private implementation classification = %v, want consume", private)
+	}
+}
+
+func TestPrivatePureValueHelpersDoNotMultiplyContractProse(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/contracts\n\ngo 1.26.0\n",
+		"main.go": `package main
+
+func main() { _ = Run("x") }
+func Run(input string) string { return render(normalize(input)) }
+func normalize(input string) string { return input }
+func render(input string) string { return input }
+`,
+	})
+	outcome := describeContracts(worktree)
+	required, _ := outcome.Evidence["required_undeclared"].([]string)
+	if strings.Join(required, ",") != "Run" {
+		t.Fatalf("required undeclared contracts = %v, want exported boundary only", required)
+	}
+	private, _ := outcome.Evidence["private_implementation_undeclared"].([]string)
+	if strings.Join(private, ",") != "normalize,render" {
+		t.Fatalf("private value-helper classification = %v", private)
+	}
+}

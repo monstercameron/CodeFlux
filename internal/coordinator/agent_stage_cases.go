@@ -718,6 +718,7 @@ const (
 	stringShapeEmpty           stringShapeKind = "empty"
 	stringShapeWhitespaceOnly  stringShapeKind = "whitespace-only"
 	stringShapeNonASCII        stringShapeKind = "non-ascii"
+	stringShapeEncodedUnicode  stringShapeKind = "encoded-unicode"
 	stringShapeVeryLong        stringShapeKind = "very-long"
 	stringShapePadded          stringShapeKind = "padded"
 	stringShapeMixedSeparators stringShapeKind = "mixed-separators"
@@ -746,7 +747,22 @@ func stringShapeSignature(shape string) (stringShapeKind, bool) {
 	if strings.Contains(strings.ReplaceAll(inner, `\"`, ""), `"`) {
 		return "", false
 	}
+	if containsUnicodeEscapeSyntax(inner) {
+		return stringShapeEncodedUnicode, true
+	}
 	return classifyStringShape(inner), true
+}
+
+// containsUnicodeEscapeSyntax reports the encoded representation rather than
+// the decoded character. A parser can handle UTF-8 text and still reject the
+// syntax's Unicode escape path, so these must remain distinct case shapes.
+func containsUnicodeEscapeSyntax(text string) bool {
+	for index := 0; index+1 < len(text); index++ {
+		if text[index] == '\\' && (text[index+1] == 'u' || text[index+1] == 'U') {
+			return true
+		}
+	}
+	return false
 }
 
 // classifyStringShape names the property a string literal's contents have.
@@ -833,6 +849,9 @@ func hasSeparatorBetweenContent(text string) bool {
 // and ordinary-text cases in any suite ever written, which is a false green in
 // the check whose whole job is to report what was never tried.
 func testSourceHasStringShape(testSource string, wanted stringShapeKind) bool {
+	if wanted == stringShapeEncodedUnicode {
+		return testSourceHasEncodedUnicodeSyntax(testSource)
+	}
 	if wanted == stringShapeVeryLong &&
 		(strings.Contains(testSource, "strings.Repeat(") ||
 			strings.Contains(testSource, "bytes.Repeat(")) {
@@ -845,6 +864,36 @@ func testSourceHasStringShape(testSource string, wanted stringShapeKind) bool {
 		if classifyStringShape(literal) == wanted {
 			return true
 		}
+	}
+	return false
+}
+
+// testSourceHasEncodedUnicodeSyntax looks at the runtime contents of Go string
+// literals. A source spelling such as "caf\u00e9" decodes before the parser
+// sees it and therefore does not exercise encoded syntax; "\\u00e9" does.
+func testSourceHasEncodedUnicodeSyntax(testSource string) bool {
+	for _, literal := range quotedStringLiterals(testSource) {
+		if isFormatOrMessageLiteral(literal) {
+			continue
+		}
+		decoded, err := strconv.Unquote(`"` + literal + `"`)
+		if err == nil && containsUnicodeEscapeSyntax(decoded) {
+			return true
+		}
+	}
+	for index := 0; index < len(testSource); index++ {
+		if testSource[index] != '`' {
+			continue
+		}
+		end := strings.IndexByte(testSource[index+1:], '`')
+		if end < 0 {
+			break
+		}
+		end += index + 1
+		if containsUnicodeEscapeSyntax(testSource[index+1 : end]) {
+			return true
+		}
+		index = end
 	}
 	return false
 }
@@ -1274,7 +1323,22 @@ func withoutDuplicateShapes(cases []atomCase) []atomCase {
 func casesForParameter(
 	function producedFunction, parameter string,
 ) []atomCase {
-	if !parsesItsInput(function) || !strings.HasPrefix(parameter, "[]") {
+	if !parsesItsInput(function) {
+		return casesForType(parameter)
+	}
+	if parameter == "string" {
+		cases := casesForType(parameter)
+		if function.EncodedUnicodeSyntax {
+			cases = append(cases, atomCase{
+				Shape: `"\u0061"`,
+				Why: "a Unicode code point represented through the input syntax's " +
+					"escape path rather than as a direct rune",
+				Class: caseComplex,
+			})
+		}
+		return cases
+	}
+	if !strings.HasPrefix(parameter, "[]") {
 		return casesForType(parameter)
 	}
 	generic := casesForType(parameter)
@@ -1325,6 +1389,17 @@ func parsesItsInput(function producedFunction) bool {
 			strings.HasPrefix(effect, "encoding/"),
 			strings.HasPrefix(effect, "regexp."):
 			return true
+		}
+	}
+	for _, call := range function.Calls {
+		name := strings.ToLower(call)
+		if separator := strings.LastIndexAny(name, ".(/"); separator >= 0 {
+			name = name[separator+1:]
+		}
+		for _, prefix := range []string{"parse", "decode", "scan", "token", "lex"} {
+			if strings.HasPrefix(name, prefix) {
+				return true
+			}
 		}
 	}
 	return false

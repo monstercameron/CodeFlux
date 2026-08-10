@@ -124,6 +124,7 @@ func choosePlanningRoute(settings pipeline.Settings, requirement string) plannin
 	score += min(len(analysis.ExplicitFiles), 4)
 	score += min(len(analysis.ExplicitSymbols), 4)
 	score += 2 * min(len(analysis.ExplicitCommands), 3)
+	score += semanticConstructionDifficulty(requirement)
 	if len(requirement) > 2000 {
 		score += 3
 	}
@@ -164,6 +165,40 @@ func choosePlanningRoute(settings pipeline.Settings, requirement string) plannin
 		route.Basis += "+configured-ceiling"
 	}
 	return route
+}
+
+// semanticConstructionDifficulty accounts for compact requests whose byte and
+// file counts hide substantial state-space. A handwritten grammar, codec, or
+// canonicalizer can fit in one sentence and one file while still requiring
+// recursive structure, boundary rules, and many correlated invariants. The
+// score is category based so repeating synonyms cannot manufacture Sol spend.
+func semanticConstructionDifficulty(requirement string) int {
+	lower := strings.ToLower(requirement)
+	categories := [][]string{
+		{"handwritten parser", "recursive descent", "lexer", "tokenizer", "grammar"},
+		{"canonical json", "canonicalize", "canonicalise", "canonical serialization", "canonical encoding"},
+		{"without encoding/json", "without the standard parser", "without a parser library", "implement the parser"},
+		{"state machine", "protocol implementation", "interpreter", "compiler", "bytecode"},
+		{"lisp-like", "lisp interpreter", "scheme interpreter", "special forms", "language evaluator", "lexical environment"},
+		{"lambda calculus", "term rewriting", "capture-avoiding", "capture avoiding", "alpha equivalence", "bound variable", "beta reduction"},
+		{"exact rational", "linear system", "linear equation", "gaussian elimination", "without floating point", "no floating point"},
+		{"constraint satisfaction", "boolean satisfiability", "sat solver", "conjunctive normal form", "cnf formula", "dpll", "backtracking search"},
+		{"nondeterministic automaton", "deterministic automaton", "finite automaton", "subset construction", "thompson construction", "epsilon closure"},
+		{"persistent immutable", "persistent data structure", "persistent map", "immutable map", "structural sharing", "earlier version", "historical version", "version snapshot", "snapshot isolation"},
+	}
+	score := 0
+	for _, phrases := range categories {
+		for _, phrase := range phrases {
+			if strings.Contains(lower, phrase) {
+				score += 4
+				break
+			}
+		}
+	}
+	// Semantic shape alone starts at Terra. Sol still requires independent
+	// breadth, explicit files/symbols/commands, elevated risk, or another
+	// measured signal; a few technical nouns cannot buy it by themselves.
+	return min(score, 4)
 }
 
 // requirementNamesNoFile reports that the request left the layout open.

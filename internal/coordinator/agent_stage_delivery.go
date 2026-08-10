@@ -61,6 +61,7 @@ func describeContracts(worktree string) stageOutcome {
 	contracts := map[string]any{}
 	var undeclared []string
 	var requiredUndeclared []string
+	var privateImplementationUndeclared []string
 	var disagreements []string
 	declaredCount := 0
 	for _, function := range functions {
@@ -88,8 +89,10 @@ func describeContracts(worktree string) stageOutcome {
 			entry["declared"] = false
 			contracts[function.Name] = entry
 			undeclared = append(undeclared, function.Name)
-			if function.Name != "main" && function.Name != "init" {
+			if needsDeclaredSemanticContract(function) {
 				requiredUndeclared = append(requiredUndeclared, function.Name)
+			} else if function.Name != "main" && function.Name != "init" {
+				privateImplementationUndeclared = append(privateImplementationUndeclared, function.Name)
 			}
 			continue
 		}
@@ -110,6 +113,7 @@ func describeContracts(worktree string) stageOutcome {
 	}
 	sort.Strings(undeclared)
 	sort.Strings(requiredUndeclared)
+	sort.Strings(privateImplementationUndeclared)
 	sort.Strings(disagreements)
 	evidence := map[string]any{
 		"contracts":                        contracts,
@@ -119,11 +123,13 @@ func describeContracts(worktree string) stageOutcome {
 		// false now for the entries this can vouch for: a declared entry's
 		// effects field is text the author wrote before this check ever ran,
 		// not a re-derivation of what the check itself just observed.
-		"derived_after":       false,
-		"declared_count":      declaredCount,
-		"undeclared_count":    len(undeclared),
-		"undeclared":          undeclared,
-		"required_undeclared": requiredUndeclared,
+		"derived_after":                     false,
+		"declared_count":                    declaredCount,
+		"undeclared_count":                  len(undeclared),
+		"undeclared":                        undeclared,
+		"required_undeclared":               requiredUndeclared,
+		"private_implementation_undeclared": privateImplementationUndeclared,
+		"contract_scope_policy":             "addressable-boundary-v2",
 	}
 	if len(contracts) == 0 {
 		return skipped("the run produced no function to describe")

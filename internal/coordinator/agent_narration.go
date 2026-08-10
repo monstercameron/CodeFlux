@@ -94,6 +94,10 @@ type narratingExecutor struct {
 	// It is what the next attempt is shown: an agent told only that its tests
 	// failed will guess at why, and the guess is usually a second failure.
 	lastFailure string
+	// layout is the approved initial file graph. It lets the executor enforce
+	// the dependency order the planner selected while package-only scaffolds
+	// still exist, without serializing independent source files.
+	layout plannedLayout
 }
 
 func (narrator *narratingExecutor) ExecuteTool(
@@ -221,6 +225,43 @@ func (narrator *narratingExecutor) ExecuteTool(
 		return result, nil
 	}
 
+	// Initial generation follows the planner's dependency graph mechanically.
+	// A package-only scaffold is not an implementation. Allowing a consumer or
+	// its tests to be written while the source it names is still only that
+	// scaffold makes the next build failure inevitable and spends another model
+	// attempt rediscovering the plan. Independent source files remain writable
+	// concurrently; only a same-package test or an actual imported dependency
+	// creates an edge.
+	if isWriteTool(executor.ToolName(name)) && narrator.worktree != "" &&
+		len(narrator.layout.Files) > 0 {
+		path := toolArgument(request.Request, "path")
+		proposed := toolArgument(request.Request, "content")
+		if canonical, changed := executor.CanonicalGoSourceContent(path, proposed); changed {
+			proposed = canonical
+		}
+		if executor.ToolName(name) == executor.ToolApplyPatch {
+			if patched, ok := patchResultFor(narrator.worktree, path,
+				[]byte(toolArgument(request.Request, "patch"))); ok {
+				proposed = patched
+			}
+		}
+		if prerequisite := narrator.layout.unmaterializedPrerequisite(
+			narrator.worktree, path, proposed); prerequisite != "" {
+			why := "The approved file graph requires " + prerequisite +
+				" to be implemented before " + path + ". It is still only a " +
+				"package scaffold. Complete that source dependency first; then " +
+				"this write will be accepted. Independent source files remain available."
+			tracef("tool", "%-12s %-10s %s", name, "dependency",
+				traceOneLine(why, 110))
+			narrator.execution.publishTool(narrator.ctx, narrator.scope,
+				events.KindToolCompleted, executionID, name,
+				string(domain.CommandExecutionStateFailed),
+				detail+" — refused: source dependency is still a scaffold")
+			narrator.lastFailure = why
+			return narrator.refuse(request, why), nil
+		}
+	}
+
 	// A wholesale rewrite of a file that already exists is refused after the
 	// first, and pointed at the tool for the job.
 	//
@@ -235,8 +276,7 @@ func (narrator *narratingExecutor) ExecuteTool(
 		if narrator.wholeFileWrites == nil {
 			narrator.wholeFileWrites = map[string]int{}
 		}
-		narrator.wholeFileWrites[path]++
-		if narrator.wholeFileWrites[path] > 1 {
+		if narrator.wholeFileWrites[path] > 0 {
 			why := "You have already written " + path + " whole this attempt. " +
 				"Rewriting it again re-sends every line to change a few, and " +
 				"every line it re-sends is a chance to drop something that " +
@@ -291,6 +331,39 @@ func (narrator *narratingExecutor) ExecuteTool(
 				events.KindToolCompleted, executionID, name,
 				string(domain.CommandExecutionStateFailed),
 				detail+" — refused: outside this round's scope")
+			narrator.lastFailure = why
+			return narrator.refuse(request, why), nil
+		}
+	}
+
+	// Validate the complete proposed Go unit before mutation. Patch application
+	// failures still flow to the patch tool for its more precise hunk error.
+	if (executor.ToolName(name) == executor.ToolApplyEdit ||
+		executor.ToolName(name) == executor.ToolApplyPatch) &&
+		narrator.worktree != "" {
+		path := toolArgument(request.Request, "path")
+		proposed := toolArgument(request.Request, "content")
+		if canonical, changed := executor.CanonicalGoSourceContent(path, proposed); changed {
+			proposed = canonical
+		}
+		if executor.ToolName(name) == executor.ToolApplyPatch {
+			var ok bool
+			proposed, ok = patchResultFor(narrator.worktree, path,
+				[]byte(toolArgument(request.Request, "patch")))
+			if !ok {
+				proposed = ""
+			}
+		}
+		if syntaxErr := proposedGoSyntaxError(path, proposed); syntaxErr != "" {
+			why := "This write would leave " + path + " with invalid Go syntax: " +
+				syntaxErr + ". Keep one package clause per file and put test, fuzz, " +
+				"example, and benchmark entrypoints in the planned _test.go file."
+			tracef("tool", "%-12s %-10s %s", name, "invalid-go",
+				traceOneLine(why, 110))
+			narrator.execution.publishTool(narrator.ctx, narrator.scope,
+				events.KindToolCompleted, executionID, name,
+				string(domain.CommandExecutionStateFailed),
+				detail+" — refused: invalid Go syntax")
 			narrator.lastFailure = why
 			return narrator.refuse(request, why), nil
 		}
@@ -429,6 +502,19 @@ func (narrator *narratingExecutor) ExecuteTool(
 	if !completed.IsValid() {
 		completed = domain.CommandExecutionStateOutcomeUnknown
 	}
+	// The whole-file ledger describes writes that actually landed, not calls
+	// that merely proposed one. All transactional refusals above (syntax,
+	// dependency order, scope, and contract/test preservation) must leave the
+	// retry budget untouched, as must an executor-level failure. Rung 31 first
+	// proposed a fenced Go unit, had it correctly refused as invalid syntax,
+	// and was then incorrectly barred from sending the corrected whole file.
+	if executor.ToolName(name) == executor.ToolApplyEdit &&
+		completed == domain.CommandExecutionStateSucceeded {
+		if narrator.wholeFileWrites == nil {
+			narrator.wholeFileWrites = map[string]int{}
+		}
+		narrator.wholeFileWrites[toolArgument(request.Request, "path")]++
+	}
 	// A second identical run of the same suite against byte-identical files
 	// answers a question already answered, and the model cannot see that for
 	// itself. Ladder rung 3 ran the same failing test three times in a row with
@@ -560,6 +646,23 @@ func (narrator *narratingExecutor) ExecuteTool(
 	narrator.execution.say(narrator.ctx, narrator.scope,
 		events.KindMessageFinal, toolNarration(name, string(completed), summary))
 	return result, nil
+}
+
+// proposedGoSyntaxError validates the complete proposed compilation unit at
+// the transactional write boundary. Type and cross-file errors remain the
+// assembly stage's job; malformed syntax has no useful intermediate state and
+// must not consume a later model attempt merely to rediscover the parser error.
+func proposedGoSyntaxError(path, source string) string {
+	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(path)), ".go") ||
+		strings.TrimSpace(source) == "" {
+		return ""
+	}
+	_, err := parser.ParseFile(token.NewFileSet(), filepath.Base(path), source,
+		parser.AllErrors)
+	if err == nil {
+		return ""
+	}
+	return traceOneLine(err.Error(), 240)
 }
 
 // removedGoTestEntrypoints returns Go test, fuzz, benchmark, and example

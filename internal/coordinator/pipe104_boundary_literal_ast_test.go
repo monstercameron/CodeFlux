@@ -193,3 +193,37 @@ func TestParseRejectsEmpty(t *testing.T) {
 			"assertion finding should not fire: %q", what)
 	}
 }
+
+func TestAdversarialBoundaryCannotReopenSynthesizedEmptyCollectionEvidence(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/boundary-reconciliation\n\ngo 1.26.0\n",
+		"solve.go": `package solve
+import "errors"
+func Solve(rows [][]int) error {
+	if len(rows) == 0 { return errors.New("empty") }
+	return nil
+}
+`,
+		"solve_test.go": `package solve
+import "testing"
+func TestSolve(t *testing.T) {
+	tests := []struct { name string; rows [][]int; fail bool }{
+		{"empty", nil, true},
+		{"one", [][]int{{1}}, false},
+	}
+	for _, test := range tests {
+		err := Solve(test.rows)
+		if (err != nil) != test.fail { t.Fatalf("Solve() error = %v", err) }
+	}
+}
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := findUncheckedBoundaries(worktree, functions)
+	if what := findingWhat(findings, "empty collection"); what != "" {
+		t.Fatalf("function-scoped empty case was reopened by global literal scan: %q", what)
+	}
+}

@@ -135,6 +135,10 @@ var immediateNoProgressGates = map[string]bool{
 	// candidate evidence to refine. Rungs 13 and 14 each spent three Luna
 	// attempts proving this before Terra acted on the unchanged four-file plan.
 	"implementation-no-action": true,
+	// A complete loop may make several tool calls yet land nothing because
+	// every proposal is refused or a no-op. That is execution reliability debt,
+	// not evidence that whichever semantic gate supplied the prompt broadened.
+	"implementation-no-valid-change": true,
 }
 
 func exactFailureThreshold(gate string, configured int) int {
@@ -497,6 +501,7 @@ func (tracker *convergence) record(
 const (
 	mechanicalRepair = "mechanical"
 	semanticRepair   = "semantic"
+	coverageRepair   = "coverage"
 )
 
 // routeForGate selects the cheapest rung suited to a new kind of repair.
@@ -535,13 +540,82 @@ func (tracker *convergence) routeForGate(gate string) verdict {
 
 func refinementGateFamily(gate string) string {
 	switch gate {
+	case "path-coverage":
+		// A complete changed-line batch still needs semantic judgment, but it
+		// does not inherit the capability earned by unrelated broad semantic
+		// work. Start cheaply with the exact locations and preservation bundle;
+		// one repeated unchanged batch may earn Terra, never Sol.
+		return coverageRepair
 	case "adversarial", "adversarial-review", "deterministic-refinement",
 		"failure-handling", "global-invariants", "anti-patterns",
 		"acceptance-overfit", "atom-fuzz", "atom-fuzz-target",
-		"atom-fuzz-repair", "atom-mutation", "path-coverage":
+		"atom-fuzz-repair", "atom-mutation":
 		return semanticRepair
 	default:
 		return mechanicalRepair
+	}
+}
+
+// routeGateForFrontier refines the deliberately broad
+// deterministic-refinement gate into the cheapest repair family that can
+// close the actual remaining categories. The gate remains
+// deterministic-refinement in durable evidence; this value is used only for
+// model routing.
+//
+// Without this distinction, a run that had already paid Sol for contracts or
+// fuzz repair kept Sol for a final benchmark/coverage batch. Rung 28 showed
+// the consequence directly: Sol-high spent a full request bound without a
+// tool call on twelve named lines and one benchmark even though the existing
+// coverage route is intentionally capped at Terra.
+func routeGateForFrontier(gate string, facts map[string]any) string {
+	if facts != nil && facts["attempt_execution_outcome"] == "limit-reached-no-valid-change" {
+		return "implementation-no-valid-change"
+	}
+	if gate != "deterministic-refinement" {
+		return gate
+	}
+	categories := stringSliceFact(facts, "repair_categories")
+	if len(categories) == 0 {
+		return gate
+	}
+	coverageOnly := false
+	for _, category := range categories {
+		switch category {
+		case "coverage", "path-coverage", "atom-complexity":
+			coverageOnly = true
+		case "completeness", "documentation", "atom-case-synthesis":
+			// These are bounded source/test completion work. They use the
+			// mechanical route unless coverage in the same batch requires the
+			// coverage preservation policy.
+		default:
+			return gate
+		}
+	}
+	if coverageOnly {
+		return "path-coverage"
+	}
+	return "case-synthesis"
+}
+
+func stringSliceFact(facts map[string]any, key string) []string {
+	if facts == nil {
+		return nil
+	}
+	switch values := facts[key].(type) {
+	case []string:
+		return append([]string(nil), values...)
+	case []any:
+		result := make([]string, 0, len(values))
+		for _, value := range values {
+			text, ok := value.(string)
+			if !ok {
+				return nil
+			}
+			result = append(result, text)
+		}
+		return result
+	default:
+		return nil
 	}
 }
 
@@ -561,7 +635,7 @@ func (tracker *convergence) maxRungIndex(family string) int {
 	if last < 0 {
 		return 0
 	}
-	if family == mechanicalRepair && last > 1 {
+	if (family == mechanicalRepair || family == coverageRepair) && last > 1 {
 		return 1
 	}
 	return last

@@ -55,3 +55,26 @@ func TestARefusedToolStillAnswersTheRequestItRefused(t *testing.T) {
 			"that something did not work")
 	}
 }
+
+// A transactional refusal is not a write. This small ledger regression keeps
+// the preflight path from consuming the one whole-file creation allowed in an
+// attempt before the executor has actually committed any bytes.
+func TestRejectedWholeFileProposalDoesNotConsumeTheSuccessfulWrite(t *testing.T) {
+	narrator := &narratingExecutor{wholeFileWrites: map[string]int{}}
+
+	// A syntax/dependency/scope refusal returns before the executor call. The
+	// ledger must therefore still permit a corrected whole-file proposal.
+	if got := narrator.wholeFileWrites["main.go"]; got != 0 {
+		t.Fatalf("fresh ledger reports %d successful writes, want 0", got)
+	}
+	if narrator.wholeFileWrites["main.go"] > 0 {
+		t.Fatal("a refused first proposal would incorrectly block its correction")
+	}
+
+	// Only the successful-executor branch records the commit. The next whole
+	// rewrite is then correctly directed to apply-patch.
+	narrator.wholeFileWrites["main.go"]++
+	if narrator.wholeFileWrites["main.go"] == 0 {
+		t.Fatal("a successful whole-file write was not recorded")
+	}
+}

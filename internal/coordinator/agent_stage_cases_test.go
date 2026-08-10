@@ -235,6 +235,76 @@ func TestAStringCaseIsTriedByATestUsingItsOwnValues(t *testing.T) {
 	}
 }
 
+// TestAStringSyntaxBoundaryDistinguishesEncodedFromDirectUnicode guards an
+// obligation a type-only string ladder cannot express. A parser can accept a
+// direct non-ASCII rune while rejecting the syntax's encoded form; those are
+// different implementation paths and one must not discharge the other.
+func TestAStringSyntaxBoundaryDistinguishesEncodedFromDirectUnicode(t *testing.T) {
+	worktree := writeWorktree(t, map[string]string{
+		"parser.go": `package parser
+
+import "errors"
+
+type parser struct{ input string }
+
+func Canonicalize(input string) (string, error) {
+	p := parser{input: input}
+	return p.parseValue()
+}
+
+func (p *parser) parseValue() (string, error) { if p.input == "" { return p.parseEscape() }; return p.input, nil }
+func (p *parser) parseEscape() (string, error) { return "", errors.New("unicode escape is unsupported") }
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var encoded atomCase
+	for _, candidate := range synthesiseCases(functions)["Canonicalize"] {
+		kind, ok := stringShapeSignature(candidate.Shape)
+		if ok && kind == stringShapeEncodedUnicode {
+			encoded = candidate
+			break
+		}
+	}
+	if encoded.Shape == "" {
+		t.Fatal("a string syntax boundary received no encoded-Unicode case")
+	}
+	directOnly := `func TestCanonicalize(t *testing.T) {
+	_, _ = Canonicalize("caf\u00e9")
+}`
+	if caseIsTried(directOnly, []string{"TestCanonicalize"}, encoded) {
+		t.Fatal("direct Unicode incorrectly discharged encoded-Unicode syntax")
+	}
+	escaped := `func TestCanonicalize(t *testing.T) {
+	_, _ = Canonicalize("\"\\u0061\"")
+}`
+	if !caseIsTried(escaped, []string{"TestCanonicalize"}, encoded) {
+		t.Fatal("a literal escaped-Unicode input did not discharge its case")
+	}
+}
+
+func TestAStringSyntaxWithoutEscapesGetsNoEncodedUnicodeCase(t *testing.T) {
+	worktree := writeWorktree(t, map[string]string{
+		"parser.go": `package parser
+
+type parser struct{ input string }
+func Parse(input string) (string, error) { p := parser{input: input}; return p.parseExpr() }
+func (p *parser) parseExpr() (string, error) { return p.input, nil }
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range synthesiseCases(functions)["Parse"] {
+		if kind, ok := stringShapeSignature(candidate.Shape); ok && kind == stringShapeEncodedUnicode {
+			t.Fatalf("grammar without escapes received encoded-Unicode case: %+v", candidate)
+		}
+	}
+}
+
 // TestAFormatStringDoesNotCountAsAnInput guards the leniency the property
 // match buys back: a suite is full of "%d\n", and counting those would satisfy
 // the separator case in every suite ever written.

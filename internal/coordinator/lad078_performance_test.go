@@ -148,6 +148,176 @@ func BenchmarkSum(b *testing.B) {
 	}
 }
 
+func TestLAD078_CubicCoreUsesABoundedInputRange(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/cubic-growth\n\ngo 1.26.0\n",
+		"solve.go": `package solve
+func Solve(matrix [][]int) int {
+	total := 0
+	for i := range matrix { for j := range matrix { for k := range matrix { total += matrix[i][j] + k } } }
+	return total
+}
+`,
+		"solve_test.go": `package solve
+import (
+	"strconv"
+	"testing"
+)
+func BenchmarkSolve(b *testing.B) {
+	for _, size := range []int{1, 2, 4, 8} {
+		matrix := make([][]int, size)
+		for i := range matrix { matrix[i] = make([]int, size) }
+		b.Run(strconv.Itoa(size), func(b *testing.B) { for range b.N { _ = Solve(matrix) } })
+	}
+}
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("bounded cubic benchmark reported missing: %v", missing)
+	}
+	output := strings.Join([]string{
+		"BenchmarkSolve/1-8 100 10 ns/op 1 B/op 0 allocs/op",
+		"BenchmarkSolve/2-8 100 80 ns/op 4 B/op 0 allocs/op",
+		"BenchmarkSolve/4-8 100 640 ns/op 16 B/op 0 allocs/op",
+		"BenchmarkSolve/8-8 100 5120 ns/op 64 B/op 0 allocs/op",
+		"BenchmarkSolve/1-8 100 11 ns/op 1 B/op 0 allocs/op",
+		"BenchmarkSolve/2-8 100 82 ns/op 4 B/op 0 allocs/op",
+		"BenchmarkSolve/4-8 100 650 ns/op 16 B/op 0 allocs/op",
+		"BenchmarkSolve/8-8 100 5180 ns/op 64 B/op 0 allocs/op",
+		"BenchmarkSolve/1-8 100 10 ns/op 1 B/op 0 allocs/op",
+		"BenchmarkSolve/2-8 100 81 ns/op 4 B/op 0 allocs/op",
+		"BenchmarkSolve/4-8 100 645 ns/op 16 B/op 0 allocs/op",
+		"BenchmarkSolve/8-8 100 5150 ns/op 64 B/op 0 allocs/op",
+	}, "\n")
+	outcome := checkComplexityWithRunner(t.Context(), worktree, changeAttribution{},
+		func(context.Context, string, string, []string, time.Duration) (string, bool, bool, error) {
+			return output, true, false, nil
+		})
+	if !outcome.Held {
+		t.Fatalf("bounded cubic measurement did not hold: %+v", outcome)
+	}
+	if got := benchmarkSizesForExponent(3); !equalInts(got, []int{1, 2, 4, 8}) {
+		t.Fatalf("cubic benchmark sizes = %v", got)
+	}
+}
+
+func TestLAD078_QuadraticRepairInstructionUsesVerifierSizes(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/quadratic-growth\n\ngo 1.26.0\n",
+		"diff.go": `package diff
+func Diff(left, right []string) int {
+	total := 0
+	for range left { for range right { total++ } }
+	return total
+}
+`,
+		"diff_test.go": `package diff
+import "testing"
+func TestDiff(t *testing.T) { if Diff(nil, nil) != 0 { t.Fatal("nonzero") } }
+`,
+	})
+	requirements, err := missingPerformanceBenchmarkRequirements(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requirements) != 1 || requirements[0].Function != "Diff" ||
+		!equalInts(requirements[0].Sizes, []int{1, 4, 16, 64}) {
+		t.Fatalf("quadratic requirements = %#v", requirements)
+	}
+	instruction := performanceBenchmarkInstruction(requirements, true)
+	if !strings.Contains(instruction, "Diff: 1, 4, 16, 64") {
+		t.Fatalf("repair instruction disagrees with verifier: %s", instruction)
+	}
+	if strings.Contains(instruction, "1, 8, 64, 512") {
+		t.Fatalf("quadratic repair retained linear ladder: %s", instruction)
+	}
+}
+
+func TestLAD078_SizeLabelsWithoutSizedWorkAreNotGrowthEvidence(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/fake-growth\n\ngo 1.26.0\n",
+		"work.go": `package growth
+func Parse(input string) string { for range input { }; return input }
+`,
+		"work_test.go": `package growth
+import "testing"
+func BenchmarkParse(b *testing.B) {
+	for _, size := range []int{1, 8, 64, 512} {
+		b.Run(string(rune('0'+size)), func(b *testing.B) {
+			for range b.N { _ = Parse("constant") }
+		})
+	}
+}
+
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "Parse" {
+		t.Fatalf("constant-work size labels escaped preflight: %v", missing)
+	}
+}
+
+func TestLAD078_BenchmarkAssociatesWithDirectlyCalledCore(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/association\n\ngo 1.26.0\n",
+		"work.go": `package association
+func Process(input string) int { total := 0; for range input { total++ }; return total }
+`,
+		"work_test.go": `package association
+import (
+    "strconv"
+    "strings"
+    "testing"
+)
+func BenchmarkCommandInput(b *testing.B) {
+    for _, size := range []int{1, 8, 64, 512} {
+        input := strings.Repeat("x", size)
+        b.Run(strconv.Itoa(size), func(b *testing.B) {
+            for range b.N { _ = Process(input) }
+        })
+    }
+}
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("direct-call benchmark association was ignored: %v", missing)
+	}
+	files, err := attributionOrProducedFiles(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	associations, err := benchmarkAssociations(worktree, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !associations[".:commandinput"]["process"] || associations[".:commandinput"]["run"] {
+		t.Fatalf("benchmark call associations = %#v", associations)
+	}
+}
+
+func equalInts(left, right []int) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestLAD078_PerformanceDecisionTelemetryRetainsMeasurementBreadth(t *testing.T) {
 	decision := stageDecisionTelemetry(pipeline.StageAtomComplexity,
 		pipeline.StateSatisfied, "growth agreed", map[string]any{
@@ -261,6 +431,24 @@ func Parse(input string) error {
 	var value any
 	return json.Unmarshal([]byte(input), &value)
 }
+
+func TestLAD078_ComplexityParsesLabeledNumericSubbenchmarks(t *testing.T) {
+	output := strings.Join([]string{
+		"BenchmarkMatch/size=1-8 100 10 ns/op 1 B/op 0 allocs/op",
+		"BenchmarkMatch/n:8-8 100 80 ns/op 8 B/op 0 allocs/op",
+		"BenchmarkMatch/input/64-8 100 640 ns/op 64 B/op 0 allocs/op",
+		"BenchmarkMatch/512-8 100 5120 ns/op 512 B/op 0 allocs/op",
+	}, "\n")
+	samples := parsePerformanceBenchmarks(output, "internal/matcher")
+	if len(samples) != 4 {
+		t.Fatalf("labeled benchmark samples = %#v", samples)
+	}
+	for index, want := range []int{1, 8, 64, 512} {
+		if samples[index].Size != want {
+			t.Fatalf("sample %d size = %d, want %d", index, samples[index].Size, want)
+		}
+	}
+}
 `,
 	})
 	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
@@ -269,5 +457,61 @@ func Parse(input string) error {
 	}
 	if len(missing) != 1 || missing[0] != "Parse" {
 		t.Fatalf("opaque JSON traversal escaped complexity preflight: %v", missing)
+	}
+}
+
+func TestLAD078_PerformanceEvidenceTargetsObservableBoundariesNotPrivateLeaves(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/boundary-growth\n\ngo 1.26.0\n",
+		"work.go": `package parsing
+import "strings"
+func Parse(input string) []string { return parseLine(input) }
+func parseLine(input string) []string { return strings.Fields(input) }
+`,
+	})
+	missing, err := missingPerformanceBenchmarkTargets(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "Parse" {
+		t.Fatalf("performance targets = %v, want only observable Parse boundary", missing)
+	}
+}
+
+func TestLAD078_ShiftBoundedEnumerationIsReportedAsExponential(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/state-space\n\ngo 1.26.0\n",
+		"solve.go": `package search
+func Satisfiable(variables int, clauses [][]int) bool {
+	limit := uint64(1) << uint(variables)
+	for assignment := uint64(0); assignment < limit; assignment++ {
+		for _, clause := range clauses { _ = clause }
+	}
+	return false
+}
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var solve producedFunction
+	for _, function := range functions {
+		if function.Name == "Satisfiable" {
+			solve = function
+		}
+	}
+	if solve.TimeComplexity != "O(2^n * work-per-state)" ||
+		solve.ExpectedTimeExponent != 8 ||
+		!strings.Contains(solve.ComplexityBasis, "variable-width left shift") {
+		t.Fatalf("shift-bounded complexity = %+v", solve)
+	}
+	requirements, err := missingPerformanceBenchmarkRequirements(worktree, changeAttribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requirements) != 1 || requirements[0].Function != "Satisfiable" ||
+		!equalInts(requirements[0].Sizes, []int{1, 2, 4, 8}) {
+		t.Fatalf("exponential benchmark requirement = %#v", requirements)
 	}
 }

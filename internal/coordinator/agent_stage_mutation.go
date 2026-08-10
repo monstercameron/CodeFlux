@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,9 +20,21 @@ import (
 // suite gets the longer budget because a repository's full `go test ./...`
 // legitimately takes far longer than compiling it.
 const (
-	mutationBuildTimeout = 5 * time.Minute
-	mutationSuiteTimeout = 10 * time.Minute
+	mutationBuildTimeout        = 5 * time.Minute
+	mutationSuiteTimeout        = 10 * time.Minute
+	minimumMutationSuiteTimeout = 5 * time.Second
 )
+
+func adaptiveMutationSuiteTimeout(baseline time.Duration) time.Duration {
+	budget := baseline*4 + 2*time.Second
+	if budget < minimumMutationSuiteTimeout {
+		return minimumMutationSuiteTimeout
+	}
+	if budget > mutationSuiteTimeout {
+		return mutationSuiteTimeout
+	}
+	return budget
+}
 
 // operatorMutationRule names the replacement token and the plain-language
 // reason for one deliberately introduced defect, keyed by the token being
@@ -135,12 +148,132 @@ func discoverASTMutationCandidates(
 				Original: sourceLineAt(source, position.Offset),
 				Mutated: mutatedSourceLineAt(
 					source, position.Offset, binary.Op.String(), rule.To.String()),
-				EquivalentReason: equivalentBoundaryAssignment(function.Body, binary),
+				EquivalentReason: equivalentBoundaryMutation(function.Body, binary),
 			})
 			return true
 		})
 	}
 	return candidates
+}
+
+func equivalentBoundaryMutation(body *ast.BlockStmt, binary *ast.BinaryExpr) string {
+	if reason := equivalentBoundaryAssignment(body, binary); reason != "" {
+		return reason
+	}
+	return equivalentTerminalLoopUpdate(body, binary)
+}
+
+// equivalentTerminalLoopUpdate excludes the narrow optimization guard exposed
+// by Rung 31. After an unsigned-style loop counter is shifted toward zero, an
+// inner `if counter > 0` may avoid computing the next local base once the outer
+// loop is about to terminate. Mutating it to >= performs only one final write
+// to a local value that is never read again; no value-level test can
+// distinguish it. The proof requires the guarded assignment to be the loop's
+// final statement and its target to be unused after the loop.
+func equivalentTerminalLoopUpdate(body *ast.BlockStmt, binary *ast.BinaryExpr) string {
+	counter, ok := greaterThanZeroIdentifier(binary)
+	if !ok || body == nil {
+		return ""
+	}
+	for loopIndex, statement := range body.List {
+		loop, ok := statement.(*ast.ForStmt)
+		if !ok || loop.Body == nil || len(loop.Body.List) < 2 {
+			continue
+		}
+		outerCounter, outerOK := greaterThanZeroIdentifierFromExpr(loop.Cond)
+		if !outerOK || outerCounter != counter {
+			continue
+		}
+		guard, ok := loop.Body.List[len(loop.Body.List)-1].(*ast.IfStmt)
+		if !ok || guard.Cond != binary || guard.Body == nil || len(guard.Body.List) != 1 {
+			continue
+		}
+		assignment, ok := guard.Body.List[0].(*ast.AssignStmt)
+		if !ok || assignment.Tok != token.ASSIGN || len(assignment.Lhs) != 1 ||
+			len(assignment.Rhs) != 1 {
+			continue
+		}
+		target, ok := assignment.Lhs[0].(*ast.Ident)
+		if !ok || target.Name == counter {
+			continue
+		}
+		movedTowardZero := false
+		for _, prior := range loop.Body.List[:len(loop.Body.List)-1] {
+			update, ok := prior.(*ast.AssignStmt)
+			if !ok || len(update.Lhs) != 1 {
+				continue
+			}
+			name, ok := update.Lhs[0].(*ast.Ident)
+			if !ok || name.Name != counter {
+				continue
+			}
+			switch update.Tok {
+			case token.SHR_ASSIGN:
+				movedTowardZero = true
+			case token.QUO_ASSIGN:
+				if len(update.Rhs) == 1 {
+					literal, literalOK := update.Rhs[0].(*ast.BasicLit)
+					divisor, parseErr := strconv.ParseUint(literalValue(literal), 0, 64)
+					movedTowardZero = literalOK && literal.Kind == token.INT &&
+						parseErr == nil && divisor > 1
+				}
+			}
+		}
+		if !movedTowardZero || identifierUsedInStatements(body.List[loopIndex+1:], target.Name) {
+			continue
+		}
+		return "the added zero branch only rewrites a local value after the loop's final shift, and that value is never observed"
+	}
+	return ""
+}
+
+func literalValue(literal *ast.BasicLit) string {
+	if literal == nil {
+		return ""
+	}
+	return literal.Value
+}
+
+func greaterThanZeroIdentifier(binary *ast.BinaryExpr) (string, bool) {
+	if binary == nil || binary.Op != token.GTR || operatorMutations[binary.Op].To != token.GEQ {
+		return "", false
+	}
+	return identifierComparedToZero(binary.X, binary.Y)
+}
+
+func greaterThanZeroIdentifierFromExpr(expression ast.Expr) (string, bool) {
+	binary, ok := expression.(*ast.BinaryExpr)
+	if !ok || binary.Op != token.GTR {
+		return "", false
+	}
+	return identifierComparedToZero(binary.X, binary.Y)
+}
+
+func identifierComparedToZero(left, right ast.Expr) (string, bool) {
+	name, ok := left.(*ast.Ident)
+	zero, literal := right.(*ast.BasicLit)
+	returnName := ""
+	if ok {
+		returnName = name.Name
+	}
+	return returnName, ok && literal && zero.Kind == token.INT && zero.Value == "0"
+}
+
+func identifierUsedInStatements(statements []ast.Stmt, name string) bool {
+	used := false
+	for _, statement := range statements {
+		ast.Inspect(statement, func(node ast.Node) bool {
+			if identifier, ok := node.(*ast.Ident); ok && identifier.Name == name {
+				used = true
+				return false
+			}
+			return !used
+		})
+		if used {
+			return true
+		}
+	}
+	return false
 }
 
 // equivalentBoundaryAssignment proves the narrow boundary mutation that
@@ -377,6 +510,12 @@ func (execution *AgentExecution) checkMutations(
 	const maximumMutations = 12
 	sample := sampleMutationCandidatesAcrossAttributedLines(candidates, maximumMutations)
 	const threshold = 50.0
+	baselineStarted := time.Now()
+	if execution.suiteRejectsWithin(ctx, worktree, mutationSuiteTimeout) {
+		return broke("the unmutated baseline suite failed, so mutation evidence cannot distinguish a planted defect", nil)
+	}
+	baselineDuration := time.Since(baselineStarted)
+	suiteBudget := adaptiveMutationSuiteTimeout(baselineDuration)
 
 	applied, caught, discardedUncompilable, evaluated := 0, 0, 0, 0
 	var survivors []string
@@ -406,7 +545,7 @@ func (execution *AgentExecution) checkMutations(
 		}
 
 		applied++
-		if execution.suiteRejects(ctx, worktree) {
+		if execution.suiteRejectsWithin(ctx, worktree, suiteBudget) {
 			caught++
 		} else {
 			survivors = append(survivors, fmt.Sprintf(
@@ -432,27 +571,30 @@ func (execution *AgentExecution) checkMutations(
 	}
 	conclusivePass := evaluated == len(sample)
 	evidenceBase := map[string]any{
-		"mutations_candidates":              len(discovered),
-		"mutations_sampled":                 len(sample),
-		"mutations_evaluated":               evaluated,
-		"mutations_unrun":                   len(sample) - evaluated,
-		"mutations_applied":                 applied,
-		"mutations_caught":                  caught,
-		"mutations_discarded_uncompilable":  discardedUncompilable,
-		"mutations_viable":                  applied,
-		"mutations_equivalent_structural":   len(equivalent),
-		"equivalent_mutants":                equivalent,
-		"operator_counts":                   operatorCounts,
-		"mutation_classes":                  mutationClasses,
-		"domain_specific_mutation_coverage": "not-yet-implemented; operator classes do not prove schema, ordering, effect, or dependency semantics",
-		"mutation_score_threshold_percent":  threshold,
-		"build_timeout_seconds":             int(mutationBuildTimeout.Seconds()),
-		"suite_timeout_seconds":             int(mutationSuiteTimeout.Seconds()),
-		"timeout_policy":                    "discard build failures; suite timeout rejects mutant",
-		"mutation_policy":                   "ast-operator-sample-v2",
-		"conclusive_pass":                   conclusivePass,
-		"whole_plan_lower_bound_percent":    lowerBound,
-		"attribution_established":           attribution.Established,
+		"mutations_candidates":                len(discovered),
+		"mutations_sampled":                   len(sample),
+		"mutations_evaluated":                 evaluated,
+		"mutations_unrun":                     len(sample) - evaluated,
+		"mutations_applied":                   applied,
+		"mutations_caught":                    caught,
+		"mutations_discarded_uncompilable":    discardedUncompilable,
+		"mutations_viable":                    applied,
+		"mutations_equivalent_structural":     len(equivalent),
+		"equivalent_mutants":                  equivalent,
+		"operator_counts":                     operatorCounts,
+		"mutation_classes":                    mutationClasses,
+		"domain_specific_mutation_coverage":   "not-yet-implemented; operator classes do not prove schema, ordering, effect, or dependency semantics",
+		"mutation_score_threshold_percent":    threshold,
+		"build_timeout_seconds":               int(mutationBuildTimeout.Seconds()),
+		"suite_timeout_seconds":               int(suiteBudget.Seconds()),
+		"suite_timeout_ceiling_seconds":       int(mutationSuiteTimeout.Seconds()),
+		"suite_baseline_milliseconds":         baselineDuration.Milliseconds(),
+		"suite_adaptive_timeout_milliseconds": suiteBudget.Milliseconds(),
+		"timeout_policy":                      "discard build failures; suite timeout rejects mutant",
+		"mutation_policy":                     "ast-operator-sample-v2",
+		"conclusive_pass":                     conclusivePass,
+		"whole_plan_lower_bound_percent":      lowerBound,
+		"attribution_established":             attribution.Established,
 	}
 	if applied == 0 {
 		if discardedUncompilable > 0 {
@@ -571,9 +713,17 @@ func (execution *AgentExecution) suiteRejects(
 	ctx context.Context,
 	worktree string,
 ) bool {
+	return execution.suiteRejectsWithin(ctx, worktree, mutationSuiteTimeout)
+}
+
+func (execution *AgentExecution) suiteRejectsWithin(
+	ctx context.Context,
+	worktree string,
+	timeout time.Duration,
+) bool {
 	result, err := execution.runMediatedVerificationCommand(
 		ctx, worktree, worktree, "mutation-suite",
 		[]string{"go", "test", suiteTimeout, "-count=1", "./..."}, "",
-		mutationSuiteTimeout, goToolchainEnvironmentNames)
+		timeout, goToolchainEnvironmentNames)
 	return err != nil || !result.Succeeded
 }

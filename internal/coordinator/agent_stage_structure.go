@@ -65,6 +65,10 @@ type producedFunction struct {
 	TimeComplexity       string
 	ComplexityBasis      string
 	ExpectedTimeExponent float64
+	// EncodedUnicodeSyntax says this function or a local function it composes
+	// mechanically exposes a Unicode escape path. It keeps grammar-specific
+	// cases such as \\uXXXX out of parsers whose language defines no escapes.
+	EncodedUnicodeSyntax bool
 	// ControlDepth is the deepest nesting of decisions and loops. Unlike the
 	// raw branch count, it distinguishes a broad flat dispatcher from control
 	// flow whose responsibilities are nested inside one another.
@@ -215,6 +219,8 @@ func parseProducedFunctions(
 			function.ReceiverWriteUnknown = observedReceiverAccess(item.body)
 		function.Calls, function.Branches, function.LoopDepth =
 			describeBody(item.body, declared, fileImports[item.function.File])
+		function.EncodedUnicodeSyntax = directlyHandlesEncodedUnicode(item.body,
+			fileImports[item.function.File])
 		function.ControlDepth = controlDepthOf(item.body)
 		function.DispatchCases = largestDispatchCaseCount(item.body)
 		function.TimeComplexity, function.ComplexityBasis,
@@ -283,10 +289,97 @@ func parseProducedFunctions(
 	for index := range functions {
 		functions[index].CommandBoundary = commandCalls[functions[index].Name]
 	}
+	// Propagate grammar capability through local composition. Public Parse may
+	// delegate the actual escape path to parseString; its callers still accept
+	// that syntax and therefore owe the same encoded-input case.
+	for changed := true; changed; {
+		changed = false
+		encoded := map[string]bool{}
+		for _, function := range functions {
+			encoded[function.Name] = encoded[function.Name] || function.EncodedUnicodeSyntax
+		}
+		for index := range functions {
+			if functions[index].EncodedUnicodeSyntax {
+				continue
+			}
+			for _, called := range functions[index].Calls {
+				if encoded[called] {
+					functions[index].EncodedUnicodeSyntax = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	// Complexity belongs to the observable composition boundary too. A thin
+	// exported parser can delegate all traversal to a private leaf; judging only
+	// its own loop syntax calls the boundary O(1) and benchmarks the helper as a
+	// separate product. Propagate the strongest local callee expectation to a
+	// fixed point. Ambiguous same-name declarations conservatively contribute
+	// their maximum exponent.
+	for changed := true; changed; {
+		changed = false
+		type complexityFact struct {
+			label, basis string
+			exponent     float64
+		}
+		facts := map[string]complexityFact{}
+		for _, function := range functions {
+			fact := facts[function.Name]
+			if function.ExpectedTimeExponent > fact.exponent {
+				facts[function.Name] = complexityFact{
+					label: function.TimeComplexity, basis: function.ComplexityBasis,
+					exponent: function.ExpectedTimeExponent,
+				}
+			}
+		}
+		for index := range functions {
+			for _, called := range functions[index].Calls {
+				fact := facts[called]
+				if fact.exponent <= functions[index].ExpectedTimeExponent {
+					continue
+				}
+				functions[index].TimeComplexity = fact.label
+				functions[index].ComplexityBasis = "composes " + called +
+					": " + fact.basis
+				functions[index].ExpectedTimeExponent = fact.exponent
+				changed = true
+			}
+		}
+	}
 	sort.Slice(functions, func(first, second int) bool {
 		return functions[first].Name < functions[second].Name
 	})
 	return functions, nil
+}
+
+func directlyHandlesEncodedUnicode(function *ast.FuncDecl, imports map[string]string) bool {
+	found := false
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		switch typed := node.(type) {
+		case *ast.BasicLit:
+			lower := strings.ToLower(typed.Value)
+			found = strings.Contains(lower, `\u`) ||
+				(strings.Contains(lower, "unicode") && strings.Contains(lower, "escape"))
+		case *ast.CallExpr:
+			selector, ok := typed.Fun.(*ast.SelectorExpr)
+			if !ok {
+				break
+			}
+			base, ok := selector.X.(*ast.Ident)
+			if !ok {
+				break
+			}
+			path := imports[base.Name]
+			found = path == "encoding/json" ||
+				(path == "strconv" && selector.Sel.Name == "Unquote")
+		}
+		return !found
+	})
+	return found
 }
 
 func receiverDescription(function *ast.FuncDecl) (string, bool, string) {
@@ -892,6 +985,13 @@ func describeBody(
 			return
 		}
 		switch typed := node.(type) {
+		case *ast.FuncLit:
+			// A function literal is a new lexical execution boundary. Calls,
+			// branches, and loops in its body happen when the returned/stored
+			// closure is invoked, not when the enclosing declaration runs.
+			// Attributing them to the outer declaration falsely reports that a
+			// void closure installer swallowed errors returned by its closures.
+			return
 		case *ast.CallExpr:
 			// A call reaches another produced function two ways, and only the
 			// first was counted (PIPE-009). A program composed entirely
@@ -1450,6 +1550,14 @@ func complexityOf(
 	imports map[string]string,
 	loopDepth int,
 ) (label string, basis string, exponent float64) {
+	if shiftBoundedEnumeration(function.Body) {
+		// Eight is a policy sentinel for a growth class beyond the polynomial
+		// ladders, not a claim that the algorithm is O(n^8). It selects the
+		// bounded 1/2/4/8 measurement range while the label and basis retain the
+		// actual structural fact.
+		return "O(2^n * work-per-state)",
+			"loop bound is derived from a variable-width left shift", 8
+	}
 	label = complexityLabel(loopDepth)
 	basis = "deepest explicit loop nesting"
 	exponent = float64(loopDepth)
@@ -1506,6 +1614,53 @@ func complexityOf(
 		}
 		return fmt.Sprintf("O(n^%d + k log k)", loopDepth), basis, exponent
 	}
+}
+
+// shiftBoundedEnumeration recognizes the common complete-state-space shape:
+// limit := 1 << variableCount; for state := 0; state < limit; state++.
+// Loop nesting alone calls this polynomial even though increasing the shift
+// width doubles the iterations. Only a derived loop bound counts; bit masks
+// used inside an otherwise bounded loop do not.
+func shiftBoundedEnumeration(body *ast.BlockStmt) bool {
+	if body == nil {
+		return false
+	}
+	shiftBounds := map[string]bool{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		assignment, ok := node.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for index, right := range assignment.Rhs {
+			binary, ok := right.(*ast.BinaryExpr)
+			if !ok || binary.Op != token.SHL || index >= len(assignment.Lhs) {
+				continue
+			}
+			if name, ok := assignment.Lhs[index].(*ast.Ident); ok {
+				shiftBounds[name.Name] = true
+			}
+		}
+		return true
+	})
+	found := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		loop, ok := node.(*ast.ForStmt)
+		if !ok || loop.Cond == nil {
+			return true
+		}
+		ast.Inspect(loop.Cond, func(inner ast.Node) bool {
+			if name, ok := inner.(*ast.Ident); ok && shiftBounds[name.Name] {
+				found = true
+				return false
+			}
+			return !found
+		})
+		return !found
+	})
+	return found
 }
 
 // countPure counts how many of a set of functions reach outside themselves.

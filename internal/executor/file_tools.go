@@ -84,7 +84,13 @@ func ExecuteFileTool(
 	case ToolListDirectory:
 		output, err = listWorktreeDirectory(target)
 	case ToolApplyEdit:
-		output, err = writeWorktreeFile(target, arguments["content"])
+		content := arguments["content"]
+		if canonical, changed := CanonicalGoSourceContent(
+			arguments["path"], content,
+		); changed {
+			content = canonical
+		}
+		output, err = writeWorktreeFile(target, content)
 	case ToolApplyPatch:
 		output, err = patchWorktreeFile(target, arguments["patch"])
 	}
@@ -102,6 +108,46 @@ func ExecuteFileTool(
 		StdoutRedacted: redacted.text, StdoutTruncated: redacted.truncated,
 		Summary: UserReadableToolSummary(request),
 	}, nil
+}
+
+// CanonicalGoSourceContent removes only mechanically recognizable transport
+// decoration from an otherwise complete Go compilation unit. It does not
+// repair source: the original must be invalid, the candidate must parse, and
+// the removable material must be exactly a Markdown Go fence or a lone
+// language tag immediately before the package clause.
+func CanonicalGoSourceContent(path, content string) (string, bool) {
+	if !strings.HasSuffix(filepath.ToSlash(path), ".go") ||
+		goSourceIsWellFormed(path, content) == nil {
+		return content, false
+	}
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 2 {
+		return content, false
+	}
+
+	first := strings.ToLower(strings.TrimSpace(lines[0]))
+	switch {
+	case (first == "```go" || first == "```golang") &&
+		strings.TrimSpace(lines[len(lines)-1]) == "```":
+		lines = lines[1 : len(lines)-1]
+	case (first == "go" || first == "golang") &&
+		strings.HasPrefix(strings.TrimSpace(lines[1]), "package "):
+		lines = lines[1:]
+	default:
+		return content, false
+	}
+	candidate := strings.Join(lines, "\n") + "\n"
+	if goSourceIsWellFormed(path, candidate) != nil {
+		return content, false
+	}
+	return candidate, true
 }
 
 // fileToolFailure reports a refusal as a result rather than an error.
@@ -377,6 +423,15 @@ func looksLikeAPatch(opening string) bool {
 // a state neither the model nor the coordinator asked for, and the run's next
 // decision would be made about it.
 func patchWorktreeFile(target, raw string) (string, error) {
+	// The tool argument already binds this call to one authorized target. When
+	// the model supplies real hunks but omits the redundant in-band file header,
+	// use that target as the header rather than spending another model round on
+	// transport decoration. An explicit header still goes through ParsePatch's
+	// one-file check unchanged, so this cannot redirect or partially apply a
+	// multi-file patch.
+	if !patchTextNamesAFile(raw) && patchTextHasAHunk(raw) {
+		raw = "*** Update File: " + target + "\n" + raw
+	}
 	request, err := ParsePatch(raw)
 	if err != nil {
 		return "", err
@@ -401,4 +456,22 @@ func patchWorktreeFile(target, raw string) (string, error) {
 		return "", errors.New("the patched file could not be written")
 	}
 	return outcome.Summary(), nil
+}
+
+func patchTextNamesAFile(raw string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if patchHeaderPath(strings.TrimSpace(line)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func patchTextHasAHunk(raw string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "@@") {
+			return true
+		}
+	}
+	return false
 }

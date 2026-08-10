@@ -110,7 +110,7 @@ func TestLAD076_OnlyAReproducibleFindingIsSentBackToTheModel(t *testing.T) {
 			t.Errorf("%s was blamed on generated code", result)
 		}
 	}
-	instruction := reproducibleFuzzFailureInstruction("panic: makeslice")
+	instruction := reproducibleFuzzFailureInstruction("panic: makeslice", "")
 	for _, required := range []string{
 		"ordinary suite", "production root cause", "testdata/fuzz",
 		"do not make the gate pass by deleting", "panic: makeslice",
@@ -118,6 +118,51 @@ func TestLAD076_OnlyAReproducibleFindingIsSentBackToTheModel(t *testing.T) {
 		if !strings.Contains(instruction, required) {
 			t.Errorf("repair instruction omits %q:\n%s", required, instruction)
 		}
+	}
+}
+
+func TestLAD076_CanonicalNumericFuzzOracleIsNotBlamedOnProduction(t *testing.T) {
+	worktree := writeWorktree(t, map[string]string{
+		"main.go": `package main
+import "strconv"
+func parseN(input string) (uint64, error) { return strconv.ParseUint(input, 10, 64) }
+`,
+		"main_test.go": `package main
+import (
+    "strconv"
+    "testing"
+)
+func FuzzParseN(f *testing.F) {
+    f.Fuzz(func(t *testing.T, input string) {
+        got, err := parseN(input)
+        if err != nil { return }
+        if strconv.FormatUint(got, 10) != input { t.Fatal("not canonical") }
+    })
+}
+`,
+	})
+	detail := `fuzzing found a failing input in FuzzParseN: parseN("00") = 0 without an error`
+	reason := unsupportedFuzzOracleReason(worktree,
+		"compute the nth Fibonacci number where n is the first integer argument", detail)
+	if reason == "" {
+		t.Fatal("unsupported canonical numeric spelling was treated as task intent")
+	}
+	if proactive := unsupportedFuzzOracleReason(worktree,
+		"compute the nth Fibonacci number where n is the first integer argument", ""); proactive == "" {
+		t.Fatal("unsupported oracle was not found before fuzz execution")
+	}
+	instruction := reproducibleFuzzFailureInstruction(detail, reason)
+	for _, wanted := range []string{
+		"test-oracle debt", "not an established production root cause",
+		"Keep the fuzz target", "Do not change production",
+	} {
+		if !strings.Contains(instruction, wanted) {
+			t.Fatalf("oracle repair omitted %q: %s", wanted, instruction)
+		}
+	}
+	if authorized := unsupportedFuzzOracleReason(worktree,
+		"accept only canonical decimal with no leading zeros", detail); authorized != "" {
+		t.Fatalf("explicit canonical requirement was overridden: %s", authorized)
 	}
 }
 

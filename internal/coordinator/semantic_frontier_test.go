@@ -75,6 +75,42 @@ func TestSemanticFrontierAcceptsStableCoverageCountWhenCategoryCloses(t *testing
 	}
 }
 
+func TestSemanticFrontierAcceptsDebtReductionWithStableCoverage(t *testing.T) {
+	previous := outstanding{
+		instruction:           "repair two findings and cover one line",
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"failure-handling", "path-coverage"},
+		blockingCategoryDebt:  map[string]int{"failure-handling": 2, "path-coverage": 1},
+		coverageFingerprint:   "eval.go:230",
+	}
+	candidate := outstanding{
+		instruction:           "repair the last finding and cover one line",
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"failure-handling", "path-coverage"},
+		blockingCategoryDebt:  map[string]int{"failure-handling": 1, "path-coverage": 1},
+		coverageFingerprint:   "eval.go:231",
+	}
+
+	if reasons := semanticFrontierRegression(previous, candidate); len(reasons) != 0 {
+		t.Fatalf("within-category Pareto improvement was rejected: %v", reasons)
+	}
+}
+
+func TestSemanticFrontierRejectsDebtGrowth(t *testing.T) {
+	previous := outstanding{
+		instruction:           "repair one finding",
+		blockingCategories:    1,
+		blockingCategoryNames: []string{"failure-handling"},
+		blockingCategoryDebt:  map[string]int{"failure-handling": 1},
+	}
+	candidate := previous
+	candidate.blockingCategoryDebt = map[string]int{"failure-handling": 2}
+
+	if reasons := semanticFrontierRegression(previous, candidate); len(reasons) == 0 {
+		t.Fatal("growing concrete debt replaced the better checkpoint")
+	}
+}
+
 func TestSemanticFrontierAcceptsFuzzTargetBecomingAReproducibleDefect(t *testing.T) {
 	previous := outstanding{
 		instruction:           "write a fuzz target",
@@ -89,6 +125,25 @@ func TestSemanticFrontierAcceptsFuzzTargetBecomingAReproducibleDefect(t *testing
 
 	if reasons := semanticFrontierRegression(previous, candidate); len(reasons) != 0 {
 		t.Fatalf("stronger executable fuzz evidence was rejected: %v", reasons)
+	}
+}
+
+func TestSemanticFrontierRetainsCategoryClosuresBesideFuzzStrengthening(t *testing.T) {
+	previous := outstanding{
+		blockingCategories: 5,
+		blockingCategoryNames: []string{
+			"contracts", "atom-complexity", "atom-fuzz-target",
+			"completeness", "path-coverage",
+		},
+		coverageFingerprint: "sat.go:27\x00sat.go:28\x00sat.go:40\x00sat.go:41",
+	}
+	candidate := outstanding{
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"atom-fuzz-repair", "path-coverage"},
+		coverageFingerprint:   "sat.go:130\x00sat.go:131",
+	}
+	if reasons := semanticFrontierRegression(previous, candidate); len(reasons) != 0 {
+		t.Fatalf("category closures plus stronger fuzz evidence were rejected: %v", reasons)
 	}
 }
 

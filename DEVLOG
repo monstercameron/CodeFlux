@@ -25,6 +25,1333 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260810-048
+Date: 2026-08-10
+Status: Complete; checkpoint, not a feature, unverified
+Change-ID: CL-20260810-005
+Goal: Land the eighth batch of accumulated work without consulting the gate.
+Request: "go again", then "bypass" when the lint run was starting.
+Decisions: Took "bypass" to mean skip the gate and commit, not skip it and
+  pretend it passed. The CHANGELOG entry therefore records that verification did
+  not happen rather than repeating the previous checkpoint's results as though
+  they still held. go build ./... was already clean from the round's opening
+  check and is the only evidence this revision carries.
+  The `codeflux-dev` binary was excluded for the eighth time.
+Files: 47, across internal/coordinator/, internal/executor/ and the two ledgers.
+Validation: go build ./... only. No lint, no tests.
+Limitations: This is the first checkpoint this session with no test evidence
+  behind it. internal/executor's patch and file tools changed here and are not
+  covered by anything run at this revision.
+Next safe step: Run go test ./internal/executor/ and the lint gate when the
+  branch is next quiet, and record the result against this Change-ID.
+
+Dev-Log: DL-20260810-047
+Date: 2026-08-10
+Status: In progress
+Change-ID: CL-20260810-004
+Commit: pending
+Request-or-TODO: User-authorized checkpoint of all current Codeflux code;
+  PIPE-139y through PIPE-139by and handoff DL-20260810-046.
+Goal: Preserve the complete accumulated ladder-refinement state as one explicit
+  checkpoint so work can resume from the retained Rung 32 evidence.
+Assumptions: The user's instruction explicitly authorizes the repository's
+  checkpoint exception. Disposable ladder artifacts and the generated
+  repository-root `codeflux-dev` binary are not source and must remain outside
+  Git.
+Decisions: Stage all tracked source, tests, TODO, and ledger changes plus the
+  two new Go regression files. Exclude `.artifacts/` and `codeflux-dev`. Keep
+  the earlier CHANGELOG hash backfill as the normal ledger sweep-forward.
+Files-or-schemas: Coordinator and executor pipeline source and tests, `TODOS.md`,
+  `DEVLOG`, and `CHANGELOG`; no database schema migration.
+Validation: In progress.
+Failures-or-discarded-approaches: A feature-atomic split was not attempted after
+  the user explicitly requested all accumulated code in one commit; the commit
+  is therefore labeled as a checkpoint and does not claim one-feature scope.
+Known-limitations: Rung 32 is not converged. The intent-aware empty-input
+  adversarial classification described by DL-20260810-046 remains the next
+  implementation task.
+Next-safe-step: Finish checkpoint verification, commit with both ledger
+  trailers, retain all ladder artifacts, then resume the Rung 32 oracle fix and
+  clean replay described by DL-20260810-046.
+
+Dev-Log: DL-20260810-046
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: User-requested session handoff after the Rung 32 control run.
+Goal: Preserve enough execution and diagnostic context to resume the isolated
+  ladder without rediscovering the current rung, command, artifacts, or next
+  pipeline defect.
+Assumptions: Rung 31 is the last converged baseline. Rung 32 has one retained
+  control run but has not yet passed the complete Codeflux certification path.
+Decisions: Resume at Rung 32 rather than advancing. Keep every existing ladder
+  database and report. Apply only intent-aware adversarial classification; do
+  not change generated programs to reject empty command streams unless the
+  requirement says at least one command is required.
+Files-or-schemas: Documentation-only handoff in `DEVLOG`; no schema change.
+Validation: Rung 31 artifact
+  `.artifacts/ladder/20260810T123659Z-isolated-rung-31-3910270664` converged,
+  registered both atoms, passed acceptance, and independently passed
+  `go test ./...` in its retained worktree. Rung 32 control artifact
+  `.artifacts/ladder/20260810T125641Z-isolated-rung-32-1132749693` retained its
+  database, worktree, live reports, `final-tools.txt`, and
+  `final-snapshot.sqlite3`. Its generated worktree independently passes
+  `go test ./...` and the acceptance example.
+Failures-or-discarded-approaches: The Rung 32 control ended after 23m24s because
+  the adversarial harness inferred that any stdin-consuming program must reject
+  an empty stream. The task only says to read commands from stdin, so zero
+  commands can coherently produce zero output. `generatedProgram.needsInput`
+  currently confuses presence of an input boundary with a semantic non-empty
+  precondition. Do not overfit production code to this unsupported oracle.
+  The run also exposed zero-difficulty routing for persistent history, missing
+  preventive version-history context, and delayed escalation after six invalid
+  or no-op tool calls; PIPE-139bw, PIPE-139bx, and PIPE-139by address those
+  three generic defects and their focused tests pass.
+Known-limitations: The intent-aware empty-input adversarial fix and its focused
+  regressions are not implemented yet. No clean Rung 32 replay has run with the
+  three completed refinements. The working tree also contains earlier distinct
+  pipeline features, so repository policy requires feature-level commits or an
+  explicitly authorized checkpoint rather than a generic bulk commit.
+Next-safe-step: Inspect `internal/coordinator/agent_adversarial.go` alongside
+  the hostile-input test harness. Continue probing empty input for hangs and
+  crashes, but mark silent success as invalid only when task intent explicitly
+  requires a non-empty stream or missing-input error. Add positive and negative
+  regressions, run the focused coordinator tests and vet, then start the clean
+  replay from the repository root with:
+    $env:CODEFLUX_MODEL_TRANSPORT='codex-exec'
+    $env:CODEFLUX_LADDER='isolated'
+    $env:CODEFLUX_LADDER_ONLY='32'
+    $env:CODEFLUX_LADDER_RUN_SUFFIX='refined-v22'
+    go test -timeout 40m -count=1 ./internal/coordinator -run '^TestTheEngineProducesProgramsThatBuildAndRun$'
+  Preserve the new database and reports under its unique `.artifacts/ladder/`
+  directory, compare route, attempts, mutation evidence, acceptance, wall time,
+  and generated code against the retained v21 control, and advance to Rung 33
+  only after Rung 32 converges.
+
+Dev-Log: DL-20260810-045
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139by; separate execution reliability from semantic debt.
+Goal: Escalate a model that exhausts a complete attempt on rejected/no-op patch
+  shapes without pretending the underlying integration frontier broadened.
+Assumptions: One bounded model loop with tool calls but zero valid tree change
+  is enough evidence of execution unreliability at that rung; the semantic
+  instruction itself remains authoritative for the stronger model.
+Decisions: Use a routing-only gate driven by structured attempt outcome. Keep
+  the durable gate, failure, memory extraction, and next repair prompt unchanged.
+Files-or-schemas: convergence routing and focused route tests; no schema.
+Validation: Focused immediate execution-reliability routing, landed-progress
+  negative control, combined-tail regression, coordinator vet, and diff
+  whitespace checks pass.
+Failures-or-discarded-approaches: The first focused assertion expected the
+  repeat counter to remain one after escalation, but `grant` correctly clears
+  old-rung stall evidence; it now verifies the durable rationale's one-attempt
+  threshold instead. Rung 32 refined-v21 attempt 3 made six tool
+  calls, landed no change, and was narrated as three widening integration
+  failures before Terra was selected.
+Known-limitations: This diagnoses inability to land a change, not why each tool
+  proposal was invalid; the retained tool journal supplies that taxonomy.
+Next-safe-step: Retain the control's final outcome, then observe whether the
+  clean replay avoids both the version-origin repair fan-out and the delayed
+  execution-reliability escalation.
+
+Dev-Log: DL-20260810-044
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bx; correct persistent-state memory selection.
+Goal: Prevent version-number and history-isolation mistakes before construction
+  while removing unrelated equivalence advice admitted by the generic word map.
+Assumptions: The requirement must explicitly name persistence, immutability,
+  versions, snapshots, history, or structural sharing before this specialized
+  advice is useful; an ordinary map alone supplies no representation-equivalence
+  obligation.
+Decisions: Add primitive semantic constraints rather than an implementation
+  template, bump the governed pack, and narrow the existing equivalence gate.
+Files-or-schemas: governed preventive lesson pack and selection tests; no schema.
+Validation: Focused persistent positive selection, ordinary-map negative
+  selection, governed-pack idempotence/provenance, and automata regression tests
+  pass; coordinator vet and diff whitespace checks pass.
+Failures-or-discarded-approaches: The retained Rung 32 control exposed a first
+  visible version numbered 2 and showed generic map-equivalence advice among
+  four bounded planning memories while no version-history lesson existed.
+Known-limitations: The lesson is advisory and cannot certify persistence or
+  choose between copying, path copying, HAMTs, trees, or logs.
+Next-safe-step: Let the retained v14 control finish, preserve its complete
+  workflow and candidate, then replay Rung 32 from a clean isolated database
+  with Terra planning and v15 memory.
+
+Dev-Log: DL-20260810-043
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bw; recognize persistent state-history planning.
+Goal: Stop routing a compact persistent immutable versioned-map request as a
+  zero-difficulty routine merely because it names few files and commands.
+Assumptions: Persistence, snapshot immutability, historical lookup, and
+  structural sharing are correlated invariants in one construction category;
+  their synonyms should buy Terra planning once, not additive Sol spend.
+Decisions: Extend the category-based semantic scorer rather than adding a rung
+  template, an implementation prescription, or a general map penalty.
+Files-or-schemas: agent planning route and focused routing tests; no schema.
+Validation: Focused positive, negative, synonym-deduplication, and trivial-route
+  tests pass; coordinator vet and diff whitespace checks pass.
+Failures-or-discarded-approaches: Rung 32 refined-v21 is retained as the
+  control: its persistent immutable versioned map scored zero and routed to
+  Luna under `small-routine-shape`.
+Known-limitations: Routing recognizes explicit semantic vocabulary; it does
+  not infer hidden persistence requirements absent from the task.
+Next-safe-step: Observe the retained control to distinguish a merely
+  underpowered planning label from actual downstream churn; apply the corrected
+  Terra route to the next clean Rung 32 execution when the control completes.
+
+Dev-Log: DL-20260810-042
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bv; generalize terminal-update equivalence to division.
+Goal: Avoid demanding an impossible semantic test for the same repeated-
+  squaring optimization expressed as `counter /= 2` instead of `counter >>= 1`.
+Assumptions: The outer positive guard plus literal divisor greater than one
+  proves movement to zero for the final iteration.
+Decisions: Share the existing narrow proof conditions and add only `/=` by a
+  nonzero/non-one integer literal; preserve the observable outer boundary.
+Files-or-schemas: mutation classifier, division-shaped regression, `TODOS.md`,
+  `DEVLOG`; no durable schema change.
+Validation: Shift and division forms classify only the inner dead update;
+  targeted mutation tests, vet, and diff hygiene.
+Failures-or-discarded-approaches: Rejected treating all compound counter updates
+  as equivalent because subtraction, multiplication, or arbitrary division may
+  not terminate or may carry different boundary behavior.
+Known-limitations: Literal parsing is deliberately narrow; exotic equivalent
+  update expressions stay viable rather than being guessed.
+Next-safe-step: Use the generalized classifier on subsequent mutation runs and
+  retain this active run's survivor as evidence from the prior binary.
+
+Dev-Log: DL-20260810-041
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bu; remove global multi-file memory bias.
+Goal: Keep contextual memory useful without turning a prior layout lesson into
+  a default architecture for unrelated small programs.
+Assumptions: Multi-file/package/import vocabulary is sufficient to admit this
+  execution-order lesson when it can actually apply.
+Decisions: Replace unconditional applicability with a narrow topic gate and
+  version the governed pack to v14; retain numeric safety for Fibonacci.
+Files-or-schemas: memory applicability router, positive/negative context tests,
+  `TODOS.md`, `DEVLOG`; existing memory tables only.
+Validation: Explicit multi-file tasks retain the lesson, a simple repeated-
+  squaring task excludes it and retains unbounded numeric guidance, plus vet
+  and diff hygiene.
+Failures-or-discarded-approaches: Rejected reducing the context limit globally;
+  the fault was relevance classification, not merely context size.
+Known-limitations: Planner-authored layouts can still choose multiple files on
+  their own merits; this removes only the seeded bias.
+Next-safe-step: Compare the next compact rung's plan breadth and first-green
+  latency against this four-file diagnostic run.
+
+Dev-Log: DL-20260810-040
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bt; make mutation timeouts baseline-adaptive.
+Goal: Bound hang-inducing mutants by observed repository speed rather than a
+  ten-minute constant intended for the largest possible suite.
+Assumptions: A clean uncached/count-one baseline is representative enough that
+  four times its duration plus two seconds preserves normal variation.
+Decisions: Measure one clean suite, fail mutation evidence if it is not green,
+  clamp each mutant to 5s..10m, and persist baseline/budget telemetry.
+Files-or-schemas: mutation stage, adaptive-timeout regression, `TODOS.md`,
+  `DEVLOG`; evidence JSON gains timing fields.
+Validation: Minimum, proportional, and ceiling cases plus mutation/coordinator
+  tests, vet, and diff hygiene.
+Failures-or-discarded-approaches: Rejected a universal short timeout because it
+  would misclassify legitimate large suites as mutant kills.
+Known-limitations: Highly variable integration suites may still need a future
+  percentile history rather than a single-run baseline.
+Next-safe-step: Apply the adaptive runner on the next clean rung and compare
+  mutation wall-clock against Rung 31's infinite-loop boundary mutant.
+
+Dev-Log: DL-20260810-039
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bs; govern unbounded numeric construction domains.
+Goal: Prevent mathematically unbounded tasks from silently inheriting uint64
+  wraparound merely because one acceptance value fits.
+Assumptions: The task vocabulary can contextually identify sequence/count and
+  matrix-exponentiation work without prescribing a specific implementation.
+Decisions: Extend the existing checked-arithmetic memory, version the preseed
+  pack to v13, and require arbitrary precision or an explicit enforced bound.
+Files-or-schemas: governed memory pack, applicability router, focused context
+  test, `TODOS.md`, `DEVLOG`; existing memory tables only.
+Validation: Fibonacci/repeated-squaring selection plus preseed, coordinator,
+  vet, and diff-hygiene regressions.
+Failures-or-discarded-approaches: Rejected a Fibonacci code template and a
+  blanket ban on unsigned arithmetic; both would overfit or create false gates.
+Known-limitations: This is preventive LLM context and cannot discharge numeric
+  correctness evidence; independent verification remains authoritative.
+Next-safe-step: Use v13 on the next isolated run and compare its initial numeric
+  domain against the retained uint64 candidate.
+
+Dev-Log: DL-20260810-038
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139br; audit fuzz-oracle soundness before execution.
+Goal: Prevent an unsupported generated assertion from manufacturing a
+  production repair loop and paying for fuzz minimization first.
+Assumptions: The existing narrow AST proof identifies only canonical decimal
+  spelling claims absent explicit authorization in task intent.
+Decisions: Scan all fuzz entrypoints once boundaries are covered, route a found
+  issue as test-only oracle debt, and execute fuzzing only after it is repaired.
+Files-or-schemas: outstanding-work collector, fuzz replay regression,
+  `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: Pre-execution and replay-time detection, explicit-intent positive
+  control, targeted coordinator tests, vet, and diff hygiene.
+Failures-or-discarded-approaches: Rejected waiting for the bad assertion to
+  fail; reproduction proves execution, not oracle validity.
+Known-limitations: This proactive audit deliberately covers only mechanically
+  provable oracle overreach and does not claim general obligation completeness.
+Next-safe-step: Observe whether Rung 31 repairs only its fuzz target and then
+  reaches executable fuzz/mutation evidence without production drift.
+
+Dev-Log: DL-20260810-037
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bq; canonicalize provable Go transport wrappers.
+Goal: Replace a repeated prompt/repair cycle with a deterministic, semantics-
+  preserving boundary operation.
+Assumptions: Removing an exact language tag or matching Go fence is safe only
+  when the original is invalid and the unwrapped compilation unit parses.
+Decisions: Share one canonicalizer between coordinator syntax preflight and the
+  authorized executor; do not repair prose, syntax, or partial source.
+Files-or-schemas: file-tool canonicalizer, narration preflight, focused tests,
+  `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: Canonical, fenced, valid, prose, and invalid-wrapper cases plus
+  executor/coordinator tests, vet, and diff hygiene.
+Failures-or-discarded-approaches: Rejected another prompt reminder and rejected
+  general source cleanup; both spend tokens or silently alter semantics.
+Known-limitations: Patch payloads have their own parser and are not routed
+  through this whole-file canonicalizer.
+Next-safe-step: Measure accepted semantic progress per model call on the clean
+  Rung 31 execution and apply this boundary behavior to subsequent runs.
+
+Dev-Log: DL-20260810-036
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bp; make patch matching newline-style independent.
+Goal: Prevent Windows scaffold bytes from turning correct source patches into
+  repeated no-match failures and unnecessary model escalation.
+Assumptions: A source containing CRLF and no lone LF has one intentional line
+  convention that should be preserved after the transaction.
+Decisions: Apply hunks against LF-normalized text, restore CRLF only for a
+  consistently CRLF input, and retain real-byte before/after hashes.
+Files-or-schemas: `internal/executor/patch_tool.go`, patch regression,
+  `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: CRLF/LF discrimination test, executor/coordinator targeted suites,
+  vet, and diff hygiene.
+Failures-or-discarded-approaches: Rejected asking models to emit CRLF in JSON;
+  newline representation is a deterministic tool concern.
+Known-limitations: Mixed-newline files are normalized where touched and are not
+  assigned a guessed global convention.
+Next-safe-step: Let the retained Rung 31 run record the old failure, then use
+  the corrected patch engine for the next clean isolated execution.
+
+Dev-Log: DL-20260810-035
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bo; make whole-file write tracking transactional.
+Goal: Let a model correct a refused initial file proposal without weakening the
+  protection against repeated successful whole-file rewrites.
+Assumptions: A write exists only when the underlying executor reports the
+  succeeded state; preflight and executor failures leave worktree bytes
+  uncommitted.
+Decisions: Check the ledger before execution, but increment it only after a
+  successful apply-edit result. Keep the existing second-successful-write
+  refusal and patch guidance unchanged.
+Files-or-schemas: `agent_narration.go`, refusal-ledger regression, `TODOS.md`,
+  `DEVLOG`; no durable schema change.
+Validation: Targeted coordinator regression, coordinator package tests, vet,
+  and diff hygiene.
+Failures-or-discarded-approaches: Rejected increasing the retry count; the bug
+  was false commit accounting, not an insufficient rewrite allowance.
+Known-limitations: The ledger is attempt-local by design and does not replace
+  worktree fingerprinting or patch validation.
+Next-safe-step: Observe the clean Rung 31 rerun, then apply this fix to the next
+  isolated rung process.
+
+Dev-Log: DL-20260810-034
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bn; remove Rung 31's equivalent mutation survivor.
+Goal: Keep mutation repair limited to observable semantic distinctions instead
+  of forcing tests for a dead optimization-only update.
+Assumptions: The narrow structural proof is valid only when the counter shifts,
+  the guarded assignment is last, its target differs from the counter, and no
+  statement after the loop reads that target.
+Decisions: Extend equivalent-mutant classification with that exact proof shape.
+  Leave the outer loop boundary and every non-terminal or later-observed update
+  viable and scored.
+Files-or-schemas: `agent_stage_mutation.go`, mutation regression, `TODOS.md`,
+  `DEVLOG`; no durable schema change.
+Validation: The matrix-power-shaped fixture classifies the inner final update
+  equivalent while retaining the observable outer `for exponent > 0` mutant.
+Failures-or-discarded-approaches: Rejected treating every zero-boundary guard
+  as equivalent. Rejected asking for a timing/allocation assertion in a
+  value-level mutation gate; performance evidence has its own executable stage.
+Known-limitations: The proof does not model side effects inside the discarded
+  RHS call; generated semantic cores are separately effect-checked, and this
+  mutation class is excluded only as value-level evidence.
+Next-safe-step: Finish and retain the current Rung 31 run, then rerun Rung 31
+  under the oracle and equivalent-mutant fixes because its current production
+  code acquired an unsupported leading-zero restriction.
+
+Dev-Log: DL-20260810-033
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bm; prevent Rung 31's unsound fuzz oracle from changing correct code.
+Goal: Separate reproducibility of a test failure from semantic authority of the
+  assertion that failed.
+Assumptions: Decimal leading zeros preserve integer value unless task intent
+  explicitly defines canonical textual syntax; exact round-trip spelling is a
+  stronger contract than integer parsing.
+Decisions: Inspect the named failing fuzz function for equality between
+  strconv canonical formatting and the original fuzz input. When intent lacks
+  canonical authorization, classify the event as oracle debt, retain target
+  and corpus evidence, and prohibit production change solely for that claim.
+Files-or-schemas: `agent_outstanding.go`, fuzz replay regression, `TODOS.md`,
+  `DEVLOG`; no durable schema change.
+Validation: The regression detects the exact `FormatUint(parsed)==input`
+  property behind the Rung 31 `"00"` failure, emits test-oracle repair guidance,
+  and stays inactive when canonical decimal/no-leading-zero intent is explicit.
+Failures-or-discarded-approaches: Reproducible replay alone was previously
+  treated as proof of a production root cause. It proves stability, not oracle
+  soundness. A broad LLM judge was rejected because it would correlate another
+  model opinion with the generated assertion and add cost to every fuzz run.
+Known-limitations: This deliberately narrow audit covers canonical numeric
+  round-trip assertions. Other unsupported fuzz properties still require
+  additional deterministic classifiers or independent contract evidence.
+Next-safe-step: Let the retained Rung 31 run finish under its old instruction;
+  apply oracle audit to Rung 32 and later fuzz repairs.
+
+Dev-Log: DL-20260810-032
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bl; make Rung 30's late anti-pattern gate actionable.
+Goal: Ensure every deterministic hard source finding is presented while a
+  model attempt remains, without weakening independent final verification.
+Assumptions: `checkAntiPatterns` is deterministic and attribution-bounded; its
+  failing detail and count can be reused without changing stage semantics.
+Decisions: Add attributed anti-patterns to the combined repair batch, carry
+  their structured count into Pareto comparison, and demand exact-location
+  repair that preserves behavior, tests, contracts, and error propagation.
+Files-or-schemas: `agent_outstanding.go`, anti-pattern instruction regression,
+  `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: Focused tests prove the instruction carries the passing-suite
+  invariant, exact location, attributed scope, and error-propagation demand;
+  coordinator tests, vet, and diff checks remain green.
+Failures-or-discarded-approaches: Rejected weakening or skipping the final
+  anti-pattern gate. The defect was timing: it was never included in the
+  actionable frontier, not that final verification ran it.
+Known-limitations: Individual anti-pattern rules remain syntax-derived and may
+  need separate soundness refinements; this change exposes rather than expands
+  their claims.
+Next-safe-step: Start Rung 31 with all Rung 30 routing, layout, syntax,
+  benchmark-association, and early anti-pattern refinements active.
+
+Dev-Log: DL-20260810-031
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bk; remove Rung 30's false missing-benchmark debt.
+Goal: Bind performance evidence to the measured local core rather than an
+  arbitrary benchmark declaration suffix.
+Assumptions: A direct identifier call is sound syntax-level association for a
+  same-package function; selector receiver identity requires type information.
+Decisions: Union structurally valid sizes under the benchmark name and every
+  directly called function. Apply the same mapping to executable samples.
+  Exclude selectors and builtins, especially `b.Run`, from inferred targets.
+Files-or-schemas: `agent_performance.go`, performance regression, `TODOS.md`,
+  `DEVLOG`; no durable schema change.
+Validation: A `BenchmarkCommandInput` fixture with the required sized workload
+  and direct `Process` call closes Process preflight, records the association,
+  and proves `b.Run` does not create a spurious local `run` association.
+Failures-or-discarded-approaches: Exact benchmark-name matching was simple but
+  made a naming convention an unstated proof obligation. Selector-name matching
+  was rejected because it cannot distinguish `b.Run` from a local method.
+Known-limitations: Method association remains exact-name-only until receiver
+  calls can be resolved soundly; arbitrary indirect function values are not
+  treated as proof of which core executes.
+Next-safe-step: Observe Rung 30's remaining contract/coverage frontier and use
+  direct-call benchmark association from Rung 31 onward.
+
+Dev-Log: DL-20260810-030
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bj; reject Rung 30's malformed Go write atomically.
+Goal: Make invalid Go syntax a write-time refusal instead of a delayed assembly
+  failure while preserving ordinary multi-file compilation repair.
+Assumptions: A complete edit or patch to one Go file has no useful malformed
+  intermediate state; package/type dependencies need not resolve at this gate.
+Decisions: Materialize the proposed patch result, parse every non-empty `.go`
+  unit with all parser errors, and refuse before filesystem mutation. The
+  response names the exact syntax error and the planned test-file boundary.
+Files-or-schemas: `agent_narration.go`, syntax regression in
+  `test_entrypoint_preservation_test.go`, `TODOS.md`, `DEVLOG`; no schema change.
+Validation: The regression refuses production text containing a second package
+  clause, accepts a valid Go unit, and leaves non-Go files outside the check.
+Failures-or-discarded-approaches: The previous policy deliberately deferred
+  parse failures to assembly to permit malformed intermediate patches. The
+  observed result was an avoidable full attempt and invalid checkpoint input;
+  a patch transaction already has the complete proposed result, so no
+  intermediate syntax needs to be committed.
+Known-limitations: This is syntax validation, not type checking, import usage,
+  package agreement, or test-placement semantic analysis.
+Next-safe-step: Let live Rung 30 repair its retained malformed source under the
+  old binary; apply transactional syntax refusal from Rung 31 onward.
+
+Dev-Log: DL-20260810-029
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bi; remove Rung 30's predictable first-write refusal.
+Goal: Convert the approved dependency order into an immediate actionable target
+  without serializing independent source-atom construction.
+Assumptions: A package-only scaffold is unfinished; reusable source scaffolds
+  are safer initial writes than their command consumers or colocated tests.
+Decisions: At every attempt, add a small context item naming all currently
+  ready reusable sources, or commands once those sources exist, or tests once
+  production exists. Keep the existing deterministic refusal unchanged.
+Files-or-schemas: `planned_layout.go`, `agent_execution.go`, layout regression,
+  `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: The regression materializes two independent libraries, a command,
+  and a test; both libraries are offered together, neither later layer leaks,
+  and the command becomes ready after both library scaffolds are implemented.
+Failures-or-discarded-approaches: Prompting only with an ordered list and a
+  governed source-first memory was observed insufficient on Rungs 27 and 30.
+  Rejected staging a refused consumer write for later automatic replay because
+  it would persist unvalidated model output across a changed dependency state.
+Known-limitations: A command that is genuinely independent still waits behind
+  planned reusable sources during initial whole-file generation; this is a
+  bounded construction ordering cost, not a runtime dependency claim.
+Next-safe-step: Observe whether Rung 30 closes assembly on its second attempt;
+  apply the ready-layer prompt to Rung 31 onward.
+
+Dev-Log: DL-20260810-028
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bh; correct Rung 30 automata planning and construction context.
+Goal: Spend bounded semantic planning capability on compact automata compilers
+  and prevent recurring construction defects without encoding a ladder answer.
+Assumptions: Automata construction is one correlated semantic family; its
+  synonyms should raise Luna to Terra but cannot independently justify Sol.
+Decisions: Add one category for NFA/DFA, Thompson, subset, and epsilon-closure
+  vocabulary. Ship a governed v12 lesson about primitive grammar, closure,
+  subset identity, matching semantics, failures, differential evidence, and
+  the two independent resource dimensions.
+Files-or-schemas: `agent_planning.go`, `run_lessons.go`, planning and preseed
+  regressions, `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: Focused route tests prove the Rung 30 wording starts on Terra and
+  synonym repetition remains capped there. The governed-memory test proves
+  relevant construction receives canonical-subset and empty-language advice.
+Failures-or-discarded-approaches: Rejected keying on the literal Rung 30
+  pattern or expected lines. Rejected starting on Sol because a single compact
+  semantic category does not establish model necessity or breadth.
+Known-limitations: The live Rung 30 binary was already planned on Luna; this
+  correction applies to Rung 31 onward unless an independent failure warrants
+  a manual rerun.
+Next-safe-step: Observe Rung 30's generated automaton and verification frontier,
+  refine only demonstrated generic defects, then continue to Rung 31.
+
+Dev-Log: DL-20260810-027
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bg; retain Rung 29's within-category Pareto progress.
+Goal: Let convergence distinguish fewer concrete findings from a sideways edit
+  without parsing model-facing prose or weakening preservation constraints.
+Assumptions: A deterministic verifier's finding count is a primitive frontier
+  dimension; it is comparable only while the same category remains present.
+Decisions: Record a structured debt cardinality for every deterministic
+  category that has one. Refuse growth. Allow a strict debt reduction to
+  authorize an equal-or-smaller shifted coverage set, while independently
+  retaining the new-category and category-growth refusals.
+Files-or-schemas: `agent_outstanding.go`, `semantic_frontier_test.go`,
+  `TODOS.md`, `DEVLOG`; no durable schema change.
+Validation: Focused semantic-frontier tests pass, including the exact two-to-one
+  finding reduction with a shifted one-line coverage set and the inverse
+  debt-growth refusal.
+Failures-or-discarded-approaches: Rejected extracting counts from rendered
+  summaries because prose is not a stable correctness interface. Rejected a
+  failure-handling-only exception because the same convergence defect applies
+  to arithmetic hazards, hostile cases, benchmarks, fuzz targets, and mutants.
+Known-limitations: Contract disagreement currently exposes one aggregate debt
+  unit because its outcome does not yet publish structured issue cardinality.
+  The category still preserves fail-closed behavior.
+Next-safe-step: Let the retained Rung 29 binary finish, verify its exact
+  worktree, then apply this comparator to Rung 30 and later runs.
+
+Dev-Log: DL-20260810-026
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bf; remove Rung 29 verifier false positives.
+Goal: Attribute calls and control flow to the lexical function that executes
+  them so deterministic failure analysis cannot certify its own wrong model.
+Assumptions: A nested function literal is a distinct execution boundary even
+  though it has no produced declaration identity; excluding its body from the
+  enclosing declaration is safer than claiming those calls execute there.
+Decisions: Stop `describeBody` recursion at function literals. Preserve direct
+  call attribution and all named function-declaration analysis unchanged.
+Files-or-schemas: `agent_stage_structure.go`; deterministic failure-debt
+  regressions for a closure installer and an ordinary direct call. No schema
+  change.
+Validation: Live Rung 29 attempt two closed contracts, documentation, fuzz
+  target, property, case, and benchmark debt, leaving one uncovered line and
+  two claims that `installPrimitives` swallows `eval`/`integer` errors. Both
+  calls are inside installed `callable` closures whose signature returns
+  `(Value,error)`. The exact generic closure fixture now yields zero debt and
+  no direct call; the direct-call control still yields one defect. Focused
+  composition and failure tests pass.
+Failures-or-discarded-approaches: Special-casing `installPrimitives`, Lisp, or
+  callable was rejected. Treating every syntactically nested call as executing
+  in the outer declaration was the faulty abstraction.
+Known-limitations: Anonymous closures are not yet separately represented as
+  registrable produced functions, so their own complexity/effect evidence is
+  reachable only through other structural analyses and invocation boundaries.
+Next-safe-step: Apply the lexical-boundary correction beginning with Rung 30;
+  let live Rung 29 finish under its compiled analyzer and retain the wasted
+  repair as verifier-calibration evidence.
+
+Dev-Log: DL-20260810-025
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139be; make the Rung 29 signed-multiply finding a
+  deterministic verifier rule rather than memory advice alone.
+Goal: Fail closed on one provably false signed overflow-check family in nested
+  generated operations while avoiding claims about guards not understood.
+Assumptions: Raw `MaxInt/b` and `MinInt/b` comparison bounds require behavior
+  to differ by the sign of signed divisor b; absent that partition, -2 * -3 is
+  a deterministic counterexample.
+Decisions: Inspect signed-parameter function literals nested in produced
+  functions; require the raw bound/divisor pattern and lack of `<0`, `>0`,
+  `<=0`, or `>=0` partition before reporting; leave all other guard designs
+  unclassified rather than infer their correctness.
+Files-or-schemas: `agent_numeric_safety.go` adds the bounded AST rule and
+  helpers; `agent_numeric_safety_test.go` carries failing and sign-partitioned
+  controls. No schema change.
+Validation: The exact generic guard shape generated in Rung 29 produces one
+  hazard naming the enclosing operation constructor and the signed division-
+  bound defect. A two-branch divisor-sign fixture produces none. Existing
+  unchecked accumulation, checked-add, indexed-slice, and RPN arithmetic tests
+  all pass.
+Failures-or-discarded-approaches: Declaring every multiplication guard correct
+  because its enclosing function imports `math` was the existing unsafe rule.
+  Symbolically proving arbitrary guards was rejected as beyond this bounded
+  mechanical check.
+Known-limitations: The rule covers raw bound division on named signed operands,
+  including nested function literals; helper calls, transformed magnitudes,
+  and other guard algorithms remain unclassified and need tests or stronger
+  analysis.
+Next-safe-step: Apply this verifier from Rung 30 onward; observe whether the
+  already-running Rung 29 independently detects or misses the retained defect.
+
+Dev-Log: DL-20260810-024
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bd; generated-code review during live Rung 29.
+Goal: Prevent a superficially guarded but semantically incorrect signed
+  multiplication implementation from recurring in later generated programs.
+Assumptions: A guard's presence is not proof of its truth over every signed
+  operand quadrant; preventive construction advice can reduce first defects
+  but remains independent from certification evidence.
+Decisions: Advance the governed pack to v11; require sign-correct checked
+  multiplication or arbitrary precision and name the discriminating operand
+  classes, without prescribing a Lisp implementation or acceptance value.
+Files-or-schemas: `run_lessons.go` refines checked-integer-arithmetic;
+  `preseeded_lessons_test.go` proves signed-multiplication guidance reaches a
+  relevant implementation surface. No schema change.
+Validation: Live Rung 29's generated anonymous multiplication primitive tests
+  `a > MaxInt64/b || a < MinInt64/b` without sign partitioning. For ordinary
+  `a=-2,b=-3`, the first comparison is true, so valid result six is rejected
+  as overflow. The run's tests cover only positive factorial multiplication
+  and addition overflow. The new contextual memory regression passes together
+  with all numeric and language-evaluator preseed controls.
+Failures-or-discarded-approaches: Treating any visible overflow guard as
+  mechanically correct was rejected. Adding a Lisp-specific hostile input to
+  the global verifier was also rejected as rung overfitting; the memory states
+  signed arithmetic facts applicable to any generated language or program.
+Known-limitations: Advisory memory cannot prove a candidate's guard correct.
+  A later verifier refinement should derive or test arithmetic truth tables at
+  an observable boundary when such a boundary can be found generically.
+Next-safe-step: Observe whether Rung 29's independent checks expose this defect;
+  regardless, apply v11 to Rung 30 and keep the current run evidence intact.
+
+Dev-Log: DL-20260810-023
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bc; Rung 29 planning and preventive-memory review.
+Goal: Route compact language evaluators by their semantic state space and
+  prevent recurring evaluator construction mistakes before repair.
+Assumptions: `Lisp-like`, `special forms`, and lexical-environment semantics
+  imply interpreter-grade correlated behavior even when a request never uses
+  the exact noun `interpreter`; one semantic family should buy Terra, not Sol.
+Decisions: Add one category-based planning signal covering Lisp/Scheme,
+  special forms, language evaluators, and lexical environments; advance the
+  governed pack to v10 with primitive evaluator facts rather than a rung-
+  specific implementation; topic-gate it away from ordinary arithmetic.
+Files-or-schemas: `agent_planning.go`, adaptive planning regressions,
+  `run_lessons.go`, and preseed selection regressions. No schema change.
+Validation: Live Rung 29 planned ten behaviors and a correct four-file layout
+  but reported difficulty zero and chose Luna for a Lisp evaluator with define,
+  if, lambda, closures, function-definition sugar, recursion, and primitives.
+  Exact and synonym-saturation planning tests now select Terra; implementation
+  memory includes lexical closure and special-form rules; an ordinary integer
+  sum excludes it. Focused tests pass.
+Failures-or-discarded-approaches: Matching the acceptance expression or the
+  factorial example was rejected as overfitting. Matching bare `lambda` or
+  `closure` alone in planning was also rejected because those occur in small
+  host-language tasks; stronger language-semantics phrases define the route.
+Known-limitations: This affects binaries compiled for Rung 30 onward; the live
+  Rung 29 process retains its already-selected Luna plan. The advice remains
+  advisory and cannot discharge independent verification.
+Next-safe-step: Observe Rung 29's generated evaluator and repair frontier,
+  refine only demonstrated generic defects, then apply v10 on Rung 30.
+
+Dev-Log: DL-20260810-022
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: Retained Rung 28 outcome and generated-code review.
+Goal: Preserve the exact distinction between behavioral acceptance and full
+  pipeline certification before ascending.
+Assumptions: A passing executable oracle and independent test suite do not
+  make an attempt certified when the deterministic refinement frontier and
+  certification tail never close.
+Decisions: Retain all nine attempts and every report; classify the rung as
+  behaviorally accepted but certification incomplete/failed at the harness
+  deadline; carry generic routing, performance, planning, memory, dependency,
+  and semantic-monotonicity repairs forward rather than rerun this rung.
+Files-or-schemas: Retained artifact
+  `.artifacts/ladder/20260810T101352Z-isolated-rung-28-1178633379`, including
+  `final-tools.txt`, SQLite, WAL, backups, repository, and candidate worktree.
+  No schema change.
+Validation: The harness built `sat.exe`, observed exact `UNSAT`, and passed
+  every generated hostile input. Independent `go test ./...` in the exact
+  retained worktree passes for the root, command, and SAT packages. The task
+  ended failed after 20m07s with nine attempts; the last recorded frontier was
+  one scalable benchmark plus twelve uncovered changed lines, and no atom or
+  molecule was certified/registered.
+Failures-or-discarded-approaches: The live binary predates PIPE-139bb and kept
+  the cheap tail on Sol; attempts seven through nine did not close it. Restarting
+  Rung 28 was rejected because it would discard comparative evidence and delay
+  exercising the fixes on a new problem.
+Known-limitations: The generated solver remains exhaustive and accepts up to
+  62 variables, its benchmark fixes the search dimension at eight, and the
+  command runner retains an unused diagnostic writer. The v9 preseed and v5
+  complexity policy were compiled only after this run began and therefore did
+  not govern this candidate.
+Next-safe-step: Start isolated Rung 29 with suffix refined-v14, compare initial
+  planning and any cheap-tail route against Rung 28, review generated code, and
+  retain its complete database regardless of outcome.
+
+Dev-Log: DL-20260810-021
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139bb; reduce Rung 28 convergence cost without weakening
+  its preserved semantic frontier.
+Goal: Let stage-aware routing override an already-earned expensive rung when
+  the only remaining work is mechanical benchmark/coverage completion.
+Assumptions: The durable deterministic-refinement gate describes where debt
+  was discovered, while `repair_categories` describes what capability closes
+  it; missing or malformed category telemetry must retain semantic routing.
+Decisions: Derive a routing-only gate from the complete remaining category
+  set; route coverage/complexity tails through path-coverage, documentation and
+  case-only tails through case-synthesis, and fail closed to semantic routing
+  when any unclassified category remains. Keep the recorded gate unchanged.
+Files-or-schemas: `agent_convergence.go` adds frontier-aware routing and a
+  bounded telemetry decoder; `agent_execution.go` uses it for convergence and
+  shadow-route observation; stage-routing regressions cover both category
+  encodings, semantic controls, missing facts, and Sol-to-Luna descent. No
+  schema change.
+Validation: Live Rung 28 reached a two-category frontier (atom-complexity plus
+  coverage/path-coverage), but the broad deterministic-refinement label kept
+  Sol-low then Sol-high; attempt seven consumed the 90-second request bound
+  with zero tool calls. Focused routing tests pass and prove the same frontier
+  now selects Luna, while contracts and fuzz repair stay semantic.
+Failures-or-discarded-approaches: Reducing the global request timeout was
+  rejected: the evidence showed misrouting, not a slow provider, and a shorter
+  timeout would only turn useful semantic calls into more empty attempts.
+Known-limitations: Category telemetry is still a closed string vocabulary and
+  unknown values deliberately retain the expensive route; future obligation
+  identities should carry their repair family directly rather than infer it.
+Next-safe-step: Let the already-compiled Rung 28 finish unchanged; apply the
+  frontier-aware route beginning with Rung 29 and compare tail attempts, model
+  calls, wall clock, and certification outcome.
+
+Dev-Log: DL-20260810-020
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ba; preserve semantic-frontier monotonicity while
+  ascending Rung 28.
+Goal: Keep a repair that closes several obligations and converts a missing fuzz
+  target into stronger reproducible-defect evidence, despite comment-induced
+  coverage line movement.
+Assumptions: `atom-fuzz-target` to `atom-fuzz-repair` is continuation of one
+  obligation, not closure and reopening; other categories that disappear in
+  the same candidate are genuine closures.
+Decisions: Let the category-closure predicate accept governed evidence-
+  strengthening transitions; exclude the replaced fuzz-target category from
+  the closure count; retain closures of contracts, complexity, completeness,
+  or other prior categories and the existing non-increasing coverage bound.
+Files-or-schemas: `agent_outstanding.go` refines Pareto comparison;
+  `semantic_frontier_test.go` reproduces Rung 28's five-to-two category change
+  with shifted, smaller coverage debt. No schema change.
+Validation: Rung 28 attempt four closed contract, benchmark, documentation, and
+  fuzz-target debt, reduced uncovered lines from twelve to ten, and exposed a
+  fuzz defect, but was rolled back for coverage-set substitution. The exact
+  combined transition now passes; standalone coverage substitution and an
+  unpreceded fuzz regression remain rejected; all frontier controls pass.
+Failures-or-discarded-approaches: Globally accepting smaller coverage counts
+  was rejected because coverage-only repairs could still trade one semantic
+  branch for another. The exception requires a real prior-category closure and
+  recognizes only governed strengthening transitions.
+Known-limitations: Coverage identity is still file/line rather than statement-
+  stable identity; comment-only line shifts remain acceptable only alongside a
+  proven cross-category Pareto improvement until PIPE-143 supplies stable
+  obligation identities.
+Next-safe-step: Let live Rung 28 finish from its restored frontier; apply the
+  corrected monotonic comparator from Rung 29 onward.
+
+Dev-Log: DL-20260810-019
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139az; strengthen optimizer/complexity evidence from
+  Rung 28 generated-code review.
+Goal: Prevent exponential complete-state enumeration from being certified as
+  a polynomial inferred solely from visible loop nesting.
+Assumptions: A variable-width left shift is an exponential fact only when its
+  result bounds a loop; bit-mask operations inside bounded work are not enough.
+Decisions: Detect shift-derived loop-bound identifiers; retain the explicit
+  `O(2^n * work-per-state)` label and basis; use exponent sentinel eight only
+  to select safe 1/2/4/8 executable inputs, never as an O(n^8) claim; advance
+  performance evidence policy to v5.
+Files-or-schemas: `agent_stage_structure.go` derives the growth class;
+  performance regression proves the label, basis, and bounded benchmark
+  requirement. No schema change.
+Validation: Rung 28 computes `assignments := 1 << Variables` and loops to that
+  value, while its benchmark fixes Variables at eight and varies only clauses.
+  The exact generic fixture is now exponential with 1/2/4/8 requirements;
+  boundary, reader, quadratic, and cubic performance controls pass.
+Failures-or-discarded-approaches: Treating every shift as exponential would
+  misclassify ordinary bitsets. Mapping exponential work onto a polynomial
+  exponent without an explicit label was rejected as false telemetry.
+Known-limitations: Structural preflight proves the benchmark workload depends
+  on its size variable but cannot yet prove that variable reaches the exact
+  shift-width field or that an instance is adversarially hard; coding-policy
+  v9 supplies that construction constraint and executable slope remains
+  supporting evidence rather than a proof of worst-case complexity.
+Next-safe-step: Observe the live Rung 28 under its compiled v4 detector, then
+  apply exponential performance v5 beginning with Rung 29.
+
+Dev-Log: DL-20260810-018
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ay; preseed recurring construction quality while
+  reviewing every rung's generated code.
+Goal: Prevent naive full-state enumeration and unused capability parameters
+  before later deterministic repair loops have to discover their cost.
+Assumptions: Combinatorial worst cases may be intrinsic, but blind complete
+  enumeration, misleading fixed-state benchmarks, and unused injected streams
+  are construction choices; governed memories remain advisory and cannot
+  discharge verification.
+Decisions: Advance coding-policy pack to v9; add a constraint-search lesson
+  gated to SAT/CNF/DPLL/backtracking vocabulary; refine command capability
+  guidance to accept only streams actually used and return errors to main.
+Files-or-schemas: `run_lessons.go` carries the versioned formulations and topic
+  gate; preseed tests prove SAT selection and the unused-diagnostic constraint.
+  No schema change.
+Validation: Rung 28's first candidate enumerates `1 << Variables` assignments,
+  permits 62 variables, benchmarks only clause count with Variables fixed at
+  eight, and passes an `errOut` writer that is never written. Both contextual
+  memory regressions and existing reranking/pollution controls pass.
+Failures-or-discarded-approaches: A SAT-specific implementation hint and an
+  arbitrary hard variable limit were rejected. The memory states primitive
+  search/resource/evidence facts and leaves task-compatible policy to planning.
+Known-limitations: Memory improves LLM construction but does not yet let static
+  complexity analysis label shift-bounded enumeration as exponential; that
+  deterministic detector remains the next refinement if the live verifier
+  misses it.
+Next-safe-step: Observe Rung 28's complexity and adversarial stages; add the
+  exponential structural fact only if current evidence fails to expose it.
+
+Dev-Log: DL-20260810-017
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ax; smart cost-aware planning during ladder ascent.
+Goal: Recognize a short SAT/constraint request as a correlated semantic state
+  space before selecting the planning model.
+Assumptions: Constraint representation, assignment consistency, search
+  termination, and clause satisfaction are coupled even when the requested
+  program is small; this warrants Terra planning but not Sol by itself.
+Decisions: Add one category containing constraint satisfaction, SAT/CNF,
+  DPLL, and backtracking vocabulary; preserve the global one-category cap so
+  synonyms cannot increase spend.
+Files-or-schemas: `agent_planning.go` extends semantic construction shape;
+  adaptive-route tests cover the exact generic CNF intent and synonym
+  saturation. No schema change.
+Validation: Rung 28's initial report records planning difficulty zero and
+  Luna-low for a CNF satisfiability solver. The exact semantic shape now scores
+  four, routes Terra-low, and a dense synonym request remains Terra-low.
+Failures-or-discarded-approaches: A rung-number override and unconditional Sol
+  planner were rejected; the category is reusable and capability-bounded.
+Known-limitations: The already-running Rung 28 binary compiled before this
+  change and remains useful observational evidence for Luna planning.
+Next-safe-step: Inspect whether Rung 28's generated plan/code misses constraint
+  invariants, then apply the category beginning with Rung 29.
+
+Dev-Log: DL-20260810-016
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139aw; make optimizer/complexity evidence robust without
+  multiplying low-value repair work.
+Goal: Benchmark the program surfaces whose growth callers observe and include
+  delegated private work in those surfaces' structural complexity.
+Assumptions: Private helpers are still fully visible to syntax and call-graph
+  analysis; executable measurement at an exported or command boundary includes
+  the cost of everything it composes.
+Decisions: Reuse the addressable-boundary predicate for performance targets;
+  propagate maximum local-callee exponent, label, and basis to a fixed point;
+  conservatively take the maximum for ambiguous local names.
+Files-or-schemas: `agent_performance.go` scopes benchmark targets;
+  `agent_stage_structure.go` propagates complexity; the performance regression
+  proves a private `strings.Fields` leaf makes exported `Parse` scalable while
+  only `Parse` owes measurement. No schema change.
+Validation: Rung 27 supplied structurally valid multi-size benchmarks for its
+  exported parser and interval counter, yet preflight reported three further
+  scalable cores consisting of wrappers/private record parsers. The new
+  boundary regression and reader, JSON, quadratic, and cubic controls pass.
+Failures-or-discarded-approaches: Dropping private functions from analysis
+  without call-graph propagation would falsely classify a thin exported
+  wrapper as constant. Requiring every private leaf benchmark was rejected as
+  redundant evidence and a source of repair/frontier inflation.
+Known-limitations: Local call identity remains name-based and ambiguous names
+  fail conservatively toward the highest cost. Cross-package callees require
+  the later type-aware repository map for precise propagation.
+Next-safe-step: Finish retained Rung 27 on its compiled v3 policy, then compare
+  Rung 28's first semantic frontier under boundary-scoped performance v4.
+
+Dev-Log: DL-20260810-015
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139av; deterministic file generation/layout and continued
+  ladder convergence.
+Goal: Prevent an initial multi-file turn from writing consumers or tests before
+  the source scaffolds they depend upon contain an implementation.
+Assumptions: The approved planner order is authoritative, but unrelated source
+  atoms must retain their concurrency; a package-only Go file is mechanically
+  distinguishable from materialized source.
+Decisions: Bind the deterministic layout to the tool executor; derive edges
+  from same-package test ownership and actual imports of earlier planned
+  packages; refuse only while the named prerequisite parses with zero
+  declarations, and provide the exact next path in the tool result.
+Files-or-schemas: `planned_layout.go` derives materialization prerequisites;
+  `agent_narration.go` enforces them before a write; `agent_execution.go` binds
+  the approved layout; focused fixtures cover test, consumer, completion, and
+  independent-source fan-out. No schema change.
+Validation: Rung 27 attempt one wrote `internal/intervals/intervals_test.go`
+  and `cmd/interval-count/main.go` while the imported library remained an
+  18-byte scaffold, then predictably failed on undefined `ReadInput`. The new
+  regression reproduces both forbidden edges, proves an unrelated package is
+  not serialized, and proves both writes unblock after source materialization;
+  focused layout tests pass.
+Failures-or-discarded-approaches: A strict total plan order was rejected because
+  it would discard safe source fan-out. Prompting and a preventive memory had
+  already stated the order and did not enforce it; the write boundary now does.
+Known-limitations: Dependency inference covers planned same-module Go imports
+  and test colocation. Generated indirection that hides a dependency until
+  type-checking remains the later assembly gate's responsibility.
+Next-safe-step: Let retained Rung 27 finish, then apply the mechanical graph
+  gate from Rung 28 onward and compare first-attempt assembly convergence.
+
+Dev-Log: DL-20260810-014
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139au; improve run data and contextual memory auditing.
+Goal: Make durable stage evidence say which memories the LLM prompt actually
+  received after surface-specific applicability, ranking, and bounding.
+Assumptions: The admitted/preselected cohort remains useful audit data, but it
+  must not be labeled `presented`; prompt construction and presentation
+  telemetry must share one selector to remain incapable of drifting.
+Decisions: Factor `selectedForSurface`; use it in context construction and
+  planning evidence; record the selection surface and focus byte count without
+  copying task text into telemetry.
+Files-or-schemas: `run_lessons.go` shares selection/evidence logic;
+  `agent_execution.go` records planning-specific evidence; the exact Rung 27
+  requirement fixture proves the equivalence lesson is absent from both prompt
+  context and reported `presented` revisions. No schema change.
+Validation: Rung 27's old report listed semantic-equivalence memory among four
+  planning lessons for interval counting. Direct context construction already
+  filtered it, proving outcome behavior was correct and telemetry was wrong.
+  Surface-specific evidence now agrees with the context; binding-positive,
+  interval-negative, repair reranking, arithmetic/protocol/compiler/command,
+  coordinator vet, and diff controls pass.
+Failures-or-discarded-approaches: Tightening the equivalence topic gate would
+  not repair false telemetry because the selector already made the right
+  decision. Duplicating filtering in the reporter would create the same drift
+  again; sharing the selected revision slice removes that possibility.
+Known-limitations: Attempt-level implementation/repair exposure is also present
+  in the durable prompt context manifest; the deterministic run report does not
+  yet summarize those manifests beside every transition.
+Next-safe-step: Continue retained Rung 27 and compare its actual context/output;
+  surface-correct planning evidence appears from Rung 28 onward.
+
+Dev-Log: DL-20260810-013
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139at; strengthen optimization/complexity evidence while
+  continuing the ladder.
+Goal: Reject benchmarks that advertise several sizes without changing the
+  measured workload or producing parseable numeric sub-benchmark labels.
+Assumptions: Generated benchmarks follow the requested range-over-size ladder;
+  recognizing three ordinary numeric label encodings is safer than treating an
+  arbitrary string conversion as numeric. Final executable evidence remains
+  authoritative after this structural preflight.
+Decisions: Derive sizes from the range literal, require the range value in a
+  numeric `b.Run` label, and require another use in the loop body to shape work;
+  state these requirements on both construction and repair surfaces.
+Files-or-schemas: `agent_performance.go` replaces all-integer literal counting
+  with workload-linked structural extraction; `agent_outstanding.go` and
+  `agent_execution.go` align prompts; performance fixtures cover a rejected
+  constant workload and accepted real cubic workload. No schema change.
+Validation: Rung 26's four benchmarks use `string(rune('0'+n))` and fixed
+  expressions, so 64/512 do not even produce numeric labels and no measured
+  input grows. The new regression is reported missing; real bounded, cubic,
+  quadratic-policy, shallow-benchmark, measured-growth, vet, and diff controls
+  pass.
+Failures-or-discarded-approaches: Merely rejecting rune label conversion would
+  still admit `strconv.Itoa(size)` around constant work. Label validity and
+  workload dependency are separate primitive facts and both are required.
+Known-limitations: Structural use proves the workload depends on size, not that
+  it grows by exactly that amount; the executable slope, fit, allocation, and
+  repeated-size evidence remain the stronger final check.
+Next-safe-step: Launch Rung 27 with performance preflight v3, binding-aware
+  planning/memory, addressable contracts, and escape-aware syntax cases.
+
+Dev-Log: DL-20260810-012
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139as; continue generic refinement during ladder ascent.
+Goal: Preserve the encoded-Unicode parser obligation without imposing JSON
+  escape syntax on every grammar that happens to consume a string.
+Assumptions: Direct non-ASCII input is meaningful for every text parser;
+  encoded Unicode is meaningful only when the accepted language mechanically
+  exposes an escape path. Local composition must propagate that capability
+  from a private parse-string helper to its public parser boundary.
+Decisions: Record primitive encoded-escape capability on produced functions;
+  derive it from recognized JSON/unquote calls or explicit Unicode-escape
+  syntax/diagnostics; close it transitively over the existing local call graph;
+  add the specialized case only when that fact is true.
+Files-or-schemas: `agent_stage_structure.go` derives and propagates the fact;
+  `agent_stage_cases.go` gates encoded-Unicode case synthesis; positive
+  transitive and negative no-escape grammar fixtures cover it. No schema change.
+Validation: Rung 26's Sol repair twice added
+  `TestUnicodeEscapeTextIsARegularExpression`, which correctly failed because
+  lambda notation has no `\\u` production. The new no-escape parser receives
+  no encoded case, while an outer parser composing an explicit Unicode-escape
+  helper still receives it and direct Unicode cannot discharge it. Focused
+  string/reader cases, coordinator vet, and `git diff --check` pass.
+Failures-or-discarded-approaches: Function names such as Parse are insufficient
+  applicability evidence; that was PIPE-139ak's overgeneralization. Requiring
+  a mechanically observed grammar capability preserves the useful JSON defect
+  detector without encoding JSON semantics into the general parser ladder.
+Known-limitations: Escape detection is conservative syntax/call-graph analysis;
+  an opaque third-party grammar may require a declared capability in a later
+  typed contract rather than inference from its body.
+Next-safe-step: Let retained Rung 26 finish on its old case policy, then apply
+  escape-aware cases and addressable contracts together from Rung 27.
+
+Dev-Log: DL-20260810-011
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ar; continue refining the pipeline while ascending.
+Goal: Prevent implementation decomposition from multiplying certification and
+  registry prose for private functions no external caller can address.
+Assumptions: Private helpers remain fully visible to executable and derived
+  evidence; omission of mandatory prose does not omit them from coverage,
+  mutation, fuzzing, effects, complexity, or composition analysis. An author
+  may still opt a private leaf into registration with an explicit directive.
+Decisions: Proactively require ordinary comments on exported/command
+  boundaries and main; require full semantic contracts and missing-atom
+  documentation only on exported/command boundaries. Advance the contract
+  scope evidence label to `addressable-boundary-v2`.
+Files-or-schemas: `agent_obligations.go`, `atom_documentation_ask.go`, and
+  `agent_stage_delivery.go` share the addressability rule; atom-registration
+  and contract fixtures now cover private pure helper exclusion. No schema
+  change.
+Validation: Rung 26's first green checkpoint generated a six-category frontier
+  containing 11 contracts and 14 helper comments, including three `expr`
+  marker methods. The new pure-helper fixture requires only exported `Run` and
+  classifies `normalize`/`render` as private implementation; existing exported
+  atom, command boundary, state-machine, contract, completeness, vet, and diff
+  controls pass.
+Failures-or-discarded-approaches: A complexity/line-count threshold was
+  rejected because compressed formatting and refactors make those syntactic
+  measures unstable. Package addressability is a semantic boundary the Go
+  compiler enforces and does not change when a helper grows by a line.
+Known-limitations: Private implementation reuse now requires explicit opt-in;
+  rebuilding a useful unexported helper once is cheaper than imposing registry
+  context and nineteen-field construction on every later run by default.
+Next-safe-step: Let the already compiled Rung 26 finish with its old broad
+  scope, then apply addressable-boundary v2 beginning with Rung 27.
+
+Dev-Log: DL-20260810-010
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139aq; refine every rung's workflow and generated code
+  while ascending for correctness, speed, and cost.
+Goal: Recognize compact binding/rewriting semantics before model selection and
+  prevent arbitrary representation strings from becoming false correctness
+  oracles.
+Assumptions: Binding and capture invariants are correlated semantic decisions
+  even in a short one-package task; when several representations are valid,
+  equivalence or a validated canonical form is the observable contract.
+Decisions: Add one Terra-capped semantic planning category rather than a
+  lambda-specific solution hint; add one cross-domain equivalence-test preseed
+  covering alpha-renaming, unordered values, and generated identifiers;
+  preserve independent-verification memory isolation.
+Files-or-schemas: `agent_planning.go` recognizes binding/term-rewriting shape;
+  preseed pack v8 adds `semantic-equivalence-tests` with a governed topic gate;
+  focused planning and memory-ranking controls cover both. No schema change.
+Validation: Rung 26's first generated test demanded `Lz_1.y y` for a reduction
+  whose correct capture-avoiding result was `Ly_1.y y_1`; Luna repaired the
+  test without changing correct substitution behavior. New tests prove the
+  semantic category starts at Terra, repeated synonyms remain capped there,
+  and the equivalence memory enters a matching context. Existing parser/exact
+  planning, memory pollution, coordinator vet, and `git diff --check` pass.
+Failures-or-discarded-approaches: Exact string comparison is not inherently
+  wrong when canonical spelling is part of the contract, so no broad rule
+  rejects string assertions mechanically. Construction gets the primitive
+  equivalence constraint; independent reviewers remain responsible for proving
+  whether a claimed canonicalizer is sound.
+Known-limitations: The live Rung 26 was compiled before this policy and planned
+  on Luna; its behavior remains observational evidence. Its repaired test still
+  asserts the implementation's chosen alpha-renaming rather than implementing
+  an alpha-equivalence comparator, which later independent review must flag.
+Next-safe-step: Continue retained Rung 26, inspect whether semantic review
+  catches the representation-specific test, then apply v8 from Rung 27 onward.
+
+Dev-Log: DL-20260810-009
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ap; continue refining the pipeline and ascending all
+  rungs while optimizing correctness, wall time, and model cost.
+Goal: Ensure construction and repair receive the same exponent-bounded
+  benchmark sizes that deterministic preflight and final verification enforce.
+Assumptions: Structural complexity is already computed before the outstanding
+  batch; its conservative exponent is the single source of truth for the size
+  ladder even when multiple scalable cores need different ladders.
+Decisions: Return typed function/size requirements from performance preflight;
+  retain the names-only compatibility helper for existing callers and tests;
+  state all three bands in the general construction constraint.
+Files-or-schemas: `agent_performance.go` adds typed benchmark requirements;
+  `agent_outstanding.go` renders per-core sizes; `agent_execution.go` removes
+  the universal linear ladder; a quadratic regression fixture covers the
+  instruction. No schema change.
+Validation: The Rung 25 report showed three atom-complexity passes/sendbacks
+  while its quadratic `Diff` was repeatedly told to construct 1/8/64/512.
+  The new fixture requires 1/4/16/64 in both the typed requirement and repair
+  text; focused real/measured/cubic/reader performance tests, coordinator vet,
+  and `git diff --check` pass.
+Failures-or-discarded-approaches: Changing only final verification was
+  insufficient: a running model can act only on its construction and repair
+  instructions, so an unrendered policy silently creates a convergence loop.
+Known-limitations: Rung 25 runs an already compiled v1-instruction binary and
+  cannot observe this correction; Rung 26 and later will. Cross-package opaque
+  call complexity still needs conservative propagation when evidence exposes
+  a concrete misclassification.
+Next-safe-step: Let retained Rung 25 close or time out without erasing it, then
+  launch Rung 26 on synchronized performance and memory-context policies.
+
+Dev-Log: DL-20260810-008
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ao; ensure contextually valuable memory injection at
+  each LLM-powered construction stage while ascending.
+Goal: Stop specialized governed preseeds from consuming the four-item context
+  merely because generic words overlap an unrelated requirement.
+Assumptions: Topic applicability can be bounded deterministically for the ten
+  governed preseed keys; learned repair observations retain the existing
+  evidence/ranking path and independent verification remains memory-free.
+Decisions: Filter specialized preseed families before word-overlap ranking;
+  retain general command/multi-file constraints and record omissions through
+  the existing bounded context mechanism.
+Files-or-schemas: `run_lessons.go` advances the preventive classifier to v3
+  and filters only versioned preseed keys through bounded topic predicates
+  before fuzzy ranking. A negative text-diff fixture and existing positive
+  arithmetic/protocol/compiler/command controls cover it. No schema change.
+Validation: The new text-diff fixture first showed import-shadowing in its four
+  memories. It now excludes arithmetic, import, and protocol advice while
+  retaining command capability injection; all positive relevance controls,
+  coordinator vet, and `git diff --check` pass.
+Failures-or-discarded-approaches: Rung 25's LCS diff requirement received exact
+  rational arithmetic and import-shadowing advice while both had no bearing on
+  its planned code, demonstrating that fuzzy ranking alone is insufficient.
+Known-limitations: Topic gates are deliberately bounded to governed preseeds;
+  learned observations still rely on evidence admission plus fuzzy ranking and
+  may require a later calibrated semantic index when enough outcomes exist.
+Next-safe-step: Compare Rung 25's v2 context/run outcome, then use classifier v3
+  on Rung 26.
+
+Dev-Log: DL-20260810-007
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139an; continue pipeline refinement and ladder ascent.
+Goal: Prevent a weaker global adversarial heuristic from reopening a boundary
+  already closed by function-scoped deterministic case evidence.
+Assumptions: Synthesized-case coverage is the more specific source for whether
+  a boundary input reached the function; the adversarial literal finder remains
+  useful only where that source still reports the corresponding shape owed.
+Decisions: Reconcile each boundary kind against `untriedCases`; fail closed to
+  the existing AST rule if case synthesis cannot be evaluated.
+Files-or-schemas: `agent_adversarial_review.go` reconciles each coarse boundary
+  token against function-scoped owed cases; a PIPE-104 fixture reproduces the
+  nil/empty-collection disagreement. No schema change.
+Validation: The new fixture first reproduced the exact false finding. It now
+  passes with all prior PIPE-104 AST discrimination controls, reader/parser
+  case tests, coordinator vet, and `git diff --check`.
+Failures-or-discarded-approaches: Rung 24 reached adversarial review after
+  closing coverage and mutation, then spent its final attempt on a false claim
+  that an empty collection was absent even though `TestSolve` passes nil under
+  the explicit `empty` case and asserts the returned error.
+Known-limitations: The reconciliation inherits synthesized-case coverage's
+  documented shallow equivalences; if that evidence cannot be computed, the
+  independent AST heuristic still fails closed rather than suppressing a gap.
+Next-safe-step: Launch Rung 25 with planning v7, performance v2, and reconciled
+  adversarial evidence; retain Rung 24 for before/after analysis.
+
+Dev-Log: DL-20260810-006
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139am; continue optimizing correctness, speed, and cost
+  while ascending.
+Goal: Retain meaningful empirical growth evidence without forcing
+  superlinear algorithms through input sizes selected for linear work.
+Assumptions: Four logarithmically spaced sizes with three repetitions remain
+  enough for the existing slope/fit check; the input span should shrink as the
+  structural exponent grows so the implied work span stays useful and bounded.
+Decisions: Use deterministic exponent bands rather than runtime calibration:
+  near-linear 1/8/64/512, quadratic 1/4/16/64, cubic-or-higher 1/2/4/8.
+Files-or-schemas: `agent_performance.go` advances performance policy to v2 and
+  uses one exponent-aware size function in structural preflight and executable
+  evidence; evidence records each core's required sizes. A cubic fixture proves
+  both halves. No schema change.
+Validation: The cubic fixture first failed because no exponent-aware policy
+  existed. It now accepts 1/2/4/8 with three measured repetitions and a cubic
+  slope; existing linear measurement, superlinear-discrimination, real bounded
+  benchmark, parser/reader performance tests, coordinator vet, and
+  `git diff --check` pass.
+Failures-or-discarded-approaches: Rung 24 generated 1/8/64/512 for an O(n^3)
+  exact `big.Rat` solver; the largest case implies over 134 million inner
+  eliminations before accounting for growing arbitrary-precision operands.
+Known-limitations: Structural exponents remain conservative approximations;
+  recursion and unrecognized opaque library work still require explicit
+  evidence and can be labeled unknown rather than inferred safely.
+Next-safe-step: Apply performance policy v2 beginning with Rung 25 and compare
+  benchmark wall time against Rung 24's retained 512-size series.
+
+Dev-Log: DL-20260810-005
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139al; continue ascending while optimizing correctness,
+  speed, and cost.
+Goal: Recognize compact exact-arithmetic state space before model spend and
+  surface the governed numeric-safety lesson when integer/rational work forbids
+  floating point.
+Assumptions: Exact linear algebra and rational arithmetic require correlated
+  pivot, normalization, singularity, and overflow decisions even when the
+  requirement is short and names no files.
+Decisions: Add one bounded semantic planning category and enrich the existing
+  checked-arithmetic lesson rather than creating a rung-specific solver hint.
+  Synonyms contribute once and semantic shape alone remains capped at Terra.
+Files-or-schemas: `agent_planning.go` adds one capped exact-arithmetic semantic
+  category; preseed pack v7 enriches checked arithmetic with exact rationals,
+  fraction normalization, checked intermediates, and arbitrary precision.
+  Focused routing/relevance tests were added. No schema change.
+Validation: Both new planning tests first failed at Luna/score zero. The exact
+  arithmetic memory fixture first showed the old formulation, then all new and
+  prior parser/routine/numeric routing tests passed; coordinator vet and
+  `git diff --check` pass.
+Failures-or-discarded-approaches: Rung 24 planning scored zero on a 442-byte
+  exact linear-system task, spent a 90-second zero-action Luna turn, and omitted
+  checked arithmetic while presenting protocol-callback guidance.
+Known-limitations: The live Rung 24 was launched from v6 before this change and
+  remains valid observational evidence; v7 takes effect on Rung 25.
+Next-safe-step: Compare Rung 24's old-binary convergence and generated numeric
+  semantics, then launch Rung 25 on v7.
+
+Dev-Log: DL-20260810-004
+Date: 2026-08-10
+Status: Complete
+Change-ID: None until a commit is authorized
+Request-or-TODO: PIPE-139ak; continue refining the pipeline and ascending the
+  ladder for correctness, speed, and cost.
+Goal: Make syntax-parser case synthesis distinguish encoded Unicode from direct
+  Unicode so a green example and generic non-ASCII test cannot hide rejection
+  of a valid escape form.
+Assumptions: A function that consumes a string through locally produced parse
+  calls is a syntax boundary even when its own body does not import a decoder.
+Decisions: Derive the obligation from call-graph/parser behavior rather than a
+  rung number or JSON-specific file name. Keep escaped Unicode a separate shape
+  from direct non-ASCII text because the implementation paths differ.
+Files-or-schemas: `agent_stage_cases.go` adds the call-graph-derived syntax
+  boundary and encoded-Unicode shape; its focused fixture and the existing
+  reader fixture were aligned with boundary-scoped verification. No schema
+  change.
+Validation: The new discrimination test first failed to compile because the
+  encoded shape did not exist, then passed after implementation. Focused string
+  and reader case suites, `go vet ./internal/coordinator`, and
+  `git diff --check` pass.
+Failures-or-discarded-approaches: Rung 23 independently builds, tests, and
+  matches its example, yet parser.go explicitly rejects `\\uXXXX`; existing
+  type-only string cases did not distinguish this syntax representation.
+Known-limitations: This establishes obligation discovery and source-level test
+  recognition, not a general grammar oracle. Other escape grammars still need
+  their own semantic cases when evidence exposes them.
+Next-safe-step: Launch Rung 24 with the accumulated policies and inspect both
+  its code and certification telemetry before continuing.
+
 Dev-Log: DL-20260810-003
 Date: 2026-08-10
 Status: Complete; checkpoint, not a feature
@@ -316,9 +1643,202 @@ Failures-or-discarded-approaches: The first launch never reached Go because the
   existed. Layout now preserves the validated plan order and labels it as
   dependency order in prompt context; a three-package regression proves the
   reusable sources remain ahead of their consumer.
+  Retained Rung 18, `20260810T063032Z-isolated-rung-18-3196643880`, ended after
+  20m09s and seven attempts. Its final three-package tree builds, keeps both
+  `fp` and `stats` pure, declares the requested generic Result composition,
+  passes its suite and hostile probes, and prints the exact mean transcript.
+  Certification exhausted the rung deadline while reducing semantic debt and
+  then working an exact path-coverage frontier; it never reached the 41-stage
+  final pass, so no atoms registered. Crucially, the new Pareto rule was live
+  exercised: one Terra repair reduced missing contracts 10 -> 4 and uncovered
+  lines 7 -> 6 with moved locations, and the checkpoint retained that progress
+  instead of rolling it back. The task is behaviorally accepted/certification
+  incomplete; its task is `failed` and run row still `running`, both retained
+  for PIPE-139r rather than manually rewritten.
+  Rung 19 validated dependency-ordered layout live: Luna-low wrote
+  `internal/order` before its `cmd/order` consumer and then both test files in
+  one turn; the resulting topological-sort command built, passed its generated
+  suite, and matched the acceptance transcript. Its first semantic frontier
+  nevertheless bundled seven correctness/evidence obligations with full
+  schema documentation for eight declarations, including the five unexported
+  methods implementing `heap.Interface`. The resulting 12.9 KiB comment patch
+  increased model/tool cost and introduced a behavior change during what
+  should have been compatible enrichment. Atom documentation is now deferred
+  while any correctness debt remains: transactional mechanical enrichment gets
+  the first opportunity at every verified checkpoint, with one LLM fallback
+  only when documentation is the sole remaining obligation. The same run's
+  durable journal showed nine rejected patch calls among its first 32, including
+  repeated otherwise-valid envelopes ending in a bare `***`. The patch parser
+  now treats that shorthand as `*** End Patch` only when it is the final
+  nonblank line, preventing it from becoming impossible source context without
+  weakening interior hunk matching. Its later mutation frontier showed a
+  related planning/code-style error: the generated `heap.Interface` methods
+  invented safe semantics for integer indexes the protocol never supplies,
+  adding branches, tests, and mutants unrelated to the requested graph order.
+  Governed preseed pack v4 adds a protocol-precondition lesson, selected at
+  interface/callback repair surfaces while remaining bounded with the other
+  preventive memories and excluded from independent verification.
+  Retained Rung 19, `20260810T065338Z-isolated-rung-19-380076017`, ended after
+  about 20 minutes and six attempts. The final candidate builds, all generated
+  tests pass, its command-core test asserts the exact `a/b/c/d` transcript,
+  and the implementation reduced duplicate-edge parsing from a linear scan of
+  each adjacency list to indexed membership. It closed changed-line coverage
+  and reached a concrete mutation frontier, then added the missing exclusive
+  upper-bound case. The run deadline expired before the 41-stage certification
+  ledger was emitted, so the task is `failed`, its durable run row remains
+  `running`, and no registration claim is made. This is behaviorally accepted
+  and certification incomplete; `final-tools.txt`, SQLite, and the worktree are
+  retained for review and PIPE-139r.
+  Rung 20's new binary proved documentation deferral immediately: after Terra's
+  first implementation, deterministic enrichment supplied the contracts and
+  the semantic frontier contained only one untried input class plus two fuzz
+  boundaries. No contract-prose repair was requested. Its journal also showed
+  a valid hunk-only patch rejected even though the tool arguments already held
+  its exact authorized path. The executor now supplies that redundant header
+  mechanically only when no in-band file header exists; explicit headers and
+  multi-file refusals retain their prior semantics.
+  Retained Rung 20, `20260810T071520Z-isolated-rung-20-3145578329`, completed
+  four attempts and all 41 stage evaluations in 14m24s. Thirty-seven stages
+  satisfied, atom optimization found no demonstrated avoidable hot-loop work,
+  both fuzz targets ran, all 12 viable mutants were killed, every changed line
+  executed, the exact acceptance transcript and seven hostile classes passed,
+  and two atoms plus one molecule registered. The sole failed gate was
+  atom-complexity even though `BenchmarkMatch`, `BenchmarkParse`, and
+  `BenchmarkRun` each carried 1/8/64/512 sub-benchmarks. The structural
+  preflight recognized their numeric literals, but the executable output parser
+  accepted only `/1` and rejected Go's idiomatic `/size=1` labels. It now
+  extracts sizes from direct, key/value, and nested numeric labels after
+  removing the CPU suffix, while retaining the 12-sample and 64x growth-span
+  requirements. Complexity and optimization are also recorded as their own
+  refinable gates rather than report-only or generic completeness labels.
+  Rung 21's first candidate then exposed a numeric-safety false negative. Its
+  grade-school multiplier accumulates digit products with
+  `result[position] += ...` into a `make([]int, ...)` result. The analyzer
+  already recognized that allocation as a signed-integer slice but checked
+  compound indexed writes only when the base was an integer map. Indexed map
+  and slice writes now share the same overflow-classification requirement; a
+  digit-array fixture proves the formerly invisible accumulation is reported.
+  The same run's next five-category repair was correctly rolled back after it
+  imported package `errors` beside a local `errors bytes.Buffer`, turning
+  `errors.New` and `errors.Is` into nonexistent buffer methods. Governed
+  preseed pack v5 adds an import-shadowing constraint: inspect parameter,
+  receiver, and local names before adding a package identifier, rename the
+  local capability/value, and compile before stacking later edits. A repair
+  context carrying the exact compiler shape proves this memory is selected.
   Relevance tests prove both are selected for a matching implementation task;
   the existing memory-surface policy still excludes them from independent
   verification and caps the combined context at four lessons.
+  Retained Rung 21, `20260810T073337Z-isolated-rung-21-2898818534`, ended after
+  20m03s and six attempts. Its final candidate builds, passes its suite, prints
+  the exact 40-digit product for two 20-digit operands, and survives all seven
+  hostile-input classes. Case synthesis discharged all six generated input
+  classes and changed-line coverage reached 48/48. Final certification failed
+  closed at atom mutation: 11 of 12 viable mutants were killed, while changing
+  the one-sided-zero shortcut from OR to AND survived because the suite tested
+  zero only as the left operand. The run therefore remains behaviorally
+  accepted/certification incomplete; task state is `paused`, the inconsistent
+  run row remains `running` for PIPE-139r, and SQLite, the worktree, and the
+  deterministic `final-tools.txt` report are retained. The next-run mutation
+  repair instruction now derives the smallest distinguishing operand truth
+  values or nearest boundary/arithmetic value and explicitly refuses unrelated
+  coverage work, preventing a named survivor from turning into nil-writer test
+  churn.
+  Retained Rung 22, `20260810T075628Z-isolated-rung-22-3314208852`, ended after
+  20m07s and seven attempts. Its final Huffman command builds, passes the
+  generated suite, prints exactly `224`, and survives all hostile-input probes.
+  Semantic refinement improved the implementation materially: it replaced a
+  recursively traversed allocated tree with the equivalent sum of heap merge
+  costs, removed unused child pointers, checked both merge and accumulated
+  `int64` overflow, and added the boundary test. Certification remained
+  incomplete because eight named changed lines were still uncovered when the
+  deadline expired. The task is `failed`, the run row remains `running`, and no
+  registration claim is made; SQLite, worktree, and `final-tools.txt` are
+  retained. Its first candidate also hardcoded process streams and produced
+  tests that did not capture stdout. Preseed pack v6 now ranks explicit
+  reader/writer injection for command tasks, and the coverage-only routing
+  family drops an exact line batch to Luna, may earn Terra once, and never
+  inherits or spends Sol capability from earlier broad semantic work.
+  Retained Rung 23, `20260810T081733Z-isolated-rung-23-1009605925`, ended after
+  20m10s and ten attempts. Its final command builds, passes its generated suite,
+  prints the exact canonical object, and survives the ladder's hostile probes,
+  but the old binary spent the semantic budget on thirteen full helper
+  contracts, thirty-three changed lines, and eight fuzz boundaries. The task
+  failed certification and registered nothing; SQLite, worktree, tool journal,
+  and the 332,152-byte `final-tools.txt` report are retained. Independent code
+  review found a stronger upstream failure: `parseString` explicitly rejected
+  every `\\uXXXX` escape even though those are valid JSON. Syntax-string case
+  synthesis now distinguishes encoded Unicode from direct non-ASCII text and
+  derives parser boundaries from local parse/decode/scan/token/lex call edges.
+  Full contract prose is separately bounded to observable boundaries and
+  registrable values, so private cursor plumbing no longer multiplies the
+  certification frontier.
+  Retained Rung 24, `20260810T084037Z-isolated-rung-24-660097467`, ended after
+  20m07s and nine attempts. Its final exact solver uses `math/big` integers and
+  rationals, passes direct integer/fractional/singular/empty/malformed tests,
+  prints the required `2 1`, and survives hostile probes. Coverage closed and
+  mutation found then killed a one-based row-reporting defect; certification
+  reached adversarial review before the deadline. The last sendback was a
+  verifier false positive: it claimed no empty collection test although
+  `TestSolve` explicitly passes nil as its `empty` case. Case-scoped evidence
+  now outranks that global literal heuristic. The run also supplied two cost
+  refinements for future binaries: exact rational/linear planning starts at
+  Terra with numeric-safety preseed v7, and performance policy v2 replaces the
+  inappropriate 1/8/64/512 cubic benchmark series with 1/2/4/8. The failed task,
+  still-running run row, SQLite, worktree, and 710,610-byte deterministic report
+  are retained; no registration claim is made.
+  Retained Rung 25,
+  `20260810T090608Z-isolated-rung-25-4275584171`, ended after 20m07s and eight
+  attempts. Its LCS implementation builds, all generated tests pass, the
+  command prints the exact `-a/+x/ b/ c` transcript, and hostile-input probes
+  pass. Independent review confirms an ordinary O(n*m) dynamic-programming LCS
+  with ordered diff emission, propagated scanner/writer failures, and a thin
+  command adapter. Certification did not converge: the already compiled
+  performance-v1 process repeatedly requested `BenchmarkDiff`, rejected one
+  repair that also reopened the `run` contract, and reached its deadline while
+  decomposing the same local frontier. The final tree contains both the
+  benchmark and the mechanically generated `run` contract, but they were not
+  fully reevaluated before the deadline. Task state is `failed`, the run row
+  remains `running`, and no registration claim is made; SQLite, worktree, all
+  live snapshots, and `final-tools.txt` are retained. Performance v2 now keeps
+  verifier and prompt sizes synchronized and uses 1/4/16/64 for this quadratic
+  shape, eliminating both the instruction disagreement and the costly 512x512
+  probe for future binaries.
+  Retained Rung 26,
+  `20260810T092724Z-isolated-rung-26-3514605658`, ended after 20m07s and nine
+  attempts. Its final lambda-calculus candidate builds, all retained tests
+  pass, it prints the exact normal form `a`, and hostile-input probes pass.
+  Independent code review confirms capture-avoiding substitution and bounded
+  divergence refusal, while noting compressed formatting and an exact
+  alpha-spelling assertion instead of an equivalence oracle. Certification was
+  dominated by two verifier-policy defects: eleven mandatory contracts plus
+  fourteen helper comments for private implementation machinery, and a
+  generated `\\uXXXX` fuzz case for a grammar with no escape production. Sol
+  repeatedly added the invalid test, rollback correctly preserved the working
+  checkpoint, and the deadline expired before final stages or registration.
+  Addressable-boundary contract scope v2 and escape-capability case synthesis
+  now remove both false frontiers. Review also found four constant-work
+  benchmarks with nonnumeric rune labels; performance preflight v3 now requires
+  numeric labels and actual size-shaped inputs. Task state is `failed`, the run
+  row remains `running`, and no registration claim is made; SQLite, worktree,
+  live reports, and `final-tools.txt` are retained.
+  Retained Rung 27,
+  `20260810T095149Z-isolated-rung-27-2789894508`, ended after 20m07s and six
+  attempts. Its interval-stabbing command builds, its full generated suite
+  passes independently, it prints the exact `2/0/1` result, and hostile-input
+  and Windows/ARM64 checks pass. The implementation sorts starts and ends once
+  and answers each closed-interval query with two binary searches, avoiding the
+  naive interval-by-query scan. Attempt six recorded 28/28 performed stages
+  satisfied through contracts, property/case tests, composition/control,
+  path coverage, integration, adversarial, platform, and acceptance; the
+  certification tail did not finish before the deadline, so the task is paused,
+  the run row remains running, and no registration claim is made. Attempt one
+  proved prompt-only dependency ordering insufficient by writing tests and a
+  command before its imported package scaffold; PIPE-139av now enforces actual
+  source edges while preserving independent fan-out. The first semantic
+  frontier also manufactured three private-helper benchmark obligations;
+  PIPE-139aw now propagates call-graph complexity and measures observable
+  boundaries. SQLite, worktree, seven live reports, and the 551,314-byte
+  `final-tools.txt` are retained.
   Rung 14 retained at
   `20260810T050858Z-isolated-rung-14-678584907` is behaviorally accepted but
   certification incomplete: the command builds, its restored-checkpoint suite
@@ -336,9 +1856,9 @@ Known-limitations: Receiver method calls are conservatively classified as
   materialization makes structural ownership deterministic; model-written file
   contents still land through the durable per-step tool journal rather than an
   untracked all-files provider call.
-Next-safe-step: Rerun isolated Rung 13 with semantic-frontier-preserving
-  no-change routing, then inspect receiver facts and registration at the first
-  full certification checkpoint.
+Next-safe-step: Continue with isolated Rung 28 under dependency-gated initial
+  materialization and boundary-scoped performance v4; preserve incomplete
+  Rungs 21-27 for later durable-checkpoint resume.
 
 Dev-Log: DL-20260809-030
 Date: 2026-08-09

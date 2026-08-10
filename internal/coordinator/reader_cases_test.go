@@ -22,8 +22,8 @@ type entry struct {
 	Amount int    ` + "`json:\"amount\"`" + `
 }
 
-// readEntries decodes the entries in a stream of JSON objects.
-func readEntries(input io.Reader) ([]entry, error) {
+// ReadEntries decodes the entries in a stream of JSON objects.
+func ReadEntries(input io.Reader) ([]entry, error) {
 	decoder := json.NewDecoder(input)
 	var entries []entry
 	for {
@@ -59,7 +59,7 @@ func TestReadEntries(t *testing.T) {
 		strings.Repeat("{\"name\":\"x\"}\n", 20000),
 		"x",
 	} {
-		_, _ = readEntries(strings.NewReader(input))
+		_, _ = ReadEntries(strings.NewReader(input))
 	}
 }
 `
@@ -104,7 +104,7 @@ import (
 )
 
 func TestReadEntries(t *testing.T) {
-	_, _ = readEntries(strings.NewReader("{\"name\":\"a\",\"amount\":1}"))
+	_, _ = ReadEntries(strings.NewReader("{\"name\":\"a\",\"amount\":1}"))
 }
 `)
 	owed, err := untriedCases(worktree)

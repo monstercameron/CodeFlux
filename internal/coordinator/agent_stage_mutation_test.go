@@ -411,6 +411,7 @@ func Max(values []int) int {
 	}
 	return maximum
 }
+
 `, true)
 	writeAttributionFile(t, worktree, "max_test.go", `package max
 import "testing"
@@ -424,4 +425,69 @@ func TestMax(t *testing.T) { if Max([]int{1, 3, 2}) != 3 { t.Fatal("wrong max") 
 	if got, _ := outcome.Evidence["mutations_equivalent_structural"].(int); got != 1 {
 		t.Fatalf("equivalent mutation count = %d, want 1: %+v", got, outcome.Evidence)
 	}
+}
+
+func TestEquivalentTerminalLoopUpdateIsClassified(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/terminal-update\n\ngo 1.26.0\n",
+	})
+	writeAttributionFile(t, worktree, "power.go", `package power
+func multiply(left, right int) int { return left * right }
+func Power(base int, exponent uint) int {
+    result := 1
+    for exponent > 0 {
+        if exponent&1 == 1 { result = multiply(result, base) }
+        exponent >>= 1
+        if exponent > 0 { base = multiply(base, base) }
+    }
+    return result
+}
+`, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	candidates := discoverASTMutationCandidates(worktree, "power.go", attribution)
+	var equivalent astMutationCandidate
+	outerEquivalent := ""
+	for _, candidate := range candidates {
+		switch candidate.Original {
+		case "if exponent > 0 { base = multiply(base, base) }":
+			equivalent = candidate
+		case "for exponent > 0 {":
+			outerEquivalent = candidate.EquivalentReason
+		}
+	}
+	if equivalent.EquivalentReason == "" {
+		t.Fatalf("dead final loop update remained a viable mutant: %+v", candidates)
+	}
+	if outerEquivalent != "" {
+		t.Fatalf("observable loop boundary was mislabeled equivalent: %s", outerEquivalent)
+	}
+}
+
+func TestEquivalentTerminalLoopUpdateAcceptsDivisionTowardZero(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/terminal-division\n\ngo 1.26.0\n",
+	})
+	writeAttributionFile(t, worktree, "power.go", `package power
+func multiply(left, right int) int { return left * right }
+func Power(base int, exponent int) int {
+    result := 1
+    for exponent > 0 {
+        if exponent%2 == 1 { result = multiply(result, base) }
+        exponent /= 2
+        if exponent > 0 { base = multiply(base, base) }
+    }
+    return result
+}
+`, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	candidates := discoverASTMutationCandidates(worktree, "power.go", attribution)
+	for _, candidate := range candidates {
+		if candidate.Original == "if exponent > 0 { base = multiply(base, base) }" {
+			if candidate.EquivalentReason == "" {
+				t.Fatalf("division-based dead final update remained viable: %+v", candidate)
+			}
+			return
+		}
+	}
+	t.Fatalf("division-based final guard was not discovered: %+v", candidates)
 }

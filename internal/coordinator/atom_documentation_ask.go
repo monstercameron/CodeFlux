@@ -26,9 +26,11 @@ import (
 // comment starting with its name", which is an ordinary Go doc comment and
 // not this.
 //
-// Only atoms are named. A composing function is not registered, and main is
-// not an atom at all, so asking either for nineteen fields of documentation
-// would spend a run's attempts on something registration would refuse anyway.
+// Only addressable atoms are named. A composing function is not registered,
+// main is not an atom, and a private leaf cannot be called by another package.
+// Private atoms may still opt in with authored documentation; proactively
+// asking every helper for nineteen fields makes decomposition create registry
+// debt faster than reusable surface.
 func atomsWithoutRegistrableDocumentation(
 	worktree string, functions []producedFunction,
 ) []string {
@@ -48,26 +50,27 @@ func atomsWithoutRegistrableDocumentation(
 		if !worthAdmitting(function) {
 			continue
 		}
+		if !function.Exported && !function.CommandBoundary {
+			continue
+		}
 		missing = append(missing, function.Name)
 	}
 	sort.Strings(missing)
 	return missing
 }
 
-// declarationsWithoutSemanticDocumentation is the wider contract-gate
-// population. Registration deliberately remembers only useful leaf atoms,
-// while contract agreement requires every produced non-entrypoint declaration
-// to state its semantics, including stateful methods, void procedures, and
-// composing functions. Mechanical enrichment must cover this wider set or the
-// model is still asked to author contract prose after the completion floor.
+// declarationsWithoutSemanticDocumentation is the contract-gate population.
+// It includes observable boundaries and useful value-producing leaf atoms,
+// while private implementation plumbing remains covered by derived facts and
+// executable evidence. This prevents decomposition from multiplying full
+// behavioral-type prose for cursor helpers that cannot be independently reused.
 func declarationsWithoutSemanticDocumentation(
 	worktree string, functions []producedFunction,
 ) []string {
 	documented := documentedDeclarationNames(worktree, functions)
 	var missing []string
 	for _, function := range functions {
-		if isTestScaffolding(function) || function.Name == "main" ||
-			function.Name == "init" || documented[function.Name] {
+		if !needsDeclaredSemanticContract(function) || documented[function.Name] {
 			continue
 		}
 		missing = append(missing, function.Name)

@@ -281,7 +281,7 @@ func (execution *AgentExecution) Run(
 			"steps":                     len(steps),
 			"prework_reuse":             preflight.evidence(),
 			"verified_memory":           verifiedMemory.evidence(),
-			"preventive_lessons":        preventiveLessons.evidence(),
+			"preventive_lessons":        preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
 			"llm_memory_surface_policy": llmMemoryPolicyEvidence(),
 		})
 
@@ -388,7 +388,7 @@ func (execution *AgentExecution) Run(
 	}
 	narrator := &narratingExecutor{
 		inner: tools, execution: execution, scope: scope, ctx: ctx,
-		worktree: scope.worktree,
+		worktree: scope.worktree, layout: fileLayout,
 	}
 	// The loop is rebuilt rather than mutated when the run escalates: the model
 	// is a dependency it is constructed with, and reaching in to swap it would
@@ -706,7 +706,12 @@ func (execution *AgentExecution) Run(
 			askedFingerprint = convergenceAsked
 			convergenceAsked = ""
 		}
-		decision := progress.record(gate, because, askedFingerprint)
+		// The durable gate names the combined verifier phase, while routing
+		// follows the actual unresolved categories. A coverage/benchmark tail
+		// must not inherit an expensive semantic rung merely because it was
+		// discovered by deterministic-refinement.
+		routingGate := routeGateForFrontier(gate, structuredRepairFacts)
+		decision := progress.record(routingGate, because, askedFingerprint)
 		threshold := exactFailureThreshold(gate, execution.settings.StallBeforeEscalation)
 		// A gate a project has pinned to a particular rung selects it for the
 		// attempt it is sending back, whatever the ladder has reached. It only
@@ -724,7 +729,7 @@ func (execution *AgentExecution) Run(
 			nextModel = decision.Escalated
 		}
 		for key, value := range observeAdaptiveRouting(
-			execution.settings, rung, nextModel, gate, progress.repeats,
+			execution.settings, rung, nextModel, routingGate, progress.repeats,
 			structuredRepairFacts,
 		) {
 			if structuredRepairFacts == nil {
@@ -909,6 +914,9 @@ func (execution *AgentExecution) Run(
 		}
 		context := selection.Items
 		context = append(context, fileLayout.contextItem())
+		if ready := fileLayout.readyScaffoldContext(scope.worktree); ready.Path != "" {
+			context = append(context, ready)
+		}
 		// What this project has already built and already got wrong, put in
 		// front of the run before it plans rather than reported to it after it
 		// has finished. Gathered once above; shaped here into the decision the
@@ -2503,7 +2511,7 @@ const neutralStyleDirective = `Write complete, working code.
 - Match the conventions already in the repository: its naming, its error handling, its comment density.
 - Prefer the clearest expression of the task over the shortest or the cleverest.
 - Choose data structures from the operations the requirement needs. Do not repeatedly sort, compile patterns, or scan a collection for invariant membership inside a loop when that work can be performed once. Preallocate output when a trustworthy bound is already known; do not guess a large capacity.
-- For every core function whose work scales with a slice, string, map, numeric loop bound, or repeated input, add Benchmark<Name> using numeric sub-benchmarks at sizes 1, 8, 64, and 512. Build inputs before the timer, call b.ReportAllocs, keep the result observable, and benchmark the core rather than process startup. The benchmark is evidence, not a target: never weaken semantics to improve it.
+- For every core function whose work scales with a slice, string, map, numeric loop bound, or repeated input, add Benchmark<Name> using four numeric sub-benchmarks. Keep the implied work bounded: use 1, 8, 64, 512 for near-linear work, 1, 4, 16, 64 for quadratic work, and 1, 2, 4, 8 for cubic-or-higher work. Encode labels with strconv.Itoa(size) or fmt.Sprintf("%d", size), and make size shape the prepared input; changing only the label is not growth evidence. Build inputs before the timer, call b.ReportAllocs, keep the result observable, and benchmark the core rather than process startup. The benchmark is evidence, not a target: never weaken semantics to improve it.
 - Keep command integration tests fast and bounded. Build a command once per test package and reuse the binary, or test most cases through an importable core plus one representative command boundary. Do not invoke go run separately for every test case.
 - Change an existing file with apply-patch, not by rewriting it. Write the patch as "*** Update File: <path>", then "@@", then the lines to remove prefixed "-", the lines to add prefixed "+", and enough unprefixed context to identify one location. One apply-patch call changes exactly one file: when production code and tests both need edits, issue a separate call for each file. Use the whole-file tool to create a file, and to replace one only when most of it is genuinely changing.
 

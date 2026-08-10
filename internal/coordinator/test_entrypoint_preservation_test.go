@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestProposedGoSyntaxRejectsASecondCompilationUnit(t *testing.T) {
+	invalid := "package regex\nfunc Compile() {}\npackage regex\nfunc TestCompile() {}\n"
+	if got := proposedGoSyntaxError("internal/regex/regex.go", invalid); got == "" {
+		t.Fatal("a second package clause was accepted at the write boundary")
+	}
+	valid := "package regex\nfunc Compile() {}\n"
+	if got := proposedGoSyntaxError("internal/regex/regex.go", valid); got != "" {
+		t.Fatalf("valid Go was refused: %s", got)
+	}
+	if got := proposedGoSyntaxError("notes.txt", "not Go"); got != "" {
+		t.Fatalf("non-Go content was syntax checked: %s", got)
+	}
+}
+
 func TestRemovedGoTestEntrypointsReportsOnlyLostEntrypoints(t *testing.T) {
 	before := `package sample
 func TestKept(t *testing.T) {}

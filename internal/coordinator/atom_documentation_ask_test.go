@@ -50,7 +50,7 @@ func TestAnUndocumentedAtomIsNamedSoItCanBeRegistered(t *testing.T) {
 // set. main is not an atom, and a composing function is registered by the
 // molecule stage on its own terms, so asking either for it spends attempts on
 // documentation registration would refuse anyway.
-func TestMainAndComposingFunctionsAreNotAsked(t *testing.T) {
+func TestPrivateLeafMainAndComposingFunctionsAreNotAsked(t *testing.T) {
 	worktree := testedNamesFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/atoms\n\ngo 1.26.0\n",
 		"main.go": "package main\n\nimport \"fmt\"\n\n" +
@@ -74,8 +74,8 @@ func TestMainAndComposingFunctionsAreNotAsked(t *testing.T) {
 			t.Error("a composing function is the molecule stage's business")
 		}
 	}
-	if len(missing) != 1 || missing[0] != "leaf" {
-		t.Errorf("only the leaf should be asked, got %v", missing)
+	if len(missing) != 0 {
+		t.Errorf("private or composing implementation details were asked for registration: %v", missing)
 	}
 }
 

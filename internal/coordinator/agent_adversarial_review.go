@@ -584,6 +584,12 @@ func findUncheckedBoundaries(
 	if len(trees) == 0 {
 		return nil
 	}
+	// Case synthesis is function-scoped and therefore stronger than this
+	// suite-wide literal heuristic. When it successfully establishes that the
+	// corresponding edge was tried, this finder may not reopen the obligation
+	// merely because the test used an equivalent spelling (for example nil for
+	// an empty read-only slice).
+	owedCases, owedErr := untriedCases(worktree)
 
 	var findings []adversarialFinding
 	// Which edges are worth asking about comes from what the produced
@@ -592,6 +598,9 @@ func findUncheckedBoundaries(
 	// parameter anywhere — a finding that was true, unactionable, and had
 	// nothing to do with the code under review.
 	for _, edge := range edgesWorthChecking(functions) {
+		if owedErr == nil && !boundaryCaseIsOwed(edge.token, owedCases) {
+			continue
+		}
 		tried := false
 		for _, tree := range trees {
 			if literalTokenPresent(tree, edge.token) {
@@ -630,6 +639,43 @@ func findUncheckedBoundaries(
 		})
 	}
 	return findings
+}
+
+// boundaryCaseIsOwed projects the richer synthesized shapes onto the five
+// coarse tokens the adversarial boundary finder understands. Unknown shapes
+// do not match, preserving the literal finder's fail-closed behavior for a
+// boundary case the synthesizer did not classify.
+func boundaryCaseIsOwed(token string, owed map[string][]atomCase) bool {
+	for _, cases := range owed {
+		for _, candidate := range cases {
+			switch token {
+			case `nil`:
+				if strings.TrimSpace(candidate.Shape) == "nil" {
+					return true
+				}
+			case `{}`:
+				if shape, ok := compositeShapeSignature(candidate.Shape); ok &&
+					shape.cardinality == "none" {
+					return true
+				}
+			case `""`:
+				if shape, ok := stringShapeSignature(candidate.Shape); ok &&
+					shape == stringShapeEmpty {
+					return true
+				}
+			case `-1`:
+				if shape, ok := integerShapeSignature(candidate.Shape); ok &&
+					shape == integerShapeNegative {
+					return true
+				}
+			case `0`:
+				if strings.TrimSpace(candidate.Shape) == "0" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // anyReturnsError reports whether the produced code can fail at all.

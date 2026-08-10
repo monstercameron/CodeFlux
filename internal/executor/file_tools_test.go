@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,4 +90,24 @@ func TestTheToolSaysWhatItTakes(t *testing.T) {
 		return
 	}
 	t.Fatal("the catalog declares no write tool")
+}
+
+func TestPatchWorktreeFileUsesAuthorizedPathWhenEnvelopeOmitsHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(path, []byte("package main\n\nfunc old() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := patchWorktreeFile(path, "@@\n-func old() {}\n+func new() {}\n")
+	if err != nil {
+		t.Fatalf("authorized-path fallback rejected valid hunks: %v", err)
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !strings.Contains(string(got), "func new() {}") ||
+		strings.Contains(string(got), "func old() {}") {
+		t.Fatalf("patch result = %q; tool result = %q", got, result)
+	}
 }

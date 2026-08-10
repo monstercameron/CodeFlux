@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/pipeline"
@@ -91,6 +92,127 @@ func TestFuzzFrontierKeepsTheEarnedSemanticRung(t *testing.T) {
 	if decision.Routed != "" || tracker.currentModel() != settings.ModelLadder[2] {
 		t.Fatalf("fuzz repair discarded its earned semantic rung: %+v on %s",
 			decision, tracker.currentModel())
+	}
+}
+
+func TestCoverageOnlyDropsAfterSemanticEscalationAndMayEarnOnlyTerra(t *testing.T) {
+	settings := escalationSettings(2)
+	tracker := newConvergence(settings)
+	const semanticFinding = "the same semantic defect"
+	tracker.record("adversarial-review", semanticFinding, semanticFinding)
+	if decision := tracker.record("adversarial-review", semanticFinding, semanticFinding); decision.Escalated != settings.ModelLadder[2] {
+		t.Fatalf("semantic work did not earn Sol: %+v", decision)
+	}
+
+	const coverage = "eight changed lines are uncovered"
+	decision := tracker.record("path-coverage", coverage, coverage)
+	if decision.Routed != settings.ModelLadder[0] {
+		t.Fatalf("coverage-only repair inherited Sol: %+v", decision)
+	}
+	decision = tracker.record("path-coverage", coverage, coverage)
+	if decision.Escalated != settings.ModelLadder[1] {
+		t.Fatalf("repeated unchanged coverage did not earn Terra: %+v", decision)
+	}
+	tracker.record("path-coverage", coverage, coverage)
+	decision = tracker.record("path-coverage", coverage, coverage)
+	if decision.Escalated != "" || tracker.currentModel() != settings.ModelLadder[1] {
+		t.Fatalf("coverage repair escaped its Terra ceiling: %+v on %s", decision, tracker.currentModel())
+	}
+}
+
+func TestCombinedRefinementRoutesFromItsRemainingFrontier(t *testing.T) {
+	tests := []struct {
+		name       string
+		categories any
+		want       string
+	}{
+		{
+			name: "benchmark and coverage tail",
+			categories: []string{
+				"atom-complexity", "coverage", "path-coverage",
+			},
+			want: "path-coverage",
+		},
+		{
+			name:       "documentation tail",
+			categories: []any{"completeness", "documentation"},
+			want:       "case-synthesis",
+		},
+		{
+			name:       "contract work remains semantic",
+			categories: []string{"contracts", "coverage"},
+			want:       "deterministic-refinement",
+		},
+		{
+			name:       "fuzz repair remains semantic",
+			categories: []string{"atom-fuzz-repair", "coverage"},
+			want:       "deterministic-refinement",
+		},
+		{
+			name:       "missing telemetry fails safe",
+			categories: nil,
+			want:       "deterministic-refinement",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			facts := map[string]any{}
+			if test.categories != nil {
+				facts["repair_categories"] = test.categories
+			}
+			if got := routeGateForFrontier("deterministic-refinement", facts); got != test.want {
+				t.Fatalf("route gate = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestCombinedCoverageTailDropsFromSolToTheCheapRoute(t *testing.T) {
+	settings := escalationSettings(2)
+	tracker := newConvergence(settings)
+	const semanticFinding = "the same semantic defect"
+	tracker.record("adversarial-review", semanticFinding, semanticFinding)
+	if decision := tracker.record("adversarial-review", semanticFinding, semanticFinding); decision.Escalated != settings.ModelLadder[2] {
+		t.Fatalf("semantic setup did not reach Sol: %+v", decision)
+	}
+
+	gate := routeGateForFrontier("deterministic-refinement", map[string]any{
+		"repair_categories": []string{"atom-complexity", "coverage", "path-coverage"},
+	})
+	decision := tracker.record(gate, "one benchmark and twelve lines", "same tail")
+	if decision.Routed != settings.ModelLadder[0] {
+		t.Fatalf("combined coverage tail routed to %q, want Luna: %+v", decision.Routed, decision)
+	}
+}
+
+func TestNoValidChangeRoutesByExecutionReliabilityWithoutChangingTheFrontier(t *testing.T) {
+	settings := escalationSettings(3)
+	tracker := newConvergence(settings)
+	facts := map[string]any{
+		"attempt_execution_outcome": "limit-reached-no-valid-change",
+		"attempt_tool_calls":        6,
+		"attempt_worktree_changed":  false,
+	}
+	routingGate := routeGateForFrontier("integration-tests", facts)
+	if routingGate != "implementation-no-valid-change" {
+		t.Fatalf("routing gate = %q", routingGate)
+	}
+	decision := tracker.record(routingGate, "the tests do not pass", "repair the stale test expectations")
+	if decision.Escalated != settings.ModelLadder[1] {
+		t.Fatalf("no-valid-change attempt did not escalate once: %+v", decision)
+	}
+	if !strings.Contains(decision.Why, "1 time") {
+		t.Fatalf("no-valid-change rationale lost the immediate threshold: %+v", decision)
+	}
+}
+
+func TestLandedIntegrationProgressKeepsItsSemanticRoutingGate(t *testing.T) {
+	facts := map[string]any{
+		"attempt_execution_outcome": "completed",
+		"attempt_worktree_changed":  true,
+	}
+	if got := routeGateForFrontier("integration-tests", facts); got != "integration-tests" {
+		t.Fatalf("landed integration repair routed as %q", got)
 	}
 }
 
