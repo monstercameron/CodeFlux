@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -58,7 +57,11 @@ func materializePlannedLayout(
 	if len(paths) == 0 {
 		return plannedLayout{}, fmt.Errorf("planned layout contains no writable Go file")
 	}
-	sort.Strings(paths)
+	// Preserve the planner's validated dependency order. Alphabetically sorting
+	// this list put cmd/ consumers ahead of reusable packages even when the
+	// plan correctly ordered those packages first; Rung 18 then followed the
+	// contradictory layout context, wrote the command first, and hallucinated
+	// patches against dependency scaffolds that had not been implemented.
 
 	packages := map[string]string{}
 	for _, path := range paths {
@@ -190,7 +193,7 @@ func goPackageIdentifier(value string) string {
 func (layout plannedLayout) contextItem() agentloop.RepositoryContextItem {
 	var text strings.Builder
 	text.WriteString("This is the deterministic file-layout contract derived from the approved plan. ")
-	text.WriteString("Write each behavior only in these paths. Source and tests in one directory use the same package. Every listed file must contain a complete, compiling contribution before validation.\n")
+	text.WriteString("Write each behavior only in these paths. Source and tests in one directory use the same package. The list is in dependency order: implement earlier reusable source before later consumers and tests. Every listed file must contain a complete, compiling contribution before validation.\n")
 	for _, file := range layout.Files {
 		kind := "source"
 		if file.Test {

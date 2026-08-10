@@ -537,7 +537,8 @@ func refinementGateFamily(gate string) string {
 	switch gate {
 	case "adversarial", "adversarial-review", "deterministic-refinement",
 		"failure-handling", "global-invariants", "anti-patterns",
-		"acceptance-overfit", "atom-mutation", "path-coverage":
+		"acceptance-overfit", "atom-fuzz", "atom-fuzz-target",
+		"atom-fuzz-repair", "atom-mutation", "path-coverage":
 		return semanticRepair
 	default:
 		return mechanicalRepair

@@ -70,10 +70,13 @@ func (work outstanding) any() bool { return work.instruction != "" }
 
 // semanticFrontierRegression compares proof obligations as a set, not as the
 // last gate name. A candidate may replace the checkpoint only when it
-// preserves every closed category and, for changed-line coverage, reduces the
-// exact uncovered-location set. This rejects the coverage/integration cycles
-// where each individual attempt looks locally actionable while the run moves
-// sideways or backward.
+// preserves every closed category and makes strict progress on at least one
+// frontier dimension. Exact changed-line subset reduction is preferred. A
+// candidate may replace uncovered locations without increasing their count
+// when it also permanently closes an obligation category; rejecting that
+// Pareto improvement made Rung 16 roll back four closed semantic categories
+// merely because two newly documented lines replaced two old uncovered lines.
+// A sideways coverage-only edit is still rejected, as is any category reopen.
 func semanticFrontierRegression(previous, candidate outstanding) []string {
 	if !previous.any() {
 		if candidate.any() {
@@ -107,11 +110,35 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 	}
 	if previous.coverageFingerprint != "" &&
 		!fingerprintSubset(candidate.coverageFingerprint,
-			previous.coverageFingerprint) {
+			previous.coverageFingerprint) &&
+		!(closedObligationCategory(previous, candidate) &&
+			fingerprintCardinality(candidate.coverageFingerprint) <=
+				fingerprintCardinality(previous.coverageFingerprint)) {
 		reasons = append(reasons,
 			"changed-line coverage debt did not shrink as a set")
 	}
 	return reasons
+}
+
+func closedObligationCategory(previous, candidate outstanding) bool {
+	prior := stringSet(previous.blockingCategoryNames)
+	current := stringSet(candidate.blockingCategoryNames)
+	for category := range current {
+		if !prior[category] {
+			return false
+		}
+	}
+	return len(current) < len(prior)
+}
+
+func fingerprintCardinality(fingerprint string) int {
+	count := 0
+	for _, item := range strings.Split(fingerprint, "\x00") {
+		if item != "" {
+			count++
+		}
+	}
+	return count
 }
 
 // evidenceStrengtheningTransition distinguishes a reopened obligation from a

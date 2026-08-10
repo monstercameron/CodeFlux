@@ -77,3 +77,26 @@ func TestPlannedLayoutInjectsOnlyBoundedFileResponsibility(t *testing.T) {
 		t.Fatal("layout context duplicated the behavior plan")
 	}
 }
+
+func TestPlannedLayoutPreservesDependencyOrder(t *testing.T) {
+	worktree := t.TempDir()
+	steps := []agentloop.PlanStep{
+		{ID: "library", Kind: agentloop.StepKindEdit, SummaryRedacted: "implement reusable result", ExpectedFiles: []string{"fp/result.go"}},
+		{ID: "domain", Kind: agentloop.StepKindEdit, SummaryRedacted: "implement statistics", ExpectedFiles: []string{"stats/mean.go"}},
+		{ID: "command", Kind: agentloop.StepKindEdit, SummaryRedacted: "compose the command", ExpectedFiles: []string{"cmd/mean/main.go"}},
+	}
+	layout, err := materializePlannedLayout(worktree, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"fp/result.go", "stats/mean.go", "cmd/mean/main.go"}
+	for index, path := range want {
+		if layout.Files[index].Path != path {
+			t.Fatalf("layout order = %+v, want dependency order %v", layout.Files, want)
+		}
+	}
+	context := layout.contextItem().ContentRedacted
+	if strings.Index(context, "fp/result.go") > strings.Index(context, "cmd/mean/main.go") {
+		t.Fatalf("context reordered consumer before dependency:\n%s", context)
+	}
+}

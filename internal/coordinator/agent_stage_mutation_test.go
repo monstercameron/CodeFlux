@@ -398,3 +398,30 @@ func TestEvaluate(t *testing.T) { if !Evaluate(1) { t.Fatal("bad") } }
 		t.Fatalf("atom mutation candidates = %+v", candidates)
 	}
 }
+
+func TestEquivalentMaxBoundaryMutationIsClassifiedNotFailed(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/equivalent\n\ngo 1.26.0\n",
+	})
+	writeAttributionFile(t, worktree, "max.go", `package max
+func Max(values []int) int {
+	maximum := values[0]
+	for _, value := range values[1:] {
+		if value > maximum { maximum = value }
+	}
+	return maximum
+}
+`, true)
+	writeAttributionFile(t, worktree, "max_test.go", `package max
+import "testing"
+func TestMax(t *testing.T) { if Max([]int{1, 3, 2}) != 3 { t.Fatal("wrong max") } }
+`, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	outcome := (&AgentExecution{}).checkMutations(t.Context(), worktree, attribution)
+	if !outcome.Skipped || outcome.Held {
+		t.Fatalf("equivalent mutant was graded as a viable defect: %+v", outcome)
+	}
+	if got, _ := outcome.Evidence["mutations_equivalent_structural"].(int); got != 1 {
+		t.Fatalf("equivalent mutation count = %d, want 1: %+v", got, outcome.Evidence)
+	}
+}

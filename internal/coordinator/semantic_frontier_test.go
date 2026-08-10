@@ -51,6 +51,30 @@ func TestSemanticFrontierAcceptsStrictProgress(t *testing.T) {
 	}
 }
 
+func TestSemanticFrontierAcceptsStableCoverageCountWhenCategoryCloses(t *testing.T) {
+	previous := outstanding{
+		instruction:           "close contracts and coverage",
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"contracts", "path-coverage"},
+		coverageFingerprint:   "main.go:10\x00main.go:11",
+	}
+	candidate := outstanding{
+		instruction:           "cover the remaining generated lines",
+		blockingCategories:    1,
+		blockingCategoryNames: []string{"path-coverage"},
+		coverageFingerprint:   "main.go:30\x00main.go:31",
+	}
+	if reasons := semanticFrontierRegression(previous, candidate); len(reasons) != 0 {
+		t.Fatalf("category-closing Pareto improvement was rejected: %v", reasons)
+	}
+
+	sideways := candidate
+	sideways.coverageFingerprint = "main.go:40\x00main.go:41"
+	if reasons := semanticFrontierRegression(candidate, sideways); len(reasons) == 0 {
+		t.Fatal("coverage-only location substitution replaced the better checkpoint")
+	}
+}
+
 func TestSemanticFrontierAcceptsFuzzTargetBecomingAReproducibleDefect(t *testing.T) {
 	previous := outstanding{
 		instruction:           "write a fuzz target",

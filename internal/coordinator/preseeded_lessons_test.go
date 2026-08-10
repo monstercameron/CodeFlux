@@ -107,3 +107,15 @@ func TestCheckedArithmeticPreseedRanksIntoNumericImplementationContext(t *testin
 		t.Fatalf("numeric task omitted checked-arithmetic memory: %#v", items)
 	}
 }
+
+func TestCheckedArithmeticPreseedNormalizesTotalsAndAggregates(t *testing.T) {
+	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
+	scope.requirement = "return per-name totals and the overall total from entries"
+	execution.ensurePreseededLessons(t.Context(), scope)
+	flight := execution.loadPreventiveLessons(t.Context(), scope)
+	items := flight.contextItemsForSurface(memorySurfaceImplementation, scope.requirement)
+	if len(items) != 1 || !strings.Contains(items[0].ContentRedacted,
+		"integer sum, mean, average, accumulation, or aggregation") {
+		t.Fatalf("total/aggregate vocabulary omitted arithmetic memory: %#v", items)
+	}
+}

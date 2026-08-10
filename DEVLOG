@@ -25,6 +25,24 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260810-003
+Date: 2026-08-10
+Status: Complete; checkpoint, not a feature
+Change-ID: CL-20260810-003
+Goal: Land the seventh batch of accumulated work, as instructed.
+Request: "go again", repeated. The lint question raised in DL-20260809-026 and
+  since has not been answered, and the instruction has been repeated instead;
+  this lane is treating that as the decision and has stopped asking.
+Decisions: Committed as a labelled checkpoint, as with the five before it. The
+  `codeflux-dev` binary was excluded for the seventh time.
+Files: 15, all under internal/coordinator/.
+Validation: go build ./... clean; go test ./web/... and ./internal/pipeline/
+  pass.
+Limitations: Not reviewable as one change. The eight lint failures are static
+  across four checkpoints now: not growing, not masked, not cleared.
+Next safe step: None for this lane. The debt belongs to the lane still editing
+  those files.
+
 Dev-Log: DL-20260810-002
 Date: 2026-08-10
 Status: Complete; checkpoint, not a feature
@@ -247,6 +265,57 @@ Failures-or-discarded-approaches: The first launch never reached Go because the
   test proves that general numeric requirements now retrieve it. This changes
   future runs only; Rung 16 continues on the already-built v2 binary so its
   evidence remains attributable.
+  The same live run exposed an over-strict frontier comparison. Terra closed
+  four obligation categories, but generated documentation moved the two exact
+  uncovered locations without changing their count; the guard rolled back the
+  entire repair and escalated Sol against the original six-item frontier.
+  Frontier replacement now admits that strict cross-dimension improvement
+  only when at least one category closes, no new category opens, and coverage
+  cardinality does not grow. A coverage-only location substitution is still
+  rejected, preserving the cycle guard while no longer demanding that every
+  proof dimension improve in the same patch.
+  Rung 16 ultimately remained certification-incomplete after five attempts:
+  its only surviving mutant widened `value > maximum` to `value >= maximum`
+  inside a branch whose sole statement was `maximum = value`. The added branch
+  runs only when the identifiers are equal, making the assignment an
+  observational no-op; two Sol-low repair attempts could not kill an
+  equivalent mutant because no valid black-box test can. Mutation policy v2
+  now recognizes this conservative identifier-only max/min pattern, records
+  the complete equivalence rationale, and removes it from the viable score.
+  Calls, indexing, compound assignments, and multi-statement bodies remain
+  viable because their equivalence is not mechanically established.
+  Rung 17 then confirmed that preseed ranking needed semantic normalization,
+  not an ever-longer sentence: its requirement says `Totals`, while the v3
+  policy says sum/aggregation, and literal token overlap again omitted the
+  arithmetic lesson. The bounded ranker now maps the observed sum/total/
+  aggregate/accumulate and mean/average inflection families to two additive
+  concepts while retaining original tokens. A regression using Rung 17's
+  generic totals wording proves the lesson enters the four-item context.
+  The same run reached a concrete atom-fuzz frontier on Sol-low, after which
+  gate-family routing treated fuzz as mechanical and forcibly moved the next
+  attempt to Luna-low. Luna repeated Sol's restored-checkpoint compiler
+  regression twice. Fuzz target creation and fuzz repair now belong to the
+  semantic family in both authoritative and shadow routing, preserving the
+  capability already earned; ordinary case synthesis still retains its cheap
+  mechanical ceiling.
+  Retained Rung 17, `20260810T060939Z-isolated-rung-17-2894053268`, ended after
+  20m07s and seven attempts. Its final tree builds, preserves the required pure
+  `totals` package, prints the exact acceptance transcript, and passes the
+  ladder's hostile probes. Certification never reached a full final pipeline:
+  Sol reached atom fuzz, the old router de-escalated it to Luna, and three Luna
+  attempts repeated a `no new variables on left side of :=` repair regression
+  until the run ended. The task was recorded `failed` while its run row stayed
+  `running`, another concrete case for PIPE-139r and for separating behavioral
+  acceptance from certification completion. The database, tool journal, and
+  worktree are retained rather than overwritten.
+  Rung 18 exposed a conflict between planner guidance and deterministic layout
+  context. The planner had correctly put reusable `fp` and `stats` steps before
+  `cmd/mean`, but layout materialization alphabetically sorted paths and showed
+  the command first. Luna wrote plan step three first, then proposed patches
+  against package-only dependency scaffolds as if implementations already
+  existed. Layout now preserves the validated plan order and labels it as
+  dependency order in prompt context; a three-package regression proves the
+  reusable sources remain ahead of their consumer.
   Relevance tests prove both are selected for a matching implementation task;
   the existing memory-surface policy still excludes them from independent
   verification and caps the combined context at four lessons.

@@ -74,6 +74,10 @@ type astMutationCandidate struct {
 	Why      string
 	Original string
 	Mutated  string
+	// EquivalentReason is non-empty only for a mechanically proven structural
+	// no-op. Such a candidate remains visible in evidence but is never scored
+	// as a defect a black-box test could somehow be expected to detect.
+	EquivalentReason string
 }
 
 // discoverASTMutationCandidates walks one produced Go source file's syntax
@@ -131,11 +135,61 @@ func discoverASTMutationCandidates(
 				Original: sourceLineAt(source, position.Offset),
 				Mutated: mutatedSourceLineAt(
 					source, position.Offset, binary.Op.String(), rule.To.String()),
+				EquivalentReason: equivalentBoundaryAssignment(function.Body, binary),
 			})
 			return true
 		})
 	}
 	return candidates
+}
+
+// equivalentBoundaryAssignment proves the narrow boundary mutation that
+// Rung 16 exposed to be observationally identical. For
+//
+//	if value > maximum { maximum = value }
+//
+// changing > to >= only enters the body when value == maximum, where the sole
+// assignment stores the value already held. The same proof applies to < and
+// <=. This deliberately accepts identifiers only and exactly one assignment:
+// calls, indexing, additional statements, and compound assignment may carry
+// effects, so they remain viable mutants rather than being guessed equivalent.
+func equivalentBoundaryAssignment(body *ast.BlockStmt, binary *ast.BinaryExpr) string {
+	if body == nil || binary == nil ||
+		!((binary.Op == token.GTR && operatorMutations[binary.Op].To == token.GEQ) ||
+			(binary.Op == token.LSS && operatorMutations[binary.Op].To == token.LEQ)) {
+		return ""
+	}
+	left, leftOK := binary.X.(*ast.Ident)
+	right, rightOK := binary.Y.(*ast.Ident)
+	if !leftOK || !rightOK {
+		return ""
+	}
+	reason := ""
+	ast.Inspect(body, func(node ast.Node) bool {
+		if reason != "" {
+			return false
+		}
+		branch, ok := node.(*ast.IfStmt)
+		if !ok || branch.Cond != binary || len(branch.Body.List) != 1 {
+			return true
+		}
+		assignment, ok := branch.Body.List[0].(*ast.AssignStmt)
+		if !ok || assignment.Tok != token.ASSIGN ||
+			len(assignment.Lhs) != 1 || len(assignment.Rhs) != 1 {
+			return false
+		}
+		assigned, assignedOK := assignment.Lhs[0].(*ast.Ident)
+		value, valueOK := assignment.Rhs[0].(*ast.Ident)
+		if !assignedOK || !valueOK {
+			return false
+		}
+		if (assigned.Name == left.Name && value.Name == right.Name) ||
+			(assigned.Name == right.Name && value.Name == left.Name) {
+			reason = "the added equality branch performs only an identity assignment"
+		}
+		return false
+	})
+	return reason
 }
 
 func sourceLineAt(source []byte, offset int) string {
@@ -276,18 +330,40 @@ func (execution *AgentExecution) checkMutations(
 		return skipped("the run produced no source to mutate")
 	}
 
-	var candidates []astMutationCandidate
+	var discovered []astMutationCandidate
 	for _, file := range sources {
-		candidates = append(candidates,
+		discovered = append(discovered,
 			discoverASTMutationCandidates(worktree, file, attribution)...)
 	}
-	sort.Slice(candidates, func(first, second int) bool {
-		if candidates[first].File != candidates[second].File {
-			return candidates[first].File < candidates[second].File
+	sort.Slice(discovered, func(first, second int) bool {
+		if discovered[first].File != discovered[second].File {
+			return discovered[first].File < discovered[second].File
 		}
-		return candidates[first].Offset < candidates[second].Offset
+		return discovered[first].Offset < discovered[second].Offset
 	})
+	var candidates []astMutationCandidate
+	var equivalent []string
+	for _, candidate := range discovered {
+		if candidate.EquivalentReason == "" {
+			candidates = append(candidates, candidate)
+			continue
+		}
+		equivalent = append(equivalent, fmt.Sprintf(
+			"%s:%d in %s: %s; original `%s`; mutant `%s`",
+			candidate.File, candidate.Line, candidate.Function,
+			candidate.EquivalentReason, candidate.Original, candidate.Mutated))
+	}
 	if len(candidates) == 0 {
+		if len(equivalent) > 0 {
+			return skippedWith(fmt.Sprintf(
+				"all %d discovered mutation(s) were mechanically proven equivalent",
+				len(equivalent)), map[string]any{
+				"mutations_candidates":            len(discovered),
+				"mutations_equivalent_structural": len(equivalent),
+				"equivalent_mutants":              equivalent,
+				"mutation_policy":                 "ast-operator-sample-v2",
+			})
+		}
 		if attribution.Established {
 			return skipped(
 				"none of this run's changed lines held anything worth mutating")
@@ -356,7 +432,7 @@ func (execution *AgentExecution) checkMutations(
 	}
 	conclusivePass := evaluated == len(sample)
 	evidenceBase := map[string]any{
-		"mutations_candidates":              len(candidates),
+		"mutations_candidates":              len(discovered),
 		"mutations_sampled":                 len(sample),
 		"mutations_evaluated":               evaluated,
 		"mutations_unrun":                   len(sample) - evaluated,
@@ -364,7 +440,8 @@ func (execution *AgentExecution) checkMutations(
 		"mutations_caught":                  caught,
 		"mutations_discarded_uncompilable":  discardedUncompilable,
 		"mutations_viable":                  applied,
-		"equivalent_mutants":                "unknown-not-classified",
+		"mutations_equivalent_structural":   len(equivalent),
+		"equivalent_mutants":                equivalent,
 		"operator_counts":                   operatorCounts,
 		"mutation_classes":                  mutationClasses,
 		"domain_specific_mutation_coverage": "not-yet-implemented; operator classes do not prove schema, ordering, effect, or dependency semantics",
@@ -372,7 +449,7 @@ func (execution *AgentExecution) checkMutations(
 		"build_timeout_seconds":             int(mutationBuildTimeout.Seconds()),
 		"suite_timeout_seconds":             int(mutationSuiteTimeout.Seconds()),
 		"timeout_policy":                    "discard build failures; suite timeout rejects mutant",
-		"mutation_policy":                   "ast-operator-sample-v1",
+		"mutation_policy":                   "ast-operator-sample-v2",
 		"conclusive_pass":                   conclusivePass,
 		"whole_plan_lower_bound_percent":    lowerBound,
 		"attribution_established":           attribution.Established,

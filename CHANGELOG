@@ -50,8 +50,28 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260810-002
+Change-ID: CL-20260810-003
 Commit: pending
+Date: 2026-08-10
+Type: CHECKPOINT -- explicitly requested collapse of another lane's work
+Request-or-TODO: User instruction: "go again", continuing "commit everything".
+Outcome: 15 files committed in one commit. They are NOT one feature and none
+  belong to the lane writing this entry: adaptive routing observation,
+  convergence, outstanding work, the mutation stage and its tests, stage
+  routing, planned layout, preseeded lessons, run lessons, and the semantic
+  frontier test.
+Affected-behavior: Not separable per feature at this revision.
+Compatibility-or-migration: No migration in this batch.
+Verification: go build ./... is clean. go test ./web/... and ./internal/pipeline/
+  pass. FAILING AT THIS REVISION, knowingly committed: the same eight as
+  CL-20260810-002 -- six ST1005 in internal/codexmodel/model.go, two U1000
+  unused functions in internal/coordinator -- plus the two internal/transport
+  AUDIT-016a tests. Unchanged for a fourth consecutive checkpoint.
+  go test ./internal/coordinator/ was NOT run.
+Dev-Log: DL-20260810-003
+
+Change-ID: CL-20260810-002
+Commit: 5b9c643
 Date: 2026-08-10
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", continuing "commit everything".

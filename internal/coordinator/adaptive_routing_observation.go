@@ -12,6 +12,7 @@ const semanticFrontierPolicyVersion = "semantic-frontier-proxy-v1"
 var semanticRepairCategories = map[string]bool{
 	"acceptance": true, "acceptance-overfit": true,
 	"adversarial": true, "adversarial-review": true,
+	"atom-fuzz": true, "atom-fuzz-target": true,
 	"atom-fuzz-repair": true, "atom-mutation": true,
 	"deterministic-refinement": true, "failure-handling": true,
 	"global-invariants": true,

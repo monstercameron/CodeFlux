@@ -844,6 +844,29 @@ func meaningfulWords(text string) map[string]bool {
 			continue
 		}
 		words[raw] = true
+		if concept := preventiveLessonConcept(raw); concept != "" {
+			words[concept] = true
+		}
 	}
 	return words
+}
+
+// preventiveLessonConcept supplies a deliberately small semantic bridge for
+// vocabulary families whose ordinary inflections defeated literal overlap.
+// It is not a general stemmer: each family corresponds to one governed policy
+// whose retrieval failure has durable ladder evidence. Keeping the original
+// word as well as the concept preserves precise matches and makes this an
+// additive ranking signal rather than a replacement language model.
+func preventiveLessonConcept(word string) string {
+	switch word {
+	case "sum", "sums", "summed", "summing",
+		"total", "totals", "totaled", "totaling", "totalled", "totalling",
+		"aggregate", "aggregates", "aggregated", "aggregating", "aggregation",
+		"accumulate", "accumulates", "accumulated", "accumulating", "accumulation":
+		return "integer-aggregation"
+	case "mean", "means", "average", "averages", "averaged", "averaging":
+		return "arithmetic-average"
+	default:
+		return ""
+	}
 }

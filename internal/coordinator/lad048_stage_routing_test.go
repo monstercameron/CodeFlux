@@ -77,6 +77,23 @@ func TestLAD048_RepeatedMechanicalRepairMayUseLevelTwoButNotThree(t *testing.T) 
 	}
 }
 
+func TestFuzzFrontierKeepsTheEarnedSemanticRung(t *testing.T) {
+	settings := escalationSettings(2)
+	tracker := newConvergence(settings)
+	const finding = "the same semantic defect"
+
+	tracker.record("adversarial-review", finding, finding)
+	if decision := tracker.record("adversarial-review", finding, finding); decision.Escalated != settings.ModelLadder[2] {
+		t.Fatalf("semantic work did not earn level 3: %+v", decision)
+	}
+	tracker.beginAttempt()
+	decision := tracker.record("atom-fuzz", "the fuzz target found a defect", "repair it")
+	if decision.Routed != "" || tracker.currentModel() != settings.ModelLadder[2] {
+		t.Fatalf("fuzz repair discarded its earned semantic rung: %+v on %s",
+			decision, tracker.currentModel())
+	}
+}
+
 func TestLAD048_OneRungLadderStillRoutesSafely(t *testing.T) {
 	settings := pipeline.DefaultSettings()
 	settings.ModelLadder = settings.ModelLadder[:1]
