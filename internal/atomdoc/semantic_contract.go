@@ -178,14 +178,17 @@ type FailureFacts struct {
 // allocated local state is recorded separately and does not make an atom
 // impure.
 type EffectFacts struct {
-	InputMutation  Fact     `json:"input_mutation"`
-	LocalMutation  Fact     `json:"local_mutation"`
-	ExternalReads  []string `json:"external_reads"`
-	ExternalWrites []string `json:"external_writes"`
-	GlobalReads    Fact     `json:"global_reads"`
-	GlobalWrites   Fact     `json:"global_writes"`
-	Atomicity      string   `json:"atomicity"`
-	Rollback       string   `json:"rollback"`
+	InputMutation   Fact     `json:"input_mutation"`
+	ReceiverReads   Fact     `json:"receiver_reads"`
+	ReceiverWrites  Fact     `json:"receiver_writes"`
+	LocalMutation   Fact     `json:"local_mutation"`
+	FreshAllocation Fact     `json:"fresh_allocation"`
+	ExternalReads   []string `json:"external_reads"`
+	ExternalWrites  []string `json:"external_writes"`
+	GlobalReads     Fact     `json:"global_reads"`
+	GlobalWrites    Fact     `json:"global_writes"`
+	Atomicity       string   `json:"atomicity"`
+	Rollback        string   `json:"rollback"`
 }
 
 type DeterminismFacts struct {
@@ -311,9 +314,11 @@ type SemanticContract struct {
 }
 
 func DeriveSemanticProperties(facts SemanticFacts) DerivedProperties {
-	inputPreserving := facts.Effects.InputMutation.State == KnowledgeNo
+	inputPreserving := facts.Effects.InputMutation.State == KnowledgeNo &&
+		facts.Effects.ReceiverWrites.State == KnowledgeNo
 	noObservableReads := len(facts.Effects.ExternalReads) == 0 && facts.Effects.GlobalReads.State == KnowledgeNo
-	noObservableWrites := len(facts.Effects.ExternalWrites) == 0 && facts.Effects.GlobalWrites.State == KnowledgeNo && inputPreserving
+	noObservableWrites := len(facts.Effects.ExternalWrites) == 0 &&
+		facts.Effects.GlobalWrites.State == KnowledgeNo && inputPreserving
 	pure := noObservableReads && noObservableWrites
 	deterministic := len(facts.Determinism.Influences) == 0 && noObservableReads
 	referential := pure && deterministic
@@ -321,7 +326,8 @@ func DeriveSemanticProperties(facts SemanticFacts) DerivedProperties {
 	blockingFree := facts.Resources.BlockingPossible.State == KnowledgeNo
 	unboundedFree := facts.Resources.UnboundedBehavior.State == KnowledgeNo
 	parallelSafe := noObservableReads && noObservableWrites &&
-		!containsFold(facts.Determinism.Influences, "scheduling")
+		!containsFold(facts.Determinism.Influences, "scheduling") &&
+		!containsFold(facts.Determinism.Influences, "receiver_state")
 	valueIdempotent := hasProvenObligation(facts.Verification, "value_idempotent")
 	return DerivedProperties{
 		Pure: pure, Deterministic: deterministic,
@@ -514,7 +520,7 @@ func ValidateSemanticFacts(facts SemanticFacts) error {
 func validDeterminismInfluence(value string) bool {
 	switch strings.TrimSpace(value) {
 	case "platform", "architecture", "process_state", "global_state", "clock",
-		"randomness", "external_state", "scheduling", "environment":
+		"randomness", "external_state", "scheduling", "environment", "receiver_state":
 		return true
 	default:
 		return false
@@ -529,7 +535,10 @@ func semanticFactsToCheck(facts SemanticFacts) map[string]Fact {
 		"panic possibility":         facts.Failures.PanicPossible,
 		"partial success":           facts.Failures.PartialSuccess,
 		"input mutation":            facts.Effects.InputMutation,
+		"receiver reads":            facts.Effects.ReceiverReads,
+		"receiver writes":           facts.Effects.ReceiverWrites,
 		"local mutation":            facts.Effects.LocalMutation,
+		"fresh allocation":          facts.Effects.FreshAllocation,
 		"global reads":              facts.Effects.GlobalReads,
 		"global writes":             facts.Effects.GlobalWrites,
 		"architecture independence": facts.Portability.ArchitectureIndependent,

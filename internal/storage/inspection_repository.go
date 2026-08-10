@@ -336,12 +336,13 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 
 	case InspectAttemptTransition:
 		columns := []string{
-			"id", "episode_id", "attempt", "ordinal", "gate", "rung", "outcome",
+			"id", "episode_id", "attempt", "ordinal", "gate", "normalized_failure", "rung", "outcome",
 			"routing_rationale_redacted", "routing_actor", "next_rung", "progress_vector_json",
 			"telemetry_schema_version", "recorded_at_unix_micros",
 		}
 		statement := `SELECT transition.id, transition.episode_id, transition.attempt,
-			transition.ordinal, transition.gate, transition.rung, transition.outcome,
+			transition.ordinal, transition.gate, transition.normalized_failure,
+			transition.rung, transition.outcome,
 			transition.routing_rationale_redacted, transition.routing_actor, transition.next_rung,
 			transition.progress_vector_json, transition.telemetry_schema_version,
 			transition.recorded_at_unix_micros

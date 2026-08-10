@@ -151,6 +151,13 @@ func executableShapeOf(source []byte) (string, error) {
 // the gate cannot.
 func scopeOfNextAttempt(gate string, blindSpotsOnly bool) editScope {
 	switch {
+	case gate == "atom-mutation":
+		// A survivor says the deliberately damaged program still passed. The
+		// candidate itself passed before the mutation was planted, so this is
+		// evidence about test sensitivity, never authority to rewrite production
+		// code. A behavioral test may expose a separate real defect on the next
+		// gate; only that later evidence can open production edits.
+		return editTestsOnly
 	case gate == "adversarial-review" && blindSpotsOnly:
 		return editTestsOnly
 	case gate == "atom-documentation":

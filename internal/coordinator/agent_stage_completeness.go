@@ -183,6 +183,9 @@ func findCompletenessGaps(
 // family of helpers solely to make a counter smaller.
 func functionIsUnreadable(function producedFunction, threshold int) bool {
 	lines := function.EndLine - function.StartLine + 1
+	if function.ExecutableLines > 0 {
+		lines = function.ExecutableLines
+	}
 	cohesiveDispatch := function.DispatchCases >= 4 &&
 		function.Branches <= function.DispatchCases*3
 	return function.Branches >= threshold && function.ControlDepth >= 3 &&

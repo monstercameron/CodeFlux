@@ -22,8 +22,34 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 		return atomdoc.Fact{State: atomdoc.KnowledgeUnknown, Basis: basis}
 	}
 
-	inputs := make([]atomdoc.InputFact, 0, len(function.Parameters))
+	inputs := make([]atomdoc.InputFact, 0, len(function.Parameters)+1)
 	inputMutation := knownNo("the signature has no input value to mutate")
+	receiverReads := knownNo("the declaration has no receiver state to read")
+	receiverWrites := knownNo("the declaration has no receiver state to mutate")
+	if function.ReceiverType != "" {
+		receiverReads = factFromBool(function.ReceiverReads,
+			"receiver-rooted syntax analysis")
+		switch {
+		case function.ReceiverWrites:
+			receiverWrites = knownYes("an assignment, mutation builtin, or receiver-rooted method call writes receiver-owned state")
+			inputMutation = knownYes("the method writes through its receiver semantic input")
+		case function.ReceiverWriteUnknown:
+			receiverWrites = unknown("the receiver escapes to code whose mutation behavior is not established")
+			inputMutation = unknown("receiver alias analysis cannot exclude mutation")
+		default:
+			receiverWrites = knownNo("receiver-rooted syntax analysis found no write or escape")
+			inputMutation = knownNo("receiver and explicit argument analysis found no mutation")
+		}
+		receiverMutation := receiverWrites
+		inputs = append(inputs, atomdoc.InputFact{
+			Name: "receiver", Type: receiverSemanticType(function),
+			Role: "method receiver state used by " + function.Name,
+			Ownership: "caller-owned receiver state", MutationAllowed: receiverMutation,
+			AliasingConstraints: receiverAliasingDescription(function),
+			ValidDomain: "receiver values satisfying declared invariants",
+			SizeConstraints: "not established beyond receiver resource limits",
+		})
+	}
 	for index, parameter := range function.Parameters {
 		mutation := knownNo("the parameter type is passed by value and has no mutable referent")
 		if referenceLikeType(parameter) {
@@ -56,11 +82,11 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 		Status: atomdoc.VerificationUnresolved,
 	})
 
-	externalReads := append([]string(nil), function.Effects...)
-	externalWrites := append([]string(nil), function.Effects...)
+	externalReads := externalFunctionEffects(function.Effects)
+	externalWrites := externalFunctionEffects(function.Effects)
 	globalReads := unknown("effect analysis found external calls but does not classify package-global reads separately")
 	globalWrites := unknown("effect analysis found external calls but does not classify package-global writes separately")
-	if function.Pure {
+	if len(externalReads) == 0 && len(externalWrites) == 0 {
 		externalReads = nil
 		externalWrites = nil
 		globalReads = knownNo("the produced-function effect analysis found no observable global read")
@@ -71,8 +97,11 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 	if consumesAStream(function) {
 		influences = append(influences, "process_state")
 	}
-	if len(function.Effects) > 0 {
+	if len(externalReads) > 0 || len(externalWrites) > 0 {
 		influences = append(influences, "external_state")
+	}
+	if function.ReceiverPointer && function.ReceiverReads {
+		influences = append(influences, "receiver_state")
 	}
 	architectureIndependent := knownYes("no architecture-width primitive appears in the signature")
 	var architectureDependencies []string
@@ -113,7 +142,7 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 	canonicalForm := unknown("canonical representation requires a semantic postcondition and proof")
 
 	blocking := knownNo("no observed effect is a known blocking boundary")
-	if consumesAStream(function) || len(function.Effects) > 0 {
+	if consumesAStream(function) || len(externalReads) > 0 || len(externalWrites) > 0 {
 		blocking = unknown("stream or external calls may block")
 	}
 	unbounded := unknown("input bounds and callee growth are not fully established")
@@ -145,8 +174,10 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 			PartialSuccess: partialSuccess, PartialSemantics: "not established beyond explicit failure cases",
 		},
 		Effects: atomdoc.EffectFacts{
-			InputMutation: inputMutation,
+			InputMutation: inputMutation, ReceiverReads: receiverReads,
+			ReceiverWrites: receiverWrites,
 			LocalMutation: unknown("local allocation and mutation are not observable but are not yet classified"),
+			FreshAllocation: unknown("allocation escape analysis has not classified fresh results"),
 			ExternalReads: externalReads, ExternalWrites: externalWrites,
 			GlobalReads: globalReads, GlobalWrites: globalWrites,
 			Atomicity: "not established for observable effects", Rollback: "not established for observable effects",
@@ -183,6 +214,33 @@ func semanticFactsForFunction(function producedFunction, document atomdoc.Docume
 			ReplacementRequires: []string{"no stronger preconditions", "same output semantics", "same failure semantics", "no additional observable effects", "compatible resource limits"},
 		},
 	}
+}
+
+func receiverSemanticType(function producedFunction) string {
+	if function.ReceiverType == "" {
+		return "no receiver"
+	}
+	if function.ReceiverPointer {
+		return "*" + function.ReceiverType
+	}
+	return function.ReceiverType
+}
+
+func receiverAliasingDescription(function producedFunction) string {
+	if function.ReceiverPointer {
+		return "pointer receiver aliases caller-owned mutable state"
+	}
+	return "receiver value itself is copied; reference-like fields may still alias"
+}
+
+func externalFunctionEffects(effects []string) []string {
+	var external []string
+	for _, effect := range effects {
+		if !strings.HasPrefix(effect, "receiver.") {
+			external = append(external, effect)
+		}
+	}
+	return external
 }
 
 func predicateFacts(field atomdoc.Field, prefix string, precondition bool) []atomdoc.PredicateFact {

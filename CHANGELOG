@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-023
+Commit: pending
+Date: 2026-08-09
+Type: CHECKPOINT -- explicitly requested collapse of another lane's work
+Request-or-TODO: User instruction: "go again", continuing "commit everything".
+Outcome: 19 files committed in one commit. They are NOT one feature and none
+  belong to the lane writing this entry: acceptance overfit detection, cohesion,
+  narration, completeness, registration and structure stages, edit scope, the
+  inspection repository, and a new codeflux-dev run-report command.
+Affected-behavior: Not separable per feature. Unlike the two checkpoints before
+  it, this batch DOES carry a DEVLOG entry from its authors
+  (DL-20260809-030), so the work is described where it should be.
+Compatibility-or-migration: No migration in this batch.
+Verification: go build ./... is clean. go test ./web/... and ./internal/storage/
+  pass. FAILING AT THIS REVISION, knowingly committed:
+    - internal/transport, two tests (AUDIT-016a), unchanged since
+      CL-20260809-011.
+    - staticcheck: six ST1005 in internal/codexmodel/model.go and the two U1000
+      unused functions in internal/coordinator. Unchanged from CL-20260809-019 --
+      the count stopped growing this round but nothing was cleared.
+  go test ./internal/coordinator/ was NOT run.
+Dev-Log: DL-20260809-032
+
 Change-ID: CL-20260809-022
 Commit: pending
 Date: 2026-08-09

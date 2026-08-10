@@ -22,14 +22,26 @@ import (
 type producedFunction struct {
 	Name string
 	File string
-	// Pure is true when nothing in the body reaches outside its arguments.
+	// Receiver facts make the method receiver an explicit semantic input.
+	// A write through it is observable even though the syntax does not list it
+	// among Type.Params; a read through a pointer receiver depends on aliased
+	// state and cannot authorize memoization by receiver identity.
+	ReceiverType         string
+	ReceiverPointer      bool
+	ReceiverReads        bool
+	ReceiverWrites       bool
+	ReceiverWriteUnknown bool
+	// Pure is true only when the body has no observed external effect, no
+	// receiver write, and no unresolved receiver mutation path.
 	Pure bool
 	// Effects names what the body reaches for outside its own arguments,
 	// resolved by observedEffects (PIPE-139): the file's own imports, not a
 	// bare identifier, decide what package a selector call reaches, and only
 	// a curated set of names within that package count as effectful, so a
 	// type conversion sharing a package with an effect (time.Duration versus
-	// time.Now) is not confused with one. Pure is exactly len(Effects)==0.
+	// time.Now) is not confused with one. Receiver mutation is named here too
+	// so v1 declarations cannot claim "Effects: None" while changing state;
+	// v2 facts split it back into dedicated receiver fields.
 	Effects []string
 	// DiscardedEffects is the subset called as statements, with every return
 	// value discarded. Unlike Effects, it preserves the fact the swallowed-
@@ -101,6 +113,11 @@ type producedFunction struct {
 	// anywhere in [StartLine, EndLine].
 	StartLine int
 	EndLine   int
+	// ExecutableLines measures the declaration from `func` through its body,
+	// excluding an attached atom-documentation block. Attribution needs the
+	// wider span above; cohesion must not mistake richer documentation for a
+	// larger or more tangled implementation.
+	ExecutableLines int
 }
 
 // readProducedFunctions parses everything the run wrote.
@@ -193,6 +210,9 @@ func parseProducedFunctions(
 
 	for _, item := range parsed {
 		function := item.function
+		function.ReceiverType, function.ReceiverPointer, _ = receiverDescription(item.body)
+		function.ReceiverReads, function.ReceiverWrites,
+			function.ReceiverWriteUnknown = observedReceiverAccess(item.body)
 		function.Calls, function.Branches, function.LoopDepth =
 			describeBody(item.body, declared)
 		function.ControlDepth = controlDepthOf(item.body)
@@ -225,15 +245,27 @@ func parseProducedFunctions(
 		// callers (agent_stage_recall.go, code_collection_application.go);
 		// this is a new, additional function, not a signature change to it.
 		function.Effects = observedEffects(item.body, fileImports[item.function.File])
+		if function.ReceiverWrites || function.ReceiverWriteUnknown {
+			kind := "write"
+			if !function.ReceiverWrites {
+				kind = "write-possible"
+			}
+			function.Effects = append(function.Effects,
+				"receiver."+function.ReceiverType+"."+kind)
+			sort.Strings(function.Effects)
+		}
 		function.DiscardedEffects = observedDiscardedEffects(
 			item.body, fileImports[item.function.File])
-		function.Pure = len(function.Effects) == 0
+		function.Pure = len(function.Effects) == 0 &&
+			!function.ReceiverWrites && !function.ReceiverWriteUnknown
 		declarationStart := item.body.Pos()
 		if item.body.Doc != nil {
 			declarationStart = item.body.Doc.Pos()
 		}
 		function.StartLine = fileSet.Position(declarationStart).Line
 		function.EndLine = fileSet.Position(item.body.End()).Line
+		function.ExecutableLines = function.EndLine -
+			fileSet.Position(item.body.Pos()).Line + 1
 		functions = append(functions, function)
 	}
 	// The existing local call graph records names rather than package-qualified
@@ -255,6 +287,121 @@ func parseProducedFunctions(
 		return functions[first].Name < functions[second].Name
 	})
 	return functions, nil
+}
+
+func receiverDescription(function *ast.FuncDecl) (string, bool, string) {
+	if function == nil || function.Recv == nil || len(function.Recv.List) == 0 {
+		return "", false, ""
+	}
+	field := function.Recv.List[0]
+	pointer := false
+	typeExpression := field.Type
+	if star, ok := typeExpression.(*ast.StarExpr); ok {
+		pointer = true
+		typeExpression = star.X
+	}
+	var rendered bytes.Buffer
+	if err := format.Node(&rendered, token.NewFileSet(), typeExpression); err != nil {
+		return "unknown", pointer, receiverFieldName(field)
+	}
+	return rendered.String(), pointer, receiverFieldName(field)
+}
+
+func receiverFieldName(field *ast.Field) string {
+	if field == nil || len(field.Names) == 0 {
+		return ""
+	}
+	return field.Names[0].Name
+}
+
+// observedReceiverAccess conservatively classifies reads and writes through a
+// method receiver. Calls on receiver-owned values are writes because syntax
+// alone cannot prove the method read-only; passing a receiver into an unknown
+// call records possible mutation rather than granting purity.
+func observedReceiverAccess(function *ast.FuncDecl) (reads, writes, writeUnknown bool) {
+	_, _, receiver := receiverDescription(function)
+	if receiver == "" || function.Body == nil {
+		return false, false, false
+	}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		switch typed := node.(type) {
+		case *ast.Ident:
+			reads = reads || typed.Name == receiver
+		case *ast.AssignStmt:
+			for _, target := range typed.Lhs {
+				writes = writes || receiverRootedExpression(target, receiver)
+			}
+			for _, value := range typed.Rhs {
+				if receiverIdentityExpression(value, receiver) {
+					writeUnknown = true
+				}
+			}
+		case *ast.IncDecStmt:
+			writes = writes || receiverRootedExpression(typed.X, receiver)
+		case *ast.RangeStmt:
+			writes = writes || receiverRootedExpression(typed.Key, receiver) ||
+				receiverRootedExpression(typed.Value, receiver)
+		case *ast.CallExpr:
+			if identifier, ok := typed.Fun.(*ast.Ident); ok {
+				switch identifier.Name {
+				case "delete", "clear":
+					if len(typed.Args) > 0 && receiverRootedExpression(typed.Args[0], receiver) {
+						writes = true
+					}
+				case "len", "cap":
+					return true
+				}
+			}
+			if selector, ok := typed.Fun.(*ast.SelectorExpr); ok &&
+				receiverRootedExpression(selector.X, receiver) {
+				writes = true
+			}
+			for _, argument := range typed.Args {
+				if receiverRootedExpression(argument, receiver) {
+					writeUnknown = true
+				}
+			}
+		}
+		return true
+	})
+	if writes {
+		writeUnknown = false
+	}
+	return reads, writes, writeUnknown
+}
+
+func receiverIdentityExpression(expression ast.Expr, receiver string) bool {
+	switch typed := expression.(type) {
+	case *ast.Ident:
+		return typed.Name == receiver
+	case *ast.ParenExpr:
+		return receiverIdentityExpression(typed.X, receiver)
+	default:
+		return false
+	}
+}
+
+func receiverRootedExpression(expression ast.Expr, receiver string) bool {
+	switch typed := expression.(type) {
+	case nil:
+		return false
+	case *ast.Ident:
+		return typed.Name == receiver
+	case *ast.ParenExpr:
+		return receiverRootedExpression(typed.X, receiver)
+	case *ast.SelectorExpr:
+		return receiverRootedExpression(typed.X, receiver)
+	case *ast.IndexExpr:
+		return receiverRootedExpression(typed.X, receiver)
+	case *ast.IndexListExpr:
+		return receiverRootedExpression(typed.X, receiver)
+	case *ast.StarExpr:
+		return receiverRootedExpression(typed.X, receiver)
+	case *ast.UnaryExpr:
+		return receiverRootedExpression(typed.X, receiver)
+	default:
+		return false
+	}
 }
 
 // semanticDocumentationIdentities extracts the canonical semantic identity

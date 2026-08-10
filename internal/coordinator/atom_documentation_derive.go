@@ -144,8 +144,12 @@ func atomSchemaComment(function producedFunction) string {
 }
 
 func derivedPurpose(function producedFunction) string {
+	inputs := append([]string(nil), function.Parameters...)
+	if function.ReceiverType != "" {
+		inputs = append([]string{receiverSemanticType(function) + " receiver"}, inputs...)
+	}
 	return fmt.Sprintf("%s takes %s and returns %s.",
-		function.Name, phraseList(function.Parameters, "no arguments"),
+		function.Name, phraseList(inputs, "no arguments"),
 		phraseList(function.Results, "nothing"))
 }
 
@@ -189,6 +193,14 @@ func derivedDeterminism(function producedFunction) string {
 			"so a second call with the same argument does not see the same " +
 			"input. Nothing here establishes what it does then."
 	}
+	if function.ReceiverWrites || function.ReceiverWriteUnknown {
+		return "not established: it changes or may change receiver-owned state, " +
+			"so a later call with the same receiver can observe a different input."
+	}
+	if function.ReceiverPointer && function.ReceiverReads {
+		return "not established: it reads aliased receiver state that may change " +
+			"without changing the receiver identity."
+	}
 	if function.Pure {
 		return "deterministic: the same arguments give the same results."
 	}
@@ -200,6 +212,14 @@ func derivedIdempotency(function producedFunction) string {
 	if consumesAStream(function) {
 		return "unknown: retrying against the same stream does not retry " +
 			"against the same input, because the first call consumed it."
+	}
+	if function.ReceiverWrites || function.ReceiverWriteUnknown {
+		return "not established: retrying may apply the receiver-state transition " +
+			"again or change later ordering and eviction behavior."
+	}
+	if function.ReceiverPointer && function.ReceiverReads {
+		return "not established: retry equivalence depends on aliased receiver " +
+			"state remaining unchanged."
 	}
 	if function.Pure {
 		return "safe to retry: calling it twice costs time and changes nothing."
@@ -339,10 +359,20 @@ func declarationLine(lines []string, function producedFunction) int {
 // accepts for a list exactly as it does for prose.
 
 func derivedInputItems(function producedFunction) []string {
-	if len(function.Parameters) == 0 {
+	if len(function.Parameters) == 0 && function.ReceiverType == "" {
 		return []string{"None: it takes no arguments."}
 	}
-	items := make([]string, 0, len(function.Parameters))
+	items := make([]string, 0, len(function.Parameters)+1)
+	if function.ReceiverType != "" {
+		access := "read-only according to receiver-rooted syntax analysis"
+		if function.ReceiverWrites {
+			access = "mutated by the method"
+		} else if function.ReceiverWriteUnknown {
+			access = "may be mutated through an unresolved alias"
+		}
+		items = append(items, fmt.Sprintf("receiver, of type %s, %s",
+			receiverSemanticType(function), access))
+	}
 	for index, parameter := range function.Parameters {
 		items = append(items, fmt.Sprintf(
 			"argument %d, of type %s", index+1, parameter))
@@ -377,16 +407,16 @@ func derivedPreconditionItems(function producedFunction) []string {
 func derivedPostconditionItems(function producedFunction) []string {
 	if function.ReturnsError {
 		return []string{
-			"on success the results are meaningful",
+			"success behavior is not established by the signature alone and must be discharged by atom-specific obligations",
 			"on failure the error is non-nil and the other results must not be " +
 				"relied on",
 		}
 	}
 	if len(function.Results) == 0 {
-		return []string{"the effects listed above have happened"}
+		return []string{"the exact state transition is not established by the signature alone and requires atom-specific obligations"}
 	}
 	return []string{
-		"the results are meaningful for every input the preconditions admit"}
+		"result semantics are not established by the signature alone and require atom-specific obligations"}
 }
 
 func derivedEffectItems(function producedFunction) []string {
@@ -408,14 +438,13 @@ func derivedFailureItems(function producedFunction) []string {
 		}
 	}
 	return []string{
-		"None: it returns no error, so it cannot report a failure to its " +
-			"caller and must not be given input it cannot handle."}
+		"it has no error result; panic paths, invariant violations, and semantic " +
+			"failure remain unproved rather than being treated as impossible."}
 }
 
 func derivedExampleItems(function producedFunction) []string {
 	return []string{
-		"the tests that name " + function.Name + " are the worked examples, " +
-			"and they are executed rather than described",
+		"atom-specific examples are supplied by direct tests when the verification stage establishes them; syntax alone does not invent one",
 	}
 }
 

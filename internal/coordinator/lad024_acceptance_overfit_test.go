@@ -44,3 +44,26 @@ READY
 		t.Fatalf("fixed output named by requirement was rejected: %v", found)
 	}
 }
+
+func TestRequirementNamedSignedLiteralIsNotAcceptanceOverfit(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/signed-fixed\n\ngo 1.26.0\n",
+		"main.go": `package main
+import "fmt"
+func main() { fmt.Println("-1") }
+`,
+	})
+	requirement := "print -1 when a key is absent" + acceptanceOpen + `
+stdin: GET missing
+expected:
+-1
+` + acceptanceClose
+	if found := acceptanceOutputShortcuts(
+		worktree, requirement, parseAcceptanceExamples(requirement),
+	); len(found) != 0 {
+		t.Fatalf("required signed output was called an acceptance shortcut: %v", found)
+	}
+	if requirementNamesLiteral("print -10", "-1") {
+		t.Fatal("-1 was manufactured from the longer literal -10")
+	}
+}

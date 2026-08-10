@@ -245,6 +245,8 @@ func producedFunctionFromStoredImplementation(
 			Results: results, Exported: ast.IsExported(function.Name.Name),
 			Pure: !callsAnythingImpure(function), ControlDepth: controlDepthOf(function),
 			DispatchCases: largestDispatchCaseCount(function),
+			ExecutableLines: files.Position(function.End()).Line -
+				files.Position(function.Pos()).Line + 1,
 		}
 		produced.Calls, produced.Branches, produced.LoopDepth = describeBody(
 			function, map[string]bool{function.Name.Name: true})

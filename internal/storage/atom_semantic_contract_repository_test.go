@@ -156,7 +156,9 @@ func semanticRepositoryFixture() atomdoc.SemanticFacts {
 			PartialSemantics: "not applicable",
 		},
 		Effects: atomdoc.EffectFacts{
-			InputMutation: no("value input cannot be mutated"), LocalMutation: no("body directly returns its input"),
+			InputMutation: no("value input cannot be mutated"), ReceiverReads: no("not a method"),
+			ReceiverWrites: no("not a method"), LocalMutation: no("body directly returns its input"),
+			FreshAllocation: no("body directly returns its input"),
 			GlobalReads: no("body has no global read"), GlobalWrites: no("body has no global write"),
 			Atomicity: "not applicable", Rollback: "not applicable",
 		},

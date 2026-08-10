@@ -42,6 +42,17 @@ func TestCohesiveMixedEffectDispatcherIsNotForcedIntoMicroHelpers(t *testing.T) 
 	}
 }
 
+func TestAtomDocumentationDoesNotInflateCohesionSize(t *testing.T) {
+	function := producedFunction{
+		Name: "processCommand", Pure: false, Branches: 14, ControlDepth: 4,
+		StartLine: 1, EndLine: 120, ExecutableLines: 24,
+		Effects: []string{"cache.mutate", "io.Writer.emit"},
+	}
+	if functionIsUnreadable(function, 8) {
+		t.Fatal("a short implementation was called tangled because its atom documentation made the declaration span long")
+	}
+}
+
 func TestLargestDispatchCaseCountReadsSwitchShape(t *testing.T) {
 	tree, err := parser.ParseFile(token.NewFileSet(), "dispatcher.go", `package p
 func dispatch(op string) {

@@ -230,6 +230,34 @@ func TestM22_118_EntitySummaryNamesEverySupportedEntity(t *testing.T) {
 	}
 }
 
+// TestRunReportInspectionRetainsTheRepairFailure guards the field the
+// deterministic run report needs to explain why an attempt was sent back.
+// Routing rationale is not a substitute: it explains the next route, while
+// normalized_failure explains the defect that route is meant to repair.
+func TestRunReportInspectionRetainsTheRepairFailure(t *testing.T) {
+	statement, _, columns, err := inspectionStatement(InspectionQuery{
+		Entity: InspectAttemptTransition, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(statement, "transition.normalized_failure") {
+		t.Fatalf("attempt transition inspection omits normalized_failure:\n%s", statement)
+	}
+	if !inspectionColumnsContain(columns, "normalized_failure") {
+		t.Fatalf("attempt transition columns omit normalized_failure: %v", columns)
+	}
+}
+
+func inspectionColumnsContain(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
 func itoaFixture(value int) string {
 	return string(rune('0' + value))
 }

@@ -22,11 +22,48 @@ func helper() {}
 	}
 }
 
-func TestRemovedGoTestEntrypointsDoesNotCompeteWithSyntaxValidation(t *testing.T) {
+func TestMalformedProposalCannotTunnelThroughTestPreservation(t *testing.T) {
 	if got := removedGoTestEntrypoints(
 		"package sample\nfunc TestOld(t *testing.T) {}\n",
-		"package sample\nfunc TestOld(",
-	); got != nil {
-		t.Fatalf("malformed proposal reported removals %v, want syntax validation to decide", got)
+		"package sample\nfunc helper(",
+	); !reflect.DeepEqual(got, []string{"TestOld"}) {
+		t.Fatalf("malformed proposal reported removals %v, want TestOld preserved", got)
+	}
+}
+
+func TestRemovedAtomContractEntrypointsReportsContractLoss(t *testing.T) {
+	before := `package sample
+// Kept does work.
+//codeflux:atom
+// Codeflux atom documentation (schema v1):
+func Kept() {}
+
+// Lost does work.
+//codeflux:atom
+// Codeflux atom documentation (schema v1):
+func Lost() {}
+`
+	after := `package sample
+// Kept does work.
+//codeflux:atom
+// Codeflux atom documentation (schema v1):
+func Kept() {}
+
+func Lost() {}
+`
+	want := []string{"Lost"}
+	if got := removedAtomContractEntrypoints(before, after); !reflect.DeepEqual(got, want) {
+		t.Fatalf("removed contract entrypoints = %v, want %v", got, want)
+	}
+}
+
+func TestMalformedProposalCannotTunnelThroughContractPreservation(t *testing.T) {
+	before := `package sample
+// Contracted does work.
+//codeflux:atom
+func Contracted() {}
+`
+	if got := removedAtomContractEntrypoints(before, "package sample\nfunc helper("); !reflect.DeepEqual(got, []string{"Contracted"}) {
+		t.Fatalf("malformed proposal reported contract removals %v, want Contracted preserved", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // acceptanceOutputShortcuts finds production calls that print a derived
@@ -201,6 +202,17 @@ func requirementNamesLiteral(requirement, literal string) bool {
 	if strings.IndexFunc(literal, unicode.IsSpace) >= 0 {
 		return strings.Contains(requirement, literal)
 	}
+	// FieldsFunc below deliberately strips prose punctuation, but punctuation
+	// can be part of the required value itself. Rung 13's contract explicitly
+	// named -1 as the cache-miss record; reducing it to the field "1" made the
+	// overfit gate accuse a direct -1 write of copying the acceptance answer.
+	// Match such literals whole, so -1 is present in "or -1 if absent" but not
+	// manufactured from -10 or an identifier containing the same bytes.
+	if strings.IndexFunc(literal, func(character rune) bool {
+		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
+	}) >= 0 && containsDelimitedLiteral(requirement, literal) {
+		return true
+	}
 	for _, field := range strings.FieldsFunc(requirement, func(character rune) bool {
 		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
 	}) {
@@ -209,4 +221,35 @@ func requirementNamesLiteral(requirement, literal string) bool {
 		}
 	}
 	return false
+}
+
+func containsDelimitedLiteral(text, literal string) bool {
+	for offset := 0; offset <= len(text)-len(literal); {
+		relative := strings.Index(text[offset:], literal)
+		if relative < 0 {
+			return false
+		}
+		start := offset + relative
+		end := start + len(literal)
+		leftOK := start == 0
+		if !leftOK {
+			left, _ := utf8.DecodeLastRuneInString(text[:start])
+			leftOK = !literalContinuation(left)
+		}
+		rightOK := end == len(text)
+		if !rightOK {
+			right, _ := utf8.DecodeRuneInString(text[end:])
+			rightOK = !literalContinuation(right)
+		}
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func literalContinuation(character rune) bool {
+	return unicode.IsLetter(character) || unicode.IsDigit(character) ||
+		character == '_' || character == '.'
 }

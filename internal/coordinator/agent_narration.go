@@ -344,6 +344,55 @@ func (narrator *narratingExecutor) ExecuteTool(
 		}
 	}
 
+	// Semantic contracts are established evidence, not disposable comments.
+	// Rung 13 repeatedly repaired a command-boundary test by restoring an older
+	// production shape which silently dropped all four //codeflux:atom blocks;
+	// the next deterministic pass then spent another semantic attempt putting
+	// them back. Preserve contracted declaration identities across unrelated
+	// repairs just as the guard above preserves test entrypoints.
+	if (executor.ToolName(name) == executor.ToolApplyEdit ||
+		executor.ToolName(name) == executor.ToolApplyPatch) &&
+		narrator.worktree != "" {
+		path := toolArgument(request.Request, "path")
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			proposed := toolArgument(request.Request, "content")
+			if executor.ToolName(name) == executor.ToolApplyPatch {
+				var ok bool
+				proposed, ok = patchResultFor(narrator.worktree, path,
+					[]byte(toolArgument(request.Request, "patch")))
+				if !ok {
+					proposed = ""
+				}
+			}
+			if proposed != "" {
+				current, _ := os.ReadFile(filepath.Join(
+					narrator.worktree, filepath.FromSlash(path)))
+				removed := removedAtomContractEntrypoints(string(current), proposed)
+				var unrelated []string
+				for _, declaration := range removed {
+					if !strings.Contains(strings.ToLower(narrator.lastFailure),
+						strings.ToLower(declaration)) {
+						unrelated = append(unrelated, declaration)
+					}
+				}
+				if len(unrelated) > 0 {
+					why := "This repair would delete established semantic contracts from " +
+						"declarations not named by the current failure: " +
+						strings.Join(unrelated, ", ") + ". Preserve their //codeflux:atom " +
+						"documentation and make the smallest behavioral repair."
+					tracef("tool", "%-12s %-10s %s", name, "contract-loss",
+						traceOneLine(why, 110))
+					narrator.execution.publishTool(narrator.ctx, narrator.scope,
+						events.KindToolCompleted, executionID, name,
+						string(domain.CommandExecutionStateFailed),
+						detail+" â€” refused: semantic contracts removed")
+					narrator.lastFailure = why
+					return narrator.refuse(request, why), nil
+				}
+			}
+		}
+	}
+
 	result, err := narrator.inner.ExecuteTool(ctx, request)
 	if err != nil {
 		narrator.execution.publishTool(narrator.ctx, narrator.scope,
@@ -520,12 +569,16 @@ func (narrator *narratingExecutor) ExecuteTool(
 func removedGoTestEntrypoints(before, after string) []string {
 	beforeNames, beforeOK := goTestEntrypoints(before)
 	afterNames, afterOK := goTestEntrypoints(after)
-	if !beforeOK || !afterOK {
+	if !beforeOK {
 		return nil
 	}
 	var removed []string
 	for name := range beforeNames {
-		if !afterNames[name] {
+		present := afterOK && afterNames[name]
+		if !afterOK {
+			present = strings.Contains(after, "func "+name+"(")
+		}
+		if !present {
 			removed = append(removed, name)
 		}
 	}
@@ -548,6 +601,52 @@ func goTestEntrypoints(source string) (map[string]bool, bool) {
 		if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz") ||
 			strings.HasPrefix(name, "Benchmark") || strings.HasPrefix(name, "Example") {
 			names[name] = true
+		}
+	}
+	return names, true
+}
+
+func removedAtomContractEntrypoints(before, after string) []string {
+	beforeNames, beforeOK := atomContractEntrypoints(before)
+	afterNames, afterOK := atomContractEntrypoints(after)
+	if !beforeOK {
+		return nil
+	}
+	var removed []string
+	for name := range beforeNames {
+		present := afterOK && afterNames[name]
+		if !afterOK {
+			// A malformed intermediate patch is still allowed when it retains
+			// both the declaration and its marker. It may not use temporary
+			// invalid syntax as a tunnel through the preservation check.
+			present = strings.Contains(after, "func "+name+"(") &&
+				strings.Contains(after, "codeflux:atom")
+		}
+		if !present {
+			removed = append(removed, name)
+		}
+	}
+	sort.Strings(removed)
+	return removed
+}
+
+func atomContractEntrypoints(source string) (map[string]bool, bool) {
+	file, err := parser.ParseFile(token.NewFileSet(), "candidate.go", source,
+		parser.ParseComments)
+	if err != nil {
+		return nil, false
+	}
+	names := map[string]bool{}
+	for _, declaration := range file.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Doc == nil {
+			continue
+		}
+		for _, comment := range function.Doc.List {
+			if strings.Contains(comment.Text, "codeflux:atom") {
+				names[function.Name.Name] = true
+				break
+			}
 		}
 	}
 	return names, true

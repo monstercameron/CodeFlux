@@ -137,6 +137,11 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 		return runMigrationCheck(ctx, stdout, stderr, invocation)
 	case "run":
 		return runDeterministicProfile(ctx, stdout, stderr, invocation)
+	case "run-report":
+		if code := validateCommandRoot(spec.Name, invocation, stderr); code != exitSuccess {
+			return code
+		}
+		return runReport(ctx, stdout, stderr, invocation)
 	case "run-spike":
 		return runSpike(ctx, stdout, stderr, invocation)
 	case "run-live":
@@ -174,6 +179,8 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 
 func maximumPositionals(command string) int {
 	switch command {
+	case "run-report":
+		return 4
 	case "inspect-db":
 		return 2
 	case "benchmark", "replay", "seed":

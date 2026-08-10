@@ -61,6 +61,24 @@ func TestAllowedMutationDoesNotClaimThatMutationOccurs(t *testing.T) {
 	}
 }
 
+func TestReceiverMutationCannotDeriveReuseOrCompositionPermissions(t *testing.T) {
+	facts := semanticFixture()
+	facts.Effects.InputMutation = Fact{State: KnowledgeYes, Basis: "method updates cache recency"}
+	facts.Effects.ReceiverReads = Fact{State: KnowledgeYes, Basis: "method reads cache entries"}
+	facts.Effects.ReceiverWrites = Fact{State: KnowledgeYes, Basis: "method moves an entry to the front"}
+	facts.Determinism.Influences = []string{"receiver_state"}
+	contract, err := EvaluateSemanticContract(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.Derived.Pure || contract.Derived.Deterministic ||
+		contract.Derived.ReferentiallyTransparent || contract.Derived.InputPreserving ||
+		contract.Derived.RetrySafe || contract.Derived.ParallelSafe ||
+		contract.Derived.Memoizable || contract.Derived.SpeculativeExecutionSafe {
+		t.Fatalf("stateful receiver produced unsafe permissions: %#v", contract.Derived)
+	}
+}
+
 func TestEveryClaimedPropertyRequiresAnObligation(t *testing.T) {
 	facts := semanticFixture()
 	facts.Verification = nil
@@ -119,7 +137,13 @@ func semanticFixture() SemanticFacts {
 		Invariants:   []PredicateFact{{ID: "maximally_merged", Predicate: "no_mergeable_neighbors(output)", Description: "No neighbors can be merged."}},
 		Execution:    ExecutionFacts{Totality: TotalityPreconditionedTotal, Domain: "all inputs satisfying ordered_endpoints", Termination: yes("finite sort and scan")},
 		Failures:     FailureFacts{PanicPossible: no("no panic path found"), PartialSuccess: no("single returned value")},
-		Effects:      EffectFacts{InputMutation: no("write-target analysis"), LocalMutation: yes("fresh result slice is updated"), GlobalReads: no("selector/call analysis"), GlobalWrites: no("selector/call analysis"), Atomicity: "not applicable: no observable writes", Rollback: "not applicable: no observable writes"},
+		Effects: EffectFacts{
+			InputMutation: no("write-target analysis"), ReceiverReads: no("not a method"),
+			ReceiverWrites: no("not a method"), LocalMutation: yes("fresh result slice is updated"),
+			FreshAllocation: yes("fresh result slice is allocated"),
+			GlobalReads: no("selector/call analysis"), GlobalWrites: no("selector/call analysis"),
+			Atomicity: "not applicable: no observable writes", Rollback: "not applicable: no observable writes",
+		},
 		Determinism:  DeterminismFacts{},
 		Arithmetic:   ArithmeticFacts{NumericDomain: "signed Go integer endpoints"},
 		Portability:  PortabilityFacts{ArchitectureIndependent: no("Go int width changes the accepted endpoint range"), OSIndependent: yes("no OS operation"), EndiannessSensitive: no("no byte representation"), RuntimeDependencies: []string{"Go runtime"}},

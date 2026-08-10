@@ -102,6 +102,7 @@ func TestTheScopeComesFromTheGate(t *testing.T) {
 		blindSpotsOnly bool
 		scope          editScope
 	}{
+		{"atom-mutation", false, editTestsOnly},
 		{"adversarial-review", true, editTestsOnly},
 		{"adversarial-review", false, editAnything},
 		{"atom-documentation", false, editCommentsOnly},
