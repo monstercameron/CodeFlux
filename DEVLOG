@@ -25,6 +25,38 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-028
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-021
+Goal: Stop patching individual README claims and audit the whole document
+  against the code.
+Request: See CL-20260809-021.
+Decisions: The escalation description was not merely stale, it asserted the rule
+  the code explicitly rejects. agent_convergence.go opens by arguing that "the
+  obvious rule -- escalate after N attempts -- measures the wrong thing", and the
+  README said a run climbs on "three attempts failing identically". Rewriting it
+  meant reading the gate classes, thresholds, budget scoping, health gating,
+  refunds and alternation detectors rather than rephrasing the old sentence.
+  The audit was run as a checklist over every falsifiable claim in the document,
+  because the previous three passes each fixed only what was pointed at and each
+  time something else was found wrong. Stage count, ladder, outcomes, CLI, flags,
+  data directories, gate names, model-bearing gates and the CI matrix were each
+  checked against their source of truth. Outcomes, CLI, data directories and the
+  platform table were already correct and were left alone.
+Files: 3 -- README.md, CHANGELOG, and this file.
+Validation: Documentation only, so the pre-commit gate skipped format, lint and
+  tests by design. Every number in the change was diffed against the file that
+  defines it.
+Failures encountered: This is the fourth pass over the same document. The first
+  three were reactive -- each fixed the specific claim raised and left neighbours
+  wrong -- which is why the escalation error survived two passes that touched the
+  section immediately above it.
+Limitations: docs/using.md was not audited and still describes worktrees. LAD-078
+  is open and will replace fixed Sol-high planning and the current escalation
+  inputs with cost-adaptive routing; when it lands this section needs rewriting
+  again.
+
 Dev-Log: DL-20260809-027
 Date: 2026-08-09
 Status: Complete

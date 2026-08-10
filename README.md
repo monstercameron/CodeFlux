@@ -431,10 +431,55 @@ every gate judged the plan, and the plan was already wrong. The layout is taken
 from the decomposition, never inferred from prose: a capitalised-word heuristic
 was tried and reverted for making the plan depend on English punctuation.
 
-### The model ladder
+### The model ladder, and the router that climbs it
 
-A run climbs only when it **stalls** — three attempts failing identically — not
-when something fails once.
+**Escalation is a routing decision, not an attempt counter.** The obvious rule —
+climb after N attempts — measures the wrong thing. A run on its eighth attempt
+that has failed a *different* gate each time is working: it fixed the compile
+error, then the missing tests, then the acceptance mismatch, and each failure was
+new information. A run that has failed the *same* gate twice with the same
+message is going round rather than going slowly. What separates them is
+repetition, so repetition is what the router counts.
+
+It counts by **failure fingerprint, not by streak.** Each distinct failure keeps
+its own tally, because comparing only against the immediately preceding failure
+let an unrelated one in between erase the evidence — one ladder rung hit the same
+missing doc comment on attempts one, two and four, with a refused turn between,
+and never escalated. A fingerprint that recurs is the same failure recurring
+whether or not anything happened in between.
+
+Then it asks **which gate**, because gates are not comparable:
+
+| Gate class | Members | Rule |
+| --- | --- | --- |
+| **Escalation would not help** | `atom-documentation`, `completeness` | Never climbs. Both ask for text the run was already given in full — which declarations lack a comment, which fields the schema wants. That is typing, not reasoning, and a dearer model types no better. |
+| **Regression-prone** | `assembly`, `adversarial`, `integration-tests`, `acceptance` | Climbs on the **second** failure. These are properties a run establishes and can then undo, so failing twice means something was *lost*. |
+| **Intensive, no progress** | `deterministic-refinement`, `path-coverage` | Climbs on the **second**. Each is already a complete bounded repair loop; an identical batch after a repair means a whole loop closed nothing. |
+| **Research gates** | *(deliberately absent)* | Never trigger on their own. A run can legitimately need several rounds to cover its cases, and climbing on the second would spend a stronger model on ordinary progress. |
+
+Four more things shape the decision, and each exists because its absence broke a
+real run:
+
+- **Budgets are per rung, not per run.** With one flat budget, the attempts spent
+  proving the cheap model *could not* do the work were charged to the model it
+  escalated to — the strong model inherited the tail of a spent allowance and
+  decomposition became a rung that could never fire.
+- **Provider health gates the climb.** A run will not be moved onto a rung whose
+  provider just refused another run.
+- **Machinery failures are refunded.** A provider that would not answer or a
+  transport that closed mid-turn cost the run nothing: it learned nothing and
+  produced nothing. Refunds are bounded so a provider that stays down cannot loop.
+- **Capability is remembered per kind of work.** A cheap localized repair can
+  follow semantic work without throwing away the evidence that moved the semantic
+  work higher up the ladder.
+
+Alternation is tracked separately from exact repeats — a run that copies an
+acceptance example's answer and then stops satisfying that same example is
+cycling, and the two halves necessarily have different gates and messages, so an
+exact fingerprint would never catch it.
+
+Every climb is recorded for the ledger. A run that quietly cost four times as
+much is worse than one that says so.
 
 ```mermaid
 flowchart LR
@@ -444,7 +489,7 @@ flowchart LR
     R4["sol : high"]
     R5["sol : max<br/>not on the default ladder"]
 
-    R1 -->|stall| R2 -->|stall| R3 -->|stall| R4
+    R1 -->|"repeat detected"| R2 -->|"repeat detected"| R3 -->|"repeat detected"| R4
     R4 -.->|"must be added, and asks before spending"| R5
 
     classDef ask stroke-width:2px
@@ -452,10 +497,10 @@ flowchart LR
 ```
 
 **The first three rungs climb capability, not effort.** High-volume Luna, then
-balanced Terra, then frontier Sol — each at *low* effort. A stalled run gets a
-qualitatively stronger model before it buys a long maximum-effort attempt from a
-weak one, because a model that cannot do the work does not start being able to
-by thinking about it for longer. Only the fourth rung raises effort, on Sol, for
+balanced Terra, then frontier Sol — each at *low* effort. A run the router has
+decided is repeating gets a qualitatively stronger model before it buys a long
+maximum-effort attempt from a weak one, because a model that cannot do the work
+does not start being able to by thinking about it for longer. Only the fourth rung raises effort, on Sol, for
 work that has already survived all three low-effort models.
 
 The two axes are priced differently, which is what makes the order matter:
@@ -465,9 +510,9 @@ The two axes are priced differently, which is what makes the order matter:
 | Effort | Multiplies reasoning tokens, billed at the current model's rate |
 | Model | Multiplies the rate on *every* token |
 
-Medium effort is skipped deliberately. Every rung costs a full stall to detect —
-three attempts failing identically — so a rung only marginally better than the
-one below it is paid for in attempts and returns nothing.
+Medium effort is skipped deliberately. Every rung costs a detected repeat to
+reach, and that detection is paid for in attempts, so a rung only marginally
+better than the one below it costs real money and returns nothing.
 
 The top rung is off the default ladder entirely. `sol : max` is approval-only:
 reaching it is the point where a run stops being an experiment and becomes a
@@ -613,10 +658,11 @@ prototype exists to answer.
 
 ## Project status
 
-**Prototype. No stable release yet.** Milestones 00–23 are complete — 1,846
+**Prototype. No stable release yet.** Milestones 00–23 are complete — 1,862
 tasks covering the runtime, storage, transport, interface, graph, memory,
 validation, harness, and local hardening. Milestone 24, the end-to-end vertical
-slice and prototype exit, is roughly half done.
+slice and prototype exit, is about 60% done, and Milestone 25 has opened behind
+it. 2,375 tasks are closed and 352 remain.
 
 Expect breaking changes. Expect the database schema to move. Do not point this
 at a repository you cannot afford to review carefully.

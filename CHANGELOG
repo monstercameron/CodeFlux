@@ -50,6 +50,37 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260809-021
+Commit: pending
+Date: 2026-08-09
+Type: DOCUMENTATION -- README factual audit against the code
+Request-or-TODO: User instruction: "the model escalation isnt a stall its a smart
+  router ffs, bro read the code and fix all the outdated facts in the readme".
+Outcome: README.md. Escalation is described as what agent_convergence.go
+  actually implements: a router that counts repetition by failure fingerprint
+  rather than attempts, keeps a per-failure tally so an unrelated failure between
+  two identical ones cannot erase the evidence, and applies a different rule per
+  gate class -- atom-documentation and completeness never escalate because they
+  ask for text the run already has; assembly, adversarial, integration-tests and
+  acceptance escalate on the second failure because they are properties that can
+  be lost; deterministic-refinement and path-coverage escalate on the second
+  because each is a whole repair loop; research gates never trigger alone.
+  Per-rung budgets, provider-health gating, bounded refunds for machinery
+  failures, per-family capability memory, and alternation tracking are documented
+  because each exists to fix a real run. The word "stall" is gone from the
+  section, the diagram edges, and the medium-effort rationale.
+  Project status counts corrected: milestones 00-23 hold 1,862 closed tasks, not
+  1,846; Milestone 24 is about 60% rather than "roughly half"; Milestone 25 has
+  opened and was unmentioned; the 2,375 closed / 352 open totals are stated.
+Affected-behavior: None. Documentation only.
+Compatibility-or-migration: None.
+Verification: A claim-by-claim audit rather than a spot fix. Checked against the
+  code and matching: the 41 stage constants, the four DefaultLadder rungs, the
+  five pipeline States, the four ModelBearing gates, the eight gate names cited
+  in the new escalation table, the three documented CLI commands and the
+  --no-browser flag, the three data directories in internal/release, and the CI
+  platform matrix. Code fences balanced at 16.
+
 Change-ID: CL-20260809-020
 Commit: pending
 Date: 2026-08-09
