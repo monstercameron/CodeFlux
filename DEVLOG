@@ -25,6 +25,30 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-026
+Date: 2026-08-09
+Status: Complete; checkpoint, not a feature
+Change-ID: CL-20260809-019
+Goal: Land the fourth batch of accumulated work, as instructed.
+Request: "go again".
+Decisions: Committed as a labelled checkpoint for the same reason as
+  CL-20260809-014 and CL-20260809-016. The `codeflux-dev` binary at the
+  repository root was excluded for the fourth time.
+Observation worth acting on: the repository lint gate has failed at every
+  checkpoint this session, and the failure count is rising -- five ST1005 in
+  internal/codexmodel at CL-20260809-016, six here, with the two U1000 unused
+  functions untouched throughout. Each checkpoint has been committed with
+  --no-verify under a one-time authorization. Continuing this way makes the gate
+  decorative, and the debt belongs to a lane that is still actively editing the
+  same files.
+Files: 17, all under internal/.
+Validation: go build ./... clean; go test ./web/... and ./internal/codexmodel/
+  pass; internal/transport still fails its two AUDIT-016a tests.
+Limitations: Not reviewable as one change, and undescribed by its authors.
+Next safe step: Ask the owning lane to clear the eight lint failures before the
+  next checkpoint, or agree explicitly that the gate is suspended for this
+  branch until the ladder work settles.
+
 Dev-Log: DL-20260809-025
 Date: 2026-08-09
 Status: Complete

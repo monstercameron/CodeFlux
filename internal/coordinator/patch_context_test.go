@@ -95,20 +95,21 @@ func TestAFileBeingPatchedIsShownInFull(t *testing.T) {
 	}
 }
 
-// TestNothingIsAddedForACreateStep keeps the context to what is needed. A file
-// that does not exist has nothing to show, and a create step is not patching.
-func TestNothingIsAddedForACreateStep(t *testing.T) {
+// TestAnEditFileIsShownAfterItsInitialWrite covers refresh after creation. The
+// first observation cannot show a file that does not exist; once apply-edit
+// lands, the next round must see the exact bytes so it can switch to patches.
+func TestAnEditFileIsShownAfterItsInitialWrite(t *testing.T) {
 	worktree := t.TempDir()
-	writeContextFile(t, worktree, "cmd/generated/main.go", "package main\n")
+	source := "package main\n\nfunc main() { run() }\n"
+	writeContextFile(t, worktree, "cmd/generated/main.go", source)
 	steps := []agentloop.PlanStep{{
 		ID: "edit-1", Kind: agentloop.StepKindEdit,
 		ExpectedFiles: []string{"cmd/generated/main.go"},
 	}}
-	if items := patchContextItems(worktree, steps); len(items) != 0 {
-		t.Errorf("%d file(s) offered for a create step", len(items))
-	}
-	if tests := producedTestFilesFor(worktree, steps); len(tests) != 0 {
-		t.Errorf("%d test file(s) offered for a create step", len(tests))
+	items := patchContextItems(worktree, steps)
+	if len(items) != 2 || items[0].Path != "cmd/generated/main.go" ||
+		items[0].ContentRedacted != source {
+		t.Fatalf("edit refresh did not expose exact generated content: %+v", items)
 	}
 }
 

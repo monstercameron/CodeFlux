@@ -183,8 +183,11 @@ func findCompletenessGaps(
 // family of helpers solely to make a counter smaller.
 func functionIsUnreadable(function producedFunction, threshold int) bool {
 	lines := function.EndLine - function.StartLine + 1
+	cohesiveDispatch := function.DispatchCases >= 4 &&
+		function.Branches <= function.DispatchCases*3
 	return function.Branches >= threshold && function.ControlDepth >= 3 &&
-		lines >= threshold*6 && !function.Pure && len(function.Effects) >= 2
+		lines >= threshold*6 && !function.Pure && len(function.Effects) >= 2 &&
+		!cohesiveDispatch
 }
 
 // documentedNamesInFiles reports which of the given files' produced

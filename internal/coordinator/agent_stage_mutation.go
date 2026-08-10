@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"go/ast"
@@ -71,6 +72,8 @@ type astMutationCandidate struct {
 	From     token.Token
 	To       token.Token
 	Why      string
+	Original string
+	Mutated  string
 }
 
 // discoverASTMutationCandidates walks one produced Go source file's syntax
@@ -125,11 +128,43 @@ func discoverASTMutationCandidates(
 				File: file, Function: function.Name.Name,
 				Line: position.Line, Offset: position.Offset,
 				From: binary.Op, To: rule.To, Why: rule.Why,
+				Original: sourceLineAt(source, position.Offset),
+				Mutated: mutatedSourceLineAt(
+					source, position.Offset, binary.Op.String(), rule.To.String()),
 			})
 			return true
 		})
 	}
 	return candidates
+}
+
+func sourceLineAt(source []byte, offset int) string {
+	if offset < 0 || offset > len(source) {
+		return ""
+	}
+	start := bytes.LastIndexByte(source[:offset], '\n') + 1
+	end := len(source)
+	if relative := bytes.IndexByte(source[offset:], '\n'); relative >= 0 {
+		end = offset + relative
+	}
+	return strings.TrimSpace(string(source[start:end]))
+}
+
+func mutatedSourceLineAt(source []byte, offset int, from, to string) string {
+	if offset < 0 || offset+len(from) > len(source) ||
+		string(source[offset:offset+len(from)]) != from {
+		return ""
+	}
+	start := bytes.LastIndexByte(source[:offset], '\n') + 1
+	end := len(source)
+	if relative := bytes.IndexByte(source[offset:], '\n'); relative >= 0 {
+		end = offset + relative
+	}
+	mutated := make([]byte, 0, end-start-len(from)+len(to))
+	mutated = append(mutated, source[start:offset]...)
+	mutated = append(mutated, to...)
+	mutated = append(mutated, source[offset+len(from):end]...)
+	return strings.TrimSpace(string(mutated))
 }
 
 // sampleMutationCandidatesAcrossAttributedLines picks up to budget candidates
@@ -299,7 +334,9 @@ func (execution *AgentExecution) checkMutations(
 			caught++
 		} else {
 			survivors = append(survivors, fmt.Sprintf(
-				"%s:%d: %s", candidate.File, candidate.Line, candidate.Why))
+				"%s:%d in %s: %s; original `%s`; mutant `%s`",
+				candidate.File, candidate.Line, candidate.Function, candidate.Why,
+				candidate.Original, candidate.Mutated))
 		}
 		// The file is restored before the next mutation regardless of the
 		// outcome. Leaving a mutation in place would ship deliberately

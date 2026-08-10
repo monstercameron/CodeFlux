@@ -35,7 +35,7 @@ func patchContextItems(
 ) []agentloop.RepositoryContextItem {
 	wanted := map[string]bool{}
 	for _, step := range steps {
-		if step.Kind != agentloop.StepKindPatch {
+		if step.Kind != agentloop.StepKindPatch && step.Kind != agentloop.StepKindEdit {
 			continue
 		}
 		for _, file := range step.ExpectedFiles {
@@ -112,7 +112,7 @@ func withoutSlicesOfPatchedFiles(
 ) []agentloop.RepositoryContextItem {
 	patched := map[string]bool{}
 	for _, step := range steps {
-		if step.Kind != agentloop.StepKindPatch {
+		if step.Kind != agentloop.StepKindPatch && step.Kind != agentloop.StepKindEdit {
 			continue
 		}
 		for _, file := range step.ExpectedFiles {

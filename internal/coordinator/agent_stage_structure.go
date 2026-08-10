@@ -57,8 +57,11 @@ type producedFunction struct {
 	// raw branch count, it distinguishes a broad flat dispatcher from control
 	// flow whose responsibilities are nested inside one another.
 	ControlDepth int
-	Exported     bool
-	IsTest       bool
+	// DispatchCases is the largest case count in one switch. It distinguishes
+	// a cohesive command/interpreter dispatcher from unrelated nested control.
+	DispatchCases int
+	Exported      bool
+	IsTest        bool
 	// OwnTestScopeKnown says this declaration came through the production
 	// parser, which has enough call-graph context to distinguish a program
 	// boundary from an implementation helper. Hand-built fixtures predating
@@ -193,6 +196,7 @@ func parseProducedFunctions(
 		function.Calls, function.Branches, function.LoopDepth =
 			describeBody(item.body, declared)
 		function.ControlDepth = controlDepthOf(item.body)
+		function.DispatchCases = largestDispatchCaseCount(item.body)
 		function.TimeComplexity, function.ComplexityBasis,
 			function.ExpectedTimeExponent = complexityOf(
 			item.body, fileImports[item.function.File], function.LoopDepth)
@@ -328,6 +332,27 @@ func controlDepthOf(function *ast.FuncDecl) int {
 		return true
 	})
 	return deepest
+}
+
+func largestDispatchCaseCount(function *ast.FuncDecl) int {
+	if function == nil || function.Body == nil {
+		return 0
+	}
+	largest := 0
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		var clauses int
+		switch statement := node.(type) {
+		case *ast.SwitchStmt:
+			clauses = len(statement.Body.List)
+		case *ast.TypeSwitchStmt:
+			clauses = len(statement.Body.List)
+		}
+		if clauses > largest {
+			largest = clauses
+		}
+		return true
+	})
+	return largest
 }
 
 // callsAnythingImpure reports whether a body reaches for the outside world.

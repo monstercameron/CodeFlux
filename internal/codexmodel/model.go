@@ -19,6 +19,7 @@ import (
 
 	"codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/providers"
 )
 
@@ -185,10 +186,11 @@ type promptEnvelope struct {
 }
 
 func (model *Model) prompt(input agent.ModelInput, structured bool) ([]byte, error) {
+	tools := availableTools(input)
 	envelope, err := json.Marshal(promptEnvelope{
 		TaskGoal: input.TaskGoal, RepositoryContext: input.RepositoryContext,
 		Plan: input.Plan, FactualEvents: input.FactualEvents,
-		ApprovedTools: input.ApprovedTools, PreviousResults: input.PreviousResults,
+		ApprovedTools: tools, PreviousResults: input.PreviousResults,
 		StructuredOutput: input.StructuredOutput,
 	})
 	if err != nil {
@@ -200,6 +202,7 @@ func (model *Model) prompt(input agent.ModelInput, structured bool) ([]byte, err
 	} else {
 		instruction = "Return one decision object. Propose only approved CodeFlux tools; " +
 			"put each tool's arguments directly in the schema-typed arguments object. " +
+			"Complete every open material-write step before proposing the test step. " +
 			"An empty tool_calls array means you consider implementation complete. Do not use your own tools."
 	}
 	if style := strings.TrimSpace(model.options.StyleDirective); style != "" {
@@ -238,6 +241,11 @@ func (model *Model) decodeWorkingTurn(
 				"decode Codex tool call %d: arguments is not valid JSON", index+1)
 		}
 		stepID := planStepFor(input, proposed.Name, arguments, claimed)
+		if stepID == "" {
+			return agent.ModelTurn{}, fmt.Errorf(
+				"Codex proposed %q for path %q, but no open plan step accepts that tool",
+				proposed.Name, pathArgumentOf(arguments))
+		}
 		if stepID != "" {
 			claimed[stepID] = true
 		}
@@ -262,13 +270,15 @@ func outputSchema(input agent.ModelInput) ([]byte, bool, error) {
 		}
 		return append([]byte(nil), input.StructuredOutput.Schema...), true, nil
 	}
-	variants := make([]any, 0, len(input.ApprovedTools))
-	for _, tool := range input.ApprovedTools {
+	tools := availableTools(input)
+	variants := make([]any, 0, len(tools))
+	for _, tool := range tools {
 		var argumentsSchema any
 		if err := json.Unmarshal(tool.InputSchema, &argumentsSchema); err != nil {
 			return nil, false, fmt.Errorf(
 				"approved tool %q has an invalid input schema: %w", tool.Name, err)
 		}
+		argumentsSchema = constrainPathToOpenSteps(argumentsSchema, input, tool.Name)
 		variants = append(variants, map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
@@ -287,6 +297,7 @@ func outputSchema(input agent.ModelInput) ([]byte, bool, error) {
 		toolCalls["maxItems"] = 0
 	} else {
 		toolCalls["items"] = map[string]any{"anyOf": variants}
+		toolCalls["minItems"] = 1
 	}
 	schema := map[string]any{
 		"type": "object", "additionalProperties": false,
@@ -298,6 +309,155 @@ func outputSchema(input agent.ModelInput) ([]byte, bool, error) {
 	}
 	encoded, err := json.Marshal(schema)
 	return encoded, false, err
+}
+
+func constrainPathToOpenSteps(schema any, input agent.ModelInput, toolName string) any {
+	paths := acceptedPaths(input, toolName)
+	if len(paths) == 0 {
+		return schema
+	}
+	object, ok := schema.(map[string]any)
+	if !ok {
+		return schema
+	}
+	properties, ok := object["properties"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	pathProperty, ok := properties["path"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	pathProperty["enum"] = paths
+	return object
+}
+
+func acceptedPaths(input agent.ModelInput, toolName string) []string {
+	if toolName == string(executor.ToolApplyEdit) {
+		if initial := initialEditPaths(input); len(initial) > 0 {
+			return initial
+		}
+	}
+	materialOpen := false
+	for _, step := range input.Plan.Steps {
+		if agent.StepMayAcceptAnotherCall(step.State) && step.MaterialEdit {
+			materialOpen = true
+			break
+		}
+	}
+	seen := map[string]bool{}
+	var paths []string
+	for _, step := range input.Plan.Steps {
+		if !agent.StepMayAcceptAnotherCall(step.State) || materialOpen && !step.MaterialEdit {
+			continue
+		}
+		accepts := false
+		for _, completion := range step.CompletionTools {
+			accepts = accepts || string(completion) == toolName
+		}
+		if !accepts {
+			continue
+		}
+		for _, candidate := range step.ExpectedFiles {
+			if candidate != "" && !seen[candidate] {
+				seen[candidate] = true
+				paths = append(paths, candidate)
+			}
+		}
+	}
+	return paths
+}
+
+func initialEditPaths(input agent.ModelInput) []string {
+	contextByPath := make(map[string]string, len(input.RepositoryContext))
+	for _, item := range input.RepositoryContext {
+		contextByPath[path.Clean(filepath.ToSlash(item.Path))] = item.ContentRedacted
+	}
+	seen := map[string]bool{}
+	var result []string
+	for _, step := range input.Plan.Steps {
+		if !agent.StepMayAcceptAnotherCall(step.State) || !step.MaterialEdit {
+			continue
+		}
+		acceptsEdit := false
+		for _, completion := range step.CompletionTools {
+			acceptsEdit = acceptsEdit || completion == executor.ToolApplyEdit
+		}
+		if !acceptsEdit {
+			continue
+		}
+		for _, expected := range step.ExpectedFiles {
+			canonical := path.Clean(filepath.ToSlash(expected))
+			content, exists := contextByPath[canonical]
+			if exists && !isSeedStub(content) {
+				continue
+			}
+			if !seen[expected] {
+				seen[expected] = true
+				result = append(result, expected)
+			}
+		}
+	}
+	return result
+}
+
+func isSeedStub(content string) bool {
+	normalized := strings.Join(strings.Fields(content), " ")
+	return normalized == "package main func main() {}"
+}
+
+func availableTools(input agent.ModelInput) []providers.ToolDeclaration {
+	open := make([]agent.PlanStep, 0, len(input.Plan.Steps))
+	materialOpen := false
+	initialPaths := initialEditPaths(input)
+	initialEditOpen := len(initialPaths) > 0
+	initialSet := make(map[string]bool, len(initialPaths))
+	for _, candidate := range initialPaths {
+		initialSet[candidate] = true
+	}
+	patchHasNonInitialTarget := false
+	hasExpectedEditPath := false
+	for _, step := range input.Plan.Steps {
+		if !agent.StepMayAcceptAnotherCall(step.State) {
+			continue
+		}
+		open = append(open, step)
+		materialOpen = materialOpen || step.MaterialEdit
+		for _, completion := range step.CompletionTools {
+			if completion == executor.ToolApplyEdit && len(step.ExpectedFiles) > 0 {
+				hasExpectedEditPath = true
+			}
+			if completion == executor.ToolApplyPatch {
+				for _, expected := range step.ExpectedFiles {
+					patchHasNonInitialTarget = patchHasNonInitialTarget || !initialSet[expected]
+				}
+			}
+		}
+	}
+	accepted := map[string]bool{}
+	for _, step := range open {
+		if materialOpen && !step.MaterialEdit {
+			continue
+		}
+		for _, tool := range step.CompletionTools {
+			accepted[string(tool)] = true
+		}
+	}
+	result := make([]providers.ToolDeclaration, 0, len(input.ApprovedTools))
+	for _, tool := range input.ApprovedTools {
+		if initialEditOpen && !patchHasNonInitialTarget &&
+			tool.Name == string(executor.ToolApplyPatch) {
+			continue
+		}
+		if !initialEditOpen && hasExpectedEditPath &&
+			tool.Name == string(executor.ToolApplyEdit) {
+			continue
+		}
+		if accepted[tool.Name] {
+			result = append(result, tool)
+		}
+	}
+	return result
 }
 
 func usageFromJSONL(output []byte) (providers.Usage, bool) {

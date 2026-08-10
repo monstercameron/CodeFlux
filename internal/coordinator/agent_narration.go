@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	pathpkg "path"
@@ -293,6 +296,54 @@ func (narrator *narratingExecutor) ExecuteTool(
 		}
 	}
 
+	// A repair may strengthen or correct tests, but it may not silently solve
+	// an unrelated failure by dropping tests that were already present. Rung
+	// 10 reached its two remaining coverage lines, then an integration repair
+	// fixed a benchmark edge case by deleting the tests which covered those
+	// lines. The next attempt restored them and the run oscillated until its
+	// deadline. Judge the proposed result before writing it and only permit a
+	// removal when the current failure actually names that test entrypoint.
+	if (executor.ToolName(name) == executor.ToolApplyEdit ||
+		executor.ToolName(name) == executor.ToolApplyPatch) &&
+		narrator.worktree != "" {
+		path := toolArgument(request.Request, "path")
+		if strings.HasSuffix(path, "_test.go") {
+			proposed := toolArgument(request.Request, "content")
+			if executor.ToolName(name) == executor.ToolApplyPatch {
+				var ok bool
+				proposed, ok = patchResultFor(narrator.worktree, path,
+					[]byte(toolArgument(request.Request, "patch")))
+				if !ok {
+					proposed = ""
+				}
+			}
+			if proposed != "" {
+				current, _ := os.ReadFile(filepath.Join(
+					narrator.worktree, filepath.FromSlash(path)))
+				removed := removedGoTestEntrypoints(string(current), proposed)
+				var unrelated []string
+				for _, test := range removed {
+					if !strings.Contains(narrator.lastFailure, test) {
+						unrelated = append(unrelated, test)
+					}
+				}
+				if len(unrelated) > 0 {
+					why := "This repair would delete existing test entrypoints not named by " +
+						"the current failure: " + strings.Join(unrelated, ", ") + ". " +
+						"Preserve those tests and make the smallest change that fixes the reported failure."
+					tracef("tool", "%-12s %-10s %s", name, "test-loss",
+						traceOneLine(why, 110))
+					narrator.execution.publishTool(narrator.ctx, narrator.scope,
+						events.KindToolCompleted, executionID, name,
+						string(domain.CommandExecutionStateFailed),
+						detail+" â€” refused: unrelated tests removed")
+					narrator.lastFailure = why
+					return narrator.refuse(request, why), nil
+				}
+			}
+		}
+	}
+
 	result, err := narrator.inner.ExecuteTool(ctx, request)
 	if err != nil {
 		narrator.execution.publishTool(narrator.ctx, narrator.scope,
@@ -460,6 +511,46 @@ func (narrator *narratingExecutor) ExecuteTool(
 	narrator.execution.say(narrator.ctx, narrator.scope,
 		events.KindMessageFinal, toolNarration(name, string(completed), summary))
 	return result, nil
+}
+
+// removedGoTestEntrypoints returns Go test, fuzz, benchmark, and example
+// entrypoints present before an edit but absent afterward. Parse failures are
+// left to the compiler; they must not turn this preservation guard into a
+// second syntax checker.
+func removedGoTestEntrypoints(before, after string) []string {
+	beforeNames, beforeOK := goTestEntrypoints(before)
+	afterNames, afterOK := goTestEntrypoints(after)
+	if !beforeOK || !afterOK {
+		return nil
+	}
+	var removed []string
+	for name := range beforeNames {
+		if !afterNames[name] {
+			removed = append(removed, name)
+		}
+	}
+	sort.Strings(removed)
+	return removed
+}
+
+func goTestEntrypoints(source string) (map[string]bool, bool) {
+	file, err := parser.ParseFile(token.NewFileSet(), "candidate_test.go", source, 0)
+	if err != nil {
+		return nil, false
+	}
+	names := map[string]bool{}
+	for _, declaration := range file.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Recv != nil {
+			continue
+		}
+		name := function.Name.Name
+		if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz") ||
+			strings.HasPrefix(name, "Benchmark") || strings.HasPrefix(name, "Example") {
+			names[name] = true
+		}
+	}
+	return names, true
 }
 
 // toolNarration says what one tool did, in the interface's voice.

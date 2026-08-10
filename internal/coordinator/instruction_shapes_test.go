@@ -128,6 +128,21 @@ func TestAnInstructionSaysWhetherTheTestsPassed(t *testing.T) {
 	}
 }
 
+func TestMutationRepairRequiresBehaviorRatherThanSourceShape(t *testing.T) {
+	instruction := survivingDefectInstruction([]string{
+		"account.go:42 in Deposit: boundary moved outward; original `amount > 0`; mutant `amount >= 0`",
+	}, true)
+	for _, required := range []string{
+		"Exercise the public behavior",
+		"Do not read the implementation source",
+		"assert an exact code/token shape",
+	} {
+		if !strings.Contains(instruction, required) {
+			t.Errorf("mutation repair never says %q:\n%s", required, instruction)
+		}
+	}
+}
+
 func TestCoverageRepairAllowsRequiredSimplification(t *testing.T) {
 	instruction := uncoveredLineInstruction([]string{"main.go:12"})
 	for _, required := range []string{

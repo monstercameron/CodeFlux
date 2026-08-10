@@ -321,20 +321,20 @@ honest.
 ## How a run produces code
 
 A requirement does not go to a model and come back as a patch. It passes
-through a declared flow of **37 stages in 7 phases**, each with a gate stating
+through a declared flow of **41 stages in 7 phases**, each with a gate stating
 what must hold for the stage to count as satisfied.
 
 ```mermaid
 flowchart TD
     REQ(["Requirement"]) --> A
 
-    A["Phase A · Specification — stages 1–6<br/>deciding what to build"]
-    B["Phase B · Atoms — stages 7–17<br/>the smallest independently testable units"]
-    C["Phase C · Molecules — stages 18–21<br/>composition, and the obligations it creates"]
-    D["Phase D · Control flow — stages 22–25<br/>ordering, termination, every failure path"]
-    E["Phase E · Program — stages 26–29<br/>assembly through end-to-end exercise"]
-    F["Phase F · Verification depth — stages 30–34<br/>was any of the checking worth anything"]
-    G["Phase G · Delivery — stages 35–37<br/>evidence, acceptance, handover"]
+    A["Phase A · Specification — 1–6<br/>instructions · clarification · atomic-instructions<br/>decomposition-coverage · contracts · recall"]
+    B["Phase B · Atoms — 7–17<br/>case-synthesis · example-tests · property-tests · atoms<br/>verification · fuzz · mutation · anti-patterns<br/>optimization · complexity · documentation"]
+    C["Phase C · Molecules — 18–21<br/>composition-obligations · molecule-tests<br/>molecules · molecule-verification"]
+    D["Phase D · Control flow — 22–25<br/>control-obligations · control-tests<br/>control-flow · path-coverage"]
+    E["Phase E · Program — 26–29<br/>assembly · program<br/>integration-tests · end-to-end-tests"]
+    F["Phase F · Verification depth — 30–34<br/>global-invariants · adversarial · repetition<br/>platform-matrix · non-functional"]
+    G["Phase G · Delivery — 35–41<br/>evidence-bundle · human-acceptance · deliver<br/>+ four appended, read by name not position"]
 
     A --> B --> C --> D --> E --> F --> G --> OUT(["Accepted change + evidence"])
 
@@ -359,6 +359,38 @@ flowchart TD
     classDef gate stroke-width:2px
     class GATE1,GATE2,GATE3,GATE4 gate
 ```
+
+Four stages sit at the end of the numbering but not at the end of the argument.
+They were **appended rather than renumbered**, because renumbering a 37-stage
+flow is its own job (`PIPE-045`) and doing it inside the tickets that added
+these would have quietly renumbered every reference in the repository. Read them
+by name, not by position:
+
+```mermaid
+flowchart LR
+    S38["38 · acceptance-oracle"]
+    S39["39 · skip-audit"]
+    S40["40 · atom-registration"]
+    S41["41 · molecule-registration"]
+
+    S38 -.->|"belongs after<br/>1 · instructions"| P1["Phase A"]
+    S39 -.->|"belongs before<br/>37 · deliver"| P2["Phase G"]
+    S40 -.->|"belongs after<br/>17 · atom-documentation"| P3["Phase B"]
+    S41 -.->|"belongs after<br/>21 · molecule-verification"| P4["Phase C"]
+
+    classDef appended stroke-width:2px,stroke-dasharray: 4 3
+    class S38,S39,S40,S41 appended
+```
+
+| Stage | What it establishes |
+| --- | --- |
+| **38 · acceptance-oracle** | Every acceptance example the request supplied must *fail* against the repository exactly as the run received it — before the run's own work exists. Without it, an example a stub already passes clears both the instructions gate and the end-to-end gate while having examined nothing. |
+| **39 · skip-audit** | Challenges every stage the run itself recorded as skipped or not-implemented, and reports what fraction of the flow established nothing — so a run cannot read as thorough while having declined most of its checks. |
+| **40 · atom-registration** | Writes the registry row that a later run's recall (stage 6) reads: documentation, contract hash, and the exact revision the atom was verified at. Before this stage existed, recall searched stored source text — accurate about what compiled, silent about what was verified. |
+| **41 · molecule-registration** | The same terms for a composed function, additionally recording the atoms it composes as its parts, so a later run can reuse a join and not only a leaf. |
+
+Stages 40 and 41 are the ones the [reuse bet](#the-idea) rests on, and they are
+the ones that have not yet paid out — see [Project status](#project-status).
 
 Three details in that picture matter more than the rest.
 

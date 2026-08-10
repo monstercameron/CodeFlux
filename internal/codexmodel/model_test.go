@@ -17,6 +17,10 @@ import (
 
 func TestWorkingSchemaRestrictsToolsToCodeFluxDeclarations(t *testing.T) {
 	schema, structured, err := outputSchema(agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
+			State:           agent.StepPending,
+			CompletionTools: []executor.ToolName{executor.ToolApplyPatch},
+		}}},
 		ApprovedTools: []providers.ToolDeclaration{{
 			Name:        "apply-patch",
 			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}},"required":["path"]}`),
@@ -30,8 +34,112 @@ func TestWorkingSchemaRestrictsToolsToCodeFluxDeclarations(t *testing.T) {
 	}
 	if !strings.Contains(string(schema), `"const":"apply-patch"`) ||
 		!strings.Contains(string(schema), `"arguments":{"additionalProperties":false`) ||
-		!strings.Contains(string(schema), `"additionalProperties":false`) {
+		!strings.Contains(string(schema), `"additionalProperties":false`) ||
+		!strings.Contains(string(schema), `"minItems":1`) {
 		t.Fatalf("working schema does not close the tool decision: %s", schema)
+	}
+}
+
+func TestWorkingSchemaOmitsToolsNoOpenStepCanExecute(t *testing.T) {
+	input := agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
+			State:           agent.StepPending,
+			CompletionTools: []executor.ToolName{executor.ToolApplyPatch},
+		}}},
+		ApprovedTools: []providers.ToolDeclaration{
+			{Name: string(executor.ToolApplyEdit), InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: string(executor.ToolApplyPatch), InputSchema: json.RawMessage(`{"type":"object"}`)},
+		},
+	}
+	tools := availableTools(input)
+	if len(tools) != 1 || tools[0].Name != string(executor.ToolApplyPatch) {
+		t.Fatalf("available tools = %+v", tools)
+	}
+}
+
+func TestAvailableToolsWithholdsValidationUntilMaterialEditsLand(t *testing.T) {
+	input := agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{
+			{State: agent.StepPending, MaterialEdit: true,
+				CompletionTools: []executor.ToolName{executor.ToolApplyEdit}},
+			{State: agent.StepPending, ValidationRequired: true,
+				CompletionTools: []executor.ToolName{executor.ToolTest}},
+		}},
+		ApprovedTools: []providers.ToolDeclaration{
+			{Name: string(executor.ToolApplyEdit), InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: string(executor.ToolTest), InputSchema: json.RawMessage(`{"type":"object"}`)},
+		},
+	}
+	tools := availableTools(input)
+	if len(tools) != 1 || tools[0].Name != string(executor.ToolApplyEdit) {
+		t.Fatalf("available tools = %+v, want only the material edit tool", tools)
+	}
+}
+
+func TestAvailableToolsPrefersInitialFullEditOverSeedStubPatch(t *testing.T) {
+	input := agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
+			State: agent.StepPending, MaterialEdit: true,
+			ExpectedFiles: []string{"main.go"},
+			CompletionTools: []executor.ToolName{
+				executor.ToolApplyEdit, executor.ToolApplyPatch,
+			},
+		}}},
+		ApprovedTools: []providers.ToolDeclaration{
+			{Name: string(executor.ToolApplyEdit), InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: string(executor.ToolApplyPatch), InputSchema: json.RawMessage(`{"type":"object"}`)},
+		},
+	}
+	tools := availableTools(input)
+	if len(tools) != 1 || tools[0].Name != string(executor.ToolApplyEdit) {
+		t.Fatalf("available tools = %+v, want only the initial full edit", tools)
+	}
+	input.RepositoryContext = []agent.RepositoryContextItem{{
+		Path: "main.go", ContentRedacted: "package main\n\nfunc main() { run() }\n",
+	}}
+	tools = availableTools(input)
+	if len(tools) != 1 || tools[0].Name != string(executor.ToolApplyPatch) {
+		t.Fatalf("available tools after the initial edit = %+v, want only patch", tools)
+	}
+}
+
+func TestInitialEditPathsRetainsOnlyMissingOrSeedFiles(t *testing.T) {
+	input := agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
+			State: agent.StepPending, MaterialEdit: true,
+			ExpectedFiles:   []string{"main.go", "main_test.go", "new.go"},
+			CompletionTools: []executor.ToolName{executor.ToolApplyEdit},
+		}}},
+		RepositoryContext: []agent.RepositoryContextItem{
+			{Path: "main.go", ContentRedacted: "package main\r\n\r\nfunc main() {}\r\n"},
+			{Path: "main_test.go", ContentRedacted: "package main\nfunc TestMain() {}\n"},
+		},
+	}
+	paths := initialEditPaths(input)
+	if !slices.Equal(paths, []string{"main.go", "new.go"}) {
+		t.Fatalf("initial edit paths = %v", paths)
+	}
+}
+
+func TestWorkingSchemaRestrictsPathToOpenPlanFiles(t *testing.T) {
+	schema, _, err := outputSchema(agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{
+			{State: agent.StepValidated, MaterialEdit: true,
+				ExpectedFiles: []string{"closed.go"}, CompletionTools: []executor.ToolName{executor.ToolApplyEdit}},
+			{State: agent.StepPending, MaterialEdit: true,
+				ExpectedFiles: []string{"open.go"}, CompletionTools: []executor.ToolName{executor.ToolApplyPatch}},
+		}},
+		ApprovedTools: []providers.ToolDeclaration{{
+			Name:        string(executor.ToolApplyPatch),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(schema)
+	if !strings.Contains(text, `"enum":["open.go"]`) || strings.Contains(text, `closed.go`) {
+		t.Fatalf("path scope was not restricted to the open step: %s", schema)
 	}
 }
 

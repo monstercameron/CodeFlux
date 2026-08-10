@@ -182,6 +182,30 @@ func TestPIPE128_MutationNeverLandsInsideAStringLiteralOrComment(t *testing.T) {
 	}
 }
 
+func TestMutationCandidateRetainsOriginalAndMutatedSource(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/attribution\n\ngo 1.26.0\n",
+	})
+	writeAttributionFile(t, worktree, "lib.go",
+		"package lib\n\nfunc Within(value, limit int) bool {\n"+
+			"\treturn value <= limit\n}\n", true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	if !attribution.Established {
+		t.Fatal("attribution was not established")
+	}
+
+	candidates := discoverASTMutationCandidates(worktree, "lib.go", attribution)
+	if len(candidates) != 1 {
+		t.Fatalf("got %d candidates, want 1: %+v", len(candidates), candidates)
+	}
+	if !strings.Contains(candidates[0].Original, "value <= limit") {
+		t.Fatalf("original source = %q, want the original comparison", candidates[0].Original)
+	}
+	if !strings.Contains(candidates[0].Mutated, "value < limit") {
+		t.Fatalf("mutated source = %q, want the exact replacement", candidates[0].Mutated)
+	}
+}
+
 // TestPIPE129_SamplingSpreadsAcrossAttributedLinesNotOnlyTheFirst covers
 // PIPE-129.
 //

@@ -749,7 +749,8 @@ var sharpLessons = map[string]string{
 		"branch is unreachable.",
 	"atom-mutation": "Strengthen tests around each surviving semantic mutation; " +
 		"executing the line is insufficient when a deliberately wrong result " +
-		"still passes.",
+		"still passes. Kill mutants through observable behavior, never by reading " +
+		"source text or asserting the implementation's exact token shape.",
 	"atom-property-tests": "State behavior over a varied input set and assert the " +
 		"invariant for every case; a list of examples is closure evidence, not a " +
 		"general property proof.",

@@ -955,8 +955,11 @@ func survivingDefectInstruction(survivors []string, testsPassed bool) string {
 		"\nAdd or strengthen a test so each one would fail. Assert the value " +
 			"the code produces, not merely that it produced something: a test " +
 			"that runs a function and checks nothing about the answer passes " +
-			"whatever the function does. Do not change the production code to " +
-			"suit a test.")
+			"whatever the function does. Exercise the public behavior that the " +
+			"mutated expression affects. Do not read the implementation source, " +
+			"search for the original expression, or assert an exact code/token " +
+			"shape: those tests overfit this mutant without proving semantics. " +
+			"Do not change the production code to suit a test.")
 	return instruction.String()
 }
 

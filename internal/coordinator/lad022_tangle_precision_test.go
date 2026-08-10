@@ -21,6 +21,7 @@ func TestLAD022_CompactNestedDispatcherIsNotTangled(t *testing.T) {
 func TestLAD022_NestedHighBranchFunctionRemainsRefinable(t *testing.T) {
 	if !functionIsUnreadable(producedFunction{
 		Branches: 20, ControlDepth: 3, StartLine: 10, EndLine: 100,
+		Effects: []string{"io.Reader.consume", "io.Writer.emit"},
 	}, 12) {
 		t.Fatal("deeply nested high-branch code was not classified as tangled")
 	}
