@@ -6,12 +6,12 @@ body:
     attributes:
       value: |
         **Stop if this is a security issue.** Do not file it here — use
-        [private reporting](https://github.com/monstercameron/codeflux/security/advisories/new)
+        [private reporting](https://github.com/monstercameron/CodeFlux/security/advisories/new)
         instead. Anything about an unauthorized action, a misleading approval
         prompt, or a leaked credential is a security issue.
 
         Please skim the
-        [known limitations](https://github.com/monstercameron/codeflux/blob/main/docs/using.md#known-limitations)
+        [known limitations](https://github.com/monstercameron/CodeFlux/blob/main/docs/using.md#known-limitations)
         first. Several frequently reported behaviors are documented decisions —
         CodeFlux is not a sandbox, forecasts are estimates, and the graph is an
         explanation rather than a proof.

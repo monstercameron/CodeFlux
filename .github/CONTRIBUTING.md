@@ -96,7 +96,7 @@ as scheduled work.
 You need **Go 1.26.0 or newer** and Git. Nothing else is required to build.
 
 ```
-git clone https://github.com/monstercameron/codeflux.git
+git clone https://github.com/monstercameron/CodeFlux.git
 cd codeflux
 go run ./cmd/codeflux-dev bootstrap    # verify and pin the development tools
 go run ./cmd/codeflux-dev test-fast    # the default suite

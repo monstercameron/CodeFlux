@@ -1224,7 +1224,7 @@ The strongest result is not TencentDB Agent Memory running beside CodeFlux. It i
 
 That preserves the one-language architecture while making memory formation, repository understanding, persistence, validation, resilience, tracing, and testing substantially more mature.
 
-[1]: https://github.com/monstercameron/codeflux "GitHub - monstercameron/codeflux: Experimental coding agent that builds programs out of verified, reusable atoms. Betting on functional decomposition and atomicity to raise correctness first, and lower cost through reuse. · GitHub"
+[1]: https://github.com/monstercameron/CodeFlux "GitHub - monstercameron/CodeFlux: Experimental coding agent that builds programs out of verified, reusable atoms. Betting on functional decomposition and atomicity to raise correctness first, and lower cost through reuse. · GitHub"
 [2]: https://github.com/TencentCloud/TencentDB-Agent-Memory/blob/main/README.md "TencentDB-Agent-Memory/README.md at main · TencentCloud/TencentDB-Agent-Memory · GitHub"
 [3]: https://pkg.go.dev/pgregory.net/rapid?utm_source=chatgpt.com "rapid package - pgregory.net/rapid"
 [4]: https://pkg.go.dev/golang.org/x/tools?utm_source=chatgpt.com "tools module - golang.org/x/tools - Go Packages"

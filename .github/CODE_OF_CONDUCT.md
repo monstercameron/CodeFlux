@@ -61,7 +61,7 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the maintainer, [@monstercameron](https://github.com/monstercameron),
 through a
-[private report](https://github.com/monstercameron/codeflux/security/advisories/new)
+[private report](https://github.com/monstercameron/CodeFlux/security/advisories/new)
 — that channel is visible only to you and the maintainer, and is an acceptable
 route for a conduct report as well as a security one. Behavior that violates
 GitHub's own terms may also be reported through

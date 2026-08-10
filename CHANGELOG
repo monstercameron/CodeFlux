@@ -50,8 +50,33 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260809-016
+Change-ID: CL-20260809-017
 Commit: pending
+Date: 2026-08-09
+Type: DOCUMENTATION and ASSETS -- README, brand images, link casing
+Request-or-TODO: User instruction: "update the readme and repo with the codeflux
+  image assets", followed by "also change the repo name safely to CodeFlux".
+Outcome: Added design/brand/ with four web-sized CodeFlux brand assets (poster,
+  mark, logo lockup, social card) derived from the commissioned artwork, and put
+  the poster at the head of README.md. Rewrote every https://github.com/
+  monstercameron/codeflux link to the CodeFlux casing the repository is being
+  renamed to, across README.md, docs/using.md, docs/new_features.md and the five
+  files under .github/.
+Affected-behavior: None. Documentation and static images only -- no code, no
+  build inputs, no schema. The Go module path is codeflux.dev/codeflux, a vanity
+  path with no GitHub component, so the rename cannot affect imports.
+Compatibility-or-migration: GitHub serves a permanent redirect from the old
+  repository name, so existing clones, remotes and third-party links keep
+  working; the rewritten links are for correctness, not to avoid breakage.
+  DEVLOG was deliberately NOT rewritten -- it is a historical ledger and the old
+  name is what those entries were written against.
+Verification: Documentation only; no build or test surface. Asset paths checked
+  against the committed tree. The CHANGELOG hash backfill for CL-20260809-016 is
+  swept up here per the convention above, together with another lane's pending
+  DEVLOG entries, which this commit does not otherwise touch.
+
+Change-ID: CL-20260809-016
+Commit: 0852878
 Date: 2026-08-09
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", continuing "commit everything".

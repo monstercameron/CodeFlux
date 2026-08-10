@@ -21,7 +21,7 @@ support branch to report against.
 **Report privately. Do not open a public issue.**
 
 Use GitHub's private vulnerability reporting:
-[**Report a vulnerability**](https://github.com/monstercameron/codeflux/security/advisories/new).
+[**Report a vulnerability**](https://github.com/monstercameron/CodeFlux/security/advisories/new).
 It creates a draft advisory visible only to you and the maintainer.
 
 Please include:
@@ -110,6 +110,6 @@ These are documented design limits, not undiscovered bugs. See
 
 ## Reporting a non-security problem
 
-Open a [regular issue](https://github.com/monstercameron/codeflux/issues/new/choose).
+Open a [regular issue](https://github.com/monstercameron/CodeFlux/issues/new/choose).
 If you are unsure which a finding is, report it privately first — that mistake
 is easy to undo, and the other one is not.

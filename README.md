@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="design/brand/codeflux-poster.webp" alt="CodeFlux — verified atoms, better software" width="820">
+
 # CodeFlux
 
 **Verified atoms. Better software.**
@@ -9,9 +11,9 @@ instead of writing them in one pass.
 
 **[Read the case study →](https://www.earlcameron.com/projects/codeflux)**
 
-[![Main gate](https://github.com/monstercameron/codeflux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/monstercameron/codeflux/actions/workflows/ci.yml?query=branch%3Amain)
-[![Dev pass](https://github.com/monstercameron/codeflux/actions/workflows/dev-pass.yml/badge.svg?branch=dev)](https://github.com/monstercameron/codeflux/actions/workflows/dev-pass.yml?query=branch%3Adev)
-[![CodeQL](https://github.com/monstercameron/codeflux/actions/workflows/codeql.yml/badge.svg)](https://github.com/monstercameron/codeflux/actions/workflows/codeql.yml)
+[![Main gate](https://github.com/monstercameron/CodeFlux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/monstercameron/CodeFlux/actions/workflows/ci.yml?query=branch%3Amain)
+[![Dev pass](https://github.com/monstercameron/CodeFlux/actions/workflows/dev-pass.yml/badge.svg?branch=dev)](https://github.com/monstercameron/CodeFlux/actions/workflows/dev-pass.yml?query=branch%3Adev)
+[![CodeQL](https://github.com/monstercameron/CodeFlux/actions/workflows/codeql.yml/badge.svg)](https://github.com/monstercameron/CodeFlux/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg?logo=go&logoColor=white)](go.mod)
 [![Platforms](https://img.shields.io/badge/platforms-windows%20%7C%20macos%20%7C%20linux-lightgrey.svg)](#supported-platforms)
@@ -539,7 +541,7 @@ supported.
 Requires **Go 1.26.0+** and Git. Nothing else to build.
 
 ```sh
-git clone https://github.com/monstercameron/codeflux.git
+git clone https://github.com/monstercameron/CodeFlux.git
 cd codeflux
 go run ./cmd/codeflux-dev bootstrap     # verify and pin development tools
 go run ./cmd/codeflux-dev test-fast     # the default suite
@@ -599,7 +601,7 @@ the governance is declined no matter how good the code is. **Open an issue
 before writing anything.**
 
 Security issues go to
-[private reporting](https://github.com/monstercameron/codeflux/security/advisories/new),
+[private reporting](https://github.com/monstercameron/CodeFlux/security/advisories/new),
 never a public issue. See [`.github/SECURITY.md`](.github/SECURITY.md) for what
 is in scope — in particular, "an approved command did something bad" is
 documented behavior, while "an unapproved command ran" is a vulnerability.

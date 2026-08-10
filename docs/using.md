@@ -16,7 +16,7 @@ it needs.
 > today. Build from source instead:
 >
 > ```
-> git clone https://github.com/monstercameron/codeflux.git
+> git clone https://github.com/monstercameron/CodeFlux.git
 > cd codeflux
 > go run ./cmd/codeflux-dev build
 > ```

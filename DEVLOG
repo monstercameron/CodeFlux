@@ -25,6 +25,37 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-024
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-017
+Goal: Give the repository its brand artwork and bring every self-link onto the
+  CodeFlux casing ahead of the GitHub rename.
+Request: "update the readme and repo with the codeflux image assets" and "also
+  change the repo name safely to CodeFlux".
+Decisions: Assets live under design/brand/ rather than a new top-level directory,
+  because design/references/ui/ already establishes design/ as where image
+  material goes. Only the poster is displayed in the README: it is a self-contained
+  light card that reads correctly in both GitHub themes, whereas the logo lockup
+  sets "Code" in dark navy on transparency and would half-disappear in dark mode.
+  The mark, lockup and social card are committed for reuse but not rendered.
+  Web-sized derivatives were committed rather than the multi-megabyte originals --
+  a README needs the former and git keeps both forever.
+  DEVLOG was excluded from the link rewrite on purpose: AGENTS.md forbids
+  rewriting released ledger entries, and those entries are accurate about the name
+  the repository had when they were written.
+Files: 12 -- 4 new images, README.md, docs/using.md, docs/new_features.md, five
+  files under .github/, plus CHANGELOG and this file.
+Validation: Documentation only. No Go files staged, so the pre-commit gate skips
+  format, lint and tests by design. Confirmed the module path is codeflux.dev/
+  codeflux, so no import path is affected by the rename.
+Failures encountered: None in this change. Noted for the record: the previous
+  README commit (CL-20260809-015) reported as pushed when it had not been -- the
+  push ran from the wrong working directory and printed "Everything up-to-date".
+  It was pushed later with the rest of the branch.
+Limitations: This commit prepares for the rename; it does not perform it. The
+  rename itself is a GitHub-side operation with no repository artifact.
+
 Dev-Log: DL-20260809-023
 Date: 2026-08-09
 Status: Complete; checkpoint, not a feature
@@ -294,8 +325,76 @@ Known-limitations: Current semantic distance is unknown; compiler/dependency
   domains, and hidden standard-library traversals such as JSON decoding and
   io.ReadAll contribute to structural complexity. Focused cohesion and
   performance regressions pass.
-Next-safe-step: Advance to rung 6 with full-plan mutation and the new evidence-
-  breadth/coherence telemetry through the Codex-auth transport; continue
+  Rung 6 produced a correct checked-arithmetic RPN program but paused at its
+  assurance floor after ten of twelve mutations were killed. Both survivors
+  were exact-safe subtraction boundary changes. Mutation feedback now retains
+  the function name plus the original and mutated source line, so a repair sees
+  the semantic distinction it must test instead of only a generic line label.
+  The focused mutation, purity, entrypoint-exclusion, and arithmetic tests pass.
+  Isolated rung 7 retained at
+  `20260809T221847Z-isolated-rung-7-2409589584` paused after 1176.36s and ten
+  attempts. Build, ordinary tests, acceptance, adversarial probes, and platform
+  execution passed. Fuzzing exposed an ambiguous space-delimited output grammar
+  for untrusted CSV headers; mutation killed five of twelve sampled viable
+  defects; four changed lines remained uncovered; the persisted fuzz regression
+  made repetition fail. The result is correctly not certified. The trace also
+  exposed an avoidable first turn that ran validation before four material
+  writes, repeated stale-context patch failures, stale coverage subprocesses,
+  and Codex logical requests left `planned` without start/completion durations.
+  The Codex adapter now withholds validation tools while any material edit step
+  remains open; its focused tool-availability tests pass. Isolated rung 8
+  retained at `20260809T224024Z-isolated-rung-8-1705936041` failed honestly at
+  the 20-minute bound after eleven attempts. The edit-before-validation rule
+  worked, but the first two Luna turns still returned prose without using an
+  available edit. Luna's changing integration failures triggered a broadening-
+  frontier escalation to Terra; a repeated deterministic-refinement vector
+  later triggered Sol-low. Acceptance and the interval algorithm held, while a
+  partial-writer test still failed and the executable accepted empty input.
+  No atoms were registered. The schema now requires at least one tool call
+  whenever an executable open step exists, matching the coordinator's existing
+  non-progress rejection rather than permitting two guaranteed-wasted turns.
+  Isolated rung 9 `20260809T230134Z-isolated-rung-9-2064120735` was stopped
+  deliberately after 11m40s at attempt seven. The stricter schema made Luna's
+  first turn land both planned files immediately, and acceptance later passed.
+  Deterministic refinement then mislabeled a cohesive mixed-effect instruction
+  dispatcher as tangled. Its repair expanded three useful functions into
+  fifteen, including twelve operation wrappers, after which the contract gate
+  correctly but wastefully demanded contracts for all twelve. The database and
+  degraded worktree remain retained; task-owned test, worker, and Codex child
+  processes were terminated explicitly. Structural analysis now records the
+  largest switch case count and exempts a bounded dispatcher when its branch
+  density remains dominated by dispatch, while still flagging extensive nested
+  per-case control. Focused cohesion/dispatch tests and coordinator/Codex vet
+  pass. The first isolated rung-10 run
+  `20260809T231947Z-isolated-rung-10-2482670655` was stopped after the same
+  initial `main.go` patch failed four times against the CRLF seed stub; its test
+  file had landed, but no implementation bytes had. Pending material steps now
+  prefer authorized full-file `apply-edit` and suppress `apply-patch` until the
+  initial file is implemented. This is state/tool driven rather than tied to a
+  filename or rung. The adapter regression test and vet pass; the stopped run's
+  database and partial worktree remain retained and its task-owned child
+  processes were terminated. Two further rung-10 diagnostics proved the
+  state-only initial-edit preference remained active after files landed. The
+  root defect was context refresh reading patch-kind steps but never files
+  created by edit-kind steps. Refresh and context-slice replacement now cover
+  both kinds, with an exact-content regression test. Final rung-10 run
+  `20260809T233756Z-isolated-rung-10-1245437928` reached acceptance and hostile
+  input success, but failed at the 20-minute bound after eight attempts. The
+  initial implementation reached semantic refinement in 75s; subsequent work
+  oscillated between two uncovered lines and integration-test breakage. Routing
+  used Terra for semantic repair, Luna for mechanical assembly/integration, and
+  Sol-low after three coverage/integration alternations. The final shortest-
+  path source is relevant and acceptance-correct, but is not certified and no
+  atoms were registered. Comparing the retained candidate with its discarded
+  predecessor localized the oscillation: the coverage repair had correctly
+  added reader-error tests through the public wrapper, then an unrelated
+  benchmark repair deleted those tests while fixing a size-one fixture. Repair
+  writes to Go test files now preserve every existing Test, Fuzz, Benchmark,
+  and Example entrypoint unless the active failure names the removed entrypoint.
+  The check evaluates patches in memory before they land and leaves malformed
+  source to normal syntax validation. Focused preservation tests and
+  coordinator/Codex vet pass.
+Next-safe-step: Advance to rung 11 with test-loss protection active; continue
   treating contract/obligation completeness, verifier self-correction,
   domain-aware mutation, and runtime platform breadth as open research rather
   than inferred successes.
