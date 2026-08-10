@@ -25,6 +25,26 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260810-049
+Date: 2026-08-10
+Status: Complete
+Change-ID: CL-20260810-006
+Goal: Commit the outstanding CHANGELOG back-fill on request.
+Request: "the changelog too".
+Decisions: Checked first whether any other entry of this lane's was still
+  missing a hash; all fourteen were already filled, so the only outstanding edit
+  was the one for CL-20260810-005. The other lane's CL-20260810-004 is still
+  pending and is theirs to fill.
+  This entry's own Commit field is left unfilled by design rather than set to
+  "pending": a commit whose whole content is a hash back-fill cannot carry its
+  own hash, and back-filling it would require another commit, and so on. The
+  trailer is the binding that always works.
+Files: CHANGELOG.
+Validation: git log --grep resolves CL-20260810-005 to 684b762, matching the
+  field this commit releases.
+Limitations: None.
+Next safe step: None.
+
 Dev-Log: DL-20260810-048
 Date: 2026-08-10
 Status: Complete; checkpoint, not a feature, unverified

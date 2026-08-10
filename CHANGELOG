@@ -50,8 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260810-006
+Commit: deliberately not back-filled -- see Outcome
+Date: 2026-08-10
+Type: Ledger maintenance
+Request-or-TODO: User instruction: "the changelog too".
+Outcome: Releases the back-filled commit hash for CL-20260810-005, which had
+  been left in the working tree.
+Affected-behavior: None. Ledger only.
+Compatibility-or-migration: None.
+Verification: The hash reads 684b762 and `git log --grep="Change-Log:
+  CL-20260810-005"` resolves to that commit, so the field and the trailer agree.
+Note on this entry's own Commit field: the ledger's design has a back-fill ride
+  along with the next feature commit precisely so it never costs a commit of its
+  own. Committing one on request inverts that, and doing it again for THIS entry
+  would not terminate -- every back-fill commit needs a further back-fill. The
+  field is therefore left unfilled on purpose rather than reading "pending",
+  which would suggest somebody still owes it. The Change-Log trailer is the
+  authoritative binding, as the preamble says, and it is present.
+Dev-Log: DL-20260810-049
+
 Change-ID: CL-20260810-005
-Commit: pending
+Commit: 684b762
 Date: 2026-08-10
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", then "bypass" when the lint gate
