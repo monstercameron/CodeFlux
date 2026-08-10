@@ -25,6 +25,40 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260809-027
+Date: 2026-08-09
+Status: Complete
+Change-ID: CL-20260809-020
+Goal: Bring the README's pipeline description, diagrams, and model ladder up to
+  what the code does, and take the worktree references out.
+Request: See CL-20260809-020.
+Decisions: Every number and name in this change was read out of
+  internal/pipeline rather than from the previous README text, because the
+  previous text was itself the thing being corrected -- it had drifted by four
+  stages and by an entire ladder rationale, and trusting it would have preserved
+  the drift in new prose.
+  The four appended stages are drawn inside Phase G, where their numbers put
+  them, and dashed back to where they belong. Renumbering the flow to fix this
+  properly is PIPE-045's job; a diagram that quietly showed them in their
+  conceptual positions would have contradicted every stage number the ledger
+  prints.
+  On worktrees: the instruction was to remove the references, and the code still
+  requires them -- TaskRunLauncher refuses to construct without a worktree
+  service and creates one on every launch. Removing the claim silently would have
+  left the README describing a system that is not in main, so the section keeps
+  one note saying the mechanism is still there and on its way out. The safety
+  claim was moved off the sandbox and onto the review gate, which is true today
+  either way.
+Files: 3 -- README.md, CHANGELOG, and this file.
+Validation: Documentation only, so the pre-commit gate skipped format, lint and
+  tests by design. Ladder diagram diffed against DefaultLadder line by line.
+Failures encountered: An earlier pass through this work was committed by another
+  lane's checkpoint (6722b63) while still in progress, which is why part of the
+  pipeline rewrite is attributed there rather than here.
+Limitations: The worktree note is a stopgap. When the replacement isolation
+  mechanism lands, that paragraph and the internal/gitwork row in the package
+  table both need rewriting, and docs/using.md still describes worktrees.
+
 Dev-Log: DL-20260809-026
 Date: 2026-08-09
 Status: Complete; checkpoint, not a feature

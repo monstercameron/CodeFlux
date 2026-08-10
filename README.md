@@ -120,7 +120,7 @@ Then, in the interface:
 3. **Read the plan.** CodeFlux proposes scope, steps, the checks it intends to
    run, and the authority it will need — before it does anything. Approve it or
    send it back.
-4. **Watch it work.** Anything outside the task worktree stops and asks.
+4. **Watch it work.** Anything outside the task's declared scope stops and asks.
 5. **Review the diff** and the evidence behind it. Nothing reaches your branch
    until you accept it.
 
@@ -160,17 +160,23 @@ every run rebuild the joins.
 > design and the paragraph above describes intended behaviour. Tracked as
 > `LAD-002`.
 
-### It never edits your checkout
+### Nothing reaches your branch without you
 
-Every task runs in its own Git worktree. You keep working while a task runs, and
-nothing the agent does appears in the files you have open. A finished task
-produces a diff plus the evidence behind it — what changed, which checks ran,
-what they said. Accepting merges it. Until then, nothing has moved.
+A task does not commit to your branch. It produces a diff plus the evidence
+behind it — what changed, which checks ran, what they said — and that is what you
+review. Accepting is what moves it. Until then, nothing has moved.
 
 Rejecting a task **preserves** its patch instead of discarding it, so you can
-still inspect work you decided not to take. Worktrees are cleaned up on a
-terminal state — except one whose task ended ambiguously, which is kept, because
-deleting it would destroy the only record of what happened.
+still inspect work you decided not to take. Scratch state is cleaned up on a
+terminal state — except for a task that ended ambiguously, which is kept,
+because deleting it would destroy the only record of what happened.
+
+> **Isolation is being reworked.** The shipped launcher still creates a Git
+> worktree per task (`internal/gitwork`, and `TaskRunLauncher` refuses to start
+> without it), so today a run does edit a checkout — just not the one you have
+> open. That mechanism is on its way out and this section no longer describes it
+> as a feature. Until the replacement lands, treat "it will not touch my files"
+> as a property of the review gate above, not of the sandbox.
 
 ### Repair is bounded, not a retry loop
 
@@ -257,7 +263,7 @@ approvals, validations, diffs — is stored separately and is untouched.
                          │            │              │
               ┌──────────┴───┐  ┌─────┴──────┐  ┌────┴─────────────┐
               │ Worker procs │  │ Git        │  │ SQLite           │
-              │ no raw creds │  │ worktrees  │  │ sole store       │
+              │ no raw creds │  │ scratch    │  │ sole store       │
               └──────┬───────┘  └────────────┘  └──────────────────┘
                      │
               ┌──────┴────────────┐      ┌──────────────────────────┐
@@ -301,7 +307,7 @@ honest.
 | `internal/storage` | SQLite repositories, transactions, read-only inspection |
 | `internal/events` | Journal and stream contracts |
 | `internal/policy`, `internal/executor` | Authority derivation and tool execution |
-| `internal/gitwork` | Worktrees, acceptance, rollback |
+| `internal/gitwork` | Task scratch state, acceptance, rollback |
 | `internal/providers` | Model provider adapters and approved transport |
 | `internal/graph`, `internal/graphlayout` | Task-scoped execution graph |
 | `internal/retrieval`, `internal/vectorsearch` | Memory eligibility and candidates |
@@ -409,10 +415,21 @@ ships with a green suite behind it.
 Documentation comes *last*, after fuzzing and mutation, so it describes what the
 atom is known to do rather than what its author meant.
 
-**There is exactly one model entry point.** The other 36 stages are static
+**There is exactly one model entry point.** The other 40 stages are static
 analysis, compilation, and running things. Four gates can send work back —
 `atom-verification`, `assembly`, `end-to-end-tests`, `adversarial` — and the
 rung the next attempt runs on is a real choice at each.
+
+**The plan now names the layout, and the layout is checked before code exists.**
+Stage 3 (`atomic-instructions`) may propose a bounded file layout when the
+request leaves layout open, and stage 4 (`decomposition-coverage`) refuses a
+layout that escapes the module, omits a command, or is unusably partial. Before
+this, a requirement that named no path fell back to a single fixed file, so a
+request asking for "one package exporting `Mean` and `Max`, and a command that
+imports it" could satisfy every gate and still deliver one package — because
+every gate judged the plan, and the plan was already wrong. The layout is taken
+from the decomposition, never inferred from prose: a capitalised-word heuristic
+was tried and reverted for making the plan depend on English punctuation.
 
 ### The model ladder
 
@@ -422,7 +439,7 @@ when something fails once.
 ```mermaid
 flowchart LR
     R1["luna : low<br/>default first rung"]
-    R2["luna : max"]
+    R2["terra : low"]
     R3["sol : low"]
     R4["sol : high"]
     R5["sol : max<br/>not on the default ladder"]
@@ -434,15 +451,27 @@ flowchart LR
     class R5 ask
 ```
 
-Effort is exhausted on the cheap model before the expensive one is touched.
-Raising effort bills more tokens at the rate already in force; changing model
-raises the rate on *every* token. Medium is skipped on each model deliberately —
-every rung costs a full stall to detect, so a rung only marginally better than
-the one below it is paid for in attempts and returns nothing.
+**The first three rungs climb capability, not effort.** High-volume Luna, then
+balanced Terra, then frontier Sol — each at *low* effort. A stalled run gets a
+qualitatively stronger model before it buys a long maximum-effort attempt from a
+weak one, because a model that cannot do the work does not start being able to
+by thinking about it for longer. Only the fourth rung raises effort, on Sol, for
+work that has already survived all three low-effort models.
 
-The top rung is off the default ladder entirely. Reaching it is the point where
-a run stops being an experiment and becomes a decision about money, so a person
-adds it and is asked before a run spends it.
+The two axes are priced differently, which is what makes the order matter:
+
+| Axis | What it costs |
+| --- | --- |
+| Effort | Multiplies reasoning tokens, billed at the current model's rate |
+| Model | Multiplies the rate on *every* token |
+
+Medium effort is skipped deliberately. Every rung costs a full stall to detect —
+three attempts failing identically — so a rung only marginally better than the
+one below it is paid for in attempts and returns nothing.
+
+The top rung is off the default ladder entirely. `sol : max` is approval-only:
+reaching it is the point where a run stops being an experiment and becomes a
+decision about money, so a person adds it and is asked before a run spends it.
 
 ### Outcomes are five, not two
 
@@ -466,7 +495,7 @@ implementing all of it.
 > invisible looks identical to one that has none.
 
 <details>
-<summary><b>All 37 stages</b></summary>
+<summary><b>All 41 stages</b></summary>
 
 ```mermaid
 flowchart TD
@@ -510,6 +539,8 @@ flowchart TD
     subgraph G["G · Delivery"]
         direction TB
         g1["35 evidence-bundle"] --> g2["36 human-acceptance"] --> g3["37 deliver"]
+        g3 --> g4["38 acceptance-oracle"] --> g5["39 skip-audit"]
+        g5 --> g6["40 atom-registration"] --> g7["41 molecule-registration"]
     end
 
     a6 --> b1
@@ -518,7 +549,17 @@ flowchart TD
     d4 --> e1
     e4 --> f1
     f5 --> g1
+
+    g4 -.->|"runs on the untouched tree"| a1
+    g5 -.->|"audits the whole flow"| g3
+    g6 -.->|"registers what 17 documented"| b11
+    g7 -.->|"registers what 21 verified"| c4
 ```
+
+Stages 38–41 are drawn in Phase G because that is where their **numbers** put
+them, and dashed back to where they **belong**. The dashes are the honest part of
+this diagram: four stages were appended rather than renumbered, so the printed
+order is a numbering artifact, not the reading order.
 
 Stage numbers order the flow; they are **not** identity. Inserting a stage
 shifts every number after it, which is why the ledger records a stage's name

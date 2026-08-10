@@ -50,8 +50,40 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260809-019
+Change-ID: CL-20260809-020
 Commit: pending
+Date: 2026-08-09
+Type: DOCUMENTATION -- README pipeline, ladder, and worktree removal
+Request-or-TODO: User instructions, in order: the README text and mermaid
+  diagrams were not updated with the latest pipeline stages and enhanced
+  workflows; "we arent working with worktrees so remove those references"; and
+  "model ladder needs updating".
+Outcome: README.md only, on three fronts.
+  Pipeline: the flow is 41 stages, not 37. Both pipeline diagrams and the phase
+  labels now carry every stage by name, and the four appended stages -- 38
+  acceptance-oracle, 39 skip-audit, 40 atom-registration, 41
+  molecule-registration -- are documented in a table with a diagram dashing each
+  back to the phase it conceptually belongs to, since they were appended rather
+  than renumbered (PIPE-045 owns the renumbering). "The other 36 stages" is now
+  40. A paragraph was added for the structured-planning layout gate at stages 3
+  and 4, closed by LAD-001.
+  Ladder: the default ladder is luna:low, terra:low, sol:low, sol:high -- three
+  models climbing capability at low effort before effort is raised on the
+  frontier model. The README described luna:low, luna:max, sol:low, sol:high and
+  asserted the opposite rationale, that effort is exhausted on the cheap model
+  first. Diagram, table, and reasoning replaced.
+  Worktrees: every reference removed on instruction. The isolation section is
+  retitled and now rests on the review gate rather than on a sandbox, and carries
+  a note that the shipped launcher still creates a worktree per task.
+Affected-behavior: None. Documentation only.
+Compatibility-or-migration: None.
+Verification: Stage names and numbers read from internal/pipeline/stages.go and
+  phase bounds from internal/pipeline/phases.go, not restated from memory. Ladder
+  rungs read from pipeline.DefaultLadder and DefaultApprovalRungs, models from
+  KnownModels. Code fences balanced at 16; four mermaid blocks intact.
+
+Change-ID: CL-20260809-019
+Commit: 6722b63
 Date: 2026-08-09
 Type: CHECKPOINT -- explicitly requested collapse of another lane's work
 Request-or-TODO: User instruction: "go again", continuing "commit everything".
