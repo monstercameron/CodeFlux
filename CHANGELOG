@@ -50,6 +50,23 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260810-001
+Commit: pending
+Date: 2026-08-10
+Type: Fix -- restore the gofmt gate
+Request-or-TODO: Repository lint gate
+Outcome: internal/atomdoc/semantic_contract_test.go and
+  internal/storage/atom_semantic_contract_repository_test.go are gofmt-clean.
+Affected-behavior: None. Whitespace alignment inside composite literals only.
+  Both files were released unformatted in the checkpoint CL-20260809-011, which
+  is how they reached a state the gate refuses; the gofmt check runs ahead of
+  staticcheck, so they were also masking whatever staticcheck would say next.
+Compatibility-or-migration: None.
+Verification: gofmt -l reports nothing for internal/atomdoc and internal/storage.
+  go vet passes for both packages. The lint gate now proceeds past gofmt to the
+  eight staticcheck failures it was already reporting before the checkpoints.
+Dev-Log: DL-20260810-001
+
 Change-ID: CL-20260809-023
 Commit: pending
 Date: 2026-08-09

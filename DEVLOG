@@ -25,6 +25,30 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260810-001
+Date: 2026-08-10
+Status: Complete
+Change-ID: CL-20260810-001
+Goal: Get the lint gate past its first stage so the failures behind it are
+  visible again.
+Request: Found while checking the gate before the sixth checkpoint.
+Assumptions: Reformatting another lane's file is safe where a semantic edit
+  would not be. gofmt changes no behavior, and these two files were already
+  released -- they are not in-flight edits that could be clobbered.
+Decisions: Checked first that the difference was real alignment and not CRLF,
+  because gofmt -l reports CRLF files as unformatted and rewriting them would
+  produce a whole-file diff for nothing. It was genuine composite-literal
+  alignment, so gofmt -w was safe. Committed on its own rather than folded into
+  the checkpoint, because a formatting sweep and a behavior change do not belong
+  in one commit.
+Files: internal/atomdoc/semantic_contract_test.go,
+  internal/storage/atom_semantic_contract_repository_test.go.
+Validation: gofmt -l clean, go vet clean for both packages.
+Limitations: Clearing the gofmt stage revealed the same eight staticcheck
+  failures as before; nothing behind it was fixed by this.
+Next safe step: The owning lane clears the six ST1005 in internal/codexmodel and
+  the two U1000 unused functions.
+
 Dev-Log: DL-20260809-032
 Date: 2026-08-09
 Status: Complete; checkpoint, not a feature

@@ -159,7 +159,7 @@ func semanticRepositoryFixture() atomdoc.SemanticFacts {
 			InputMutation: no("value input cannot be mutated"), ReceiverReads: no("not a method"),
 			ReceiverWrites: no("not a method"), LocalMutation: no("body directly returns its input"),
 			FreshAllocation: no("body directly returns its input"),
-			GlobalReads: no("body has no global read"), GlobalWrites: no("body has no global write"),
+			GlobalReads:     no("body has no global read"), GlobalWrites: no("body has no global write"),
 			Atomicity: "not applicable", Rollback: "not applicable",
 		},
 		Arithmetic: atomdoc.ArithmeticFacts{NumericDomain: "signed 64-bit integer domain"},
