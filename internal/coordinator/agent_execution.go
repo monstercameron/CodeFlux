@@ -142,6 +142,13 @@ func (execution *AgentExecution) Run(
 	taskID domain.TaskID,
 	runID domain.RunID,
 ) error {
+	_, adaptivePlanningEnabled, err := adaptivePlanningStageAuditMode()
+	if err != nil {
+		// Configuration is authenticated before model accounting, lifecycle
+		// finalizers, or provider dispatch. An unknown nonempty phase can never
+		// silently select the legacy planner.
+		return err
+	}
 	modelAccounting, err := newAgentModelAccounting(
 		execution.repositories, taskID, runID,
 	)
@@ -228,7 +235,7 @@ func (execution *AgentExecution) Run(
 	// it proves the example(s) fail against the repository this run actually
 	// received, not against some other build of it.
 	retainedAdaptiveOracle := false
-	if adaptivePlanningStageAuditEnabled() {
+	if adaptivePlanningEnabled {
 		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
 		if _, err := execution.repositories.LoadCompiledPlanningImplementation(ctx, graphID, taskID, runID, scope.revision); err == nil {
 			retainedAdaptiveOracle = true
@@ -312,25 +319,41 @@ func (execution *AgentExecution) Run(
 	preworkContext = append(preworkContext, preventiveLessons.contextItemsForSurface(
 		memorySurfacePlanning, scope.requirement)...)
 	var compiledImplementation *storage.CompiledPlanningImplementation
-	if adaptivePlanningStageAuditEnabled() {
+	if adaptivePlanningEnabled {
 		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
 		if compiled, loadErr := execution.repositories.LoadCompiledPlanningImplementation(ctx, graphID, taskID, runID, scope.revision); loadErr == nil {
 			compiledImplementation = &compiled
 			encoded, _ := json.Marshal(compiled.Plan)
 			preworkContext = append(preworkContext, agentContextItem("adaptive-planning/compiled-implementation.json", string(encoded)))
 		} else {
-			report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
-				ctx, scope, runID, preworkContext)
-			if phaseErr != nil {
-				execution.say(ctx, scope, events.KindMessageFinal,
-					"Adaptive planning stopped: "+phaseErr.Error())
-				return phaseErr
+			for {
+				report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
+					ctx, scope, runID, preworkContext)
+				var retry *adaptivePlanningRetryError
+				if errors.As(phaseErr, &retry) {
+					execution.say(ctx, scope, events.KindMessageFinal, retry.report)
+					continue
+				}
+				var exhausted *adaptivePlanningRetryExhaustedError
+				if errors.As(phaseErr, &exhausted) {
+					execution.say(ctx, scope, events.KindMessageFinal, exhausted.report)
+					if pauseErr := execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
+						"Adaptive planning is durably paused because the bounded retry budget is exhausted. Resume only after operator direction; no hostile-review clearance is implied.", "", 0, ""); pauseErr != nil {
+						return pauseErr
+					}
+					return nil
+				}
+				if phaseErr != nil {
+					execution.say(ctx, scope, events.KindMessageFinal,
+						"Adaptive planning stopped: "+phaseErr.Error())
+					return phaseErr
+				}
+				execution.say(ctx, scope, events.KindMessageFinal, report)
+				if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
+					return pauseErr
+				}
+				return nil
 			}
-			execution.say(ctx, scope, events.KindMessageFinal, report)
-			if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
-				return pauseErr
-			}
-			return nil
 		}
 	}
 	var steps []agentloop.PlanStep

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
 )
 
@@ -415,6 +416,40 @@ type RecoverablePlanningTurn struct {
 	Graph   planning.Graph
 	Turn    PlanningPhaseTurn
 	Attempt uint32
+}
+
+// PlanningReviewPauseHeld authenticates an already-completed review pause.
+// It is the idempotent replay path for a caller that lost the transition
+// response after both task and run became paused.
+func (repositories *Repositories) PlanningReviewPauseHeld(
+	ctx context.Context, graphID string, taskID domain.TaskID, runID domain.RunID,
+	revision uint64, turnID string,
+) (bool, error) {
+	if cleanStorageID(graphID) == "" || taskID.IsZero() || runID.IsZero() ||
+		revision == 0 {
+		return false, errors.New("planning review pause identity is incomplete")
+	}
+	var count int
+	query :=
+		`SELECT count(*)
+		 FROM planning_graphs AS graph
+		 JOIN tasks AS task ON task.id = graph.task_id AND task.state = 'paused'
+		 JOIN runs AS run ON run.id = graph.run_id AND run.task_id = task.id AND run.state = 'paused'
+		 JOIN planning_phase_turns AS turn
+		   ON turn.graph_id = graph.id
+		  AND turn.state = 'accepted' AND turn.accepted_revision = graph.current_revision
+		 WHERE graph.id = ? AND graph.task_id = ? AND graph.run_id = ?
+		   AND graph.current_revision = ?`
+	args := []any{graphID, taskID, runID, revision}
+	if turnID != "" {
+		query += " AND turn.id = ?"
+		args = append(args, turnID)
+	}
+	err := repositories.database.sql.QueryRowContext(ctx, query, args...).Scan(&count)
+	if err != nil {
+		return false, classify("authenticate planning review pause", err)
+	}
+	return count == 1, nil
 }
 
 // LoadRecoverablePlanningTurn classifies non-reviewed current-frontier states
@@ -1402,6 +1437,16 @@ func validatePlanningDispatch(input RecordPlanningPhaseDispatch) error {
 	if !oneOf(input.TurnSource, "provider", "coordinator-derivation") ||
 		(input.TurnSource == "coordinator-derivation") != (cleanStorageID(input.DerivationRuleID) != "" && cleanStorageID(input.DerivationRuleVersion) != "") {
 		return errors.New("record planning phase dispatch: source provenance is invalid")
+	}
+	if input.TurnSource == "provider" {
+		if !slices.Contains(pipeline.KnownModels(), input.ModelIdentifier) ||
+			!slices.Contains(pipeline.KnownEfforts(), input.ModelEffort) ||
+			input.ProducerProvider == "unreported-provider" {
+			return errors.New("record planning phase dispatch: provider model or effort provenance is invalid")
+		}
+	} else if input.ModelIdentifier != "codeflux-coordinator" ||
+		input.ProducerProvider != "deterministic-local" || input.ModelEffort != "deterministic" {
+		return errors.New("record planning phase dispatch: coordinator derivation provenance is invalid")
 	}
 	return nil
 }

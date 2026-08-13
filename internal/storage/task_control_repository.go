@@ -217,7 +217,8 @@ type RecoverCompiledPlanningBoundary struct {
 }
 
 // RecoverStoppedExecutionBoundary reopens one user-authorized, fully stopped
-// coding boundary that has no checkpoint. It grants no verification or
+// coding boundary that has no checkpoint, including a terminal failed boundary
+// whose retained tree has since been explicitly repaired. It grants no verification or
 // completion authority: it only moves the exact recovery-required pair to
 // paused so the ordinary resume path can rebuild and reverify the hash-bound
 // worktree. Live workers and unresolved tool effects fail closed.
@@ -249,8 +250,10 @@ func (repositories *Repositories) RecoverStoppedExecutionBoundary(ctx context.Co
 		eventType:            "task.stopped-execution-boundary-recovered",
 		payloadJSON:          payload, idempotencyKey: input.IdempotencyKey,
 		apply: func(ctx context.Context, transaction *Transaction, current TaskControlSnapshot, micros int64) error {
-			if current.TaskState != domain.TaskStateRecoveryRequired || current.RunState != domain.RunStateRecoveryRequired {
-				return typedError(ErrStaleRevision, "recover stopped execution boundary", errors.New("task and run are not recovery-required"))
+			recoveryPair := current.TaskState == domain.TaskStateRecoveryRequired && current.RunState == domain.RunStateRecoveryRequired
+			failedPair := current.TaskState == domain.TaskStateFailed && current.RunState == domain.RunStateFailed
+			if !recoveryPair && !failedPair {
+				return typedError(ErrStaleRevision, "recover stopped execution boundary", errors.New("task and run are not an exact stopped recovery or failed pair"))
 			}
 			var activeLeases, unresolvedTools, boundPlans int
 			if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM worker_leases WHERE task_id=? AND run_id=? AND state IN ('starting','running','paused','stopping')`, input.TaskID, input.RunID).Scan(&activeLeases); err != nil {
@@ -265,14 +268,14 @@ func (repositories *Repositories) RecoverStoppedExecutionBoundary(ctx context.Co
 			if activeLeases != 0 || unresolvedTools != 0 || boundPlans == 0 {
 				return typedError(ErrConflict, "recover stopped execution boundary", errors.New("execution boundary is live, ambiguous, or unplanned"))
 			}
-			runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state='recovery-required' AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
+			runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state IN ('recovery-required','failed') AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
 			if err != nil {
 				return err
 			}
 			if err = requireControlAffected(runResult, "pause recovered stopped run"); err != nil {
 				return err
 			}
-			taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks SET state='paused',pause_reason=?,invalidation_reason=NULL,updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND state='recovery-required' AND revision=?`, domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
+			taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks SET state='paused',pause_reason=?,invalidation_reason=NULL,updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND state IN ('recovery-required','failed') AND revision=?`, domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
 			if err != nil {
 				return err
 			}

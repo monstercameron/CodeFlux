@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
 )
 
@@ -105,12 +106,38 @@ func planningDispatch() RecordPlanningPhaseDispatch {
 	return RecordPlanningPhaseDispatch{
 		ID: "turn-interface", GraphID: "planning-graph", PredecessorRevision: 1,
 		Phase: planning.PhaseInterface, Subject: "command interaction",
-		DispatchKey: "interface-at-frontier-1", ModelIdentifier: "gpt-fixture",
+		DispatchKey: "interface-at-frontier-1", ModelIdentifier: pipeline.ModelLuna,
 		ProducerProvider: "fixture-provider", ProducerLineage: "producer-lineage", ProducerRank: 2,
 		ModelEffort: "low", RouteBasisRedacted: "mandatory interface inventory",
 		ProviderPromptSHA256: planningBodySHA(providerPrompt), ProviderPromptRedacted: providerPrompt,
 		ReplayPromptSHA256: planningBodySHA(replayPrompt), ReplayPromptRedacted: replayPrompt,
 		SchemaSHA256: planningBodySHA(schema), SchemaRedactedJSON: schema,
+	}
+}
+
+func TestPlanningDispatchProvenanceSeparatesProviderAndCoordinatorEffort(t *testing.T) {
+	provider := planningDispatch()
+	provider.TurnSource = "provider"
+	if err := validatePlanningDispatch(provider); err != nil {
+		t.Fatalf("valid provider dispatch rejected: %v", err)
+	}
+	for _, effort := range []string{"gpt-5.6-luna:low", "deterministic", "invented"} {
+		candidate := provider
+		candidate.ModelEffort = effort
+		if err := validatePlanningDispatch(candidate); err == nil {
+			t.Fatalf("provider effort %q was accepted", effort)
+		}
+	}
+	derived := provider
+	derived.TurnSource = "coordinator-derivation"
+	derived.DerivationRuleID, derived.DerivationRuleVersion = "fixture-rule", "v1"
+	derived.ModelIdentifier, derived.ProducerProvider, derived.ModelEffort = "codeflux-coordinator", "deterministic-local", "deterministic"
+	if err := validatePlanningDispatch(derived); err != nil {
+		t.Fatalf("valid coordinator derivation rejected: %v", err)
+	}
+	derived.ModelEffort = pipeline.EffortLow
+	if err := validatePlanningDispatch(derived); err == nil {
+		t.Fatal("coordinator derivation with provider effort was accepted")
 	}
 }
 

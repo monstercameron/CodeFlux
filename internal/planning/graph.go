@@ -1730,7 +1730,7 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 		}
 		seenVectors := map[string]bool{}
 		for _, vector := range specification.AcceptanceVectors {
-			if cleanID(vector.ID) == "" || cleanID(vector.SurfaceID) == "" || (len(vector.InputBindings) == 0 && vector.RawInput == nil) || (len(vector.OutputBindings) == 0 && vector.RawOutput == nil) || seenVectors[vector.ID] {
+			if cleanID(vector.ID) == "" || cleanID(vector.SurfaceID) == "" || (len(vector.OutputBindings) == 0 && vector.RawOutput == nil) || seenVectors[vector.ID] {
 				return false
 			}
 			if vector.RawInput != nil && (vector.RawInput.Transport != TransportStdin || cleanID(vector.RawInput.GrammarID) == "" || vector.RawInput.Value == "" || !vector.RawInput.FullyConsumed || len(vector.RawInput.Records) == 0) {
@@ -1850,6 +1850,9 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 				}
 			}
 			if surface == nil {
+				return false
+			}
+			if len(vector.InputBindings) == 0 && vector.RawInput == nil && !(surface.Kind == "cli" && len(surface.Inputs) == 0) {
 				return false
 			}
 			inputs, outputs := map[string]bool{}, map[string]bool{}

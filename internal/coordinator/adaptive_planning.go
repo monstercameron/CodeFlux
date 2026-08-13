@@ -24,7 +24,124 @@ import (
 
 const adaptivePlanningStageAuditEnvironment = "CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT"
 
+type adaptivePlanningRetryError struct{ report string }
+
+func (failure *adaptivePlanningRetryError) Error() string { return failure.report }
+
+type adaptivePlanningRetryExhaustedError struct{ report string }
+
+func (failure *adaptivePlanningRetryExhaustedError) Error() string { return failure.report }
+
+func planningProviderDispatch(route planningRoute, identity providers.ModelIdentity) (pipeline.Rung, error) {
+	rung, err := pipeline.ParseRung(route.Rung)
+	if err != nil {
+		return pipeline.Rung{}, fmt.Errorf("authenticate planning provider route: %w", err)
+	}
+	if identity.Model != rung.Model {
+		return pipeline.Rung{}, fmt.Errorf("planning route model %q differs from provider model %q: %w", rung.Model, identity.Model, storage.ErrConflict)
+	}
+	return rung, nil
+}
+
+func authenticatePlanningProviderTurn(turn agentloop.ModelTurn, prepared agentloop.PreparedModelPrompt, identity providers.ModelIdentity, rung pipeline.Rung) error {
+	if turn.Model.Model != identity.Model || turn.Model.Provider != identity.Provider || turn.Model.Revision != identity.Revision {
+		return fmt.Errorf("planning response model identity differs from dispatched identity: %w", storage.ErrConflict)
+	}
+	if turn.MessageRedacted != turn.PromptEvidence.ReplyRedacted {
+		return errors.New("planning model message differs from retained reply evidence")
+	}
+	if turn.PromptEvidence.ProviderPromptRedacted != prepared.ProviderPromptRedacted ||
+		turn.PromptEvidence.ReplayPromptRedacted != prepared.ReplayPromptRedacted ||
+		turn.PromptEvidence.SchemaRedactedJSON != prepared.SchemaRedactedJSON {
+		return fmt.Errorf("planning response prompt evidence differs from dispatched prompt: %w", storage.ErrConflict)
+	}
+	provenance := turn.PromptProvenance
+	if provenance.Source != "provider" && provenance.Source != "prompt-audit-replay" {
+		return fmt.Errorf("planning response provenance source %q is unsupported: %w", provenance.Source, storage.ErrConflict)
+	}
+	if provenance.Source == "prompt-audit-replay" && provenance.CaptureKey == "" {
+		return fmt.Errorf("planning replay omitted its capture identity: %w", storage.ErrConflict)
+	}
+	if provenance.ProviderPromptSHA256 != textSHA(prepared.ProviderPromptRedacted) ||
+		provenance.ReplayPromptSHA256 != textSHA(prepared.ReplayPromptRedacted) ||
+		provenance.SchemaSHA256 != textSHA(prepared.SchemaRedactedJSON) ||
+		provenance.ReplySHA256 != textSHA(turn.PromptEvidence.ReplyRedacted) {
+		return fmt.Errorf("planning response provenance hashes differ from dispatched evidence: %w", storage.ErrConflict)
+	}
+	if provenance.Effort != rung.Effort {
+		return fmt.Errorf("planning response effort %q differs from dispatched effort %q: %w", provenance.Effort, rung.Effort, storage.ErrConflict)
+	}
+	return nil
+}
+
 func (execution *AgentExecution) pauseForAdaptivePlanningReview(ctx context.Context, scope agentScope, taskID domain.TaskID, runID domain.RunID) error {
+	graphID := "planning-" + taskID.String() + "-" + runID.String()
+	graphs, inspectErr := execution.repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectPlanningGraph, TaskID: taskID.String(),
+		RunID: runID.String(), Limit: 2,
+	})
+	if inspectErr == nil && len(graphs.Rows) == 1 {
+		revision, parseErr := strconv.ParseUint(graphs.Rows[0].Fields["current_revision"], 10, 64)
+		if parseErr == nil {
+			held, heldErr := execution.repositories.PlanningReviewPauseHeld(
+				ctx, graphID, taskID, runID, revision, "")
+			if heldErr != nil {
+				return heldErr
+			}
+			if held {
+				return nil
+			}
+			// Execution compilation changes the graph to awaiting-final-review,
+			// so it is intentionally absent from LoadRecoverablePlanningTurn's
+			// ordinary planning-state query. Authenticate its exact accepted
+			// producer turn here, then let TransitionRunToEnding recheck the same
+			// graph/revision/turn atomically.
+			if graphs.Rows[0].Fields["state"] == "awaiting-final-review" {
+				turns, turnErr := execution.repositories.Inspect(ctx, storage.InspectionQuery{
+					Entity: storage.InspectPlanningPhaseTurn, TaskID: taskID.String(), RunID: runID.String(), Limit: 128,
+				})
+				if turnErr != nil {
+					return turnErr
+				}
+				acceptedTurnID := ""
+				for _, row := range turns.Rows {
+					if row.Fields["state"] == "accepted" && row.Fields["accepted_revision"] == strconv.FormatUint(revision, 10) {
+						if acceptedTurnID != "" {
+							return fmt.Errorf("authorize adaptive planning review pause: multiple accepted current-frontier turns: %w", storage.ErrConflict)
+						}
+						acceptedTurnID = row.Fields["id"]
+					}
+				}
+				if acceptedTurnID == "" {
+					return fmt.Errorf("authorize adaptive planning review pause: accepted current-frontier turn missing: %w", storage.ErrConflict)
+				}
+				return execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
+					"Adaptive planning is durably paused for an independent hostile review. Resume this same run only after its current frontier is cleared.",
+					graphID, revision, acceptedTurnID)
+			}
+		}
+	}
+	analysis, err := storage.AnalyzeTaskRequirement(scope.requirement)
+	if err != nil {
+		return fmt.Errorf("authorize adaptive planning review pause: %w", err)
+	}
+	requirementRevision, err := execution.ensureTaskRequirement(ctx, scope, analysis)
+	if err != nil {
+		return fmt.Errorf("authorize adaptive planning review pause: %w", err)
+	}
+	recovery, err := execution.repositories.LoadRecoverablePlanningTurn(
+		ctx, graphID, taskID, runID, scope.revision, requirementRevision)
+	if err != nil || recovery.State != storage.PlanningRecoveryAcceptedUnreviewed ||
+		recovery.Turn.State != "accepted" ||
+		recovery.Turn.AcceptedRevision != recovery.Graph.Revision {
+		return fmt.Errorf("authorize adaptive planning review pause: accepted current frontier required: %w", storage.ErrConflict)
+	}
+	return execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
+		"Adaptive planning is durably paused for an independent hostile review. Resume this same run only after its current frontier is cleared.",
+		graphID, recovery.Graph.Revision, recovery.Turn.ID)
+}
+
+func (execution *AgentExecution) pauseForAdaptivePlanning(ctx context.Context, scope agentScope, taskID domain.TaskID, runID domain.RunID, message, requiredGraphID string, requiredRevision uint64, requiredTurnID string) error {
 	task, err := execution.repositories.GetTask(ctx, taskID)
 	if err != nil {
 		return err
@@ -39,9 +156,9 @@ func (execution *AgentExecution) pauseForAdaptivePlanningReview(ctx context.Cont
 	if err != nil {
 		return err
 	}
-	_, err = execution.repositories.TransitionRunToEnding(ctx, storage.TransitionRunToEnding{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: task.Revision, FromTaskState: domain.TaskStateRunning, ToTaskState: domain.TaskStatePaused, IdempotencyKey: agentExecutionKey("adaptive-planning-review-", runID.String(), revision, taskRevision)})
+	_, err = execution.repositories.TransitionRunToEnding(ctx, storage.TransitionRunToEnding{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: task.Revision, FromTaskState: domain.TaskStateRunning, ToTaskState: domain.TaskStatePaused, IdempotencyKey: agentExecutionKey("adaptive-planning-review-", runID.String(), revision, taskRevision), RequiredPlanningGraphID: requiredGraphID, RequiredPlanningRevision: requiredRevision, RequiredPlanningTurnID: requiredTurnID})
 	if err == nil {
-		execution.say(ctx, scope, events.KindMessageFinal, "Adaptive planning is durably paused for an independent hostile review. Resume this same run only after its current frontier is cleared.")
+		execution.say(ctx, scope, events.KindMessageFinal, message)
 	}
 	return err
 }
@@ -55,9 +172,26 @@ func adaptivePlanningBoundaryEventID(parts ...string) (domain.EventID, error) {
 	return domain.ParseEventID(raw)
 }
 
-func adaptivePlanningStageAuditEnabled() bool {
+func adaptivePlanningStageAuditMode() (string, bool, error) {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv(adaptivePlanningStageAuditEnvironment)))
-	return value == "1" || value == "true" || value == "yes" || value == "semantics" || value == "full"
+	switch value {
+	case "", "0", "false", "no":
+		return "", false, nil
+	case "1", "true", "yes":
+		// Boolean aliases enable adaptive planning without asserting which
+		// durable phase is next. Named values are phase labels; treating a
+		// boolean as "semantics" made telemetry/config validation lie.
+		return "", true, nil
+	case "interface", "semantics", "architecture", "behavior", "verification", "execution", "full":
+		return value, true, nil
+	default:
+		return "", false, fmt.Errorf("%s has unsupported phase %q", adaptivePlanningStageAuditEnvironment, value)
+	}
+}
+
+func adaptivePlanningStageAuditEnabled() bool {
+	_, enabled, err := adaptivePlanningStageAuditMode()
+	return err == nil && enabled
 }
 
 func adaptivePlanningFullAttemptEnabled() bool {
@@ -253,7 +387,7 @@ func interfacePhaseSchema() *providers.StructuredOutputRequirement {
 }
 
 func interfacePhaseInstruction() string {
-	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
 }
 
 func adaptivePlanningRoute(settings pipeline.Settings, requirement string, floor uint8) (planningRoute, uint8, error) {
@@ -321,7 +455,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 		recovery, recoveryErr := execution.repositories.LoadRecoverablePlanningTurn(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
 		if recoveryErr != nil {
 			if strings.Contains(recoveryErr.Error(), "rejected retry budget exhausted") {
-				return "Adaptive planning retry budget is exhausted at this unchanged frontier. Paused for operator review; no additional provider call was made.", nil
+				return "", &adaptivePlanningRetryExhaustedError{report: "Adaptive planning retry budget is exhausted at this unchanged frontier. No additional provider call was made."}
 			}
 			return "", recoveryErr
 		}
@@ -487,12 +621,16 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		return "", err
 	}
 	identity := planner.Identity()
+	providerRung, err := planningProviderDispatch(route, identity)
+	if err != nil {
+		return "", err
+	}
 	provider := identity.Provider.Provider
 	if provider == "" {
 		provider = identity.Provider.Adapter
 	}
 	if provider == "" {
-		provider = "unreported-provider"
+		return "", errors.New("adaptive interface planner omitted provider identity")
 	}
 	lineage := identity.Revision
 	if lineage == "" {
@@ -504,15 +642,15 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		turnID += "-a" + fmt.Sprint(options.Attempt)
 		dispatchKey += "-a" + fmt.Sprint(options.Attempt)
 	}
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "external interaction inventory", DispatchKey: dispatchKey, ModelIdentifier: identity.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: producerRank, ModelEffort: route.Rung, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "external interaction inventory", DispatchKey: dispatchKey, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: producerRank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
 	if err != nil {
 		return "", err
 	}
-	if turn.MessageRedacted != turn.PromptEvidence.ReplyRedacted {
-		return "", errors.New("interface model message differs from retained reply evidence")
+	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
+		return "", err
 	}
 	answer, decodeErr := decodeInterfacePhaseAnswer(turn.PromptEvidence.ReplyRedacted)
 	evidenceErr := error(nil)
@@ -546,7 +684,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		if err := execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turnID, ReasonRedacted: reason}); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Adaptive planning interface attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason), nil
+		return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Adaptive planning interface attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason)}
 	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
 		return "", err
@@ -602,12 +740,16 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 		return "", err
 	}
 	identity := planner.Identity()
+	providerRung, err := planningProviderDispatch(route, identity)
+	if err != nil {
+		return "", err
+	}
 	provider := identity.Provider.Provider
 	if provider == "" {
 		provider = identity.Provider.Adapter
 	}
 	if provider == "" {
-		provider = "unreported-provider"
+		return "", errors.New("adaptive semantics planner omitted provider identity")
 	}
 	lineage := identity.Revision
 	if lineage == "" {
@@ -622,15 +764,15 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	}
 	turnID := graphID + "-semantics-r" + fmt.Sprint(frontier.Revision) + suffix
 	dispatchKey := "semantics-at-frontier-" + fmt.Sprint(frontier.Revision) + suffix
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "program semantics", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: identity.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: route.Rung, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "program semantics", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
 	if err != nil {
 		return "", err
 	}
-	if turn.MessageRedacted != turn.PromptEvidence.ReplyRedacted {
-		return "", errors.New("semantics model message differs from retained reply evidence")
+	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
+		return "", err
 	}
 	answer, decodeErr := decodeSemanticsPhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
 	var proposed planning.Graph
@@ -660,7 +802,7 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 		if err := execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turnID, ReasonRedacted: reason}); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Adaptive planning semantics attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason), nil
+		return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Adaptive planning semantics attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason)}
 	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
 		return "", err
@@ -1253,12 +1395,16 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 		return "", err
 	}
 	identity := planner.Identity()
+	providerRung, err := planningProviderDispatch(route, identity)
+	if err != nil {
+		return "", err
+	}
 	provider := identity.Provider.Provider
 	if provider == "" {
 		provider = identity.Provider.Adapter
 	}
 	if provider == "" {
-		provider = "unreported-provider"
+		return "", errors.New("adaptive architecture planner omitted provider identity")
 	}
 	lineage := identity.Revision
 	if lineage == "" {
@@ -1273,15 +1419,15 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 	}
 	turnID := graphID + "-architecture-r" + fmt.Sprint(frontier.Revision) + suffix
 	dispatchKey := "architecture-at-frontier-" + fmt.Sprint(frontier.Revision) + suffix
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "architecture boundaries", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: identity.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: route.Rung, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "architecture boundaries", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
 	if err != nil {
 		return "", err
 	}
-	if turn.MessageRedacted != turn.PromptEvidence.ReplyRedacted {
-		return "", errors.New("architecture response body differs from retained provider evidence")
+	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
+		return "", err
 	}
 	answer, decodeErr := decodeArchitecturePhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
 	var proposed planning.Graph
@@ -1311,7 +1457,7 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 		if err := execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turnID, ReasonRedacted: reason}); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Adaptive planning architecture attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason), nil
+		return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Adaptive planning architecture attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason)}
 	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
 		return "", err
@@ -1480,9 +1626,31 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 }
 
 func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	matchedCLI, hasMatchedCLI := uniqueAcceptanceCLI(requirement, answer)
 	for surfaceIndex := range answer.Interfaces {
 		surface := &answer.Interfaces[surfaceIndex]
+		prohibitedTerminator := map[string]bool{}
+		if hasMatchedCLI && surface.ID == matchedCLI.ID && explicitlyForbidsStderr(requirementProse(requirement)) {
+			for outputIndex := range surface.Outputs {
+				output := &surface.Outputs[outputIndex]
+				if output.Channel == "stderr" && output.AdditionalOutputPolicy == "rejected" && slices.ContainsFunc(output.Evidence, func(fragment string) bool {
+					return explicitlyForbidsStderr(trimEvidenceQuotes(strings.TrimSpace(fragment)))
+				}) {
+					output.TerminatorPolicy = "unspecified"
+					prohibitedTerminator[output.ID] = true
+				}
+			}
+		}
 		canonicalizeInterfacePolicyScopes(surface)
+		if len(prohibitedTerminator) > 0 {
+			filtered := surface.Unresolved[:0]
+			for _, unresolved := range surface.Unresolved {
+				if unresolved.PolicyKind != "output-terminator" || (!prohibitedTerminator[unresolved.ScopeID] && unresolved.ScopeID != surface.ID) {
+					filtered = append(filtered, unresolved)
+				}
+			}
+			surface.Unresolved = filtered
+		}
 		appendPolicy := func(id, scopeID, policyKind, field string) {
 			for index := range surface.Unresolved {
 				if surface.Unresolved[index].ScopeID == scopeID && surface.Unresolved[index].PolicyKind == policyKind {
@@ -1516,7 +1684,7 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 			}
 		}
 		for _, output := range surface.Outputs {
-			if output.TerminatorPolicy == "unspecified" {
+			if output.TerminatorPolicy == "unspecified" && !prohibitedTerminator[output.ID] {
 				appendPolicy("unresolved-"+strings.TrimPrefix(output.ID, "out-")+"-terminator", output.ID, "output-terminator", output.ID+" output terminator behavior")
 			}
 		}
@@ -1985,11 +2153,62 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			return errors.New("explicit one-line framing is not structurally covered")
 		}
 	}
+	if records, recognized, err := requestedDistinctOutputRecords(requirement); err != nil {
+		return err
+	} else if recognized {
+		matched, ok := uniqueAcceptanceCLI(requirement, answer)
+		if !ok {
+			return errors.New("explicit logical output inventory does not select exactly one CLI surface")
+		}
+		for _, surface := range []interfaceAnswer{matched} {
+			stdout := make([]interfaceOutputAnswer, 0, len(surface.Outputs))
+			for _, output := range surface.Outputs {
+				if output.Channel == "stdout" {
+					stdout = append(stdout, output)
+				}
+			}
+			owned := make(map[int]int, len(stdout))
+			for _, record := range records {
+				owner := -1
+				for index, output := range stdout {
+					if acceptanceOutputRecordGrounded(record, output) {
+						if owner >= 0 {
+							return errors.New("explicit logical output record has ambiguous output ownership")
+						}
+						owner = index
+					}
+				}
+				if owner < 0 || owned[owner] > 0 {
+					return errors.New("explicit logical outputs were collapsed or are not separately evidence-bound")
+				}
+				owned[owner]++
+			}
+		}
+	}
+	if explicitlyForbidsStderr(requirementProse(requirement)) {
+		matched, ok := uniqueAcceptanceCLI(requirement, answer)
+		if !ok {
+			return errors.New("explicit no-stderr requirement does not select exactly one CLI surface")
+		}
+		covered := false
+		for _, output := range matched.Outputs {
+			if output.Channel != "stderr" || output.AdditionalOutputPolicy != "rejected" {
+				continue
+			}
+			covered = covered || slices.ContainsFunc(output.Evidence, func(fragment string) bool {
+				fragment = strings.ToLower(trimEvidenceQuotes(strings.TrimSpace(fragment)))
+				return explicitlyForbidsStderr(fragment)
+			})
+		}
+		if !covered {
+			return errors.New("explicit no-stderr requirement is not represented by a rejected stderr output boundary")
+		}
+	}
 	if !strings.Contains(lower, "newline") && !strings.Contains(lower, "line break") {
 		for _, surface := range answer.Interfaces {
 			for _, output := range surface.Outputs {
 				if output.TerminatorPolicy != "unspecified" {
-					return errors.New("output invents an unspecified newline policy")
+					return fmt.Errorf("output %q terminator_policy %q lacks explicit byte-terminator authority; set terminator_policy=unspecified", output.ID, output.TerminatorPolicy)
 				}
 			}
 		}
@@ -2011,6 +2230,180 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 		// field would destroy record structure and make split inputs impossible.
 	}
 	return nil
+}
+
+func uniqueAcceptanceCLI(requirement string, answer interfacePhaseAnswer) (interfaceAnswer, bool) {
+	var matched []interfaceAnswer
+	examples := parseAcceptanceExamples(requirement)
+	for _, surface := range answer.Interfaces {
+		if surface.Kind != "cli" {
+			continue
+		}
+		if len(examples) == 0 {
+			matched = append(matched, surface)
+			continue
+		}
+		compatible := true
+		for _, example := range examples {
+			compatible = compatible && acceptanceInputCompatible(example, surface)
+		}
+		if compatible {
+			matched = append(matched, surface)
+		}
+	}
+	if len(matched) != 1 {
+		return interfaceAnswer{}, false
+	}
+	return matched[0], true
+}
+
+// acceptanceInputCompatible selects an invocation surface without consulting
+// its outputs. Output identity is a separate proof boundary; using the full
+// acceptance matcher here would make output-decomposition validation circular.
+func acceptanceInputCompatible(example acceptanceExample, surface interfaceAnswer) bool {
+	if surface.Kind != "cli" {
+		return false
+	}
+	argvByPosition := make(map[int32]int, len(example.Arguments))
+	stdinInputs := make(map[string]interfaceInputAnswer)
+	for _, input := range surface.Inputs {
+		switch input.Transport {
+		case "argv":
+			if input.Position < 0 {
+				return false
+			}
+			if int(input.Position) >= len(example.Arguments) {
+				if input.Cardinality != "optional-one" {
+					return false
+				}
+				continue
+			}
+			argvByPosition[input.Position]++
+		case "stdin":
+			stdinInputs[input.ID] = input
+		default:
+			return false
+		}
+	}
+	if len(argvByPosition) != len(example.Arguments) {
+		return false
+	}
+	for position := range example.Arguments {
+		if argvByPosition[int32(position)] != 1 {
+			return false
+		}
+	}
+	if example.Stdin == "" {
+		if len(stdinInputs) == 0 {
+			return true
+		}
+		if len(surface.Grammars) != 1 {
+			return false
+		}
+		covered := make(map[string]bool, len(stdinInputs))
+		for _, segment := range surface.Grammars[0].Segments {
+			if !slices.Contains([]string{"zero-or-one", "zero-or-more"}, segment.OccurrencePolicy) {
+				return false
+			}
+			for _, inputID := range segment.InputIDs {
+				input, ok := stdinInputs[inputID]
+				if !ok || !slices.Contains([]string{"optional-one", "variadic"}, input.Cardinality) || covered[inputID] {
+					return false
+				}
+				covered[inputID] = true
+			}
+		}
+		return len(covered) == len(stdinInputs)
+	}
+	if len(stdinInputs) == 0 || len(surface.Grammars) != 1 {
+		return false
+	}
+	_, err := parseStdinAcceptance(example.Stdin, surface)
+	return err == nil
+}
+
+func explicitlyForbidsStderr(value string) bool {
+	for _, clause := range regexp.MustCompile(`[.!?\r\n]+`).Split(strings.ToLower(value), -1) {
+		clause = strings.TrimSpace(clause)
+		if matched, _ := regexp.MatchString(`^(nothing (may|must) be written to standard error|write nothing to (standard error|stderr)|no output (on|to) (standard error|stderr)|(standard error|stderr) must be empty)$`, clause); matched {
+			return true
+		}
+	}
+	return false
+}
+
+func requestedDistinctOutputRecords(requirement string) ([]string, bool, error) {
+	body := requirementProse(requirement)
+	examples := parseAcceptanceExamples(requirement)
+	var selected []string
+	recognized := false
+	for _, rawClause := range regexp.MustCompile(`[.!?\r\n]+`).Split(body, -1) {
+		clause := strings.TrimSpace(rawClause)
+		clauseLower := strings.ToLower(clause)
+		if !strings.Contains(clauseLower, "one per line") {
+			continue
+		}
+		verb := false
+		for _, candidate := range []string{"print ", "write ", "emit ", "display "} {
+			verb = verb || strings.HasPrefix(clauseLower, candidate)
+		}
+		labelPattern := regexp.MustCompile(`'([^'\r\n]+)'`)
+		labelIndexes := labelPattern.FindAllStringSubmatchIndex(clause, -1)
+		if !verb || len(labelIndexes) < 2 {
+			continue
+		}
+		if len(examples) != 1 {
+			return nil, false, errors.New("explicit logical output inventory requires exactly one acceptance vector")
+		}
+		records := strings.Split(strings.ReplaceAll(examples[0].Expected, "\r\n", "\n"), "\n")
+		if len(records) > 0 && records[len(records)-1] == "" {
+			records = records[:len(records)-1]
+		}
+		used := make(map[int]bool, len(records))
+		for _, indexes := range labelIndexes {
+			label := clause[indexes[2]:indexes[3]]
+			found := -1
+			for index, record := range records {
+				if record == label || strings.HasPrefix(record, label+" ") {
+					if found >= 0 {
+						return nil, false, fmt.Errorf("quoted output label %q matches multiple acceptance records", label)
+					}
+					found = index
+				}
+			}
+			if found < 0 || used[found] {
+				return nil, false, fmt.Errorf("quoted output label %q is not uniquely bound to acceptance", label)
+			}
+			used[found] = true
+			selected = append(selected, records[found])
+		}
+		lastLabelEnd := labelIndexes[len(labelIndexes)-1][1]
+		if strings.Contains(strings.ToLower(clause[lastLabelEnd:]), "and finally ") {
+			remaining := -1
+			for index := range records {
+				if used[index] {
+					continue
+				}
+				if remaining >= 0 {
+					return nil, false, errors.New("final logical output does not select exactly one acceptance record")
+				}
+				remaining = index
+			}
+			if remaining < 0 {
+				return nil, false, errors.New("final logical output has no acceptance record")
+			}
+			selected = append(selected, records[remaining])
+		}
+		recognized = true
+	}
+	return selected, recognized, nil
+}
+
+func requirementProse(requirement string) string {
+	if boundary := strings.Index(requirement, "<<<ACCEPTANCE"); boundary >= 0 {
+		return requirement[:boundary]
+	}
+	return requirement
 }
 
 // interfaceSegmentStructuralEvidence keeps a grammar claim inside its exact
@@ -2371,18 +2764,13 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 
 func acceptanceCandidate(example acceptanceExample, item interfaceAnswer) (planning.InterfaceAcceptanceVector, bool) {
 	vector := planning.InterfaceAcceptanceVector{SurfaceID: item.ID}
-	matchedInput := false
+	if !acceptanceInputCompatible(example, item) {
+		return planning.InterfaceAcceptanceVector{}, false
+	}
 	for _, input := range item.Inputs {
 		if input.Transport == "argv" && input.Position >= 0 && int(input.Position) < len(example.Arguments) {
-			matchedInput = true
 			vector.InputBindings = append(vector.InputBindings, planning.InterfaceAcceptanceInput{InputID: input.ID, Position: input.Position, Value: example.Arguments[input.Position]})
 		}
-		if input.Transport == "stdin" && example.Stdin != "" {
-			matchedInput = true
-		}
-	}
-	if !matchedInput {
-		return planning.InterfaceAcceptanceVector{}, false
 	}
 	if example.Stdin != "" {
 		if len(item.Grammars) != 1 {
@@ -2416,20 +2804,115 @@ func acceptanceCandidate(example acceptanceExample, item interfaceAnswer) (plann
 		}
 		vector.OutputBindings = append(vector.OutputBindings, planning.InterfaceAcceptanceOutput{OutputID: outputs[0].ID, Value: example.Expected})
 	} else {
-		fields := strings.Fields(example.Expected)
-		if len(fields) != len(outputs) {
+		records, lineRecords, ok := acceptanceOutputRecords(example.Expected, len(outputs))
+		if !ok {
 			return planning.InterfaceAcceptanceVector{}, false
 		}
 		for index, output := range outputs {
-			framing := strings.ToLower(output.Framing)
-			ordinal := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"}
-			if index >= len(ordinal) || !strings.Contains(framing, ordinal[index]) || !validAcceptanceDomain(fields[index], output.Domain) {
+			if lineRecords {
+				owners := 0
+				for _, candidate := range outputs {
+					if acceptanceOutputRecordGrounded(records[index], candidate) {
+						owners++
+					}
+				}
+				if owners != 1 {
+					return planning.InterfaceAcceptanceVector{}, false
+				}
+			} else {
+				framing := strings.ToLower(output.Framing)
+				ordinal := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"}
+				if index >= len(ordinal) || !strings.Contains(framing, ordinal[index]) {
+					return planning.InterfaceAcceptanceVector{}, false
+				}
+			}
+			value, ok := acceptanceOutputRecordValue(records[index], output, lineRecords)
+			if !ok {
 				return planning.InterfaceAcceptanceVector{}, false
 			}
-			vector.OutputBindings = append(vector.OutputBindings, planning.InterfaceAcceptanceOutput{OutputID: output.ID, Value: fields[index]})
+			vector.OutputBindings = append(vector.OutputBindings, planning.InterfaceAcceptanceOutput{OutputID: output.ID, Value: value})
 		}
 	}
 	return vector, true
+}
+
+// acceptanceOutputRecords derives only a typed witness for the retained exact
+// stdout oracle. Internal line separators in that one example do not promote
+// any output's terminator_policy to newline.
+func acceptanceOutputRecords(raw string, count int) ([]string, bool, bool) {
+	if count <= 0 {
+		return nil, false, false
+	}
+	if !strings.ContainsAny(raw, "\r\n") {
+		fields := strings.Fields(raw)
+		return fields, false, len(fields) == count
+	}
+	if strings.Contains(strings.ReplaceAll(raw, "\r\n", ""), "\r") {
+		return nil, false, false
+	}
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	records := strings.Split(normalized, "\n")
+	if len(records) > 0 && records[len(records)-1] == "" {
+		records = records[:len(records)-1]
+	}
+	if len(records) != count || slices.Contains(records, "") {
+		return nil, false, false
+	}
+	return records, true, true
+}
+
+func acceptanceOutputRecordValue(record string, output interfaceOutputAnswer, requireExactEvidence bool) (string, bool) {
+	if !requireExactEvidence {
+		return record, validAcceptanceDomain(record, output.Domain)
+	}
+	if !acceptanceOutputRecordGrounded(record, output) {
+		return "", false
+	}
+	if validAcceptanceDomain(record, output.Domain) {
+		return record, true
+	}
+	var value string
+	for _, field := range strings.Fields(record) {
+		if !validAcceptanceDomain(field, output.Domain) {
+			continue
+		}
+		if value != "" {
+			return "", false
+		}
+		value = field
+	}
+	return value, value != ""
+}
+
+func acceptanceOutputRecordGrounded(record string, output interfaceOutputAnswer) bool {
+	return slices.ContainsFunc(output.Evidence, func(fragment string) bool {
+		return evidenceContainsExactRecordLine(fragment, record)
+	})
+}
+
+// evidenceContainsExactRecordLine accepts only a complete evidence fragment or
+// a complete logical line within a multiline fragment. It deliberately does
+// not trim individual lines or perform substring/token matching: surrounding
+// bytes on the same line are part of the claim and cannot authenticate a
+// different output record.
+func evidenceContainsExactRecordLine(fragment, record string) bool {
+	if record == "" {
+		return false
+	}
+	fragment = trimEvidenceQuotes(strings.TrimSpace(fragment))
+	if fragment == record {
+		return true
+	}
+	normalized := strings.ReplaceAll(fragment, "\r\n", "\n")
+	if strings.Contains(normalized, "\r") || !strings.Contains(normalized, "\n") {
+		return false
+	}
+	for _, line := range strings.Split(normalized, "\n") {
+		if line == record {
+			return true
+		}
+	}
+	return false
 }
 
 func parseStdinAcceptance(raw string, surface interfaceAnswer) ([]planning.InterfaceAcceptanceRecord, error) {

@@ -15,6 +15,7 @@ import (
 	"codeflux.dev/codeflux/internal/codexmodel"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/storage"
+	"codeflux.dev/codeflux/internal/workspace"
 )
 
 const adaptivePlanningResumeRootEnvironment = "CODEFLUX_ADAPTIVE_PLANNING_RESUME_ROOT"
@@ -180,6 +181,21 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 		if controlErr != nil {
 			t.Fatal(controlErr)
 		}
+		worktree := filepath.Join(root, "worktrees", engine.repositoryID.String(), taskID.String())
+		if control.TaskState == domain.TaskStateFailed && control.RunState == domain.RunStateFailed {
+			digest, digestErr := workspace.ProducedTreeSHA256(worktree)
+			if digestErr != nil {
+				t.Fatal(digestErr)
+			}
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			control, controlErr = engine.repositories.RecoverStoppedExecutionBoundary(ctx, storage.RecoverStoppedExecutionBoundary{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, ProducedTreeSHA256: digest, ReasonRedacted: "operator authorized exact repaired failed tree for full revalidation", IdempotencyKey: fmt.Sprintf("recover-failed-tree-%s-%s", runID, digest)})
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+		}
 		if control.Disposition == storage.TaskControlRecovery {
 			eventID, eventErr := domain.NewEventID()
 			if eventErr != nil {
@@ -204,7 +220,6 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 		// same durable ownership a real worker would hold. Without a lease the
 		// application's recovery monitor correctly quarantines the running pair
 		// mid-finalization, leaving a fully verified rung recovery-required.
-		worktree := filepath.Join(root, "worktrees", engine.repositoryID.String(), taskID.String())
 		leaseID := fmt.Sprintf("lease-live-resume-%s-%d", runID, time.Now().UnixNano())
 		lease, leaseErr := engine.repositories.AcquireWorkerLease(ctx, storage.AcquireWorkerLease{
 			ID: leaseID, TaskID: taskID, RunID: runID,
@@ -331,7 +346,11 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 			}
 			after, afterErr := engine.repositories.ReadTaskControl(ctx, taskID)
 			if afterErr == nil && after.Disposition == storage.TaskControlActive {
-				if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, agentScope{taskID: taskID}, taskID, runID); pauseErr != nil {
+				pauseScope, scopeErr := agent.resolveScope(ctx, taskID)
+				if scopeErr != nil {
+					t.Fatalf("resolve rejected retry scope: %v", scopeErr)
+				}
+				if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, pauseScope, taskID, runID); pauseErr != nil {
 					t.Fatalf("pause rejected interface retry: %v", pauseErr)
 				}
 				after, afterErr = engine.repositories.ReadTaskControl(ctx, taskID)
@@ -375,7 +394,11 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 		if executionErr != nil {
 			t.Fatalf("compile execution phase: %v", executionErr)
 		}
-		if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, agentScope{taskID: taskID}, taskID, runID); pauseErr != nil {
+		pauseScope, scopeErr := agent.resolveScope(ctx, taskID)
+		if scopeErr != nil {
+			t.Fatalf("resolve execution pause scope: %v", scopeErr)
+		}
+		if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, pauseScope, taskID, runID); pauseErr != nil {
 			t.Fatalf("pause compiled plan: %v", pauseErr)
 		}
 		t.Log(report)
@@ -452,7 +475,11 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 			if executionErr != nil {
 				t.Fatalf("compile execution phase: %v", executionErr)
 			}
-			if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, agentScope{taskID: taskID}, taskID, runID); pauseErr != nil {
+			pauseScope, scopeErr := agent.resolveScope(ctx, taskID)
+			if scopeErr != nil {
+				t.Fatalf("resolve compiled-plan pause scope: %v", scopeErr)
+			}
+			if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, pauseScope, taskID, runID); pauseErr != nil {
 				t.Fatalf("pause compiled plan: %v", pauseErr)
 			}
 			t.Log(report)

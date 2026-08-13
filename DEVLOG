@@ -25,6 +25,50 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260813-005
+Date: 2026-08-13
+Status: Checkpoint; R144 stopped incomplete at user direction
+Change-ID: CL-20260813-002
+Commit: pending
+Request-or-TODO: Complete R144 using phased planning and Codex authentication;
+  final instruction was to stop, update DEVLOG, and commit all current code.
+Goal: Preserve the control-plane corrections learned from R144 without claiming
+  that the rung or its generated candidate is complete.
+Assumptions: Repository source is the commit boundary; ignored ladder databases,
+  worktrees, provider captures, and generated candidates remain local artifacts.
+Decisions: Retry only semantically rejected planning turns; validate zero-input
+  CLI and multiline-output acceptance without laundering framing authority;
+  bind no-stderr obligations to the acceptance CLI; parse staged-audit mode as a
+  closed phase; authenticate provider model, effort, prompts, schema, reply, and
+  source before accepting a planning turn; keep deterministic derivations on a
+  separate identity tuple. Stop before moving atom documentation generation or
+  making further changes after the user identified that it belongs to pipeline
+  enrichment rather than hand-authored candidate repair.
+Files-or-schemas: Adaptive planning and tests, planning graph validation and
+  tests, coordinator execution/recovery and end-to-end tests, planning graph and
+  task-control storage validation, CHANGELOG, and DEVLOG; no migration.
+Validation: Each bounded refinement passed its then-current focused tests and
+  adversarial review. At checkpoint time planning and storage focused tests
+  passed, while the coordinator focus run failed only
+  TestAcceptanceCompatibilityExposesAmbiguousSurfaces because its ambiguity
+  fixture matched zero surfaces. A subsequent compile-only pass for planning,
+  storage, and coordinator succeeded; go vet for those packages and git diff
+  hygiene also passed.
+Failures-or-discarded-approaches: R144 exposed repeated hidden matcher and
+  lifecycle defects, one accidental legacy-plan binding, and late contract
+  enrichment. Hand-writing atom documentation in the ignored candidate was
+  rejected as the wrong architectural layer; no additional correction is made
+  in this checkpoint.
+Known-limitations: R144 is not complete. Its local ignored candidate contains
+  manually authored atom documentation and must not be treated as pipeline
+  proof. Deterministic enrichment currently occurs too late or leaves stale
+  frontier evidence, and the retained provider-audit boundary lifecycle still
+  has documented recovery limitations.
+Next-safe-step: Remove candidate-authored atom blocks, make deterministic atom
+  documentation a pipeline-owned pre-contract projection with exact-tree
+  revalidation and frontier recomputation, then resume R144 from its preserved
+  reviewed planning frontier rather than replaying green phases.
+
 Dev-Log: DL-20260813-003
 Date: 2026-08-13
 Status: Complete

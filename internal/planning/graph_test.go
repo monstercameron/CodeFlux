@@ -75,6 +75,57 @@ func TestPlanningGraphAcceptsGroundedConservativeRefinement(t *testing.T) {
 	}
 }
 
+func validZeroInputCLIInventory() InterfaceSpecification {
+	return InterfaceSpecification{ID: "inventory", Kind: "inventory",
+		EvidenceRecords: []InterfaceEvidence{{ID: "e-output", Fragment: "print delivered 3", Start: 0, End: 17}},
+		Surfaces: []InterfaceSurface{{ID: "if-cli", Kind: "cli", Outputs: []InterfaceOutput{{
+			ID: "out-delivered", Channel: "stdout", Domain: DomainInteger, Cardinality: CardinalityRequiredOne,
+			Framing: "first output line", Condition: "success", AdditionalOutputPolicy: PolicyRejected,
+			TerminatorPolicy: "unspecified", EvidenceIDs: []string{"e-output"},
+		}}}},
+		AcceptanceVectors: []InterfaceAcceptanceVector{{
+			ID: "acceptance-1", SurfaceID: "if-cli",
+			OutputBindings: []InterfaceAcceptanceOutput{{OutputID: "out-delivered", Value: "3"}},
+			RawOutput:      &InterfaceAcceptanceRawOutput{Channel: "stdout", Value: "delivered 3", ExactOracle: true},
+		}},
+	}
+}
+
+func TestZeroInputAcceptanceRequiresAnExactZeroInputCLI(t *testing.T) {
+	specification := validZeroInputCLIInventory()
+	if !validInterfaceSpecification(specification) {
+		t.Fatal("exact zero-input CLI acceptance was rejected")
+	}
+	graph := validPlanningGraph()
+	graph.Nodes[1].Interface = &specification
+	if err := graph.Validate(); err != nil {
+		t.Fatalf("graph rejected exact zero-input CLI acceptance: %v", err)
+	}
+
+	for _, test := range []struct {
+		name   string
+		mutate func(*InterfaceSpecification)
+	}{
+		{"non-CLI surface", func(value *InterfaceSpecification) { value.Surfaces[0].Kind = "api" }},
+		{"CLI with an omitted declared input", func(value *InterfaceSpecification) {
+			value.Surfaces[0].Inputs = []InterfaceInput{{
+				ID: "in-value", Name: "value", Transport: TransportArgv, Position: 0,
+				Cardinality: CardinalityRequiredOne, Domain: DomainOpaqueString,
+				MissingPolicy: PolicyUnspecified, MalformedPolicy: PolicyUnspecified,
+				EvidenceIDs: []string{"e-output"},
+			}}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := validZeroInputCLIInventory()
+			test.mutate(&candidate)
+			if validInterfaceSpecification(candidate) {
+				t.Fatal("empty input evidence was accepted for an ineligible surface")
+			}
+		})
+	}
+}
+
 func validStdinInventory() InterfaceSpecification {
 	return InterfaceSpecification{ID: "inventory", Kind: "inventory",
 		EvidenceRecords: []InterfaceEvidence{{ID: "e-1", Fragment: "first line then records separated by a space", Start: 0, End: 44}},

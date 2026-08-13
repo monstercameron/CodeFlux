@@ -50,8 +50,31 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260813-001
+Change-ID: CL-20260813-002
 Commit: pending
+Date: 2026-08-13
+Type: CHECKPOINT -- explicitly authorized R144 control-plane checkpoint
+Request-or-TODO: User instruction to stop R144, update the development log,
+  and commit all current code.
+Outcome: Preserves the robust adaptive-planning interface matcher, typed
+  rejection retries, staged-audit routing, provider provenance validation,
+  reviewed-frontier recovery, and execution/final-review lifecycle corrections
+  developed while running R144.
+Affected-behavior: Zero-input CLI acceptance, heterogeneous multiline outputs,
+  explicit no-stderr policy, phase-specific prompt auditing, and provider
+  model/effort attribution now fail closed at their authority boundaries.
+Compatibility-or-migration: No schema migration. Historical composite effort
+  values remain readable; new planning turns require the canonical provider
+  model and effort tuple. R144 itself is intentionally not declared complete.
+Verification: Planning and storage focused tests passed. The final coordinator
+  focus run is red at TestAcceptanceCompatibilityExposesAmbiguousSurfaces:
+  its ambiguity fixture expected matching surfaces but produced zero. The user
+  directed work to stop, so this is committed as an explicitly red checkpoint;
+  the ignored R144 artifact is not source authority or committed.
+Dev-Log: DL-20260813-005
+
+Change-ID: CL-20260813-001
+Commit: adab24d
 Date: 2026-08-13
 Type: CHECKPOINT -- explicitly authorized collapse of the current integrated work
 Request-or-TODO: User instruction: "go ahead and remove all the older artifacts" after authorizing the complete current source state as a checkpoint.

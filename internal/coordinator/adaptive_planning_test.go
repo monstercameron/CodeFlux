@@ -14,6 +14,7 @@ import (
 	"codeflux.dev/codeflux/internal/fingerprint"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
+	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/transport"
 )
@@ -96,7 +97,9 @@ func TestAdaptivePlanningActivationModesAgree(t *testing.T) {
 		fullAttempt bool
 	}{
 		{"", false, false}, {"0", false, false}, {"1", true, false},
-		{"true", true, false}, {"yes", true, false}, {"full", true, true},
+		{"true", true, false}, {"yes", true, false},
+		{"interface", true, false}, {"semantics", true, false}, {"architecture", true, false},
+		{"behavior", true, false}, {"verification", true, false}, {"execution", true, false}, {"full", true, true},
 		{" FULL ", true, true},
 	} {
 		t.Run(strings.TrimSpace(test.value), func(t *testing.T) {
@@ -111,6 +114,87 @@ func TestAdaptivePlanningActivationModesAgree(t *testing.T) {
 				t.Fatal("full-attempt mode bypasses adaptive planning activation")
 			}
 		})
+	}
+}
+
+func TestAdaptivePlanningActivationRejectsUnknownNonemptyMode(t *testing.T) {
+	t.Setenv(adaptivePlanningStageAuditEnvironment, "archtecture")
+	if _, enabled, err := adaptivePlanningStageAuditMode(); err == nil || enabled || !strings.Contains(err.Error(), "unsupported phase") {
+		t.Fatalf("unknown mode parsed as enabled=%t err=%v", enabled, err)
+	}
+	if adaptivePlanningStageAuditEnabled() {
+		t.Fatal("unknown mode silently enabled or selected a fallback")
+	}
+}
+
+func TestAdaptivePlanningBooleanAliasesDoNotAssertAPhase(t *testing.T) {
+	for _, value := range []string{"1", "true", "yes"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(adaptivePlanningStageAuditEnvironment, value)
+			mode, enabled, err := adaptivePlanningStageAuditMode()
+			if err != nil || !enabled || mode != "" {
+				t.Fatalf("mode=%q enabled=%t err=%v; want enabled with no phase assertion", mode, enabled, err)
+			}
+		})
+	}
+}
+
+func TestPlanningProviderDispatchSplitsModelAndEffort(t *testing.T) {
+	identity := providers.ModelIdentity{Model: pipeline.ModelSol}
+	rung, err := planningProviderDispatch(planningRoute{Rung: pipeline.ModelSol + ":low"}, identity)
+	if err != nil || rung.Model != pipeline.ModelSol || rung.Effort != pipeline.EffortLow {
+		t.Fatalf("dispatch rung=%+v err=%v", rung, err)
+	}
+	if _, err := planningProviderDispatch(planningRoute{Rung: pipeline.ModelSol + ":low"}, providers.ModelIdentity{Model: pipeline.ModelTerra}); err == nil {
+		t.Fatal("provider model drift was accepted")
+	}
+	for _, invalid := range []string{pipeline.ModelSol, pipeline.ModelSol + ":LOW", " " + pipeline.ModelSol + ":low", pipeline.ModelSol + ":low:extra"} {
+		if _, err := planningProviderDispatch(planningRoute{Rung: invalid}, identity); err == nil {
+			t.Fatalf("invalid rung %q was accepted", invalid)
+		}
+	}
+}
+
+func TestAuthenticatePlanningProviderTurnRejectsProvenanceDrift(t *testing.T) {
+	identity := providers.ModelIdentity{Provider: providers.ProviderIdentity{Adapter: "codex-exec", Provider: "openai-codex"}, Model: pipeline.ModelSol, Revision: "rev"}
+	prepared := agentloop.PreparedModelPrompt{ProviderPromptRedacted: "provider", ReplayPromptRedacted: "replay", SchemaRedactedJSON: `{"type":"object"}`}
+	reply := `{"ok":true}`
+	turn := agentloop.ModelTurn{
+		Model: identity, MessageRedacted: reply,
+		PromptEvidence:   agentloop.ModelPromptEvidence{ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaRedactedJSON: prepared.SchemaRedactedJSON, ReplyRedacted: reply, ProviderEventRedacted: `{"type":"turn.completed"}`},
+		PromptProvenance: agentloop.ModelPromptProvenance{ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), ReplySHA256: textSHA(reply), Source: "provider", Effort: pipeline.EffortLow},
+	}
+	rung := pipeline.Rung{Model: pipeline.ModelSol, Effort: pipeline.EffortLow}
+	if err := authenticatePlanningProviderTurn(turn, prepared, identity, rung); err != nil {
+		t.Fatalf("valid provenance rejected: %v", err)
+	}
+	tests := []struct {
+		name string
+		edit func(*agentloop.ModelTurn)
+	}{
+		{"effort", func(v *agentloop.ModelTurn) { v.PromptProvenance.Effort = pipeline.EffortHigh }},
+		{"model", func(v *agentloop.ModelTurn) { v.Model.Model = pipeline.ModelTerra }},
+		{"source", func(v *agentloop.ModelTurn) { v.PromptProvenance.Source = "invented" }},
+		{"prompt-body", func(v *agentloop.ModelTurn) { v.PromptEvidence.ProviderPromptRedacted = "drift" }},
+		{"reply-hash", func(v *agentloop.ModelTurn) { v.PromptProvenance.ReplySHA256 = strings.Repeat("0", 64) }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := turn
+			test.edit(&candidate)
+			if err := authenticatePlanningProviderTurn(candidate, prepared, identity, rung); err == nil {
+				t.Fatal("provenance drift was accepted")
+			}
+		})
+	}
+	replay := turn
+	replay.PromptProvenance.Source = "prompt-audit-replay"
+	if err := authenticatePlanningProviderTurn(replay, prepared, identity, rung); err == nil {
+		t.Fatal("replay without capture key was accepted")
+	}
+	replay.PromptProvenance.CaptureKey = strings.Repeat("a", 64)
+	if err := authenticatePlanningProviderTurn(replay, prepared, identity, rung); err != nil {
+		t.Fatalf("authenticated replay rejected: %v", err)
 	}
 }
 
@@ -640,6 +724,408 @@ func TestAcceptanceCandidateBindsOrdinalMultiOutputAlongsideRawOracle(t *testing
 	}
 }
 
+func TestAcceptanceCandidateBindsNoInputLabeledOutputLinesWithoutInventingTerminators(t *testing.T) {
+	item := interfaceAnswer{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+		{ID: "out-delivered", Channel: "stdout", Domain: "integer", Framing: `line framed as "delivered <integer>"`, TerminatorPolicy: "unspecified", Evidence: []string{"delivered 3"}},
+		{ID: "out-accepted", Channel: "stdout", Domain: "integer", Framing: `line framed as "accepted <integer>"`, TerminatorPolicy: "unspecified", Evidence: []string{"accepted 3"}},
+		{ID: "out-redelivered", Channel: "stdout", Domain: "integer", Framing: `line framed as "redelivered <integer>"`, TerminatorPolicy: "unspecified", Evidence: []string{"redelivered 3"}},
+		{ID: "out-duplicates", Channel: "stdout", Domain: "integer", Framing: `line framed as "duplicates <integer>"`, TerminatorPolicy: "unspecified", Evidence: []string{"duplicates 3"}},
+		{ID: "out-distinct", Channel: "stdout", Domain: "integer", Framing: "a line containing only the integer", TerminatorPolicy: "unspecified", Evidence: []string{"3"}},
+	}}
+	expected := "delivered 3\naccepted 3\nredelivered 3\nduplicates 3\n3"
+	vector, ok := acceptanceCandidate(acceptanceExample{Expected: expected}, item)
+	if !ok || vector.RawOutput == nil || vector.RawOutput.Value != expected || len(vector.OutputBindings) != 5 {
+		t.Fatalf("no-input multiline acceptance = %+v ok=%t", vector, ok)
+	}
+	for index, binding := range vector.OutputBindings {
+		if binding.Value != "3" {
+			t.Fatalf("binding %d = %+v, want semantic integer 3", index, binding)
+		}
+		if item.Outputs[index].TerminatorPolicy != "unspecified" {
+			t.Fatalf("acceptance witness changed output terminator: %+v", item.Outputs[index])
+		}
+	}
+}
+
+func TestAcceptanceCandidateRejectsMissingOrAmbiguousMultilineEvidence(t *testing.T) {
+	base := interfaceAnswer{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+		{ID: "out-a", Channel: "stdout", Domain: "integer", Framing: "label a", Evidence: []string{"a 1"}},
+		{ID: "out-b", Channel: "stdout", Domain: "integer", Framing: "label b", Evidence: []string{"b 2"}},
+	}}
+	missing := base
+	missing.Outputs = append([]interfaceOutputAnswer(nil), base.Outputs...)
+	missing.Outputs[0].Evidence = []string{"some other example"}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, missing); ok {
+		t.Fatal("multiline output without exact per-record evidence was accepted")
+	}
+	ambiguous := base
+	ambiguous.Outputs = append([]interfaceOutputAnswer(nil), base.Outputs...)
+	ambiguous.Outputs[1].Evidence = []string{"a 1", "b 2"}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, ambiguous); ok {
+		t.Fatal("multiline record claimed by multiple outputs was accepted")
+	}
+	swapped := base
+	swapped.Outputs = []interfaceOutputAnswer{base.Outputs[1], base.Outputs[0]}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, swapped); ok {
+		t.Fatal("multiline output objects could be swapped without invalidating identity")
+	}
+	swappedEvidence := base
+	swappedEvidence.Outputs = append([]interfaceOutputAnswer(nil), base.Outputs...)
+	swappedEvidence.Outputs[0].Evidence, swappedEvidence.Outputs[1].Evidence =
+		swappedEvidence.Outputs[1].Evidence, swappedEvidence.Outputs[0].Evidence
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, swappedEvidence); ok {
+		t.Fatal("multiline output evidence could be swapped without invalidating identity")
+	}
+	twoScalars := base
+	twoScalars.Outputs = append([]interfaceOutputAnswer(nil), base.Outputs...)
+	twoScalars.Outputs[0].Evidence = []string{"a 1 2"}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1 2\nb 2"}, twoScalars); ok {
+		t.Fatal("multiline record with two candidate scalar values was accepted")
+	}
+}
+
+func TestMultilineOutputEvidenceMatchesOnlyCompleteNormalizedLines(t *testing.T) {
+	for _, fragment := range []string{
+		"expected:\ndelivered 3",
+		"expected:\r\ndelivered 3",
+		"\"expected:\ndelivered 3\"",
+	} {
+		if !evidenceContainsExactRecordLine(fragment, "delivered 3") {
+			t.Errorf("exact record line not found in %q", fragment)
+		}
+	}
+	for _, fragment := range []string{
+		"expected: delivered 3",
+		"prefix delivered 3 suffix",
+		"expected:\ndelivered 3 suffix",
+		"expected:\n delivered 3",
+		"expected:\rdelivered 3",
+	} {
+		if evidenceContainsExactRecordLine(fragment, "delivered 3") {
+			t.Errorf("non-exact record evidence accepted: %q", fragment)
+		}
+	}
+	item := interfaceAnswer{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+		{ID: "out-delivered", Channel: "stdout", Domain: "integer", Framing: "delivered line", Evidence: []string{"expected:\ndelivered 3"}},
+		{ID: "out-accepted", Channel: "stdout", Domain: "integer", Framing: "accepted line", Evidence: []string{"accepted 3"}},
+	}}
+	if vector, ok := acceptanceCandidate(acceptanceExample{Expected: "delivered 3\naccepted 3"}, item); !ok || len(vector.OutputBindings) != 2 {
+		t.Fatalf("header-prefixed exact acceptance line rejected: %+v ok=%t", vector, ok)
+	}
+	item.Outputs[1].Evidence = []string{"notes:\ndelivered 3\naccepted 3"}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "delivered 3\naccepted 3"}, item); ok {
+		t.Fatal("record line owned by multiple outputs was accepted")
+	}
+}
+
+func TestInterfaceEvidenceRejectsCollapsedFixedOnePerLineOutputs(t *testing.T) {
+	requirement := "Print 'delivered' and its count, 'accepted' and its count, and finally the distinct count, one per line.\n<<<ACCEPTANCE\nexpected:\ndelivered 3\naccepted 3\n3\n>>>"
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{{
+		ID: "out-all", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "three lines",
+		Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified",
+		Evidence: []string{"Print 'delivered' and its count, 'accepted' and its count, and finally the distinct count, one per line."},
+	}}}}}
+	if err := validateInterfaceEvidence(requirement, answer); err == nil || !strings.Contains(err.Error(), "collapsed") {
+		t.Fatalf("fixed aggregate output validation = %v, want collapsed-output rejection", err)
+	}
+	plainDocument := strings.ReplaceAll(requirement, "one per line", "as a report")
+	answer.Interfaces[0].Outputs[0].Evidence = []string{"Print 'delivered' and its count, 'accepted' and its count, and finally the distinct count, as a report."}
+	if err := validateInterfaceEvidence(plainDocument, answer); err != nil {
+		t.Fatalf("ordinary multiline document was forcibly decomposed: %v", err)
+	}
+	homogeneous := "Print each word, one per line.\n<<<ACCEPTANCE\nexpected:\na\nb\n>>>"
+	answer.Interfaces[0].Outputs[0].Evidence = []string{"Print each word, one per line."}
+	if err := validateInterfaceEvidence(homogeneous, answer); err != nil {
+		t.Fatalf("homogeneous unlabeled list was forcibly decomposed: %v", err)
+	}
+	answer.Interfaces[0].Outputs = []interfaceOutputAnswer{
+		{ID: "out-delivered", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "delivered line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"delivered 3"}},
+		{ID: "out-accepted", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "accepted line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"accepted 3"}},
+		{ID: "out-final", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "final line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"3"}},
+	}
+	if err := validateInterfaceEvidence(requirement, answer); err != nil {
+		t.Fatalf("separately evidence-bound logical outputs were rejected: %v", err)
+	}
+	prefixed := "Print each word, one per line. " + requirement
+	if err := validateInterfaceEvidence(prefixed, answer); err != nil {
+		t.Fatalf("earlier homogeneous clause hid a later labeled inventory: %v", err)
+	}
+	answer.Interfaces = append(answer.Interfaces, interfaceAnswer{
+		ID: "if-admin", Kind: "cli",
+		Inputs:  []interfaceInputAnswer{{ID: "in-admin", Name: "admin", Transport: "argv", Position: 0, Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"Print"}}},
+		Outputs: []interfaceOutputAnswer{{ID: "out-admin", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "admin result", Condition: "admin", AdditionalOutputPolicy: "unspecified", TerminatorPolicy: "unspecified", Evidence: []string{"Print"}}},
+	})
+	if err := validateInterfaceEvidence(requirement, answer); err != nil {
+		t.Fatalf("unrelated secondary CLI was forced to duplicate accepted outputs: %v", err)
+	}
+	ambiguous := answer
+	ambiguous.Interfaces = append([]interfaceAnswer(nil), answer.Interfaces...)
+	second := answer.Interfaces[0]
+	second.ID = "if-cli-copy"
+	ambiguous.Interfaces = append(ambiguous.Interfaces, second)
+	if err := validateInterfaceEvidence(requirement, ambiguous); err == nil || !strings.Contains(err.Error(), "exactly one CLI") {
+		t.Fatalf("two acceptance-matching CLIs were not rejected: %v", err)
+	}
+}
+
+func TestAcceptanceInputCompatibilityIsExactAndOutputIndependent(t *testing.T) {
+	zero := interfaceAnswer{ID: "if-cli", Kind: "cli"}
+	if !acceptanceInputCompatible(acceptanceExample{Expected: "ok"}, zero) {
+		t.Fatal("exact zero-input CLI was not selected")
+	}
+	zero.Outputs = []interfaceOutputAnswer{{ID: "out-a", Channel: "stdout", Evidence: []string{"full\nblock"}}}
+	if !acceptanceInputCompatible(acceptanceExample{Expected: "different"}, zero) {
+		t.Fatal("output evidence contaminated input-only selection")
+	}
+	if acceptanceInputCompatible(acceptanceExample{Expected: "ok"}, interfaceAnswer{ID: "if-api", Kind: "api"}) {
+		t.Fatal("non-CLI surface was selected")
+	}
+
+	argv := interfaceAnswer{ID: "if-argv", Kind: "cli", Inputs: []interfaceInputAnswer{
+		{ID: "in-a", Transport: "argv", Position: 0}, {ID: "in-b", Transport: "argv", Position: 1},
+	}}
+	if !acceptanceInputCompatible(acceptanceExample{Arguments: []string{"a", "b"}}, argv) {
+		t.Fatal("exact argv surface was not selected")
+	}
+	for _, invalid := range []interfaceAnswer{
+		{ID: "if-empty", Kind: "cli"},
+		{ID: "if-wrong", Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-a", Transport: "argv", Position: 1}}},
+		{ID: "if-duplicate", Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-a", Transport: "argv", Position: 0}, {ID: "in-b", Transport: "argv", Position: 0}}},
+		{ID: "if-extra", Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-a", Transport: "argv", Position: 0}, {ID: "in-env", Transport: "environment", Position: -1}}},
+	} {
+		if acceptanceInputCompatible(acceptanceExample{Arguments: []string{"a"}}, invalid) {
+			t.Fatalf("inexact argv surface selected: %+v", invalid)
+		}
+	}
+
+	stdin := interfaceAnswer{ID: "if-stdin", Kind: "cli",
+		Inputs:   []interfaceInputAnswer{{ID: "in-value", Transport: "stdin", Domain: "integer", Cardinality: "required-one"}},
+		Grammars: []interfaceGrammarAnswer{{ID: "grammar", Segments: []interfaceGrammarSegmentAnswer{{ID: "segment", Order: 0, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-value"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "fixed"}}}},
+	}
+	if !acceptanceInputCompatible(acceptanceExample{Stdin: "3\n"}, stdin) {
+		t.Fatal("fully consumed stdin surface was not selected")
+	}
+	if acceptanceInputCompatible(acceptanceExample{Stdin: "bad\n"}, stdin) {
+		t.Fatal("malformed stdin selected a typed integer surface")
+	}
+	stdin.Grammars[0].Segments = append(stdin.Grammars[0].Segments, interfaceGrammarSegmentAnswer{ID: "extra", Order: 1, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-value"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "fixed"})
+	if acceptanceInputCompatible(acceptanceExample{Stdin: "3\n"}, stdin) {
+		t.Fatal("unconsumed or structurally invalid stdin grammar was selected")
+	}
+}
+
+func TestLogicalOutputInventoryReportsOwnershipAfterInputOnlyCLISelection(t *testing.T) {
+	requirement := "Print 'a' and its count, 'b' and its count, and finally the total, one per line.\n<<<ACCEPTANCE\nexpected:\na 1\nb 2\n3\n>>>"
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+		{ID: "out-a", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "a line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"expected:\na 1\nb 2\n3"}},
+		{ID: "out-b", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "b line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"expected:\na 1\nb 2\n3"}},
+		{ID: "out-total", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "total line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"expected:\na 1\nb 2\n3"}},
+	}}}}
+	err := validateInterfaceEvidence(requirement, answer)
+	if err == nil || !strings.Contains(err.Error(), "ambiguous output ownership") {
+		t.Fatalf("masked output ambiguity = %v, want exact ownership diagnostic", err)
+	}
+}
+
+func TestUniqueAcceptanceCLIRequiresOneSurfaceCompatibleWithEveryExample(t *testing.T) {
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{
+		{ID: "if-zero", Kind: "cli"},
+		{ID: "if-argv", Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-value", Transport: "argv", Position: 0}}},
+	}}
+	requirement := "Run the command.\n<<<ACCEPTANCE\nexpected:\nok\n>>>\n<<<ACCEPTANCE\nargs: x\nexpected:\nok\n>>>"
+	if _, ok := uniqueAcceptanceCLI(requirement, answer); ok {
+		t.Fatal("two CLIs each matching only one acceptance example selected an owner")
+	}
+	one := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-flex", Kind: "cli", Inputs: []interfaceInputAnswer{
+		{ID: "in-required", Transport: "argv", Position: 0, Cardinality: "required-one"},
+		{ID: "in-optional", Transport: "argv", Position: 1, Cardinality: "optional-one"},
+	}}}}
+	optionalRequirement := "Run the command.\n<<<ACCEPTANCE\nargs: x\nexpected:\nok\n>>>\n<<<ACCEPTANCE\nargs: x y\nexpected:\nok\n>>>"
+	if selected, ok := uniqueAcceptanceCLI(optionalRequirement, one); !ok || selected.ID != "if-flex" {
+		t.Fatalf("one optional-arity CLI did not own both examples: %+v ok=%t", selected, ok)
+	}
+	one.Interfaces[0].Inputs[1].Cardinality = "required-one"
+	if _, ok := uniqueAcceptanceCLI(optionalRequirement, one); ok {
+		t.Fatal("required extra argv input was silently absent in the shorter example")
+	}
+}
+
+func TestAcceptanceInputCompatibilityHandlesOptionalAndMixedChannels(t *testing.T) {
+	optionalStdin := interfaceAnswer{ID: "if-optional", Kind: "cli",
+		Inputs:   []interfaceInputAnswer{{ID: "in-value", Transport: "stdin", Cardinality: "optional-one", Domain: "integer"}},
+		Grammars: []interfaceGrammarAnswer{{ID: "grammar", Segments: []interfaceGrammarSegmentAnswer{{ID: "segment", Order: 0, Cardinality: "optional-one", OccurrencePolicy: "zero-or-one", InputIDs: []string{"in-value"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "eof"}}}},
+	}
+	if !acceptanceInputCompatible(acceptanceExample{}, optionalStdin) {
+		t.Fatal("absent optional stdin was rejected")
+	}
+	optionalStdin.Inputs[0].Cardinality = "required-one"
+	if acceptanceInputCompatible(acceptanceExample{}, optionalStdin) {
+		t.Fatal("absent required stdin was accepted")
+	}
+
+	mixed := interfaceAnswer{ID: "if-mixed", Kind: "cli",
+		Inputs: []interfaceInputAnswer{
+			{ID: "in-arg", Transport: "argv", Position: 0, Cardinality: "required-one", Domain: "opaque-string"},
+			{ID: "in-value", Transport: "stdin", Position: -1, Cardinality: "required-one", Domain: "integer"},
+		},
+		Grammars: []interfaceGrammarAnswer{{ID: "grammar", Segments: []interfaceGrammarSegmentAnswer{{ID: "segment", Order: 0, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-value"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "fixed"}}}},
+	}
+	if !acceptanceInputCompatible(acceptanceExample{Arguments: []string{"x"}, Stdin: "3\n"}, mixed) {
+		t.Fatal("valid mixed argv+stdin invocation was rejected")
+	}
+	if acceptanceInputCompatible(acceptanceExample{Arguments: []string{"x"}, Stdin: "bad\n"}, mixed) {
+		t.Fatal("mixed invocation with malformed stdin was accepted")
+	}
+	if acceptanceInputCompatible(acceptanceExample{Stdin: "3\n"}, mixed) {
+		t.Fatal("mixed invocation with missing required argv was accepted")
+	}
+}
+
+func TestInterfaceEvidenceRequiresExplicitRejectedStderrBoundary(t *testing.T) {
+	requirement := "Print the result. Nothing may be written to standard error."
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{{
+		ID: "out-result", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one value",
+		Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"Print the result."},
+	}}}}}
+	if err := validateInterfaceEvidence(requirement, answer); err == nil || !strings.Contains(err.Error(), "no-stderr") {
+		t.Fatalf("missing stderr boundary validation = %v", err)
+	}
+	answer.Interfaces[0].Outputs = append(answer.Interfaces[0].Outputs, interfaceOutputAnswer{
+		ID: "out-stderr", Channel: "stderr", Domain: "bytes", Cardinality: "optional-one", Framing: "no bytes",
+		Condition: "all executions", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified",
+		Evidence: []string{"Nothing may be written to standard error."},
+	})
+	if err := validateInterfaceEvidence(requirement, answer); err != nil {
+		t.Fatalf("explicit rejected stderr boundary was rejected: %v", err)
+	}
+	misplaced := answer
+	misplaced.Interfaces = append([]interfaceAnswer(nil), answer.Interfaces...)
+	stderr := misplaced.Interfaces[0].Outputs[1]
+	misplaced.Interfaces[0].Outputs = misplaced.Interfaces[0].Outputs[:1]
+	misplaced.Interfaces = append(misplaced.Interfaces, interfaceAnswer{
+		ID: "if-receiver", Kind: "event",
+		Inputs:  []interfaceInputAnswer{{ID: "in-event", Name: "event", Transport: "event", Position: -1, Key: "event", Cardinality: "required-one", Domain: "other", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"Print"}}},
+		Outputs: []interfaceOutputAnswer{stderr},
+	})
+	if err := validateInterfaceEvidence(requirement, misplaced); err == nil || !strings.Contains(err.Error(), "no-stderr") {
+		t.Fatalf("receiver-owned stderr boundary covered process prohibition: %v", err)
+	}
+	answer.Interfaces[0].Outputs[1].AdditionalOutputPolicy = "unspecified"
+	if err := validateInterfaceEvidence(requirement, answer); err == nil {
+		t.Fatal("unspecified stderr policy covered an explicit prohibition")
+	}
+	for _, nonProhibition := range []string{
+		"Print the result. Stderr may be empty.",
+		"Print the result. Do not require stderr to be empty.",
+		"Print the result. No stderr contract is required.",
+		"Print the text 'Nothing may be written to standard error'.",
+	} {
+		withoutStderr := answer
+		withoutStderr.Interfaces = append([]interfaceAnswer(nil), answer.Interfaces...)
+		withoutStderr.Interfaces[0].Outputs = withoutStderr.Interfaces[0].Outputs[:1]
+		firstClause := strings.TrimSpace(strings.Split(nonProhibition, ".")[0]) + "."
+		withoutStderr.Interfaces[0].Outputs[0].Evidence = []string{firstClause}
+		if err := validateInterfaceEvidence(nonProhibition, withoutStderr); err != nil {
+			t.Errorf("non-prohibition %q required stderr boundary: %v", nonProhibition, err)
+		}
+	}
+}
+
+func TestNoStderrNormalizationOnlyDowncastsAuthenticatedProhibitedStream(t *testing.T) {
+	requirement := "Print the result. Nothing may be written to standard error."
+	makeAnswer := func(policy, additional string) interfacePhaseAnswer {
+		return interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+			{ID: "out-result", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one value", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"Print the result."}},
+			{ID: "out-stderr", Channel: "stderr", Domain: "bytes", Cardinality: "optional-one", Framing: "no bytes", Condition: "all executions", AdditionalOutputPolicy: additional, TerminatorPolicy: policy, Evidence: []string{"Nothing may be written to standard error."}},
+		}, Unresolved: []interfaceUnresolvedAnswer{
+			{ID: "unresolved-stderr-terminator", ScopeID: "out-stderr", PolicyKind: "output-terminator", Field: "stderr terminator", Class: "implementation-choice", Constraint: "choose"},
+			{ID: "unresolved-output-terminator", ScopeID: "if-cli", PolicyKind: "output-terminator", Field: "output terminator", Class: "implementation-choice", Constraint: "choose"},
+		}}}}
+	}
+	for _, policy := range []string{"newline", "no-newline"} {
+		normalized := normalizeInterfaceUncertainty(requirement, makeAnswer(policy, "rejected"))
+		stderr := normalized.Interfaces[0].Outputs[1]
+		if stderr.TerminatorPolicy != "unspecified" {
+			t.Fatalf("prohibited stderr %q was not downcast: %+v", policy, stderr)
+		}
+		if slices.ContainsFunc(normalized.Interfaces[0].Unresolved, func(value interfaceUnresolvedAnswer) bool {
+			return value.PolicyKind == "output-terminator" && (value.ScopeID == "out-stderr" || value.ScopeID == "if-cli")
+		}) {
+			t.Fatalf("prohibited stderr retained terminator authority: %+v", normalized.Interfaces[0].Unresolved)
+		}
+	}
+
+	nonRejected := normalizeInterfaceUncertainty(requirement, makeAnswer("no-newline", "unspecified"))
+	if nonRejected.Interfaces[0].Outputs[1].TerminatorPolicy != "no-newline" {
+		t.Fatal("non-rejected stderr was normalized")
+	}
+	wrongEvidence := makeAnswer("no-newline", "rejected")
+	wrongEvidence.Interfaces[0].Outputs[1].Evidence = []string{"stderr stream"}
+	wrongEvidence = normalizeInterfaceUncertainty(requirement, wrongEvidence)
+	if wrongEvidence.Interfaces[0].Outputs[1].TerminatorPolicy != "no-newline" {
+		t.Fatal("stderr without exact prohibition evidence was normalized")
+	}
+	stdout := makeAnswer("unspecified", "rejected")
+	stdout.Interfaces[0].Outputs[0].TerminatorPolicy = "newline"
+	stdout.Interfaces[0].Outputs[0].Evidence = []string{"Nothing may be written to standard error."}
+	stdout = normalizeInterfaceUncertainty(requirement, stdout)
+	if stdout.Interfaces[0].Outputs[0].TerminatorPolicy != "newline" {
+		t.Fatal("stdout terminator was normalized by stderr prohibition")
+	}
+}
+
+func TestUnauthorizedOutputTerminatorDiagnosticNamesFieldAndValue(t *testing.T) {
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{{
+		ID: "out-value", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one line", Condition: "success",
+		AdditionalOutputPolicy: "rejected", TerminatorPolicy: "no-newline", Evidence: []string{"Print one line."},
+	}}}}}
+	err := validateInterfaceEvidence("Print one line.", answer)
+	if err == nil || !strings.Contains(err.Error(), `output "out-value"`) || !strings.Contains(err.Error(), `terminator_policy "no-newline"`) || !strings.Contains(err.Error(), "set terminator_policy=unspecified") {
+		t.Fatalf("imprecise terminator diagnostic: %v", err)
+	}
+}
+
+func TestAcceptanceCandidateStillRequiresOrdinalsForSameLineTokens(t *testing.T) {
+	item := interfaceAnswer{ID: "if-cli", Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-value", Transport: "stdin"}}, Grammars: []interfaceGrammarAnswer{{ID: "grammar", Segments: []interfaceGrammarSegmentAnswer{{ID: "segment", Order: 0, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-value"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "fixed"}}}}, Outputs: []interfaceOutputAnswer{
+		{ID: "out-a", Channel: "stdout", Domain: "integer", Framing: "a value"},
+		{ID: "out-b", Channel: "stdout", Domain: "integer", Framing: "another value"},
+	}}
+	if _, ok := acceptanceCandidate(acceptanceExample{Stdin: "1\n", Expected: "3 3"}, item); ok {
+		t.Fatal("same-line multi-output vector without ordinal framing was accepted")
+	}
+}
+
+func TestAcceptanceCandidateDoesNotLetNonCLISurfaceStealNoInputProcessVector(t *testing.T) {
+	item := interfaceAnswer{ID: "if-api", Kind: "api", Outputs: []interfaceOutputAnswer{{ID: "out-value", Channel: "stdout", Domain: "integer"}}}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "3"}, item); ok {
+		t.Fatal("zero-input non-CLI surface stole a process acceptance vector")
+	}
+}
+
+func TestAcceptanceCandidateRejectsWrongOrSwappedLabeledOutputRecords(t *testing.T) {
+	for _, domain := range []string{"integer", "opaque-string"} {
+		item := interfaceAnswer{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+			{ID: "out-delivered", Channel: "stdout", Domain: domain, Framing: "first output line", Evidence: []string{"delivered 3"}},
+			{ID: "out-accepted", Channel: "stdout", Domain: domain, Framing: "second output line", Evidence: []string{"accepted 3"}},
+		}}
+		for _, expected := range []string{"wrong 3\naccepted 3", "accepted 3\ndelivered 3"} {
+			if _, ok := acceptanceCandidate(acceptanceExample{Expected: expected}, item); ok {
+				t.Fatalf("%s mislabeled output records accepted: %q", domain, expected)
+			}
+		}
+	}
+}
+
+func TestAcceptanceCandidateRejectsWrongMultilineOutputArity(t *testing.T) {
+	item := interfaceAnswer{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{
+		{ID: "out-first", Channel: "stdout", Domain: "integer", Framing: "first output line"},
+		{ID: "out-second", Channel: "stdout", Domain: "integer", Framing: "second output line"},
+	}}
+	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "first 1\nsecond 2\nextra 3"}, item); ok {
+		t.Fatal("acceptance with an extra output record was accepted")
+	}
+}
+
 func TestInterfaceLiteralGroundingRecognizesClosedCountedCharacterPhrases(t *testing.T) {
 	for _, test := range []struct {
 		literal, evidence string
@@ -1079,6 +1565,9 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	const requirement = "Create a CLI that reads one integer command-line argument and prints it on stdout."
 	model := &scriptedEngineModel{turns: []func(agentloop.ModelInput) agentloop.ModelTurn{
 		func(input agentloop.ModelInput) agentloop.ModelTurn {
+			return agentloop.ModelTurn{MessageRedacted: `{"interfaces":[{"id":"if-cli","kind":"cli","inputs":[{"id":"in-value","name":"integer","transport":"argv","position":0,"key":"","cardinality":"required-one","domain":"integer","constraints":[],"missing_policy":"unspecified","malformed_policy":"unspecified","evidence":["one integer command-line argument"]}],"outputs":[{"id":"out-value","channel":"stdout","domain":"integer","cardinality":"required-one","framing":"one value","condition":"prints it","additional_output_policy":"unspecified","terminator_policy":"newline","constraints":[],"evidence":["prints it on stdout"]}],"statuses":[],"grammars":[],"deferred_semantics":[],"unresolved":[]}],"evidence":"one integer command-line argument and prints it on stdout","inapplicable_reason":""}`}
+		},
+		func(input agentloop.ModelInput) agentloop.ModelTurn {
 			return agentloop.ModelTurn{MessageRedacted: `{"interfaces":[{"id":"if-cli","kind":"cli","inputs":[{"id":"in-value","name":"integer","transport":"argv","position":0,"key":"","cardinality":"required-one","domain":"integer","constraints":[],"missing_policy":"unspecified","malformed_policy":"unspecified","evidence":["one integer command-line argument"]}],"outputs":[{"id":"out-value","channel":"stdout","domain":"integer","cardinality":"required-one","framing":"one value","condition":"prints it","additional_output_policy":"unspecified","terminator_policy":"unspecified","constraints":[],"evidence":["prints it on stdout"]}],"statuses":[],"grammars":[],"deferred_semantics":[],"unresolved":[]}],"evidence":"one integer command-line argument and prints it on stdout","inapplicable_reason":""}`}
 		},
 		func(input agentloop.ModelInput) agentloop.ModelTurn {
@@ -1120,7 +1609,15 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 			return agentloop.ModelTurn{MessageRedacted: string(body)}
 		},
 	}}
-	engine := startEscalatingEngineFixture(t, func(string) (agentloop.FixedModel, error) { return model, nil })
+	engine := startEscalatingEngineFixture(t, func(named string) (agentloop.FixedModel, error) {
+		rung, err := pipeline.ParseRung(named)
+		if err != nil {
+			return nil, err
+		}
+		model.identity = providers.ModelIdentity{Provider: providers.ProviderIdentity{Adapter: "scripted", Provider: "scripted"}, Model: rung.Model, Revision: "scripted"}
+		model.effort = rung.Effort
+		return model, nil
+	})
 	ctx := context.Background()
 	requestID := engine.request(t, requirement)
 	created, err := engine.lifecycle.CreateTaskFromRequirement(ctx, transport.CreateTaskCommand{ThreadID: engine.threadID, RequestMessageID: &requestID, Requirement: requirement, TaskClass: string(fingerprint.TaskClassFeature), RepositoryRevision: strings.Repeat("1", 40), BaselineModelRevision: "scripted", ToolConfigurationVersion: "tools-v1", ValidationProfileVersion: "profile-v1", AffectedPackages: []string{"cmd/demo"}, IdempotencyKey: "adaptive-semantics-intake"})
@@ -1139,11 +1636,11 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	for time.Now().Before(deadline) && !(engine.rows("planning_phase_turns") == 1 && strings.Contains(engine.narration(), "durably paused")) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if engine.rows("planning_phase_turns") != 1 || !strings.Contains(engine.narration(), "durably paused") {
+	if engine.rows("planning_phase_turns") != 2 || !strings.Contains(engine.narration(), "durably paused") {
 		t.Fatalf("stage did not stop after one durable turn: model=%d turns=%d frontiers=%d plans=%d\n%s", model.round, engine.rows("planning_phase_turns"), engine.rows("planning_frontier_revisions"), engine.rows("agent_plan_revisions"), engine.narration())
 	}
-	if model.round != 1 {
-		t.Fatalf("provider turns=%d, want exactly 1", model.round)
+	if model.round != 2 {
+		t.Fatalf("provider turns=%d, want rejected interface plus one bounded retry", model.round)
 	}
 	if got := engine.rows("agent_plan_revisions"); got != 0 {
 		t.Fatalf("legacy planner ran after semantics boundary: %d plan revisions", got)
@@ -1166,11 +1663,20 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	turns, err := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningPhaseTurn, TaskID: created.TaskID.String(), RunID: runText, Limit: 2})
-	if err != nil || len(turns.Rows) != 1 {
+	if err != nil || len(turns.Rows) != 2 {
 		t.Fatalf("planning turn inspection = %#v, %v", turns, err)
 	}
+	acceptedTurnID := ""
+	for _, row := range turns.Rows {
+		if row.Fields["state"] == "accepted" {
+			acceptedTurnID = row.Fields["id"]
+		}
+	}
+	if acceptedTurnID == "" {
+		t.Fatal("bounded retry did not retain an accepted interface turn")
+	}
 	report := "independent hostile review cleared the exact interface frontier"
-	if err := engine.repositories.RecordSealedPlanningPhaseReview(ctx, storage.RecordSealedPlanningPhaseReview{Review: storage.RecordPlanningPhaseReview{ID: "review-interface-cleared", GraphID: graphID, FrontierRevision: 3, PhaseTurnID: turns.Rows[0].Fields["id"], ReviewerIdentifier: "carson", ReviewerProvider: "independent", ReviewerLineage: "hostile-audit", ReviewerRank: 3, Status: "cleared", ReportSHA256: textSHA(report), ReportRedacted: report}}); err != nil {
+	if err := engine.repositories.RecordSealedPlanningPhaseReview(ctx, storage.RecordSealedPlanningPhaseReview{Review: storage.RecordPlanningPhaseReview{ID: "review-interface-cleared", GraphID: graphID, FrontierRevision: 3, PhaseTurnID: acceptedTurnID, ReviewerIdentifier: "carson", ReviewerProvider: "independent", ReviewerLineage: "hostile-audit", ReviewerRank: 3, Status: "cleared", ReportSHA256: textSHA(report), ReportRedacted: report}}); err != nil {
 		t.Fatal(err)
 	}
 	paused, err := engine.repositories.ReadTaskControl(ctx, created.TaskID)
@@ -1202,7 +1708,7 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	if err := agent.pauseForAdaptivePlanningReview(ctx, scope, created.TaskID, runID); err != nil {
 		t.Fatalf("lost-response pause replay failed: %v", err)
 	}
-	if model.round != 2 || engine.rows("planning_phase_turns") != 2 || engine.rows("planning_graphs") != 1 || engine.rows("agent_plan_revisions") != 0 || !strings.Contains(resumedReport, "semantics revision") {
+	if model.round != 3 || engine.rows("planning_phase_turns") != 3 || engine.rows("planning_graphs") != 1 || engine.rows("agent_plan_revisions") != 0 || !strings.Contains(resumedReport, "semantics revision") {
 		t.Fatalf("reviewed resume model=%d turns=%d graphs=%d plans=%d report=%q", model.round, engine.rows("planning_phase_turns"), engine.rows("planning_graphs"), engine.rows("agent_plan_revisions"), resumedReport)
 	}
 	_ = fmt.Sprintf("%s", created.TaskID)

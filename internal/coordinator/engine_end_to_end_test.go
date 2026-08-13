@@ -16,6 +16,7 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/fingerprint"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/transport"
@@ -30,11 +31,16 @@ import (
 // request identity, known usage, and an exact cost — because the loop refuses
 // turns carrying less, and a fixture that skipped them would prove nothing.
 type scriptedEngineModel struct {
-	turns []func(agentloop.ModelInput) agentloop.ModelTurn
-	round int
+	turns    []func(agentloop.ModelInput) agentloop.ModelTurn
+	round    int
+	identity providers.ModelIdentity
+	effort   string
 }
 
 func (model *scriptedEngineModel) Identity() providers.ModelIdentity {
+	if model.identity.Model != "" {
+		return model.identity
+	}
 	return providers.ModelIdentity{
 		Provider: providers.ProviderIdentity{
 			Adapter: "scripted", AdapterVersion: "1",
@@ -56,13 +62,31 @@ func (model *scriptedEngineModel) ObserveThink(
 	_ context.Context, input agentloop.ModelInput,
 ) (agentloop.ModelTurn, error) {
 	if model.round >= len(model.turns) {
-		return model.stamp(agentloop.ModelTurn{
+		turn := model.stamp(agentloop.ModelTurn{
 			Completion: agentloop.CompletionImplementationComplete,
-		}), nil
+		})
+		return model.stampPrompt(turn, input), nil
 	}
 	turn := model.turns[model.round](input)
 	model.round++
-	return model.stamp(turn), nil
+	return model.stampPrompt(model.stamp(turn), input), nil
+}
+
+func (model *scriptedEngineModel) stampPrompt(turn agentloop.ModelTurn, input agentloop.ModelInput) agentloop.ModelTurn {
+	prepared, _ := model.PreparePrompt(input)
+	turn.PromptEvidence.ProviderPromptRedacted = prepared.ProviderPromptRedacted
+	turn.PromptEvidence.ReplayPromptRedacted = prepared.ReplayPromptRedacted
+	turn.PromptEvidence.SchemaRedactedJSON = prepared.SchemaRedactedJSON
+	effort := model.effort
+	if effort == "" {
+		effort = pipeline.EffortLow
+	}
+	turn.PromptProvenance = agentloop.ModelPromptProvenance{
+		ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted),
+		SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted),
+		Source: "provider", Effort: effort,
+	}
+	return turn
 }
 
 // stamp adds the accounting every turn must carry.

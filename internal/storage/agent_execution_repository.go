@@ -1300,6 +1300,11 @@ type TransitionRunToEnding struct {
 	FromTaskState        domain.TaskState
 	ToTaskState          domain.TaskState
 	IdempotencyKey       string
+	// Planning review pauses may be authorized only by the exact accepted
+	// producer turn at the current frontier. These fields are all-or-none.
+	RequiredPlanningGraphID  string
+	RequiredPlanningRevision uint64
+	RequiredPlanningTurnID   string
 }
 
 // TransitionedRunToEnding reports the durable pair after disposition.
@@ -1603,6 +1608,32 @@ func (repositories *Repositories) TransitionRunToEnding(
 				 WHERE task.id = ? AND run.id = ?`, input.TaskID, input.RunID,
 			).Scan(&result.TaskRevision, &result.RunRevision,
 				&result.TaskState, &result.RunState)
+		}
+		planningGuarded := input.RequiredPlanningGraphID != "" ||
+			input.RequiredPlanningRevision != 0 || input.RequiredPlanningTurnID != ""
+		if planningGuarded {
+			if cleanStorageID(input.RequiredPlanningGraphID) == "" ||
+				input.RequiredPlanningRevision == 0 ||
+				cleanStorageID(input.RequiredPlanningTurnID) == "" {
+				return errors.New("planning review pause attribution is incomplete")
+			}
+			var authorized int
+			if err := transaction.sql.QueryRowContext(ctx,
+				`SELECT count(*)
+				 FROM planning_graphs AS graph
+				 JOIN planning_frontier_revisions AS frontier
+				   ON frontier.graph_id = graph.id AND frontier.revision = graph.current_revision
+				 JOIN planning_phase_turns AS turn
+				   ON turn.id = ? AND turn.graph_id = graph.id
+				  AND turn.state = 'accepted'
+				  AND turn.accepted_revision = graph.current_revision
+				 WHERE graph.id = ? AND graph.task_id = ? AND graph.run_id = ?
+				   AND graph.current_revision = ?`,
+				input.RequiredPlanningTurnID, input.RequiredPlanningGraphID,
+				input.TaskID, input.RunID, input.RequiredPlanningRevision,
+			).Scan(&authorized); err != nil || authorized != 1 {
+				return typedError(ErrConflict, "transition run to planning review", errors.New("accepted current planning frontier is required"))
+			}
 		}
 
 		var currentRunState domain.RunState
