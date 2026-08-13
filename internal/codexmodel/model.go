@@ -7,6 +7,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +28,7 @@ import (
 const (
 	DefaultExecutable = "codex"
 	defaultTimeout    = 5 * time.Minute
+	cancellationDrain = time.Second
 	maximumReplyBytes = 8 << 20
 )
 
@@ -36,6 +39,7 @@ type Options struct {
 	Effort         string
 	StyleDirective string
 	Timeout        time.Duration
+	PromptAudit    *PromptAudit
 }
 
 // Model invokes an isolated, read-only Codex process for each model turn.
@@ -44,6 +48,7 @@ type Model struct {
 	options  Options
 	identity providers.ModelIdentity
 	price    providers.TokenPrice
+	audit    *PromptAudit
 }
 
 // New constructs a model that uses the current user's Codex login.
@@ -78,6 +83,7 @@ func New(options Options) (*Model, error) {
 			Model: options.Model, Revision: options.Model,
 		},
 		price: price,
+		audit: options.PromptAudit,
 	}, nil
 }
 
@@ -94,7 +100,7 @@ func (model *Model) Price() providers.TokenPrice { return model.price }
 func (model *Model) ObserveThink(
 	ctx context.Context,
 	input agent.ModelInput,
-) (agent.ModelTurn, error) {
+) (turn agent.ModelTurn, err error) {
 	requestID, err := domain.NewModelRequestID()
 	if err != nil {
 		return agent.ModelTurn{}, err
@@ -106,6 +112,59 @@ func (model *Model) ObserveThink(
 	prompt, err := model.prompt(input, structured)
 	if err != nil {
 		return agent.ModelTurn{}, fmt.Errorf("encode Codex observation: %w", err)
+	}
+	if reply, events, usage, providerPromptSHA, found := model.audit.load(
+		prompt, schema, model.options.Model, model.options.Effort,
+	); found {
+		turn, turnErr := model.turnFromReply(requestID, input, reply, usage, structured)
+		return model.withPromptProvenance(turn, prompt, schema, reply, events,
+			providerPromptSHA, "prompt-audit-replay"), turnErr
+	}
+	if !model.audit.reserve() {
+		return agent.ModelTurn{}, ErrPromptAuditBoundary
+	}
+	promptSum := sha256.Sum256(prompt)
+	identity := providers.RequestIdentity{
+		ModelRequestID: requestID, Provider: model.identity.Provider,
+		Model: model.identity, IdempotencyKey: requestID.String(),
+		RequestHash: hex.EncodeToString(promptSum[:]),
+	}
+	lifecycle := providers.ModelCallLifecycleFromContext(ctx)
+	var physical providers.PhysicalAttempt
+	if lifecycle != nil {
+		if beginErr := lifecycle.BeginLogicalRequest(ctx, identity, model.price); beginErr != nil {
+			return agent.ModelTurn{}, fmt.Errorf("persist model request before provider I/O: %w", beginErr)
+		}
+		physical = providers.PhysicalAttempt{Identity: identity, Number: 1, StartedAt: time.Now().UTC()}
+		if prepareErr := lifecycle.PrepareProviderAttempt(ctx, physical); prepareErr != nil {
+			wrapped := fmt.Errorf("persist model attempt before provider I/O: %w", prepareErr)
+			settleErr := lifecycle.CompleteLogicalRequest(
+				context.WithoutCancel(ctx), providers.ModelCallCompletion{
+					Identity: identity, Err: wrapped,
+				})
+			return agent.ModelTurn{}, errors.Join(wrapped, settleErr)
+		}
+		defer func() {
+			disposition := providers.AttemptSucceeded
+			if err != nil {
+				disposition = providers.AttemptFailed
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					disposition = providers.AttemptCanceled
+				}
+			}
+			recordErr := lifecycle.CompleteProviderAttempt(
+				context.WithoutCancel(ctx), providers.AttemptRecord{
+					PhysicalAttempt: physical, FinishedAt: time.Now().UTC(),
+					Disposition: disposition, Err: err,
+				})
+			settleErr := lifecycle.CompleteLogicalRequest(
+				context.WithoutCancel(ctx), providers.ModelCallCompletion{
+					Identity: identity, Usage: turn.Usage, Cost: turn.Cost,
+					EvidenceRedacted: turn.PromptEvidence.ProviderEventRedacted,
+					Err:              err,
+				})
+			err = errors.Join(err, recordErr, settleErr)
+		}()
 	}
 
 	temporary, err := os.MkdirTemp("", "codeflux-codex-model-")
@@ -132,6 +191,11 @@ func (model *Model) ObserveThink(
 			"-c", fmt.Sprintf("model_reasoning_effort=%q", effort), "-")
 	}
 	command := exec.CommandContext(turnCtx, model.options.Executable, arguments...)
+	// CommandContext kills the direct CLI process when turnCtx ends, but Wait
+	// can otherwise keep blocking while a descendant holds an inherited
+	// stdout/stderr pipe open. Bound that drain so the model and run deadlines
+	// regain control even when the CLI's process tree does not exit together.
+	command.WaitDelay = cancellationDrain
 	command.Dir = temporary
 	command.Stdin = bytes.NewReader(prompt)
 	command.Env = environmentWithoutAPIKeys(os.Environ())
@@ -141,11 +205,14 @@ func (model *Model) ObserveThink(
 	runErr := command.Run()
 	usage, completed := usageFromJSONL(stdout.Bytes())
 	failure := failureFromJSONL(stdout.Bytes())
+	reply, readErr := readBounded(replyPath, maximumReplyBytes)
+	_ = model.audit.store(context.WithoutCancel(ctx), prompt, schema, reply,
+		stdout.Bytes(), model.options.Model, model.options.Effort, usage,
+		readErr == nil && completed && runErr == nil)
 	if turnCtx.Err() != nil {
 		return agent.ModelTurn{}, fmt.Errorf("Codex model turn exceeded %s: %w",
 			model.options.Timeout, turnCtx.Err())
 	}
-	reply, readErr := readBounded(replyPath, maximumReplyBytes)
 	if readErr != nil || !completed {
 		if runErr != nil {
 			if failure != "" {
@@ -161,6 +228,61 @@ func (model *Model) ObserveThink(
 		}
 		return agent.ModelTurn{}, errors.New("Codex CLI returned no completed turn event")
 	}
+	turn, turnErr := model.turnFromReply(requestID, input, reply, usage, structured)
+	return model.withPromptProvenance(turn, prompt, schema, reply, stdout.Bytes(), "", "provider"), turnErr
+}
+
+// PreparePrompt returns the exact redacted request boundary ObserveThink will
+// use, allowing a durable phase dispatch to be committed before provider I/O.
+func (model *Model) PreparePrompt(input agent.ModelInput) (agent.PreparedModelPrompt, error) {
+	schema, structured, err := outputSchema(input)
+	if err != nil {
+		return agent.PreparedModelPrompt{}, err
+	}
+	prompt, err := model.prompt(input, structured)
+	if err != nil {
+		return agent.PreparedModelPrompt{}, err
+	}
+	return agent.PreparedModelPrompt{ProviderPromptRedacted: string(prompt),
+		ReplayPromptRedacted: string(prompt), SchemaRedactedJSON: string(schema)}, nil
+}
+
+func (model *Model) withPromptProvenance(
+	turn agent.ModelTurn, prompt, schema, reply, events []byte,
+	providerPromptSHA, source string,
+) agent.ModelTurn {
+	digest := func(value []byte) string {
+		sum := sha256.Sum256(value)
+		return hex.EncodeToString(sum[:])
+	}
+	replayPromptSHA := digest(prompt)
+	if providerPromptSHA == "" {
+		providerPromptSHA = replayPromptSHA
+	}
+	turn.PromptProvenance = agent.ModelPromptProvenance{
+		ProviderPromptSHA256: providerPromptSHA,
+		ReplayPromptSHA256:   replayPromptSHA, SchemaSHA256: digest(schema),
+		ReplySHA256: digest(reply), Source: source, Effort: model.options.Effort,
+	}
+	turn.PromptEvidence = agent.ModelPromptEvidence{
+		ProviderPromptRedacted: string(prompt), ReplayPromptRedacted: string(prompt),
+		SchemaRedactedJSON: string(schema), ReplyRedacted: string(reply),
+		ProviderEventRedacted: string(events),
+	}
+	if model.audit != nil {
+		turn.PromptProvenance.CaptureKey = model.audit.key(
+			prompt, schema, model.options.Model, model.options.Effort)
+	}
+	return turn
+}
+
+func (model *Model) turnFromReply(
+	requestID domain.ModelRequestID,
+	input agent.ModelInput,
+	reply []byte,
+	usage providers.Usage,
+	structured bool,
+) (agent.ModelTurn, error) {
 	if structured {
 		if !json.Valid(reply) {
 			return agent.ModelTurn{}, errors.New("Codex structured reply is not valid JSON")
@@ -202,11 +324,19 @@ func (model *Model) prompt(input agent.ModelInput, structured bool) ([]byte, err
 	} else {
 		instruction = "Return one decision object. Propose only approved CodeFlux tools; " +
 			"put each tool's arguments directly in the schema-typed arguments object. " +
-			"Complete every open material-write step before proposing the test step. " +
+			"repository_context is refreshed after every successful write; patch its exact current text. " +
+			"For apply-patch, path is authoritative, each hunk must contain a real + or - change, and a redundant file header may be omitted. " +
+			"After a coherent write, use the approved focused test when feedback would guide the next edit. " +
+			"A test before the last write is diagnostic only: rerun validation after every later write. " +
 			"An empty tool_calls array means you consider implementation complete. Do not use your own tools."
 	}
-	if style := strings.TrimSpace(model.options.StyleDirective); style != "" {
-		instruction += " Repository code style: " + style
+	// Structured planning cannot edit files or run benchmarks. Feeding it the
+	// implementation style sheet adds tool, patch, test, and benchmark rules
+	// that contradict "Do not use tools" and cannot fit its output schema.
+	if !structured {
+		if style := strings.TrimSpace(model.options.StyleDirective); style != "" {
+			instruction += " Repository code style: " + style
+		}
 	}
 	return []byte(instruction + "\n\nCODEFLUX_OBSERVATION_JSON:\n" + string(envelope)), nil
 }
@@ -279,6 +409,7 @@ func outputSchema(input agent.ModelInput) ([]byte, bool, error) {
 				"approved tool %q has an invalid input schema: %w", tool.Name, err)
 		}
 		argumentsSchema = constrainPathToOpenSteps(argumentsSchema, input, tool.Name)
+		argumentsSchema = constrainPatchToMaterialChange(argumentsSchema, tool.Name)
 		variants = append(variants, map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
@@ -309,6 +440,30 @@ func outputSchema(input agent.ModelInput) ([]byte, bool, error) {
 	}
 	encoded, err := json.Marshal(schema)
 	return encoded, false, err
+}
+
+func constrainPatchToMaterialChange(schema any, toolName string) any {
+	if toolName != string(executor.ToolApplyPatch) {
+		return schema
+	}
+	object, ok := schema.(map[string]any)
+	if !ok {
+		return schema
+	}
+	properties, ok := object["properties"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	patch, ok := properties["patch"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	// Apply-patch's native envelope uses *** Update File, so a line beginning
+	// with + or - is a real change rather than transport decoration. Rejecting
+	// context-only proposals in the structured-output grammar saves the model
+	// and tool round; ParsePatch retains the same defense at execution time.
+	patch["pattern"] = `(?m)^[+-]`
+	return object
 }
 
 func constrainPathToOpenSteps(schema any, input agent.ModelInput, toolName string) any {
@@ -444,7 +599,11 @@ func availableTools(input agent.ModelInput) []providers.ToolDeclaration {
 	}
 	accepted := map[string]bool{}
 	for _, step := range open {
-		if materialOpen && !step.MaterialEdit {
+		// Focused validation is useful evidence between coherent edit batches.
+		// Keep unrelated non-material completion work behind material work, but
+		// offer validation throughout. The agent loop's writesSinceLastTest gate
+		// still requires a passing validation after the final successful write.
+		if materialOpen && !step.MaterialEdit && !step.ValidationRequired {
 			continue
 		}
 		for _, tool := range step.CompletionTools {
@@ -480,6 +639,7 @@ func usageFromJSONL(output []byte) (providers.Usage, bool) {
 				InputTokens       int64 `json:"input_tokens"`
 				CachedInputTokens int64 `json:"cached_input_tokens"`
 				OutputTokens      int64 `json:"output_tokens"`
+				ReasoningTokens   int64 `json:"reasoning_output_tokens"`
 			} `json:"usage"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Type != "turn.completed" {
@@ -491,6 +651,7 @@ func usageFromJSONL(output []byte) (providers.Usage, bool) {
 			InputTokens:       event.Usage.InputTokens,
 			CachedInputTokens: event.Usage.CachedInputTokens,
 			OutputTokens:      event.Usage.OutputTokens,
+			ReasoningTokens:   event.Usage.ReasoningTokens,
 		}
 	}
 	return usage, completed

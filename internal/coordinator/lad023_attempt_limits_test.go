@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/providers"
 )
 
@@ -19,11 +20,15 @@ func TestLAD023_OneAttemptLeavesRoomForConvergence(t *testing.T) {
 			got.MaximumRounds, got.MaximumToolCalls,
 			got.MaximumToolCallsPerRound)
 	}
-	if got.MaximumWallClock != 3*time.Minute {
+	if got.MaximumWallClock != agentLoopWallClock {
 		t.Fatalf("attempt wall clock = %s, want 3m", got.MaximumWallClock)
 	}
-	if got.MaximumWallClock*2 >= agentRunTimeout {
-		t.Fatalf("two attempts consume task deadline: %s >= %s",
-			got.MaximumWallClock*2, agentRunTimeout)
+	settings := pipeline.DefaultSettings()
+	convergingAllowance := settings.MaximumAttempts + settings.MaximumAttempts/2
+	needed := got.MaximumWallClock*time.Duration(convergingAllowance) +
+		finalisationReserve
+	if needed >= agentRunTimeout {
+		t.Fatalf("the converging allowance consumes task deadline: %s >= %s",
+			needed, agentRunTimeout)
 	}
 }

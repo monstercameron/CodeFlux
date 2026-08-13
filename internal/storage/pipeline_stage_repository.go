@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -302,6 +303,16 @@ func (repositories *Repositories) ListPipelineStages(
 		return nil, classify("list pipeline stages", err)
 	}
 	defer func() { _ = rows.Close() }()
+	return scanPipelineStageRows(rows)
+}
+
+type pipelineStageScanner interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}
+
+func scanPipelineStageRows(rows pipelineStageScanner) ([]PipelineStageRecord, error) {
 	var records []PipelineStageRecord
 	for rows.Next() {
 		var record PipelineStageRecord
@@ -333,6 +344,49 @@ func (repositories *Repositories) ListPipelineStages(
 		records = append(records, record)
 	}
 	return records, rows.Err()
+}
+
+// ListPipelineStagesForRun returns one exact run's flow in stage order. Run
+// reports use this surface so a later run for the same task cannot be folded
+// into the selected run's evidence.
+func (repositories *Repositories) ListPipelineStagesForRun(
+	ctx context.Context,
+	taskID domain.TaskID,
+	runID string,
+	attempt uint64,
+) ([]PipelineStageRecord, error) {
+	if taskID.IsZero() || strings.TrimSpace(runID) == "" || attempt == 0 {
+		return nil, errors.New("task, run, and attempt must identify a pipeline stage read")
+	}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT task_id, attempt, stage_number, stage_name, state,
+			gate_redacted, detail_redacted, evidence_json,
+			started_at_unix_micros, finished_at_unix_micros, elapsed_measured,
+			rationale_code, decision_rationale_redacted, decision_actor,
+			candidate_model, verification_method, evidence_source,
+			assurance_strength, independence, claims_json,
+			reproducibility_json, telemetry_schema_version
+		 FROM pipeline_stage_records
+		 WHERE task_id = ? AND run_id = ? AND attempt = ?
+		 ORDER BY stage_number LIMIT ?`, taskID, runID, attempt, pipelineStageReadLimit)
+	if err != nil {
+		return nil, classify("list run pipeline stages", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanPipelineStageRows(rows)
+}
+
+// LastPipelineAttemptForRun returns the largest retained attempt owned by one run.
+func (repositories *Repositories) LastPipelineAttemptForRun(ctx context.Context, taskID domain.TaskID, runID string) (uint64, error) {
+	if taskID.IsZero() || strings.TrimSpace(runID) == "" {
+		return 0, errors.New("task and run must identify a pipeline attempt read")
+	}
+	var highest uint64
+	if err := repositories.database.sql.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(attempt), 0) FROM pipeline_stage_records WHERE task_id = ? AND run_id = ?`, taskID, runID).Scan(&highest); err != nil {
+		return 0, classify("read the highest run pipeline attempt", err)
+	}
+	return highest, nil
 }
 
 // digestOfStage names one stage record deterministically.

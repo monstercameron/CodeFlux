@@ -10,6 +10,7 @@ import (
 	"time"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/storage"
 )
@@ -23,6 +24,27 @@ import (
 type durablePlan struct {
 	Revision uint64
 	Steps    map[string]string
+}
+
+func (execution *AgentExecution) approveCompiledDurablePlan(ctx context.Context, taskID domain.TaskID) error {
+	current, err := execution.repositories.GetCurrentPlanRevision(ctx, taskID)
+	if err != nil || current.ApprovalID != nil {
+		return err
+	}
+	approvalID, err := domain.NewApprovalID()
+	if err != nil {
+		return err
+	}
+	approval, err := execution.repositories.CreateApproval(ctx, storage.CreateApproval{ID: approvalID, TaskID: taskID, Scope: storage.PlanApprovalScope(current), RequestReason: "sealed hostile review approved the compiled adaptive implementation plan", IdempotencyKey: fmt.Sprintf("compiled-plan-approval:%s:%d", taskID, current.Revision)})
+	if err != nil {
+		return err
+	}
+	approval, err = execution.repositories.ResolveApproval(ctx, storage.ResolveApproval{ID: approval.ID, ExpectedRevision: approval.Revision, To: domain.ApprovalRequestStateGranted, ResolutionReason: "sealed independent hostile review cleared the exact compiled plan"})
+	if err != nil {
+		return err
+	}
+	_, err = execution.repositories.ApprovePlanRevision(ctx, storage.ApprovePlanRevision{TaskID: taskID, PlanRevision: current.Revision, ApprovalID: approval.ID, IdempotencyKey: fmt.Sprintf("compiled-plan-binding:%s:%d", taskID, current.Revision)})
+	return err
 }
 
 // recordDurablePlan writes the requirement and the plan the run will follow.
@@ -65,31 +87,9 @@ func (execution *AgentExecution) recordDurablePlan(
 	// requirement was refused went on to record a plan against a revision that
 	// did not exist — reporting a missing requirement rather than the refusal
 	// that caused it, which is two failures away from the real one.
-	requirementRevision := uint64(1)
-	if scope.requestMessage != nil {
-		recorded, err := execution.repositories.RecordTaskRequirement(
-			ctx, storage.RecordTaskRequirement{
-				TaskID: scope.taskID, MessageID: *scope.requestMessage,
-				Analysis:       analysis,
-				IdempotencyKey: fmt.Sprintf("agent-requirement:%s", scope.taskID),
-			},
-		)
-		switch {
-		case err == nil:
-			requirementRevision = recorded.Revision
-		case errors.Is(err, storage.ErrConflict):
-			// The same run recorded this requirement already. The existing one
-			// is the one to plan against.
-			existing, readErr := execution.repositories.GetTaskRequirement(
-				ctx, scope.taskID, requirementRevision)
-			if readErr != nil {
-				return durablePlan{}, fmt.Errorf(
-					"read the recorded requirement: %w", readErr)
-			}
-			requirementRevision = existing.Revision
-		default:
-			return durablePlan{}, fmt.Errorf("record the requirement: %w", err)
-		}
+	requirementRevision, err := execution.ensureTaskRequirement(ctx, scope, analysis)
+	if err != nil {
+		return durablePlan{}, err
 	}
 
 	// The scope and expected files are the paths the run will touch. A plan with
@@ -170,6 +170,36 @@ func (execution *AgentExecution) recordDurablePlan(
 		Revision: recorded.Revision,
 		Steps:    pairStepIdentities(steps, durableSteps),
 	}, nil
+}
+
+// ensureTaskRequirement establishes the immutable authority planning consumes.
+// It is shared by adaptive planning and durable execution-plan recording so a
+// model is never asked to plan against a requirement revision invented later.
+func (execution *AgentExecution) ensureTaskRequirement(ctx context.Context, scope agentScope,
+	analysis storage.RequirementAnalysis) (uint64, error) {
+	revision := uint64(1)
+	if scope.requestMessage == nil {
+		if _, err := execution.repositories.GetTaskRequirement(ctx, scope.taskID, revision); err != nil {
+			return 0, fmt.Errorf("read the recorded requirement: %w", err)
+		}
+		return revision, nil
+	}
+	recorded, err := execution.repositories.RecordTaskRequirement(ctx, storage.RecordTaskRequirement{
+		TaskID: scope.taskID, MessageID: *scope.requestMessage, Analysis: analysis,
+		IdempotencyKey: fmt.Sprintf("agent-requirement:%s", scope.taskID),
+	})
+	switch {
+	case err == nil:
+		return recorded.Revision, nil
+	case errors.Is(err, storage.ErrConflict):
+		existing, readErr := execution.repositories.GetTaskRequirement(ctx, scope.taskID, revision)
+		if readErr != nil {
+			return 0, fmt.Errorf("read the recorded requirement: %w", readErr)
+		}
+		return existing.Revision, nil
+	default:
+		return 0, fmt.Errorf("record the requirement: %w", err)
+	}
 }
 
 // pairStepIdentities maps each of the run's step identities onto the durable

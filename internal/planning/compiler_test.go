@@ -1,0 +1,262 @@
+package planning
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func compilablePlanningGraph() Graph {
+	graph := validPlanningGraph()
+	graph.Nodes = append(graph.Nodes,
+		Node{ID: "n-verify", Kind: NodeVerification, Phase: PhaseVerification,
+			State: NodeAccepted, Authority: AuthorityCoordinator, Claim: ClaimVerification,
+			Subject: "exact output oracle", RepositoryRevision: "repo-abc",
+			InputObligationIDs: []string{"o-intent", "o-interface"},
+			Verification: &VerificationSpecification{OracleClass: OracleAcceptance,
+				EvidenceID: "acceptance-1", Positive: true, Negative: true},
+			Derivation: &CoordinatorDerivation{RuleID: "promote-exact-acceptance", RuleVersion: "v1",
+				SourceNodeID: "n-verify-proposal", EvidenceID: "acceptance-1",
+				EvidenceSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		Node{ID: "n-exec", Kind: NodeExecution, Phase: PhaseExecution,
+			State: NodeAccepted, Authority: AuthorityCoordinator, Claim: ClaimExecution,
+			Subject: "write command", RepositoryRevision: "repo-abc",
+			InputObligationIDs: []string{"o-intent", "o-interface"},
+			Execution: &ExecutionSpecification{ID: "unit-1", Order: 1,
+				Path: "cmd/ok/main.go", Role: FileProductionSource,
+				VerificationNodeIDs: []string{"n-verify"}, Tools: []string{"write-file", "test"},
+				RouteFloor: "sol-low"}},
+	)
+	graph.Nodes = append(graph.Nodes, Node{ID: "n-verify-proposal", Kind: NodeVerification,
+		Phase: PhaseVerification, State: NodeAccepted, Authority: AuthorityModel,
+		Claim: ClaimVerification, Subject: "proposed exact output oracle", RepositoryRevision: "repo-abc",
+		InputObligationIDs: []string{"o-intent", "o-interface"},
+		Verification: &VerificationSpecification{OracleClass: OracleImplementationCandidate,
+			EvidenceID: "acceptance-1", Positive: true, Negative: true}})
+	graph.Edges = append(graph.Edges,
+		Edge{From: "n-intent", To: "n-verify-proposal", Kind: EdgeGroundedIn},
+		Edge{From: "n-verify-proposal", To: "n-verify", Kind: EdgeDerives},
+		Edge{From: "n-intent", To: "n-verify", Kind: EdgeVerifiedBy},
+		Edge{From: "n-interface", To: "n-verify", Kind: EdgeVerifiedBy},
+		Edge{From: "n-verify", To: "n-exec", Kind: EdgeCompiledTo},
+	)
+	graph.Obligations[0].OracleProvenanceID = "n-verify"
+	graph.Obligations[1].OracleProvenanceID = "n-verify"
+	graph.Dispositions = append(graph.Dispositions,
+		Disposition{PhaseNodeID: "n-verify-proposal", InputObligationID: "o-intent",
+			Kind: DispositionPreserved, OutputObligationIDs: []string{"o-intent"}, Evidence: "proposal preserves acceptance"},
+		Disposition{PhaseNodeID: "n-verify-proposal", InputObligationID: "o-interface",
+			Kind: DispositionPreserved, OutputObligationIDs: []string{"o-interface"}, Evidence: "proposal preserves interface"},
+		Disposition{PhaseNodeID: "n-verify", InputObligationID: "o-intent",
+			Kind: DispositionPreserved, OutputObligationIDs: []string{"o-intent"}, Evidence: "exact acceptance"},
+		Disposition{PhaseNodeID: "n-verify", InputObligationID: "o-interface",
+			Kind: DispositionPreserved, OutputObligationIDs: []string{"o-interface"}, Evidence: "stdout assertion"},
+		Disposition{PhaseNodeID: "n-exec", InputObligationID: "o-intent",
+			Kind: DispositionPreserved, OutputObligationIDs: []string{"o-intent"}, Evidence: "execution ownership"},
+		Disposition{PhaseNodeID: "n-exec", InputObligationID: "o-interface",
+			Kind: DispositionPreserved, OutputObligationIDs: []string{"o-interface"}, Evidence: "execution ownership"},
+	)
+	return graph
+}
+
+func compilableUnit() ExecutionUnit {
+	return ExecutionUnit{
+		ID: "unit-1", NodeID: "n-exec", Order: 1, Path: "cmd/ok/main.go",
+		Role: FileProductionSource, ObligationIDs: []string{"o-intent", "o-interface"},
+		VerificationIDs: []string{"n-verify"}, Tools: []string{"write-file", "test"},
+		RouteFloor: "sol-low",
+	}
+}
+
+func compileOptions() CompileOptions {
+	return CompileOptions{RepositoryRevision: "repo-abc", MinimumRouteFloor: "sol-low",
+		AvailableTools: []string{"write-file", "test"},
+		RoutePolicyID:  "test-route-policy-v1",
+		RouteRanks:     map[string]uint8{"luna-low": 1, "terra-low": 2, "sol-low": 3}}
+}
+
+func TestCompiledPlanIsByteDeterministic(t *testing.T) {
+	first, err := Compile(compilablePlanningGraph(), compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Compile(compilablePlanningGraph(), compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.PlanSHA256 != second.PlanSHA256 || !bytes.Equal(first.CanonicalJSON, second.CanonicalJSON) {
+		t.Fatal("identical planning graphs did not compile byte-identically")
+	}
+}
+
+func TestCompiledPlanRetainsCompilePolicyIdentity(t *testing.T) {
+	first, err := Compile(compilablePlanningGraph(), compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := compileOptions()
+	options.RoutePolicyID = "test-route-policy-v2"
+	second, err := Compile(compilablePlanningGraph(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.CompilePolicySHA256 == second.CompilePolicySHA256 || first.PlanSHA256 == second.PlanSHA256 {
+		t.Fatal("different compile policies produced indistinguishable plans")
+	}
+}
+
+func TestCompiledPlanCarriesAuthoritativeImplementationContext(t *testing.T) {
+	plan, err := Compile(compilablePlanningGraph(), compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Implementation.Interfaces) == 0 || len(plan.Implementation.SemanticSources) == 0 || len(plan.Implementation.Verification) == 0 {
+		t.Fatalf("compiled implementation handoff is incomplete: %+v", plan.Implementation)
+	}
+	if !bytes.Contains(plan.CanonicalJSON, []byte(`"implementation"`)) || !bytes.Contains(plan.CanonicalJSON, []byte(`"semantic_sources"`)) {
+		t.Fatal("canonical plan omitted authoritative implementation context")
+	}
+}
+
+func TestCompiledPlanCanonicalizesSetValuedExecutionAuthority(t *testing.T) {
+	left := compilablePlanningGraph()
+	right := compilablePlanningGraph()
+	slices.Reverse(right.Nodes[3].InputObligationIDs)
+	slices.Reverse(right.Nodes[3].Execution.Tools)
+	first, err := Compile(left, compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Compile(right, compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first.CanonicalJSON, second.CanonicalJSON) {
+		t.Fatal("set ordering changed deterministic compiled output")
+	}
+}
+
+func TestCompilerFailsClosedOnStaleUnknownOrUnverifiedFrontier(t *testing.T) {
+	options := compileOptions()
+	options.RepositoryRevision = "repo-new"
+	if _, err := Compile(compilablePlanningGraph(), options); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("stale revision error = %v", err)
+	}
+	graph := compilablePlanningGraph()
+	graph.Nodes[1].State = NodeProposed
+	if _, err := Compile(graph, compileOptions()); err == nil {
+		t.Fatal("proposed node compiled")
+	}
+	graph = compilablePlanningGraph()
+	graph.Obligations[0].OracleProvenanceID = ""
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "verification provenance") {
+		t.Fatalf("missing oracle error = %v", err)
+	}
+}
+
+func TestCompilerRejectsUnresolvedExpansionAndUnavailableCapability(t *testing.T) {
+	graph := compilablePlanningGraph()
+	graph.Expansions = []ExpansionRequest{{ID: "x1", Phase: PhaseArchitecture,
+		Subject: "persistence", FrontierRevision: 1, TriggerNodeID: "n-interface",
+		ProgressMeasure: 1, State: ExpansionRequested}}
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "unresolved") {
+		t.Fatalf("unresolved expansion error = %v", err)
+	}
+	graph = compilablePlanningGraph()
+	graph.Nodes[3].Execution.Tools = []string{"shell-anything"}
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("unavailable tool error = %v", err)
+	}
+	graph = compilablePlanningGraph()
+	graph.Nodes[3].Execution.RouteFloor = "tiny-self-selected-model"
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "route floor") {
+		t.Fatalf("unavailable route error = %v", err)
+	}
+	graph = compilablePlanningGraph()
+	graph.Nodes[3].Execution.RouteFloor = "luna-low"
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "below") {
+		t.Fatalf("route below floor error = %v", err)
+	}
+}
+
+func TestCompilerEnforcesProfileRouteRiskFloor(t *testing.T) {
+	options := compileOptions()
+	options.MinimumRouteFloor = "luna-low"
+	if _, err := Compile(compilablePlanningGraph(), options); err == nil || !strings.Contains(err.Error(), "profile risk floor") {
+		t.Fatalf("profile floor error = %v", err)
+	}
+}
+
+func TestCompilerRequiresExactIndependentOracleRelationship(t *testing.T) {
+	graph := compilablePlanningGraph()
+	graph.Nodes[2].InputObligationIDs = []string{"o-interface"}
+	graph.Dispositions = slices.DeleteFunc(graph.Dispositions, func(disposition Disposition) bool {
+		return disposition.PhaseNodeID == "n-verify" && disposition.InputObligationID == "o-intent"
+	})
+	if _, err := Compile(graph, compileOptions()); err == nil {
+		t.Fatalf("unrelated oracle error = %v", err)
+	}
+	graph = compilablePlanningGraph()
+	graph.Edges = slices.DeleteFunc(graph.Edges, func(edge Edge) bool {
+		return edge.From == "n-intent" && edge.To == "n-verify" && edge.Kind == EdgeVerifiedBy
+	})
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "invalid verification oracle") {
+		t.Fatalf("missing oracle edge error = %v", err)
+	}
+	graph = compilablePlanningGraph()
+	graph.Nodes[1].Authority = AuthorityCoordinator
+	graph.Nodes[2].Authority = AuthorityModel
+	graph.Edges = slices.DeleteFunc(graph.Edges, func(edge Edge) bool {
+		return edge.From == "n-intent" && edge.To == "n-interface" && edge.Kind == EdgeGroundedIn
+	})
+	graph.Edges = append(graph.Edges,
+		Edge{From: "n-intent", To: "n-verify", Kind: EdgeGroundedIn},
+		Edge{From: "n-interface", To: "n-verify", Kind: EdgeGroundedIn})
+	if _, err := Compile(graph, compileOptions()); err == nil {
+		t.Fatalf("self-lineage model oracle error = %v", err)
+	}
+}
+
+func TestCompiledPlanEncodingRejectsForgedHashOrBody(t *testing.T) {
+	plan, err := Compile(compilablePlanningGraph(), compileOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := plan
+	forged.PlanSHA256 = strings.Repeat("0", 64)
+	if err := ValidateCompiledPlanEncoding(forged); err == nil {
+		t.Fatal("forged compiled plan hash passed")
+	}
+	forged = plan
+	forged.CanonicalJSON = []byte(`{}`)
+	if err := ValidateCompiledPlanEncoding(forged); err == nil {
+		t.Fatal("forged compiled plan body passed")
+	}
+	forged = plan
+	forged.CanonicalJSON = append([]byte(" \n"), plan.CanonicalJSON...)
+	if err := ValidateCompiledPlanEncoding(forged); err == nil {
+		t.Fatal("noncanonical whitespace passed")
+	}
+}
+
+func TestCompilerRejectsFileAndOwnershipConflicts(t *testing.T) {
+	graph := compilablePlanningGraph()
+	second := graph.Nodes[3]
+	second.ID = "n-exec-2"
+	second.Execution = &ExecutionSpecification{ID: "unit-2", Order: 2,
+		Path: "cmd/ok/main.go", Role: FileProductionSource,
+		VerificationNodeIDs: []string{"n-verify"}, Tools: []string{"write-file"}, RouteFloor: "sol-low"}
+	graph.Nodes = append(graph.Nodes, second)
+	graph.Dispositions = append(graph.Dispositions,
+		Disposition{PhaseNodeID: second.ID, InputObligationID: "o-intent", Kind: DispositionPreserved, OutputObligationIDs: []string{"o-intent"}, Evidence: "second owner"},
+		Disposition{PhaseNodeID: second.ID, InputObligationID: "o-interface", Kind: DispositionPreserved, OutputObligationIDs: []string{"o-interface"}, Evidence: "second owner"})
+	if _, err := Compile(graph, compileOptions()); err == nil {
+		t.Fatal("parallel writers to one path compiled")
+	}
+	graph = compilablePlanningGraph()
+	graph.Nodes[3].Execution.Path = "../escape.go"
+	if _, err := Compile(graph, compileOptions()); err == nil {
+		t.Fatal("escaping path compiled")
+	}
+}

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // outstanding is everything a run still owes, gathered before it is asked for.
@@ -42,6 +44,10 @@ type outstanding struct {
 	// instruction intended for a model.
 	blockingCategoryDebt map[string]int
 	instruction          string
+	// presentedCategoryNames is the bounded compatible slice the next model
+	// attempt actually sees. blockingCategoryNames remains the complete
+	// monotonicity and routing frontier.
+	presentedCategoryNames []string
 	// askedForCases records whether this instruction included synthesised
 	// cases, so the caller can count the round it has spent.
 	askedForCases bool
@@ -75,8 +81,178 @@ type outstanding struct {
 	owedCases int
 }
 
+// repairFailureClass says who can act on one failed verifier result. Only a
+// candidate defect belongs in a coding-model prompt. An infrastructure
+// failure is a coordinator concern, while a blocked result says its own check
+// never ran and therefore carries no independent repair authority.
+type repairFailureClass string
+
+const (
+	repairFailureCandidateDefect repairFailureClass = "candidate-defect"
+	repairFailureInfrastructure  repairFailureClass = "infrastructure"
+	repairFailureBlocked         repairFailureClass = "blocked"
+	repairFailureNotApplicable   repairFailureClass = "not-applicable"
+	repairFailureNone            repairFailureClass = "none"
+)
+
+// repairFrontierNode is the small typed boundary between verifier findings
+// and model feedback. Requires names other findings whose failed result makes
+// this node a descendant rather than a root cause.
+type repairFrontierNode struct {
+	Name     string
+	Class    repairFailureClass
+	Failed   bool
+	Requires []string
+}
+
+// candidateDefectRootFrontier returns only actionable failed roots, preserving
+// input order. Blocked and infrastructure results never enter a model prompt,
+// and an actionable failure is withheld while any transitive actionable
+// prerequisite is also failed. Unknown prerequisites are not invented as
+// failures: a caller may supply a bounded projection of a larger graph.
+func candidateDefectRootFrontier(nodes []repairFrontierNode) []int {
+	byName := make(map[string]int, len(nodes))
+	duplicate := map[string]bool{}
+	for index, node := range nodes {
+		if node.Name == "" {
+			continue
+		}
+		if _, exists := byName[node.Name]; exists {
+			duplicate[node.Name] = true
+			continue
+		}
+		byName[node.Name] = index
+	}
+
+	var roots []int
+	for index, node := range nodes {
+		if node.Name == "" || duplicate[node.Name] || !node.Failed ||
+			node.Class != repairFailureCandidateDefect {
+			continue
+		}
+		visiting := map[string]bool{node.Name: true}
+		memo := map[string]bool{}
+		var hasFailedAncestor func(string) bool
+		hasFailedAncestor = func(name string) bool {
+			if result, done := memo[name]; done {
+				return result
+			}
+			ancestorIndex, known := byName[name]
+			if !known {
+				return false
+			}
+			// An ambiguous identity or dependency cycle cannot establish that
+			// this node is a root. Fail closed and withhold it from the prompt.
+			if duplicate[name] || visiting[name] {
+				return true
+			}
+			visiting[name] = true
+			defer delete(visiting, name)
+			ancestor := nodes[ancestorIndex]
+			// Any failed prerequisite makes this result non-root. In particular,
+			// an infrastructure prerequisite means the downstream verifier had
+			// no sound basis for blaming the candidate.
+			if ancestor.Failed {
+				memo[name] = true
+				return true
+			}
+			for _, required := range ancestor.Requires {
+				if hasFailedAncestor(required) {
+					memo[name] = true
+					return true
+				}
+			}
+			memo[name] = false
+			return false
+		}
+		blockedByRoot := false
+		for _, required := range node.Requires {
+			if hasFailedAncestor(required) {
+				blockedByRoot = true
+				break
+			}
+		}
+		if !blockedByRoot {
+			roots = append(roots, index)
+		}
+	}
+	return roots
+}
+
+// repairCategoryRequirements projects the dependencies among the categories
+// outstandingWork can report together. It deliberately names only real
+// prerequisite relationships; unrelated failures remain independent roots.
+var repairCategoryStages = map[string]pipeline.Number{
+	"contracts":           pipeline.StageContracts,
+	"atom-case-synthesis": pipeline.StageAtomCaseSynthesis,
+	"atom-property-tests": pipeline.StageAtomPropertyTests,
+	"atom-fuzz-target":    pipeline.StageAtomFuzz,
+	"atom-fuzz-repair":    pipeline.StageAtomFuzz,
+	"atom-fuzz-oracle":    pipeline.StageAtomFuzz,
+	"atom-mutation":       pipeline.StageAtomMutation,
+	"atom-optimization":   pipeline.StageAtomOptimization,
+	"atom-complexity":     pipeline.StageAtomComplexity,
+	"path-coverage":       pipeline.StagePathCoverage,
+	"global-invariants":   pipeline.StageGlobalInvariants,
+	"adversarial":         pipeline.StageAdversarial,
+	"anti-patterns":       pipeline.StageAntiPatterns,
+}
+
+func candidateRepairCategoryRoots(categories []string) []int {
+	nodes := make([]repairFrontierNode, 0, len(categories))
+	for _, category := range categories {
+		var requires []string
+		stage, staged := repairCategoryStages[category]
+		if staged {
+			for _, possibleAncestor := range categories {
+				ancestorStage, known := repairCategoryStages[possibleAncestor]
+				if known && ancestorStage != stage &&
+					pipelineStageDependsOn(stage, ancestorStage) {
+					requires = append(requires, possibleAncestor)
+				}
+			}
+		}
+		nodes = append(nodes, repairFrontierNode{
+			Name: category, Class: repairFailureCandidateDefect, Failed: true,
+			Requires: requires,
+		})
+	}
+	return candidateDefectRootFrontier(nodes)
+}
+
+func pipelineStageDependsOn(stage, ancestor pipeline.Number) bool {
+	requires := map[pipeline.Number][]pipeline.Number{}
+	for _, requirement := range pipeline.Requirements {
+		requires[requirement.Stage] = requirement.Requires
+	}
+	seen := map[pipeline.Number]bool{}
+	var visit func(pipeline.Number) bool
+	visit = func(candidate pipeline.Number) bool {
+		if seen[candidate] {
+			return false
+		}
+		seen[candidate] = true
+		for _, dependency := range requires[candidate] {
+			if dependency == ancestor || visit(dependency) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(stage)
+}
+
 // any reports whether the run owes anything.
 func (work outstanding) any() bool { return work.instruction != "" }
+
+func (work outstanding) presented(category string) bool {
+	for _, name := range work.presentedCategoryNames {
+		if name == category {
+			return true
+		}
+	}
+	return false
+}
 
 // semanticFrontierRegression compares proof obligations as a set, not as the
 // last gate name. A candidate may replace the checkpoint only when it
@@ -211,8 +387,25 @@ func evidenceStrengtheningTransition(
 		}
 		return len(prior) > 0
 	default:
+		// Fixing a failed root can make its previously blocked descendant
+		// executable. That descendant is stronger evidence, not a regression.
+		// Without this rule root-only feedback would restore the broken parent
+		// the first time its child honestly ran and found another defect.
+		for priorCategory := range prior {
+			if !current[priorCategory] &&
+				repairCategoryDependsOn(category, priorCategory) {
+				return true
+			}
+		}
 		return false
 	}
+}
+
+func repairCategoryDependsOn(category, ancestor string) bool {
+	stage, staged := repairCategoryStages[category]
+	ancestorStage, ancestorStaged := repairCategoryStages[ancestor]
+	return category != "" && ancestor != "" && staged && ancestorStaged &&
+		stage != ancestorStage && pipelineStageDependsOn(stage, ancestorStage)
 }
 
 func stringSet(values []string) map[string]bool {
@@ -533,6 +726,7 @@ func (execution *AgentExecution) outstandingWork(
 	var parts []string
 	var summaries []string
 	var categoryNames []string
+	var partCategories []string
 	categoryDebt := map[string]int{}
 	// satisfied is what this attempt has already established, carried into the
 	// instruction so the next one is told what its edit must not cost. Reaching
@@ -575,7 +769,7 @@ func (execution *AgentExecution) outstandingWork(
 			"Every function has a test that names it and a doc comment.")
 	}
 
-	if outcome := describeContracts(scope.worktree); !outcome.Held && !outcome.Skipped {
+	if outcome := describeContractsWithPlan(scope.worktree, scope.compiledPlan); !outcome.Held && !outcome.Skipped {
 		if work.gate == "" {
 			work.gate = "contracts"
 			work.because = "source-declared semantic contracts are missing or contradicted"
@@ -989,6 +1183,27 @@ func (execution *AgentExecution) outstandingWork(
 		}
 	}
 
+	// A verifier cascade is one defect, not one prompt item per downstream
+	// stage. Keep only actionable candidate-defect roots before convergence,
+	// routing, and compatible-slice selection observe the frontier. The
+	// verifier helpers above already decline infrastructure errors rather than
+	// appending them; the typed selector is the final backstop that prevents a
+	// future caller from turning one into coding-model feedback.
+	rootIndices := candidateRepairCategoryRoots(categoryNames)
+	rootParts := make([]string, 0, len(rootIndices))
+	rootSummaries := make([]string, 0, len(rootIndices))
+	rootCategories := make([]string, 0, len(rootIndices))
+	rootDebt := make(map[string]int, len(rootIndices))
+	for _, index := range rootIndices {
+		rootParts = append(rootParts, parts[index])
+		rootSummaries = append(rootSummaries, summaries[index])
+		category := categoryNames[index]
+		rootCategories = append(rootCategories, category)
+		rootDebt[category] = categoryDebt[category]
+	}
+	parts, summaries, categoryNames, categoryDebt =
+		rootParts, rootSummaries, rootCategories, rootDebt
+
 	// Capture the blocking batch before compatible one-time enrichment is
 	// appended. The model still receives both together, while convergence can
 	// tell whether correctness moved independently of registry prose.
@@ -996,6 +1211,7 @@ func (execution *AgentExecution) outstandingWork(
 	work.blockingCategories = len(summaries)
 	work.blockingCategoryNames = append([]string(nil), categoryNames...)
 	work.blockingCategoryDebt = categoryDebt
+	partCategories = append(partCategories, categoryNames...)
 
 	// Only once per run, alongside everything else.
 	//
@@ -1023,6 +1239,7 @@ func (execution *AgentExecution) outstandingWork(
 				summaries = append(summaries, fmt.Sprintf(
 					"%d atom(s) carry no registrable documentation",
 					len(undocumented)))
+				partCategories = append(partCategories, "atom-documentation")
 			}
 		}
 	}
@@ -1030,22 +1247,80 @@ func (execution *AgentExecution) outstandingWork(
 	if len(parts) == 0 {
 		return work
 	}
+	selected := selectCompatibleRepairParts(partCategories)
+	selectedParts := make([]string, 0, len(selected))
+	work.presentedCategoryNames = make([]string, 0, len(selected))
+	for _, index := range selected {
+		selectedParts = append(selectedParts, parts[index])
+		work.presentedCategoryNames = append(
+			work.presentedCategoryNames, partCategories[index])
+	}
+	parts = selectedParts
 	// Numbered, because a run handed three unlabelled blocks of prose treats
 	// them as one thing to have an opinion about rather than three things to
 	// do, and finishes the first.
 	var instruction strings.Builder
 	instruction.WriteString(fmt.Sprintf(
-		"There %s %s still outstanding. Do all of it in this attempt, and do "+
+		"There %s %s at the actionable root of the failed verification frontier. Fix only this bounded root set; do not re-plan or rewrite unrelated behavior. "+
 			"not undo work already done to satisfy the others — every one of "+
-			"these is checked again, together, on the next attempt.\n\n",
+			"CodeFlux will rerun these stages and only their declared dependents.\n\n",
 		wasOrWere(len(parts)), counted(len(parts), "thing")))
 	for index, part := range parts {
 		fmt.Fprintf(&instruction, "%d. %s\n\n", index+1, part)
 	}
+	instruction.WriteString(
+		"Blocked descendants are intentionally omitted because they carry no independent repair authority. " +
+			"Infrastructure failures are coordinator work and are never coding instructions. " +
+			"Other independent root defects remain durable and will be presented later; " +
+			"do not reopen behavior already listed as true below.\n\n")
 	instruction.WriteString(invariantBlock(satisfied))
 	work.instruction = strings.TrimRight(instruction.String(), "\n")
 	work.summary = strings.Join(summaries, "; ") + "."
 	return work
+}
+
+const maximumCompatibleRepairCategories = 2
+
+// selectCompatibleRepairParts prioritizes observable semantic correctness,
+// then behavioral evidence, coverage, performance, and enrichment. One
+// compatibility band per attempt keeps benchmark construction from competing
+// with failure semantics or hostile-input behavior.
+func selectCompatibleRepairParts(categories []string) []int {
+	if len(categories) == 0 {
+		return nil
+	}
+	bestBand := repairCategoryBand(categories[0])
+	for _, category := range categories[1:] {
+		bestBand = min(bestBand, repairCategoryBand(category))
+	}
+	selected := make([]int, 0, maximumCompatibleRepairCategories)
+	for index, category := range categories {
+		if repairCategoryBand(category) != bestBand {
+			continue
+		}
+		selected = append(selected, index)
+		if len(selected) == maximumCompatibleRepairCategories {
+			break
+		}
+	}
+	return selected
+}
+
+func repairCategoryBand(category string) int {
+	switch category {
+	case "contracts", "failure-handling", "anti-patterns", "arithmetic-safety",
+		"global-invariants", "adversarial", "atom-fuzz-oracle", "atom-fuzz-repair":
+		return 0
+	case "completeness", "atom-case-synthesis", "atom-property-tests",
+		"atom-fuzz-target", "atom-mutation":
+		return 1
+	case "path-coverage":
+		return 2
+	case "atom-optimization", "atom-complexity":
+		return 3
+	default:
+		return 4
+	}
 }
 
 func antiPatternRepairInstruction(outcome stageOutcome, testsPassed bool) string {

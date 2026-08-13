@@ -126,7 +126,7 @@ func main() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Get", "New", "Put", "process"}
+	want := []string{"Get", "New", "process"}
 	if missing := declarationsWithoutSemanticDocumentation(worktree, produced); strings.Join(missing, ",") != strings.Join(want, ",") {
 		t.Fatalf("contract population = %v, want %v", missing, want)
 	}
@@ -164,9 +164,80 @@ func New() *Cache { return &Cache{order: list.New()} }
 	if _, err := deriveAtomDocumentation(worktree, produced); err != nil {
 		t.Fatal(err)
 	}
-	if outcome := describeContracts(worktree); !outcome.Held {
-		t.Fatalf("generated constructor contract was rejected: %s", outcome.Detail)
+	if missing := declarationsWithoutSemanticDocumentation(worktree, produced); len(missing) != 0 {
+		t.Fatalf("non-registrable constructor created contract debt: %v", missing)
 	}
+}
+
+func TestR36ClassifierIdentityDrivesContracts(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/diff\n\ngo 1.26.0\n",
+		"main.go": `package main
+import "io"
+func editDistance(first, second string) int { return len(first) + len(second) }
+func readBlocks(reader io.Reader) ([][]string, error) { return nil, nil }
+func run(reader io.Reader, writer io.Writer) error {
+	blocks, err := readBlocks(reader)
+	if err != nil { return err }
+	_, err = writer.Write([]byte(string(rune(editDistance("", string(rune(len(blocks))))))))
+	return err
+}
+func main() {}
+`,
+	})
+	produced, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atoms, molecules := atomsAndMolecules(produced)
+	if got := nonMainFunctionNames(atoms); strings.Join(got, ",") != "editDistance,readBlocks" {
+		t.Fatalf("classified atoms = %v", got)
+	}
+	if got := nonMainFunctionNames(molecules); strings.Join(got, ",") != "run" {
+		t.Fatalf("classified molecules = %v", got)
+	}
+	if missing := declarationsWithoutSemanticDocumentation(worktree, produced); strings.Join(missing, ",") != "editDistance,readBlocks,run" {
+		t.Fatalf("contract identities = %v", missing)
+	}
+	if count, deriveErr := deriveAtomDocumentation(worktree, produced); deriveErr != nil || count != 3 {
+		t.Fatalf("documented %d classified declarations: %v", count, deriveErr)
+	}
+	declared, err := declaredContracts(worktree, []string{"main.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"editDistance", "readBlocks", "run"} {
+		if _, ok := declared[name]; !ok {
+			t.Errorf("classified declaration %s has no source contract", name)
+		}
+	}
+	reparsed, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, function := range reparsed {
+		if function.Name != "main" && function.SemanticIdentity == "" {
+			t.Fatalf("classified declaration %s has no contract identity after enrichment", function.Name)
+		}
+	}
+	execution, scope := recallFixture(t)
+	execution.redactor = registrationTestRedactionPipeline(t)
+	scope.revision = "r36-identity"
+	_, registration := execution.recallKnownAtoms(context.Background(), scope, worktree)
+	if !registration.atom.Held || !registration.molecule.Held {
+		t.Fatalf("classification did not reach both registries: atom=%s molecule=%s",
+			registration.atom.Detail, registration.molecule.Detail)
+	}
+}
+
+func nonMainFunctionNames(functions []producedFunction) []string {
+	var names []string
+	for _, function := range functions {
+		if function.Name != "main" {
+			names = append(names, function.Name)
+		}
+	}
+	return names
 }
 
 // TestADerivedSchemaCarriesTheFactsTheRunMeasured checks the fields are answers

@@ -18,6 +18,7 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/storage"
+	"codeflux.dev/codeflux/internal/workspace"
 )
 
 const (
@@ -77,16 +78,65 @@ type runReportToolResult struct {
 	RecordedAt     time.Time
 }
 
+type runReportPlanningGraph struct {
+	ID, RunID, State, RepositoryRevision string
+	RequirementRevision, CurrentRevision uint64
+	CreatedAt, UpdatedAt                 time.Time
+}
+
+type runReportPlanningTurn struct {
+	ID, GraphID, Phase, Subject, State, DispatchKey, RepairReviewID string
+	Model, Provider, Lineage, Effort, RouteBasis                    string
+	PromptSHA, ReplayPromptSHA, SchemaSHA                           string
+	ReplySHA, EventSHA, UsageJSON                                   string
+	DecodeResult, SemanticResult, Rejection                         string
+	TurnSource, DerivationRuleID, DerivationRuleVersion             string
+	ProducerRank, PredecessorRevision, AcceptedRevision             uint64
+	CreatedAt, UpdatedAt                                            time.Time
+}
+
+type runReportPlanningReview struct {
+	ID, GraphID, TurnID, Reviewer, Provider, Lineage, Status, ReportSHA, Report string
+	FrontierRevision, ReviewerRank                                              uint64
+	CreatedAt                                                                   time.Time
+}
+
+type runReportPlanningFinding struct {
+	ID, GraphID, TurnID, ReviewID, FindingID, Severity, Span, Invariant string
+	Counterexample, Regression, Disposition                             string
+	FrontierRevision                                                    uint64
+	BlocksSuccessors                                                    bool
+	CreatedAt                                                           time.Time
+}
+
+type runReportPlanningResolution struct {
+	ReviewID, GraphID, ResolverTurnID, Evidence string
+	ResolvedFrontierRevision                    uint64
+	CreatedAt                                   time.Time
+}
+
 type runReportData struct {
-	DatabasePath string
-	SourceRoot   string
-	Task         runReportTask
-	Run          runReportRun
-	Attempts     []runReportAttempt
-	Transitions  []runReportTransition
-	ToolResults  []runReportToolResult
-	Sources      []runReportSource
-	SourceNotes  []string
+	DatabasePath        string
+	SourceRoot          string
+	Task                runReportTask
+	Run                 runReportRun
+	Attempts            []runReportAttempt
+	Transitions         []runReportTransition
+	ToolResults         []runReportToolResult
+	PlanningGraphs      []runReportPlanningGraph
+	PlanningTurns       []runReportPlanningTurn
+	PlanningReviews     []runReportPlanningReview
+	PlanningFindings    []runReportPlanningFinding
+	PlanningResolutions []runReportPlanningResolution
+	Sources             []runReportSource
+	SourceNotes         []string
+	VerifiedCandidate   *runReportVerifiedCandidate
+}
+
+type runReportVerifiedCandidate struct {
+	RunID      string
+	Revision   uint64
+	DiffSHA256 string
 }
 
 // runReport materializes a read-only projection of one retained run. SQLite
@@ -141,18 +191,14 @@ func runReport(
 		fmt.Fprintf(stderr, "%s: %v\n", label, err)
 		return exitFailure
 	}
+	requestedSourceRoot := ""
 	if len(invocation.Positional) >= 3 {
-		data.SourceRoot, err = filepath.Abs(invocation.Positional[2])
-	} else {
-		data.SourceRoot, err = discoverRunReportSourceRoot(filepath.Dir(databasePath), data.Task.ID.String())
+		requestedSourceRoot = invocation.Positional[2]
 	}
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: source root: %v\n", label, err)
-		return exitFailure
-	}
-	data.Sources, data.SourceNotes, err = collectRunReportSources(data.SourceRoot)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: collect generated source: %v\n", label, err)
+	if err := bindRunReportVerifiedSources(
+		ctx, repositories, &data, requestedSourceRoot,
+	); err != nil {
+		fmt.Fprintf(stderr, "%s: bind generated source: %v\n", label, err)
 		return exitFailure
 	}
 
@@ -224,8 +270,16 @@ func loadRunReportData(
 		DatabasePath: databasePath,
 		Task:         runReportTask{ID: taskID, State: fields["state"], RiskLevel: fields["risk_level"], CreatedAt: createdAt},
 	}
+	candidate, candidateErr := repositories.GetLatestCompletionCandidateForTask(ctx, taskID)
+	if candidateErr != nil && !errors.Is(candidateErr, storage.ErrNotFound) {
+		return runReportData{}, fmt.Errorf("read verified completion candidate: %w", candidateErr)
+	}
+	runID := ""
+	if candidateErr == nil {
+		runID = candidate.RunID.String()
+	}
 	runs, err := repositories.Inspect(ctx, storage.InspectionQuery{
-		Entity: storage.InspectRun, TaskID: taskID.String(), Limit: 1,
+		Entity: storage.InspectRun, TaskID: taskID.String(), RunID: runID, Limit: 1,
 	})
 	if err != nil {
 		return runReportData{}, fmt.Errorf("inspect run: %w", err)
@@ -237,12 +291,23 @@ func loadRunReportData(
 		}
 		data.Run = runReportRun{ID: runs.Rows[0].Fields["id"], State: runs.Rows[0].Fields["state"], CreatedAt: runCreatedAt}
 	}
-	nextAttempt, err := repositories.NextPipelineAttempt(ctx, taskID)
+	if data.Run.ID != "" {
+		if err := loadRunReportPlanningJournal(ctx, repositories, &data); err != nil {
+			return runReportData{}, err
+		}
+	}
+	if candidateErr == nil {
+		data.VerifiedCandidate = &runReportVerifiedCandidate{
+			RunID: candidate.RunID.String(), Revision: candidate.Revision,
+			DiffSHA256: candidate.DiffSHA256,
+		}
+	}
+	lastAttempt, err := repositories.LastPipelineAttemptForRun(ctx, taskID, data.Run.ID)
 	if err != nil {
 		return runReportData{}, fmt.Errorf("read attempts: %w", err)
 	}
-	for attempt := uint64(1); attempt < nextAttempt; attempt++ {
-		stages, listErr := repositories.ListPipelineStages(ctx, taskID, attempt)
+	for attempt := uint64(1); attempt <= lastAttempt; attempt++ {
+		stages, listErr := repositories.ListPipelineStagesForRun(ctx, taskID, data.Run.ID, attempt)
 		if listErr != nil {
 			return runReportData{}, fmt.Errorf("read attempt %d stages: %w", attempt, listErr)
 		}
@@ -251,7 +316,7 @@ func loadRunReportData(
 		}
 	}
 	transitions, err := repositories.Inspect(ctx, storage.InspectionQuery{
-		Entity: storage.InspectAttemptTransition, TaskID: taskID.String(), Limit: runReportTransitionLimit,
+		Entity: storage.InspectAttemptTransition, TaskID: taskID.String(), RunID: data.Run.ID, Limit: runReportTransitionLimit,
 	})
 	if err != nil {
 		return runReportData{}, fmt.Errorf("inspect attempt transitions: %w", err)
@@ -273,7 +338,7 @@ func loadRunReportData(
 		return data.Transitions[i].Ordinal < data.Transitions[j].Ordinal
 	})
 	tools, err := repositories.Inspect(ctx, storage.InspectionQuery{
-		Entity: storage.InspectAgentToolResult, TaskID: taskID.String(),
+		Entity: storage.InspectAgentToolResult, TaskID: taskID.String(), RunID: data.Run.ID,
 		Limit: runReportTransitionLimit,
 	})
 	if err != nil {
@@ -292,6 +357,223 @@ func loadRunReportData(
 		data.ToolResults = append(data.ToolResults, tool)
 	}
 	return data, nil
+}
+
+// bindRunReportVerifiedSources binds every rendered byte to the immutable
+// completion candidate and the task's durable canonical worktree. Intermediate
+// runs remain reportable, but their live source is deliberately omitted: a
+// passing stage or an in-memory checkpoint is not a completion candidate.
+func bindRunReportVerifiedSources(
+	ctx context.Context,
+	repositories *storage.Repositories,
+	data *runReportData,
+	requestedRoot string,
+) error {
+	if data.VerifiedCandidate == nil {
+		if strings.TrimSpace(requestedRoot) != "" {
+			return errors.New("cannot render source without a verified completion candidate")
+		}
+		data.SourceNotes = append(data.SourceNotes,
+			"generated source omitted: this run has no verified completion candidate")
+		return nil
+	}
+	binding, err := repositories.GetWorktreeBinding(ctx, data.Task.ID)
+	if err != nil {
+		return fmt.Errorf("read canonical worktree binding: %w", err)
+	}
+	selected, err := selectRunReportSourceRoot(
+		binding.WorktreePath, requestedRoot,
+	)
+	if err != nil {
+		return err
+	}
+	if err := requireRunReportDiff(ctx, selected, data.VerifiedCandidate.DiffSHA256); err != nil {
+		return err
+	}
+	sources, notes, err := collectRunReportSources(selected)
+	if err != nil {
+		return fmt.Errorf("collect generated source: %w", err)
+	}
+	// Check again after reading. A worktree changing during collection must not
+	// produce a mixed snapshot with a previously-valid digest.
+	if err := requireRunReportDiff(ctx, selected, data.VerifiedCandidate.DiffSHA256); err != nil {
+		return fmt.Errorf("source changed while report was collected: %w", err)
+	}
+	data.SourceRoot, data.Sources = selected, sources
+	data.SourceNotes = append(data.SourceNotes, notes...)
+	return nil
+}
+
+func selectRunReportSourceRoot(bindingRoot, requestedRoot string) (string, error) {
+	canonical, err := canonicalReportPath(bindingRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve canonical worktree binding: %w", err)
+	}
+	if strings.TrimSpace(requestedRoot) == "" {
+		return canonical, nil
+	}
+	selected, err := canonicalReportPath(requestedRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve requested source root: %w", err)
+	}
+	if !sameReportPath(selected, canonical) {
+		return "", fmt.Errorf(
+			"requested source root %s is not the candidate's canonical worktree %s",
+			selected, canonical,
+		)
+	}
+	return selected, nil
+}
+
+func canonicalReportPath(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(absolute)
+}
+
+func sameReportPath(left, right string) bool {
+	return strings.EqualFold(filepath.Clean(left), filepath.Clean(right))
+}
+
+func requireRunReportDiff(ctx context.Context, root, expected string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	actual, err := workspace.ProducedTreeSHA256(root)
+	if err != nil {
+		return fmt.Errorf("identify candidate worktree: %w", err)
+	}
+	if actual != expected {
+		return fmt.Errorf(
+			"candidate diff sha256 mismatch: retained worktree has %s, verified candidate requires %s",
+			actual, expected,
+		)
+	}
+	return nil
+}
+
+func loadRunReportPlanningJournal(ctx context.Context, repositories *storage.Repositories, data *runReportData) error {
+	queries := []struct {
+		entity storage.InspectionEntity
+		name   string
+		load   func(map[string]string) error
+	}{
+		{storage.InspectPlanningGraph, "planning graphs", func(f map[string]string) error {
+			created, err := parseReportMicros(f["created_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			updated, err := parseReportMicros(f["updated_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			requirement, err := parseReportUint(f["requirement_revision"])
+			if err != nil {
+				return err
+			}
+			current, err := parseReportUint(f["current_revision"])
+			if err != nil {
+				return err
+			}
+			data.PlanningGraphs = append(data.PlanningGraphs, runReportPlanningGraph{ID: f["id"], RunID: f["run_id"], State: f["state"], RepositoryRevision: f["repository_revision"], RequirementRevision: requirement, CurrentRevision: current, CreatedAt: created, UpdatedAt: updated})
+			return nil
+		}},
+		{storage.InspectPlanningPhaseTurn, "planning phase turns", func(f map[string]string) error {
+			created, err := parseReportMicros(f["created_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			updated, err := parseReportMicros(f["updated_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			predecessor, err := parseReportUint(f["predecessor_revision"])
+			if err != nil {
+				return err
+			}
+			accepted, err := parseNullableReportUint(f["accepted_revision"])
+			if err != nil {
+				return err
+			}
+			rank, err := parseReportUint(f["producer_rank"])
+			if err != nil {
+				return err
+			}
+			data.PlanningTurns = append(data.PlanningTurns, runReportPlanningTurn{ID: f["id"], GraphID: f["graph_id"], Phase: f["phase"], Subject: f["subject"], State: f["state"], DispatchKey: f["dispatch_key"], RepairReviewID: nullableReportText(f["repair_review_id"]), Model: f["model_identifier"], Provider: f["producer_provider"], Lineage: f["producer_lineage"], Effort: f["model_effort"], RouteBasis: f["route_basis_redacted"], PromptSHA: f["provider_prompt_sha256"], ReplayPromptSHA: f["replay_prompt_sha256"], SchemaSHA: f["schema_sha256"], ReplySHA: nullableReportText(f["reply_sha256"]), EventSHA: nullableReportText(f["event_sha256"]), UsageJSON: nullableReportText(f["usage_redacted_json"]), DecodeResult: nullableReportText(f["decode_result"]), SemanticResult: nullableReportText(f["semantic_result"]), Rejection: nullableReportText(f["rejection_redacted"]), TurnSource: f["turn_source"], DerivationRuleID: nullableReportText(f["derivation_rule_id"]), DerivationRuleVersion: nullableReportText(f["derivation_rule_version"]), ProducerRank: rank, PredecessorRevision: predecessor, AcceptedRevision: accepted, CreatedAt: created, UpdatedAt: updated})
+			return nil
+		}},
+		{storage.InspectPlanningPhaseReview, "planning phase reviews", func(f map[string]string) error {
+			created, err := parseReportMicros(f["created_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			frontier, err := parseReportUint(f["frontier_revision"])
+			if err != nil {
+				return err
+			}
+			rank, err := parseReportUint(f["reviewer_rank"])
+			if err != nil {
+				return err
+			}
+			data.PlanningReviews = append(data.PlanningReviews, runReportPlanningReview{ID: f["id"], GraphID: f["graph_id"], TurnID: f["phase_turn_id"], Reviewer: f["reviewer_identifier"], Provider: f["reviewer_provider"], Lineage: f["reviewer_lineage"], Status: f["status"], ReportSHA: f["report_sha256"], Report: f["report_redacted"], FrontierRevision: frontier, ReviewerRank: rank, CreatedAt: created})
+			return nil
+		}},
+		{storage.InspectPlanningHostileReview, "planning hostile findings", func(f map[string]string) error {
+			created, err := parseReportMicros(f["created_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			frontier, err := parseReportUint(f["frontier_revision"])
+			if err != nil {
+				return err
+			}
+			data.PlanningFindings = append(data.PlanningFindings, runReportPlanningFinding{ID: f["id"], GraphID: f["graph_id"], TurnID: f["phase_turn_id"], ReviewID: f["phase_review_id"], FindingID: f["finding_id"], Severity: f["severity"], Span: f["artifact_span_redacted"], Invariant: f["invariant_redacted"], Counterexample: f["counterexample_redacted"], Regression: f["regression_redacted"], Disposition: f["disposition"], FrontierRevision: frontier, BlocksSuccessors: f["blocks_successors"] == "1", CreatedAt: created})
+			return nil
+		}},
+		{storage.InspectPlanningReviewResolution, "planning review resolutions", func(f map[string]string) error {
+			created, err := parseReportMicros(f["created_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			frontier, err := parseReportUint(f["resolved_frontier_revision"])
+			if err != nil {
+				return err
+			}
+			data.PlanningResolutions = append(data.PlanningResolutions, runReportPlanningResolution{ReviewID: f["review_id"], GraphID: f["graph_id"], ResolverTurnID: f["resolver_turn_id"], Evidence: f["evidence_redacted"], ResolvedFrontierRevision: frontier, CreatedAt: created})
+			return nil
+		}},
+	}
+	for _, query := range queries {
+		result, err := repositories.Inspect(ctx, storage.InspectionQuery{Entity: query.entity, TaskID: data.Task.ID.String(), RunID: data.Run.ID, Limit: runReportTransitionLimit})
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", query.name, err)
+		}
+		if result.Truncated {
+			return fmt.Errorf("%s count exceeds report bound %d", query.name, runReportTransitionLimit)
+		}
+		for _, row := range result.Rows {
+			if err := query.load(row.Fields); err != nil {
+				return fmt.Errorf("parse %s: %w", query.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func parseReportUint(value string) (uint64, error) { return strconv.ParseUint(value, 10, 64) }
+func parseNullableReportUint(value string) (uint64, error) {
+	if value == "" || value == "(null)" {
+		return 0, nil
+	}
+	return parseReportUint(value)
+}
+func nullableReportText(value string) string {
+	if value == "(null)" {
+		return ""
+	}
+	return value
 }
 
 func parseRunReportToolResult(fields map[string]string) (runReportToolResult, error) {
@@ -339,32 +621,6 @@ func parseReportMicros(value string) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return time.UnixMicro(micros).UTC(), nil
-}
-
-func discoverRunReportSourceRoot(runRoot, taskID string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(runRoot, "worktrees", "*", taskID+"*"))
-	if err != nil {
-		return "", err
-	}
-	for _, suffix := range []string{"", ".verified", ".discarded"} {
-		var preferred []string
-		for _, match := range matches {
-			if filepath.Base(match) == taskID+suffix {
-				preferred = append(preferred, match)
-			}
-		}
-		if len(preferred) == 1 {
-			return preferred[0], nil
-		}
-		if len(preferred) > 1 {
-			return "", fmt.Errorf("found %d retained %s worktrees for task %s", len(preferred), valueOrDash(suffix), taskID)
-		}
-	}
-	fallback := filepath.Join(runRoot, "repo")
-	if info, statErr := os.Stat(fallback); statErr == nil && info.IsDir() {
-		return fallback, nil
-	}
-	return "", fmt.Errorf("no retained worktree or repository found for task %s", taskID)
 }
 
 func collectRunReportSources(root string) ([]runReportSource, []string, error) {
@@ -432,10 +688,27 @@ func writeRunReport(output io.Writer, data runReportData) error {
 	if err := write("CODEFLUX DETERMINISTIC RUN REPORT\n=================================\n"); err != nil {
 		return err
 	}
-	if err := write("database:    %s\ntask:        %s\ntask state:  %s\nrisk:        %s\ntask created: %s\nrun:         %s\nrun state:   %s\nrun created: %s\nsource root: %s\nattempts:    %d\n\n",
+	planningProviderTurns, planningDerivations, planningRepairs := 0, 0, 0
+	for _, turn := range data.PlanningTurns {
+		if turn.TurnSource == "coordinator-derivation" {
+			planningDerivations++
+		} else {
+			planningProviderTurns++
+		}
+		if turn.RepairReviewID != "" {
+			planningRepairs++
+		}
+	}
+	verifiedCandidate := "none"
+	if data.VerifiedCandidate != nil {
+		verifiedCandidate = fmt.Sprintf("revision=%d diff-sha256=%s",
+			data.VerifiedCandidate.Revision, data.VerifiedCandidate.DiffSHA256)
+	}
+	if err := write("database:    %s\ntask:        %s\ntask state:  %s\nrisk:        %s\ntask created: %s\nrun:         %s\nrun state:   %s\nrun created: %s\nsource root: %s\nverified candidate: %s\nexecution/verification snapshots: %d\nplanning provider turns: %d\nplanning coordinator derivations: %d\nplanning repair turns: %d\n\n",
 		data.DatabasePath, data.Task.ID, data.Task.State, data.Task.RiskLevel,
 		data.Task.CreatedAt.Format(time.RFC3339Nano), valueOrDash(data.Run.ID), valueOrDash(data.Run.State),
-		formatReportTime(data.Run.CreatedAt), data.SourceRoot, len(data.Attempts)); err != nil {
+		formatReportTime(data.Run.CreatedAt), valueOrDash(data.SourceRoot), verifiedCandidate,
+		len(data.Attempts), planningProviderTurns, planningDerivations, planningRepairs); err != nil {
 		return err
 	}
 
@@ -513,6 +786,92 @@ func writeRunReport(output io.Writer, data runReportData) error {
 		}
 	}
 
+	if err := write("\nADAPTIVE PLANNING JOURNAL\n-------------------------\nThese records belong to run %s. They are not pipeline attempts; pipeline attempt: unrecorded.\n", valueOrDash(data.Run.ID)); err != nil {
+		return err
+	}
+	if len(data.PlanningGraphs) == 0 {
+		if err := write("(no adaptive planning records retained for selected run)\n"); err != nil {
+			return err
+		}
+	}
+	reviewsByTurn := make(map[string][]runReportPlanningReview)
+	for _, review := range data.PlanningReviews {
+		reviewsByTurn[review.TurnID] = append(reviewsByTurn[review.TurnID], review)
+	}
+	findingsByReview := make(map[string][]runReportPlanningFinding)
+	for _, finding := range data.PlanningFindings {
+		findingsByReview[finding.ReviewID] = append(findingsByReview[finding.ReviewID], finding)
+	}
+	resolutionsByFinding := make(map[string][]runReportPlanningResolution)
+	for _, resolution := range data.PlanningResolutions {
+		resolutionsByFinding[resolution.ReviewID] = append(resolutionsByFinding[resolution.ReviewID], resolution)
+	}
+	if err := validateRunReportPlanningLinks(data); err != nil {
+		return err
+	}
+	turnsByGraph := make(map[string][]runReportPlanningTurn)
+	for _, turn := range data.PlanningTurns {
+		turnsByGraph[turn.GraphID] = append(turnsByGraph[turn.GraphID], turn)
+	}
+	for _, graph := range data.PlanningGraphs {
+		if err := write("\n+ GRAPH %s [%s]\n| run: %s\n| repository revision: %s\n| requirement revision: %d\n| frontier: %d\n| created/updated: %s / %s\n| frontier provenance: phase acceptance is linked below; other revision origins are unrecorded by schema\n",
+			graph.ID, strings.ToUpper(graph.State), graph.RunID, graph.RepositoryRevision,
+			graph.RequirementRevision, graph.CurrentRevision,
+			graph.CreatedAt.Format(time.RFC3339Nano), graph.UpdatedAt.Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		for _, turn := range turnsByGraph[graph.ID] {
+			sourceLine := "response source: unrecorded"
+			if turn.TurnSource == "provider" {
+				sourceLine = "response source: provider (retained turn source)"
+			}
+			resultLabels := fmt.Sprintf("decode/semantic: %s / %s", valueOrDash(turn.DecodeResult), valueOrDash(turn.SemanticResult))
+			if turn.TurnSource == "coordinator-derivation" {
+				sourceLine = fmt.Sprintf("source: coordinator derivation rule=%s version=%s (zero provider usage)", valueOrDash(turn.DerivationRuleID), valueOrDash(turn.DerivationRuleVersion))
+				resultLabels = fmt.Sprintf("derivation result: %s", map[bool]string{true: "derived-and-validated", false: valueOrDash(turn.SemanticResult)}[turn.SemanticResult == "accepted"])
+			}
+			if err := write("|\n+-- TURN %s  phase=%s [%s]\n|   subject: %s\n|   predecessor/accepted revision: %d / %s\n|   dispatch key: %s\n|   repair of review: %s\n|   dispatch route: model=%s provider=%s lineage=%s rank=%d effort=%s\n|   route basis: %s\n|   provider/replay/schema sha256: %s / %s / %s\n|   %s\n|   reply/event sha256: %s / %s\n|   usage: %s\n|   %s\n|   rejection: %s\n|   created/updated: %s / %s\n",
+				turn.ID, turn.Phase, strings.ToUpper(turn.State), turn.Subject,
+				turn.PredecessorRevision, reportOptionalRevision(turn.AcceptedRevision), turn.DispatchKey,
+				valueOrDash(turn.RepairReviewID), turn.Model, turn.Provider, turn.Lineage,
+				turn.ProducerRank, turn.Effort, turn.RouteBasis, turn.PromptSHA,
+				turn.ReplayPromptSHA, turn.SchemaSHA, sourceLine, valueOrDash(turn.ReplySHA), valueOrDash(turn.EventSHA), canonicalReportJSON(turn.UsageJSON), resultLabels,
+				valueOrDash(turn.Rejection),
+				turn.CreatedAt.Format(time.RFC3339Nano), turn.UpdatedAt.Format(time.RFC3339Nano)); err != nil {
+				return err
+			}
+			for _, review := range reviewsByTurn[turn.ID] {
+				if err := write("|   +-- REVIEW %s [%s] frontier=%d\n|       reviewer: %s provider=%s lineage=%s rank=%d\n|       report sha256: %s\n|       report: %s\n|       at: %s\n",
+					review.ID, strings.ToUpper(review.Status), review.FrontierRevision,
+					review.Reviewer, review.Provider, review.Lineage, review.ReviewerRank,
+					review.ReportSHA, review.Report, review.CreatedAt.Format(time.RFC3339Nano)); err != nil {
+					return err
+				}
+				findings := findingsByReview[review.ID]
+				if len(findings) == 0 {
+					if err := write("|       hostile findings retained: 0\n"); err != nil {
+						return err
+					}
+				}
+				for _, finding := range findings {
+					if err := write("|       +-- FINDING %s (%s) [%s] blocks-successors=%t\n|           span: %s\n|           invariant: %s\n|           counterexample: %s\n|           regression: %s\n|           at: %s\n",
+						finding.FindingID, finding.Severity, finding.Disposition, finding.BlocksSuccessors,
+						finding.Span, finding.Invariant, finding.Counterexample, finding.Regression,
+						finding.CreatedAt.Format(time.RFC3339Nano)); err != nil {
+						return err
+					}
+					for _, resolution := range resolutionsByFinding[finding.ID] {
+						if err := write("|           +-- RESOLUTION by turn=%s frontier=%d at=%s\n|               evidence: %s\n",
+							resolution.ResolverTurnID, resolution.ResolvedFrontierRevision,
+							resolution.CreatedAt.Format(time.RFC3339Nano), resolution.Evidence); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+	}
+
 	if err := write("\nTOOL JOURNAL\n------------\nEvery model-originated tool result is shown in durable chronological order.\n"); err != nil {
 		return err
 	}
@@ -532,7 +891,7 @@ func writeRunReport(output io.Writer, data runReportData) error {
 		}
 	}
 
-	if err := write("\nGENERATED SOURCE\n----------------\nFiles are line-numbered and reproduced from the retained candidate worktree.\n"); err != nil {
+	if err := write("\nGENERATED SOURCE\n----------------\nFiles are line-numbered and reproduced only from the digest-bound verified candidate worktree.\n"); err != nil {
 		return err
 	}
 	for _, note := range data.SourceNotes {
@@ -555,6 +914,51 @@ func writeRunReport(output io.Writer, data runReportData) error {
 		}
 	}
 	return nil
+}
+
+func validateRunReportPlanningLinks(data runReportData) error {
+	graphs := make(map[string]struct{}, len(data.PlanningGraphs))
+	turns := make(map[string]runReportPlanningTurn, len(data.PlanningTurns))
+	reviews := make(map[string]runReportPlanningReview, len(data.PlanningReviews))
+	findings := make(map[string]runReportPlanningFinding, len(data.PlanningFindings))
+	for _, graph := range data.PlanningGraphs {
+		graphs[graph.ID] = struct{}{}
+	}
+	for _, turn := range data.PlanningTurns {
+		if _, ok := graphs[turn.GraphID]; !ok {
+			return fmt.Errorf("planning turn %q references absent graph %q", turn.ID, turn.GraphID)
+		}
+		turns[turn.ID] = turn
+	}
+	for _, review := range data.PlanningReviews {
+		turn, ok := turns[review.TurnID]
+		if !ok || turn.GraphID != review.GraphID {
+			return fmt.Errorf("planning review %q has inconsistent turn/graph linkage", review.ID)
+		}
+		reviews[review.ID] = review
+	}
+	for _, finding := range data.PlanningFindings {
+		review, ok := reviews[finding.ReviewID]
+		if !ok || review.GraphID != finding.GraphID || review.TurnID != finding.TurnID {
+			return fmt.Errorf("planning finding %q has inconsistent review/turn/graph linkage", finding.ID)
+		}
+		findings[finding.ID] = finding
+	}
+	for _, resolution := range data.PlanningResolutions {
+		finding, ok := findings[resolution.ReviewID]
+		resolver, resolverOK := turns[resolution.ResolverTurnID]
+		if !ok || !resolverOK || finding.GraphID != resolution.GraphID || resolver.GraphID != resolution.GraphID {
+			return fmt.Errorf("planning resolution for %q has inconsistent finding/resolver/graph linkage", resolution.ReviewID)
+		}
+	}
+	return nil
+}
+
+func reportOptionalRevision(revision uint64) string {
+	if revision == 0 {
+		return "-"
+	}
+	return strconv.FormatUint(revision, 10)
 }
 
 func stageStateCounts(stages []storage.PipelineStageRecord) map[pipeline.State]int {

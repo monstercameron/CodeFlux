@@ -200,10 +200,19 @@ func materializePlannedLayout(
 
 func plannedFileResponsibility(summary string) string {
 	if _, responsibility, found := strings.Cut(summary, fileResponsibilityMarker); found {
-		return boundedPlannerPurpose(responsibility)
+		return boundedPlanResponsibility(responsibility)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(summary), "\n")
-	return boundedPlannerPurpose(first)
+	return boundedPlanResponsibility(first)
+}
+
+func boundedPlanResponsibility(value string) string {
+	const maximumResponsibilityBytes = 4096
+	value = strings.TrimSpace(value)
+	if len(value) > maximumResponsibilityBytes {
+		value = value[:maximumResponsibilityBytes]
+	}
+	return value
 }
 
 func removeCreatedLayoutFiles(paths []string) {

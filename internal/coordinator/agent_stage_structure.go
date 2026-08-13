@@ -109,6 +109,11 @@ type producedFunction struct {
 	// verification prose and is used only to bind a stored registry revision
 	// back to the exact source documentation it admitted.
 	DocumentationIdentity string
+	// PlanningBehaviorUnitIDs are exact reviewed behavior identities explicitly
+	// bound to this declaration by //codeflux:behavior-unit <id> markers.
+	// They are structural provenance, not a claim that prose similarity proves
+	// semantic equivalence.
+	PlanningBehaviorUnitIDs []string
 	// StartLine and EndLine bound the declaration in its file, in the
 	// worktree's current content — StartLine from the doc comment when one is
 	// attached, so an edit to only the comment still falls inside the span.
@@ -203,9 +208,10 @@ func parseProducedFunctions(
 						(strings.HasPrefix(name, "Test") ||
 							strings.HasPrefix(name, "Fuzz") ||
 							strings.HasPrefix(name, "Benchmark")),
-					Pure:                  true,
-					SemanticIdentity:      documentationIdentities[name].semantic,
-					DocumentationIdentity: documentationIdentities[name].normalized,
+					Pure:                    true,
+					SemanticIdentity:        documentationIdentities[name].semantic,
+					DocumentationIdentity:   documentationIdentities[name].normalized,
+					PlanningBehaviorUnitIDs: planningBehaviorUnitMarkers(function.Doc),
 				},
 				body: function,
 			})
@@ -351,6 +357,26 @@ func parseProducedFunctions(
 		return functions[first].Name < functions[second].Name
 	})
 	return functions, nil
+}
+
+func planningBehaviorUnitMarkers(doc *ast.CommentGroup) []string {
+	if doc == nil {
+		return nil
+	}
+	const marker = "codeflux:behavior-unit "
+	var ids []string
+	for _, line := range strings.Split(doc.Text(), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, marker) {
+			continue
+		}
+		id := strings.TrimSpace(strings.TrimPrefix(line, marker))
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func directlyHandlesEncodedUnicode(function *ast.FuncDecl, imports map[string]string) bool {
@@ -701,6 +727,10 @@ var pureConversionTypes = map[string]map[string]bool{
 func observedEffects(function *ast.FuncDecl, imports map[string]string) []string {
 	var effects []string
 	seen := map[string]bool{}
+	for _, effect := range primitiveProcessCapabilities(function, imports) {
+		seen[effect] = true
+		effects = append(effects, effect)
+	}
 	for parameter, effect := range capabilityParameterEffects(function, imports) {
 		if capabilityIsUsed(function, parameter) && !seen[effect] {
 			seen[effect] = true
@@ -746,6 +776,144 @@ func observedEffects(function *ast.FuncDecl, imports map[string]string) []string
 	})
 	sort.Strings(effects)
 	return effects
+}
+
+// primitiveProcessCapabilities records the process-global capabilities named
+// directly by source. Package-call effects such as fmt.Fscan and fmt.Fprintln
+// do not say which stream they consume, while os.Exit says how termination is
+// invoked but not the primitive capability it exercises. Resolve the os import
+// through the file import map so aliases work and local values named os cannot
+// manufacture capabilities.
+func primitiveProcessCapabilities(
+	function *ast.FuncDecl,
+	imports map[string]string,
+) []string {
+	if function == nil || function.Body == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if base, ok := selector.X.(*ast.Ident); ok &&
+				imports[base.Name] == "os" && selector.Sel.Name == "Exit" {
+				seen["process.exit"] = true
+			}
+		}
+		if capability := directProcessStreamCapability(call.Fun, imports); capability != "" {
+			seen[capability] = true
+		}
+		if capability := implicitFmtProcessCapability(call.Fun, imports); capability != "" {
+			seen[capability] = true
+		}
+		mode := streamCallMode(call.Fun, imports)
+		if mode == "" {
+			return true
+		}
+		for _, argument := range call.Args {
+			selector, ok := argument.(*ast.SelectorExpr)
+			if !ok {
+				continue
+			}
+			base, ok := selector.X.(*ast.Ident)
+			if !ok || imports[base.Name] != "os" {
+				continue
+			}
+			switch {
+			case selector.Sel.Name == "Stdin" && mode == "read":
+				seen["stdin.read"] = true
+			case selector.Sel.Name == "Stdout" && mode == "write":
+				seen["stdout.write"] = true
+			case selector.Sel.Name == "Stderr" && mode == "write":
+				seen["stderr.write"] = true
+			}
+		}
+		return true
+	})
+	effects := make([]string, 0, len(seen))
+	for effect := range seen {
+		effects = append(effects, effect)
+	}
+	sort.Strings(effects)
+	return effects
+}
+
+func directProcessStreamCapability(expression ast.Expr, imports map[string]string) string {
+	method, ok := expression.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	stream, ok := method.X.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	base, ok := stream.X.(*ast.Ident)
+	if !ok || imports[base.Name] != "os" {
+		return ""
+	}
+	switch {
+	case stream.Sel.Name == "Stdin" && (method.Sel.Name == "Read" || method.Sel.Name == "ReadAt" || method.Sel.Name == "ReadFrom"):
+		return "stdin.read"
+	case stream.Sel.Name == "Stdout" && (method.Sel.Name == "Write" || method.Sel.Name == "WriteAt" || method.Sel.Name == "WriteString"):
+		return "stdout.write"
+	case stream.Sel.Name == "Stderr" && (method.Sel.Name == "Write" || method.Sel.Name == "WriteAt" || method.Sel.Name == "WriteString"):
+		return "stderr.write"
+	default:
+		return ""
+	}
+}
+
+func implicitFmtProcessCapability(expression ast.Expr, imports map[string]string) string {
+	selector, ok := expression.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	base, ok := selector.X.(*ast.Ident)
+	if !ok || imports[base.Name] != "fmt" {
+		return ""
+	}
+	switch selector.Sel.Name {
+	case "Scan", "Scanf", "Scanln":
+		return "stdin.read"
+	case "Print", "Printf", "Println":
+		return "stdout.write"
+	default:
+		return ""
+	}
+}
+
+func streamCallMode(expression ast.Expr, imports map[string]string) string {
+	selector, ok := expression.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	if stream, ok := selector.X.(*ast.SelectorExpr); ok {
+		base, ok := stream.X.(*ast.Ident)
+		if ok && imports[base.Name] == "os" {
+			switch selector.Sel.Name {
+			case "Read", "ReadAt", "ReadFrom":
+				return "read"
+			case "Write", "WriteAt", "WriteString":
+				return "write"
+			}
+		}
+	}
+	base, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	qualified := imports[base.Name] + "." + selector.Sel.Name
+	switch qualified {
+	case "fmt.Fscan", "fmt.Fscanf", "fmt.Fscanln", "bufio.NewScanner", "io.ReadAll", "io.ReadFull":
+		return "read"
+	case "fmt.Fprint", "fmt.Fprintf", "fmt.Fprintln", "io.WriteString":
+		return "write"
+	default:
+		return ""
+	}
 }
 
 // capabilityParameterEffects identifies observable IO capabilities carried
@@ -1496,6 +1664,7 @@ func checkControlFlow(worktree string) stageOutcome {
 		branches += function.Branches
 	}
 	evidence := map[string]any{"branches": branches, "tests": tests}
+	evidence["branch_completeness"] = "unmeasured"
 	if branches == 0 {
 		return skipped("the program takes no decisions, so it has no paths to check")
 	}
@@ -1505,7 +1674,8 @@ func checkControlFlow(worktree string) stageOutcome {
 			branches), evidence)
 	}
 	return held(fmt.Sprintf(
-		"the program takes %d decision(s) and %d test(s) examine them",
+		"the program takes %d decision(s) and %d test declaration(s) exist; "+
+			"this aggregate check does not establish branch completeness",
 		branches, tests), evidence)
 }
 
@@ -1558,10 +1728,15 @@ func complexityOf(
 		return "O(2^n * work-per-state)",
 			"loop bound is derived from a variable-width left shift", 8
 	}
+	if source, ok := adjacencyListDAGTraversal(function.Body); ok {
+		return "O(V + E)",
+			"adjacency-list DAG traversal at AST range " + source,
+			1
+	}
 	label = complexityLabel(loopDepth)
 	basis = "deepest explicit loop nesting"
 	exponent = float64(loopDepth)
-	hasSort := false
+	comparisonSortCalls := map[string]bool{}
 	hasOpaqueLinearWork := false
 	ast.Inspect(function.Body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
@@ -1577,8 +1752,8 @@ func complexityOf(
 			return true
 		}
 		path := imports[base.Name]
-		if path == "sort" || (path == "slices" && strings.HasPrefix(selector.Sel.Name, "Sort")) {
-			hasSort = true
+		if callName, ok := comparisonSortCall(path, selector.Sel.Name); ok {
+			comparisonSortCalls[callName] = true
 		}
 		name := path + "." + selector.Sel.Name
 		switch name {
@@ -1590,22 +1765,39 @@ func complexityOf(
 		}
 		return true
 	})
-	if !hasSort && !hasOpaqueLinearWork {
-		return label, basis, exponent
+	sortCalls := make([]string, 0, len(comparisonSortCalls))
+	for callName := range comparisonSortCalls {
+		sortCalls = append(sortCalls, callName)
 	}
-	if hasOpaqueLinearWork && loopDepth == 0 && !hasSort {
-		return "O(n)", "recognized opaque standard-library input traversal", 1
+	sort.Strings(sortCalls)
+	hasSort := len(sortCalls) > 0
+	if !hasSort {
+		if !hasOpaqueLinearWork {
+			return label, basis, exponent
+		}
+		if loopDepth == 0 {
+			return "O(n)", "recognized opaque standard-library input traversal", 1
+		}
+		// Opaque traversal without a sort must not fall through into the sort
+		// branch. Keep the visible loop label and cite the extra source fact;
+		// bounded measurement remains responsible for checking their combined
+		// growth because this syntax-only pass cannot determine whether the
+		// opaque inputs partition or multiply the loop's input domain.
+		return label,
+			"deepest explicit loop nesting plus recognized opaque standard-library input traversal",
+			exponent
 	}
 	exponent = 1.25
-	basis = "explicit traversal plus recognized standard-library comparison sort"
+	sortBasis := "recognized standard-library comparison sort call " + strings.Join(sortCalls, ", ")
+	basis = "explicit traversal plus " + sortBasis
 	switch loopDepth {
 	case 0:
 		if hasOpaqueLinearWork {
 			return "O(n + n log n)",
-				"recognized opaque input traversal plus standard-library comparison sort",
+				"recognized opaque input traversal plus " + sortBasis,
 				exponent
 		}
-		return "O(n log n)", "recognized standard-library comparison sort", exponent
+		return "O(n log n)", sortBasis, exponent
 	case 1:
 		return "O(n + k log k)", basis, exponent
 	default:
@@ -1614,6 +1806,81 @@ func complexityOf(
 		}
 		return fmt.Sprintf("O(n^%d + k log k)", loopDepth), basis, exponent
 	}
+}
+
+// adjacencyListDAGTraversal recognizes the linear work accounting of an
+// adjacency-list walk: range each vertex in adjacency, then range only that
+// vertex's adjacency list. Raw loop depth calls this quadratic, although each
+// stored edge is visited once. The proof is deliberately syntax-bounded and
+// returns the exact indexed range expression that supports the label.
+func adjacencyListDAGTraversal(body *ast.BlockStmt) (string, bool) {
+	if body == nil {
+		return "", false
+	}
+	var evidence string
+	ast.Inspect(body, func(node ast.Node) bool {
+		if evidence != "" {
+			return false
+		}
+		outer, ok := node.(*ast.RangeStmt)
+		if !ok || outer.Body == nil {
+			return true
+		}
+		adjacency, ok := outer.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		vertexNames := map[string]bool{}
+		if key, ok := outer.Key.(*ast.Ident); ok && key.Name != "_" {
+			vertexNames[key.Name] = true
+		}
+		if value, ok := outer.Value.(*ast.Ident); ok && value.Name != "_" {
+			vertexNames[value.Name] = true
+		}
+		ast.Inspect(outer.Body, func(innerNode ast.Node) bool {
+			inner, ok := innerNode.(*ast.RangeStmt)
+			if !ok || inner == outer {
+				return true
+			}
+			indexed, ok := inner.X.(*ast.IndexExpr)
+			if !ok {
+				return true
+			}
+			base, baseOK := indexed.X.(*ast.Ident)
+			vertex, vertexOK := indexed.Index.(*ast.Ident)
+			if baseOK && vertexOK && base.Name == adjacency.Name && vertexNames[vertex.Name] {
+				evidence = "range " + adjacency.Name + "[" + vertex.Name + "]"
+				return false
+			}
+			return true
+		})
+		return evidence == ""
+	})
+	return evidence, evidence != ""
+}
+
+// comparisonSortCall admits only standard-library calls that actually perform
+// a comparison sort. The sort package also contains Search, IsSorted and
+// adapter helpers; treating every selector in that package as a sort invented
+// an n log n term with no supporting call site.
+func comparisonSortCall(path, name string) (string, bool) {
+	known := false
+	switch path {
+	case "sort":
+		switch name {
+		case "Float64s", "Ints", "Slice", "SliceStable", "Sort", "Stable", "Strings":
+			known = true
+		}
+	case "slices":
+		switch name {
+		case "Sort", "SortFunc", "SortStableFunc":
+			known = true
+		}
+	}
+	if !known {
+		return "", false
+	}
+	return path + "." + name, true
 }
 
 // shiftBoundedEnumeration recognizes the common complete-state-space shape:

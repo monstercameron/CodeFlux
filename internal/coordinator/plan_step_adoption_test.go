@@ -1,10 +1,30 @@
 package coordinator
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 )
+
+func TestRetryRefreshPreservesDurableStepIdentities(t *testing.T) {
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	steps := []agentloop.PlanStep{
+		{ID: "step-001", Kind: agentloop.StepKindEdit, MaterialEdit: true, ExpectedFiles: []string{"main.go"}},
+		{ID: "step-002", Kind: agentloop.StepKindTest},
+	}
+	refreshed := refreshDurablePlanSteps(worktree, steps)
+	if len(refreshed) != 2 || refreshed[0].ID != "step-001" || refreshed[1].ID != "step-002" {
+		t.Fatalf("retry changed durable plan identities: %+v", refreshed)
+	}
+	if refreshed[0].Kind != agentloop.StepKindPatch {
+		t.Fatalf("existing file step kind = %q, want patch", refreshed[0].Kind)
+	}
+}
 
 // TestAStepTheRecordedPlanDoesNotKnowIsDropped is the silent mismatch that
 // ended two ladder passes.

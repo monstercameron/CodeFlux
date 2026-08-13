@@ -64,7 +64,8 @@ func TestAnAttemptMayNotEndOnAnUntestedWrite(t *testing.T) {
 			), nil
 		},
 		// Must be reached: the loop refuses the ending above and asks again.
-		// The run does what it was told, then finishes.
+		// The successful current-tree validation is itself terminal; no extra
+		// prose-only completion round is needed after it.
 		func(_ context.Context, input ModelInput) (ModelTurn, error) {
 			observed = append(observed, input)
 			return successfulToolTurn(
@@ -72,13 +73,6 @@ func TestAnAttemptMayNotEndOnAnUntestedWrite(t *testing.T) {
 				executor.ToolTest,
 				`{"executable":"go","arg1":"test","arg2":"./..."}`,
 				"verification", false,
-			), nil
-		},
-		func(_ context.Context, input ModelInput) (ModelTurn, error) {
-			observed = append(observed, input)
-			return completionTurn(
-				harness.model.identity, newModelRequestID(t),
-				CompletionImplementationComplete,
 			), nil
 		},
 	}
@@ -93,7 +87,7 @@ func TestAnAttemptMayNotEndOnAnUntestedWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(observed) != 4 {
+	if len(observed) != 3 {
 		t.Fatalf("the loop saw %d round(s); a completion claimed over an "+
 			"untested write was accepted rather than sent back for one more",
 			len(observed))
@@ -112,9 +106,10 @@ func TestAnAttemptMayNotEndOnAnUntestedWrite(t *testing.T) {
 		t.Errorf("the refusal does not name the action it wants:\n%s",
 			told[0].StdoutRedacted)
 	}
-	// It still finishes. The guard buys a round; it does not fail the run.
-	if outcome.Kind != OutcomeImplementationComplete {
-		t.Errorf("outcome = %v, want the run to complete after verifying",
+	// It still finishes. The guard buys one validation round; it does not fail
+	// the run or buy a redundant completion round after validation succeeds.
+	if outcome.Kind != OutcomeValidationComplete {
+		t.Errorf("outcome = %v, want current-tree validation to complete the run",
 			outcome.Kind)
 	}
 }
@@ -162,13 +157,6 @@ func TestARunThatTestsItsWriteEndsWhenItSaysSo(t *testing.T) {
 				"verification", false,
 			), nil
 		},
-		func(_ context.Context, input ModelInput) (ModelTurn, error) {
-			observed = append(observed, input)
-			return completionTurn(
-				harness.model.identity, newModelRequestID(t),
-				CompletionImplementationComplete,
-			), nil
-		},
 	}
 	harness.tools.resultFor = func(request executor.ToolRequest) executor.ToolResult {
 		return executor.ToolResult{
@@ -180,7 +168,7 @@ func TestARunThatTestsItsWriteEndsWhenItSaysSo(t *testing.T) {
 	if _, err := harness.loop.Run(t.Context(), harness.input); err != nil {
 		t.Fatal(err)
 	}
-	if len(observed) != 3 {
+	if len(observed) != 2 {
 		t.Fatalf("the loop saw %d round(s); a run that tested its own write "+
 			"before finishing was sent round again anyway", len(observed))
 	}
@@ -245,13 +233,6 @@ func TestAStepStaysUsableAfterItHasBeenCompleted(t *testing.T) {
 				"verification", false,
 			), nil
 		},
-		func(_ context.Context, input ModelInput) (ModelTurn, error) {
-			observed = append(observed, input)
-			return completionTurn(
-				harness.model.identity, newModelRequestID(t),
-				CompletionImplementationComplete,
-			), nil
-		},
 	}
 	harness.tools.resultFor = func(request executor.ToolRequest) executor.ToolResult {
 		return executor.ToolResult{
@@ -264,8 +245,8 @@ func TestAStepStaysUsableAfterItHasBeenCompleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a second run of the suite had nowhere to bind: %v", err)
 	}
-	if len(observed) != 4 {
-		t.Fatalf("the loop saw %d round(s), want 4", len(observed))
+	if len(observed) != 3 {
+		t.Fatalf("the loop saw %d round(s), want 3", len(observed))
 	}
 	// Both suite runs actually happened. The step closes on the first, which
 	// is what keeps completion reachable, and the second still binds to it.

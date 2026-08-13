@@ -183,13 +183,17 @@ func (repositories *Repositories) BindRunValidationProfile(
 				existing.ProfileName != input.ProfileName ||
 				existing.ProfileVersion != input.ProfileVersion ||
 				existing.ProfileDigest != input.ProfileDigest ||
-				string(mustJSON(existing.Commands)) != string(commandsJSON) ||
-				existing.IdempotencyKey != input.IdempotencyKey {
+				string(mustJSON(existing.Commands)) != string(commandsJSON) {
 				return typedError(
 					ErrConflict, "bind run validation profile",
 					errors.New("run already has another selected validation profile"),
 				)
 			}
+			// The selected profile is an immutable run-scoped resource, not a
+			// validation-attempt resource. A changed produced tree legitimately
+			// creates a fresh validation-operation identity while selecting the
+			// same exact profile. Reuse the original row when its complete
+			// payload matches; its original idempotency key remains immutable.
 			value = existing
 			return nil
 		}
@@ -293,7 +297,7 @@ func (repositories *Repositories) ListDurableValidationExecutions(
 		 FROM plan_validation_operations AS operation
 		 JOIN validations AS validation ON validation.id = operation.validation_id
 		 WHERE operation.run_id = ?
-		 ORDER BY operation.round, operation.ordinal`,
+		 ORDER BY operation.created_at_unix_micros, operation.round, operation.ordinal`,
 		runID,
 	)
 	if err != nil {

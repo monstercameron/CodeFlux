@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,9 +19,11 @@ import (
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/openaimodel"
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/redact"
 	"codeflux.dev/codeflux/internal/storage"
+	"codeflux.dev/codeflux/internal/workspace"
 )
 
 // AgentExecution runs one started task through the real agent loop.
@@ -139,6 +142,27 @@ func (execution *AgentExecution) Run(
 	taskID domain.TaskID,
 	runID domain.RunID,
 ) error {
+	modelAccounting, err := newAgentModelAccounting(
+		execution.repositories, taskID, runID,
+	)
+	if err != nil {
+		return fmt.Errorf("prepare durable model accounting: %w", err)
+	}
+	ctx = providers.WithModelCallLifecycle(ctx, modelAccounting)
+	// One task may have only one live mutation/certification lifetime in this
+	// process. The durable worker lease supplies the same exclusion across
+	// processes. A duplicate waits here, then observes the frozen durable state
+	// instead of racing a write against certification.
+	unlockCandidate := lockCandidateExecution(taskID)
+	defer unlockCandidate()
+
+	// Awaiting review is the durable certified-candidate freeze. Re-entering
+	// Run directly used to bypass the review control plane and let a later
+	// worker produce a different digest. Only a recorded reopen transition
+	// moves the task back to running and restores model/write authority.
+	if err := requireActiveCandidate(ctx, execution.repositories, taskID); err != nil {
+		return err
+	}
 	scope, err := execution.resolveScope(ctx, taskID)
 	if err != nil {
 		return err
@@ -155,7 +179,7 @@ func (execution *AgentExecution) Run(
 	// generous ending rather than the harsh one: a run that reached here
 	// without recording an outcome has produced work nobody has judged, and
 	// recovery-required says that while failed does not.
-	defer execution.ensureTerminal(ctx, scope, taskID)
+	defer execution.ensureTerminal(ctx, scope, taskID, runID)
 
 	execution.say(ctx, scope, events.KindMessageFinal,
 		"Starting work in an isolated worktree.")
@@ -203,8 +227,27 @@ func (execution *AgentExecution) Run(
 	// touches scope.worktree, which is exactly the property the check needs —
 	// it proves the example(s) fail against the repository this run actually
 	// received, not against some other build of it.
-	ledger.decide(ctx, pipeline.StageAcceptanceOracle,
-		execution.checkAcceptanceOracle(ctx, scope.worktree, scope.requirement, examples))
+	retainedAdaptiveOracle := false
+	if adaptivePlanningStageAuditEnabled() {
+		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
+		if _, err := execution.repositories.LoadCompiledPlanningImplementation(ctx, graphID, taskID, runID, scope.revision); err == nil {
+			retainedAdaptiveOracle = true
+		}
+	}
+	retainedRunOracle := execution.hasRetainedAcceptanceDiscrimination(
+		ctx, taskID, runID, ledger.currentAttempt(),
+	)
+	if retainedAdaptiveOracle {
+		ledger.decide(ctx, pipeline.StageAcceptanceOracle, held(
+			"the sealed adaptive plan retains the original pre-synthesis acceptance discrimination evidence", map[string]any{"oracle_phase": "retained adaptive baseline"}))
+	} else if retainedRunOracle {
+		ledger.decide(ctx, pipeline.StageAcceptanceOracle, held(
+			"this exact run retains its original pre-synthesis acceptance discrimination evidence",
+			map[string]any{"oracle_phase": "retained run baseline"}))
+	} else {
+		ledger.decide(ctx, pipeline.StageAcceptanceOracle,
+			execution.checkAcceptanceOracle(ctx, scope.worktree, scope.requirement, examples))
+	}
 
 	// A request that reads two ways is settled before anything is written. The
 	// store refuses to record a plan for one that still needs an answer, so a
@@ -268,21 +311,72 @@ func (execution *AgentExecution) Run(
 	preworkContext := append(preflight.contextItems(), verifiedMemory.contextItems()...)
 	preworkContext = append(preworkContext, preventiveLessons.contextItemsForSurface(
 		memorySurfacePlanning, scope.requirement)...)
-	steps, planningNote, planningRoute := execution.planFromRequirement(
-		ctx, scope.worktree, scope.requirement, preworkContext)
+	var compiledImplementation *storage.CompiledPlanningImplementation
+	if adaptivePlanningStageAuditEnabled() {
+		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
+		if compiled, loadErr := execution.repositories.LoadCompiledPlanningImplementation(ctx, graphID, taskID, runID, scope.revision); loadErr == nil {
+			compiledImplementation = &compiled
+			encoded, _ := json.Marshal(compiled.Plan)
+			preworkContext = append(preworkContext, agentContextItem("adaptive-planning/compiled-implementation.json", string(encoded)))
+		} else {
+			report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
+				ctx, scope, runID, preworkContext)
+			if phaseErr != nil {
+				execution.say(ctx, scope, events.KindMessageFinal,
+					"Adaptive planning stopped: "+phaseErr.Error())
+				return phaseErr
+			}
+			execution.say(ctx, scope, events.KindMessageFinal, report)
+			if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
+				return pauseErr
+			}
+			return nil
+		}
+	}
+	var steps []agentloop.PlanStep
+	var planningNote string
+	var selectedPlanningRoute planningRoute
+	if compiledImplementation != nil {
+		scope.compiledPlan = &compiledImplementation.Plan
+		steps = executionStepsFromCompiledPlan(compiledImplementation.Plan)
+		planningNote = fmt.Sprintf("loaded reviewed adaptive plan %s revision %d with graph sha256 %s", compiledImplementation.Plan.GraphID, compiledImplementation.Plan.GraphRevision, compiledImplementation.GraphSHA256)
+		selectedPlanningRoute = planningRoute{Rung: "deterministic-compiled-handoff", ConfiguredRung: "deterministic-compiled-handoff", PolicyVersion: compiledImplementation.Plan.CompilePolicyID, Basis: "sealed-adaptive-planning-frontier", SemanticCompleteness: "typed-reviewed", TaskIntentConsistency: "reviewed", StructuralGrounding: "checked", Accepted: true}
+	} else {
+		steps, planningNote, selectedPlanningRoute = execution.planFromRequirement(ctx, scope.worktree, scope.requirement, preworkContext)
+	}
 	steps = initialTaskPlanSteps(steps)
+	if !selectedPlanningRoute.Accepted {
+		ledger.record(ctx, pipeline.StageAtomicInstructions, pipeline.StateFailed,
+			planningNote, map[string]any{
+				"planning_rung":              selectedPlanningRoute.Rung,
+				"planning_difficulty_score":  selectedPlanningRoute.DifficultyScore,
+				"planning_routing_basis":     selectedPlanningRoute.Basis,
+				"planning_prompt_provenance": selectedPlanningRoute.PromptProvenance,
+				"planning_usage":             selectedPlanningRoute.PlanningUsage,
+				"structural_grounding":       "failed",
+				"semantic_completeness":      "unknown-not-measured",
+				"task_intent_consistency":    "unknown-not-measured",
+			})
+		return fmt.Errorf("planning gate did not hold: %s", planningNote)
+	}
 	ledger.satisfied(ctx, pipeline.StageAtomicInstructions, planningNote,
 		map[string]any{
-			"planning_rung":             planningRoute.Rung,
-			"configured_planning_rung":  planningRoute.ConfiguredRung,
-			"planning_routing_policy":   planningRoute.PolicyVersion,
-			"planning_difficulty_score": planningRoute.DifficultyScore,
-			"planning_routing_basis":    planningRoute.Basis,
-			"steps":                     len(steps),
-			"prework_reuse":             preflight.evidence(),
-			"verified_memory":           verifiedMemory.evidence(),
-			"preventive_lessons":        preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
-			"llm_memory_surface_policy": llmMemoryPolicyEvidence(),
+			"planning_rung":              selectedPlanningRoute.Rung,
+			"configured_planning_rung":   selectedPlanningRoute.ConfiguredRung,
+			"planning_routing_policy":    selectedPlanningRoute.PolicyVersion,
+			"planning_difficulty_score":  selectedPlanningRoute.DifficultyScore,
+			"planning_routing_basis":     selectedPlanningRoute.Basis,
+			"semantic_completeness":      selectedPlanningRoute.SemanticCompleteness,
+			"task_intent_consistency":    selectedPlanningRoute.TaskIntentConsistency,
+			"structural_grounding":       selectedPlanningRoute.StructuralGrounding,
+			"planning_prompt_provenance": selectedPlanningRoute.PromptProvenance,
+			"planning_usage":             selectedPlanningRoute.PlanningUsage,
+			"planning_accepted":          selectedPlanningRoute.Accepted,
+			"steps":                      len(steps),
+			"prework_reuse":              preflight.evidence(),
+			"verified_memory":            verifiedMemory.evidence(),
+			"preventive_lessons":         preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
+			"llm_memory_surface_policy":  llmMemoryPolicyEvidence(),
 		})
 
 	// The diagram is built from the same facts the run produces, as it produces
@@ -297,6 +391,11 @@ func (execution *AgentExecution) Run(
 	// The plan is recorded before anything is drawn from it: every operation the
 	// diagram shows binds to a plan revision, so a run with no durable plan can
 	// draw nothing it did.
+	if compiledImplementation != nil {
+		if err := execution.approveCompiledDurablePlan(ctx, scope.taskID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return err
+		}
+	}
 	plan, planErr := execution.recordDurablePlan(ctx, scope, steps, 1)
 	if planErr != nil {
 		execution.say(ctx, scope, events.KindMessageFinal,
@@ -315,7 +414,6 @@ func (execution *AgentExecution) Run(
 	// Every later attempt rebuilds its steps so the step kinds can follow the
 	// filesystem — attempt one creates a file, attempt three patches the file
 	// attempt one wrote. What must not follow anything is which files they are.
-	layout := filesInSteps(steps)
 	fileLayout, layoutErr := materializePlannedLayout(scope.worktree, steps)
 	if layoutErr != nil {
 		ledger.failed(ctx, pipeline.StageDecompositionCover,
@@ -368,9 +466,22 @@ func (execution *AgentExecution) Run(
 		return bindErr
 	}
 
-	tools, err := NewWorktreeToolExecutor(scope.worktree, execution.redactor, nil)
+	// A worker may exit after its last successful validation tool call but
+	// before the post-loop gates and completion candidate are retained. On a
+	// resume, the durable plan then already says every exact step is validated.
+	// Sending that tree back through the coding model is both unnecessary and
+	// unsafe: it gives a new turn write authority over a candidate that only
+	// needs its coordinator-owned final build and test. Treat this as a
+	// finalize-only continuation. The final gates below still rebuild and test
+	// the exact current tree; this merely prevents another provider turn.
+	finalizeOnly := execution.allPlanStepsValidated(ctx, runID, steps)
+
+	worktreeTools, err := NewWorktreeToolExecutor(scope.worktree, execution.redactor, nil)
 	if err != nil {
 		return err
+	}
+	var tools agentloop.ToolExecutor = certifiedCandidateFreezeExecutor{
+		inner: worktreeTools, states: execution.repositories, taskID: taskID,
 	}
 	router, err := NewPolicyAuthorityRouter(
 		agentPermissionPolicy(taskID, scope.worktree), 1,
@@ -431,7 +542,7 @@ func (execution *AgentExecution) Run(
 		narrator.journal = journal
 		return agentloop.NewExecutionLoop(agentloop.LoopDependencies{
 			Model: model, Authority: router, Tools: narrator,
-			Journal: journal, PlanSteps: planSteps,
+			Journal: journal, PromptProjections: journal, PlanSteps: planSteps,
 			Checkpoints:             agentNoDurableJournal{},
 			PlanApprovalCheckpoints: agentNoDurableJournal{},
 			Control:                 agentActiveControl{},
@@ -444,9 +555,24 @@ func (execution *AgentExecution) Run(
 			},
 		})
 	}
-	loop, err := buildLoop(execution.model)
-	if err != nil {
-		return err
+	implementationRung := implementationStartingRung(execution.settings, selectedPlanningRoute)
+	implementationModel := execution.model
+	if implementationRung != execution.settings.FirstRung() && execution.escalate != nil {
+		implementationModel, err = execution.escalate(implementationRung)
+		if err != nil {
+			return fmt.Errorf("build the planned implementation floor %s: %w",
+				implementationRung, err)
+		}
+	}
+	var loop *agentloop.ExecutionLoop
+	if !finalizeOnly {
+		loop, err = buildLoop(implementationModel)
+		if err != nil {
+			return err
+		}
+	} else {
+		execution.say(ctx, scope, events.KindMessageFinal,
+			"All durable plan steps are already validated; resuming with final build and test only.")
 	}
 
 	maximumCost, err := providers.NewExactAmount("USD", 500, 100)
@@ -460,6 +586,9 @@ func (execution *AgentExecution) Run(
 	// further attempt gets a fresh plan for the same files and is told exactly
 	// what the last one broke, which is what a person would do.
 	var outcome agentloop.LoopOutcome
+	if finalizeOnly {
+		outcome.Kind = agentloop.OutcomeValidationComplete
+	}
 	var assembled error
 	var assemblyStarted time.Time
 	// reviewed keeps the adversarial pass to one round. It asks a question no
@@ -530,7 +659,7 @@ func (execution *AgentExecution) Run(
 	// and moves it up the model ladder when it is. sendBack routes every way a
 	// run is returned through it, so there is one place that knows a run is
 	// stuck and one place that decides what to do about it.
-	progress := newConvergence(execution.settings)
+	progress := newConvergenceAt(execution.settings, implementationRung)
 	// awaitingApproval stops the loop when the ladder's next step is one this
 	// machine will not take on its own.
 	awaitingApproval := ""
@@ -810,8 +939,35 @@ func (execution *AgentExecution) Run(
 	// Sealing them here lets each later attempt carry them forward instead of
 	// recording them as never performed.
 	ledger.sealPreAttemptStages()
-	for attempt := 1; progress.moreAttempts() && awaitingApproval == "" &&
+	// A no-write attempt schedules an exact-tree correction before another
+	// coding-model call. The correction engine is verifier-only: immutable
+	// deterministic hits are reused from durable storage and volatile stages
+	// rerun. If that fresh evidence clears the root, there is nothing for a
+	// model to repair and the loop proceeds directly to terminal verification.
+	pendingCorrectionTree := ""
+	for attempt := 1; !finalizeOnly && progress.moreAttempts() && awaitingApproval == "" &&
 		!providerCircuit.Open; attempt++ {
+		if pendingCorrectionTree != "" && pendingCorrectionTree == producedTreeDigest(scope.worktree) {
+			if root, mapped := correctionRootForGate(activeRepairGate); mapped {
+				correction, correctionErr := execution.correctUnchangedStructure(ctx, ledger, scope, root)
+				if correctionErr == nil {
+					if structuredRepairFacts == nil {
+						structuredRepairFacts = map[string]any{}
+					}
+					structuredRepairFacts["stage_correction_reused"] = correction.Reused
+					structuredRepairFacts["stage_correction_executed"] = correction.Executed
+					if stageCorrectionClearsFrontier(correction, root) {
+						execution.say(ctx, scope, events.KindMessageFinal,
+							"Fresh verifier evidence cleared the unchanged repair frontier; no coding-model retry was needed.")
+						activeRepairGate, activeRepairInstruction, activeRepairBecause = "", "", ""
+						break
+					}
+				} else {
+					tracef("correction", "unchanged-tree correction unavailable: %v", correctionErr)
+				}
+			}
+			pendingCorrectionTree = ""
+		}
 		// Time enough to finish, or do not start.
 		//
 		// A model call takes as long as it takes, and finishing takes a known
@@ -830,7 +986,7 @@ func (execution *AgentExecution) Run(
 				Reason:      "the time left is reserved for finishing properly"}
 			tracef("deadline", "%s left, less than the %s reserved to finish; "+
 				"not starting attempt %d",
-				remaining.Round(time.Second), finalisationReserve, attempt)
+				remaining.Round(time.Second), attemptStartReserve, attempt)
 			break
 		}
 		progress.beginAttempt()
@@ -887,10 +1043,7 @@ func (execution *AgentExecution) Run(
 			// rewriting package clauses to make the two reconcile. The comment
 			// above already claimed the files were the same; this is what makes
 			// that true.
-			steps = adoptDurablePlanSteps(
-				agentPlanStepsForFiles(
-					scope.worktree, scope.requirement, layout),
-				plan)
+			steps = refreshDurablePlanSteps(scope.worktree, steps)
 			execution.publishPlan(ctx, scope, steps)
 		}
 		approvalID, approvalErr := domain.NewApprovalID()
@@ -1083,6 +1236,13 @@ func (execution *AgentExecution) Run(
 					"model, and no number of attempts will change it.")
 			return runErr
 		}
+		if errors.Is(runErr, codexmodel.ErrPromptAuditBoundary) {
+			execution.say(ctx, scope, events.KindMessageFinal,
+				"The staged prompt audit stopped before the next unseen model "+
+					"prompt. No later prompt was sent; review the retained boundary "+
+					"before continuing.")
+			return runErr
+		}
 		if runErr != nil {
 			// A loop error this does not recognise costs an attempt, not the
 			// run — up to a point.
@@ -1149,6 +1309,7 @@ func (execution *AgentExecution) Run(
 			structuredRepairFacts["attempt_execution_reason"] = attemptOutcome.Reason
 			structuredRepairFacts["attempt_model_rounds"] = attemptOutcome.Rounds
 			structuredRepairFacts["attempt_tool_calls"] = attemptOutcome.ToolCalls
+			pendingCorrectionTree = producedTreeDigest(scope.worktree)
 			sendBack(gate, instruction, because)
 			// sendBack stores the full next-attempt prompt. Preserve the clean
 			// frontier separately so another rejected attempt does not recursively
@@ -1360,32 +1521,34 @@ func (execution *AgentExecution) Run(
 			unfinished = outstanding.summary
 		}
 		if outstanding.any() && !progress.lastAttempt() {
-			if outstanding.askedForCases {
+			if outstanding.askedForCases && outstanding.presented("atom-case-synthesis") {
 				caseRounds++
 			}
-			if outstanding.askedForDocumentation {
+			if outstanding.askedForDocumentation && outstanding.presented("atom-documentation") {
 				documentationRounds++
 			}
-			if outstanding.askedForCoverage {
+			if outstanding.askedForCoverage && outstanding.presented("path-coverage") {
 				if outstanding.coverageFingerprint != coverageFingerprint {
 					coverageFingerprint = outstanding.coverageFingerprint
 					coverageRounds = 0
 				}
 				coverageRounds++
 			}
-			if outstanding.askedForProperty {
+			if outstanding.askedForProperty && outstanding.presented("atom-property-tests") {
 				propertyRounds++
 			}
-			if outstanding.askedForAdversarial {
+			if outstanding.askedForAdversarial && outstanding.presented("adversarial") {
 				adversarialRounds++
 			}
-			if outstanding.askedForMutation {
+			if outstanding.askedForMutation && outstanding.presented("atom-mutation") {
 				mutationRounds++
 			}
-			if outstanding.askedForFuzzTarget {
+			if outstanding.askedForFuzzTarget && outstanding.presented("atom-fuzz-target") {
 				fuzzTargetRounds++
 			}
-			if outstanding.askedForFuzzRepair {
+			if outstanding.askedForFuzzRepair &&
+				(outstanding.presented("atom-fuzz-repair") ||
+					outstanding.presented("atom-fuzz-oracle")) {
 				fuzzRepairRounds++
 			}
 			convergenceAsked = outstanding.convergenceReason()
@@ -1594,6 +1757,16 @@ func (execution *AgentExecution) Run(
 		}
 	}
 
+	// Recompute assembly from the tree that actually exists at the terminal
+	// boundary. Attempt-local assembly is historical evidence: a model can fix
+	// a compiler error in its final tool call after that snapshot was taken.
+	// Trusting the cached value stranded a green R38 tree behind an obsolete
+	// failed assembly result. The digest check also prevents a subprocess or
+	// concurrent actor from changing source while certification is observing
+	// it. The task-scoped execution fence is held for this whole Run.
+	assemblyStarted = ledger.clock()
+	assembled = execution.assembleExactTree(ctx, scope.worktree)
+
 	// The assembly gate. A run that cannot produce something that builds has
 	// not produced a program, whatever else it did, and everything downstream
 	// is a claim about a thing that does not exist.
@@ -1639,8 +1812,15 @@ func (execution *AgentExecution) Run(
 	// recorded, no progress. The coordinator already runs this exact command
 	// in three other stages; running it once more is cheaper than a round trip
 	// and cannot be forgotten.
-	validationHeld := narrator.ranValidation && !narrator.validationFailed
-	validationReason := validationDetail(narrator)
+	// Integration is an independent gate over the exact final tree. Model
+	// termination labels and attempt-local narrator flags are useful history,
+	// not verification evidence: always run the repository suite here after a
+	// successful build. This also makes limit-reached-with-green-tests converge
+	// without trusting the model's prose.
+	validationHeld, validationReason := false, "the module does not build"
+	if compiles {
+		validationHeld, validationReason = revalidateAfterWrite(ctx, scope.worktree)
+	}
 	// A restore is a write, and the verdict has to describe the tree that
 	// exists.
 	//
@@ -1650,9 +1830,6 @@ func (execution *AgentExecution) Run(
 	// ended with "restored=true verified_revision=28c3375abe72" and "Final
 	// status: failed — the work was never verified" in the same record, about
 	// the same worktree.
-	if narrator.filesChangedSinceValidation || restoredFromCheckpoint {
-		validationHeld, validationReason = revalidateAfterWrite(ctx, scope.worktree)
-	}
 	verified := compiles && ledger.require(ctx, pipeline.StageIntegrationTests,
 		validationHeld, validationReason,
 		map[string]any{"command": "go test ./...", "attempts": attempts})
@@ -1750,9 +1927,11 @@ func (execution *AgentExecution) Run(
 	if bundle.Evidence == nil {
 		bundle.Evidence = map[string]any{}
 	}
-	bundle.Evidence["model_terminal_outcome"] = string(outcome.Kind)
-	bundle.Evidence["post_termination_coherence"] = postTerminationCoherenceEvidence(
+	coherence := postTerminationCoherenceEvidence(
 		outcome.Kind, producedTreeDigest(scope.worktree), compiles, verified, clean)
+	bundle.Evidence["worker_outcome"] = coherence["worker_outcome"]
+	bundle.Evidence["artifact_outcome"] = coherence["artifact_outcome"]
+	bundle.Evidence["post_termination_coherence"] = coherence
 	ledger.decide(ctx, pipeline.StageEvidenceBundle, bundle)
 	// A model may spend its final allowed round making a valid change and
 	// return limit-reached. The coordinator still builds, tests, and checks the
@@ -1787,11 +1966,13 @@ func (execution *AgentExecution) Run(
 	// accepts it, and that is not a judgement this run is entitled to make.
 	switch {
 	case clean && verified:
-		ledger.record(ctx, pipeline.StageHumanAcceptance, pipeline.StateBlocked,
-			"the work is ready and nobody has looked at it yet: acceptance is "+
-				"a person's decision and this run cannot make it", nil)
-		ledger.record(ctx, pipeline.StageDeliver, pipeline.StateBlocked,
-			"nothing is delivered before a person accepts it", nil)
+		acceptance, delivery := reviewableWorkDeliveryDecision(
+			compiledImplementation != nil,
+		)
+		ledger.record(ctx, pipeline.StageHumanAcceptance, acceptance.State,
+			acceptance.Detail, nil)
+		ledger.record(ctx, pipeline.StageDeliver, delivery.State,
+			delivery.Detail, nil)
 	case checkpoint.taken && verified:
 		// "Ready with advisories" is reserved for a run whose hard gates all
 		// held. Rung 6 said it while a hard property-test gate had failed and
@@ -1869,7 +2050,7 @@ func (execution *AgentExecution) Run(
 		recoverable := providerCircuit.Open &&
 			providerCircuit.Disposition == circuitRecoveryRequired
 		finished = execution.finaliseNonTerminalRun(
-			ctx, scope, taskID, compiles && verified, recoverable,
+			ctx, scope, taskID, runID, compiles && verified, recoverable,
 			finished.Reason)
 	}
 
@@ -1932,6 +2113,32 @@ func initialTaskPlanSteps(steps []agentloop.PlanStep) []agentloop.PlanStep {
 		initial[index].CompletionTools = writeToolsFor(agentloop.StepKindEdit)
 	}
 	return initial
+}
+
+func executionStepsFromCompiledPlan(plan planning.CompiledPlan) []agentloop.PlanStep {
+	steps := make([]agentloop.PlanStep, 0, len(plan.Units)+1)
+	behaviorIDs := make([]string, 0, len(plan.Implementation.BehaviorUnits))
+	for _, behavior := range plan.Implementation.BehaviorUnits {
+		behaviorIDs = append(behaviorIDs, behavior.ID)
+	}
+	sort.Strings(behaviorIDs)
+	bindingInstruction := ""
+	if len(behaviorIDs) > 0 {
+		bindingInstruction = "; across production declarations bind each reviewed behavior unit exactly once with //codeflux:behavior-unit <id>: " + strings.Join(behaviorIDs, ", ")
+	}
+	for index, unit := range plan.Units {
+		summary := fmt.Sprintf("Implement %s under reviewed adaptive plan %s revision %d", unit.Path, plan.GraphID, plan.GraphRevision)
+		if unit.Role == planning.FileProductionSource {
+			summary += bindingInstruction
+		}
+		steps = append(steps, agentloop.PlanStep{
+			ID: fmt.Sprintf("compiled-%02d-%s", index+1, unit.ID), Kind: agentloop.StepKindEdit,
+			SummaryRedacted: summary,
+			State:           agentloop.StepPending, MaterialEdit: true, ValidationRequired: true,
+			ExpectedFiles: []string{unit.Path}, CompletionTools: writeToolsFor(agentloop.StepKindEdit),
+		})
+	}
+	return append(steps, agentloop.PlanStep{ID: "verify", Kind: agentloop.StepKindTest, SummaryRedacted: "Run the reviewed repository tests", State: agentloop.StepPending, ValidationRequired: true, CompletionTools: []executor.ToolName{executor.ToolTest}})
 }
 
 // retryUnchangedLimitedAttempt separates a model loop that completed no work
@@ -2039,6 +2246,11 @@ type agentScope struct {
 	worktree       string
 	revision       string
 	requirement    string
+	// compiledPlan is the independently reviewed semantic handoff, when this
+	// run was compiled from adaptive planning. It lets post-synthesis contract
+	// enrichment retain exact execution/obligation/verification identities
+	// instead of rediscovering identity from source prose.
+	compiledPlan *planning.CompiledPlan
 	// riskLevel is the risk the task already carries.
 	//
 	// The requirement is analysed again here to plan the work, and that
@@ -2138,12 +2350,14 @@ func agentLoopLimits(maximumCost providers.ExactAmount) agentloop.LoopLimits {
 	return agentloop.LoopLimits{
 		MaximumRounds: 8, MaximumToolCalls: 24, MaximumToolCallsPerRound: 4,
 		MaximumTokens: 600000, MaximumTokensPerRound: 150000,
-		MaximumWallClock: 3 * time.Minute, MaximumCost: maximumCost,
+		MaximumWallClock: agentLoopWallClock, MaximumCost: maximumCost,
 		MaximumIdenticalFailures: 3, MaximumContextItems: 20,
 		MaximumFactualEvents: 40, MaximumContextBytes: 400000,
 		MaximumResultBytes: 60000,
 	}
 }
+
+const agentLoopWallClock = 3 * time.Minute
 
 // worktreeContextItems seeds the first round with what the worktree holds.
 func worktreeContextItems(worktree string) []agentloop.RepositoryContextItem {
@@ -2211,8 +2425,12 @@ func buildAgentExecution(
 			return nil, nil
 		}
 		style := settings.CodeStyle
+		promptAudit, auditErr := codexmodel.PromptAuditFromEnvironment()
+		if auditErr != nil {
+			return nil, auditErr
+		}
 		buildNamed = func(name string) (agentloop.FixedModel, error) {
-			return newDefaultAgentModel(key, name, style)
+			return newDefaultAgentModelWithAudit(key, name, style, promptAudit)
 		}
 		built, err := buildNamed(settings.FirstRung())
 		if err != nil {
@@ -2269,7 +2487,16 @@ func newDefaultAgentModel(
 	named string,
 	style string,
 ) (agentloop.FixedModel, error) {
-	return newDefaultAgentModelWithTimeout(key, named, style, 0)
+	return newDefaultAgentModelWithTimeoutAndAudit(key, named, style, 0, nil)
+}
+
+func newDefaultAgentModelWithAudit(
+	key string,
+	named string,
+	style string,
+	audit *codexmodel.PromptAudit,
+) (agentloop.FixedModel, error) {
+	return newDefaultAgentModelWithTimeoutAndAudit(key, named, style, 0, audit)
 }
 
 // newDefaultAgentModelWithTimeout builds the same model with a caller-owned
@@ -2280,6 +2507,16 @@ func newDefaultAgentModelWithTimeout(
 	style string,
 	timeout time.Duration,
 ) (agentloop.FixedModel, error) {
+	return newDefaultAgentModelWithTimeoutAndAudit(key, named, style, timeout, nil)
+}
+
+func newDefaultAgentModelWithTimeoutAndAudit(
+	key string,
+	named string,
+	style string,
+	timeout time.Duration,
+	audit *codexmodel.PromptAudit,
+) (agentloop.FixedModel, error) {
 	rung, err := pipeline.ParseRung(named)
 	if err != nil {
 		return nil, err
@@ -2288,6 +2525,7 @@ func newDefaultAgentModelWithTimeout(
 		return codexmodel.New(codexmodel.Options{
 			Model: rung.Model, Effort: rung.Effort,
 			StyleDirective: styleDirectiveFor(style), Timeout: timeout,
+			PromptAudit: audit,
 		})
 	}
 	perMillionCents := func(cents int64) providers.ExactAmount {
@@ -2417,6 +2655,22 @@ func adoptDurablePlanSteps(
 			"dropped: %s", len(unmapped), strings.Join(unmapped, ", "))
 	}
 	return adopted
+}
+
+// refreshDurablePlanSteps preserves the durable identities adopted before the
+// attempt loop. Rebuilding from file names creates new local IDs, which cannot
+// be attributed to the recorded plan and are consequently all dropped.
+func refreshDurablePlanSteps(worktree string, steps []agentloop.PlanStep) []agentloop.PlanStep {
+	refreshed := append([]agentloop.PlanStep(nil), steps...)
+	for index := range refreshed {
+		step := &refreshed[index]
+		if len(step.ExpectedFiles) != 1 || !step.MaterialEdit {
+			continue
+		}
+		step.Kind = writeStepKindFor(worktree, step.ExpectedFiles[0])
+		step.CompletionTools = writeToolsFor(step.Kind)
+	}
+	return refreshed
 }
 
 // pricedModel is a model that declares what it charges.
@@ -2566,23 +2820,34 @@ func validationDetail(narrator *narratingExecutor) string {
 }
 
 // postTerminationCoherenceEvidence makes model termination and candidate
-// coherence separate facts. In particular, limit-reached is never interpreted
-// as success: only the exact post-terminal tree plus independent compilation,
-// plan-bound verification, and a clean hard-gate bundle may make it reviewable.
+// coherence separate facts. No worker label, including implementation-complete
+// or limit-reached, determines artifact readiness: only the exact post-terminal
+// tree plus independent compilation, plan-bound verification, and a clean
+// hard-gate bundle may make it reviewable.
 func postTerminationCoherenceEvidence(
 	kind agentloop.OutcomeKind,
 	treeDigest string,
 	compiles, verified, clean bool,
 ) map[string]any {
-	limitReached := kind == agentloop.OutcomeLimitReached
+	coherent := len(treeDigest) == 64 && compiles && verified && clean
+	artifactOutcome := "not-review-ready"
+	candidateState := "open"
+	if coherent {
+		artifactOutcome = "review-ready"
+		candidateState = "certified-candidate-frozen"
+	}
 	return map[string]any{
-		"policy":                    "post-terminal-coherence-v1",
-		"applicable":                limitReached,
+		"policy":                    "post-terminal-coherence-v2",
+		"applicable":                true,
+		"worker_outcome":            string(kind),
+		"artifact_outcome":          artifactOutcome,
+		"candidate_state":           candidateState,
 		"current_tree_digest":       treeDigest,
 		"compilation_passed":        compiles,
 		"verification_passed":       verified,
 		"hard_gate_bundle_clean":    clean,
-		"coherent_for_human_review": limitReached && treeDigest != "" && compiles && verified && clean,
+		"coherent_for_human_review": coherent,
+		"review_state_model":        "task awaiting-review freezes the artifact; run validating means its terminal human decision is still pending, and that decision resolves both atomically",
 		"rule":                      "a model limit cannot imply completion; only the post-terminal current tree, plan-bound validation, and clean hard-gate bundle may establish review coherence",
 	}
 }
@@ -2629,6 +2894,93 @@ func (execution *AgentExecution) assemble(
 		message = err.Error()
 	}
 	return errors.New(message)
+}
+
+// assembleExactTree rebuilds the final candidate and proves that the build
+// observed the same produced bytes before and after it ran. Build artifacts
+// are excluded by ProducedTreeSHA256; a changed digest therefore means source
+// or another retained candidate input changed underneath certification.
+func (execution *AgentExecution) assembleExactTree(
+	ctx context.Context,
+	worktree string,
+) error {
+	return assembleStableProducedTree(worktree, func() error {
+		return execution.assemble(ctx, worktree)
+	})
+}
+
+func assembleStableProducedTree(worktree string, assemble func() error) error {
+	before, err := workspace.ProducedTreeSHA256(worktree)
+	if err != nil || len(before) != 64 {
+		if err == nil {
+			err = errors.New("produced tree digest is not a full sha256")
+		}
+		return fmt.Errorf("identify tree before final assembly: %w", err)
+	}
+	assembled := assemble()
+	after, err := workspace.ProducedTreeSHA256(worktree)
+	if err != nil || len(after) != 64 {
+		if err == nil {
+			err = errors.New("produced tree digest is not a full sha256")
+		}
+		return fmt.Errorf("identify tree after final assembly: %w", err)
+	}
+	if before != after {
+		return fmt.Errorf(
+			"produced tree changed during final assembly: before %s, after %s",
+			before, after,
+		)
+	}
+	return assembled
+}
+
+// allPlanStepsValidated identifies the only safe zero-model resume: the
+// durable run binding contains exactly the steps this execution adopted and
+// every one already carries validated state. Any read error, stale/missing
+// step, extra step, or weaker state falls back to the ordinary loop.
+func (execution *AgentExecution) allPlanStepsValidated(
+	ctx context.Context,
+	runID domain.RunID,
+	steps []agentloop.PlanStep,
+) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	statuses, err := execution.repositories.ListPlanStepStates(ctx, runID)
+	if err != nil {
+		return false
+	}
+	return exactValidatedStepSet(runID, steps, statuses)
+}
+
+func exactValidatedStepSet(
+	runID domain.RunID,
+	steps []agentloop.PlanStep,
+	statuses []storage.PlanStepStatus,
+) bool {
+	if len(steps) == 0 || len(statuses) != len(steps) {
+		return false
+	}
+	expected := make(map[string]struct{}, len(steps))
+	for _, step := range steps {
+		if step.ID == "" {
+			return false
+		}
+		expected[step.ID] = struct{}{}
+	}
+	if len(expected) != len(steps) {
+		return false
+	}
+	for _, status := range statuses {
+		if status.RunID != runID || status.State != storage.PlanStepValidated {
+			return false
+		}
+		if _, ok := expected[status.PlanStepID]; !ok {
+			return false
+		}
+		delete(expected, status.PlanStepID)
+	}
+	return len(expected) == 0
 }
 
 // assemblyDetail says what the compiler found, for the record.
@@ -2723,8 +3075,8 @@ func decompositionGaps(
 func decompositionDetail(uncovered, unasked []string) string {
 	switch {
 	case len(uncovered) == 0 && len(unasked) == 0:
-		return "every file the request named is covered by a step, and no " +
-			"step writes a file the request did not ask for"
+		return "every explicit path is covered, and every inferred path belongs " +
+			"to the validated plan layout"
 	case len(unasked) == 0:
 		return "the request named files no step will write: " +
 			strings.Join(uncovered, ", ")

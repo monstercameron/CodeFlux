@@ -70,13 +70,32 @@ func declarationsWithoutSemanticDocumentation(
 	documented := documentedDeclarationNames(worktree, functions)
 	var missing []string
 	for _, function := range functions {
-		if !needsDeclaredSemanticContract(function) || documented[function.Name] {
+		if !needsRegistrableSemanticContract(function) || documented[function.Name] {
 			continue
 		}
 		missing = append(missing, function.Name)
 	}
 	sort.Strings(missing)
 	return missing
+}
+
+// needsRegistrableSemanticContract is the single identity boundary shared by
+// deterministic documentation and registration. Classification comes first:
+// a leaf is an atom and a declaration with produced callees is a molecule.
+// Only then does the existing admission policy decide whether that classified
+// declaration belongs in the durable registry.
+//
+// Keeping this here prevents the R36 split in which the atom stage named
+// editDistance and readBlocks, contract enrichment documented run, and neither
+// registry stage could persist the declarations it had actually classified.
+func needsRegistrableSemanticContract(function producedFunction) bool {
+	if isTestScaffolding(function) || function.Name == "main" || function.Name == "init" {
+		return false
+	}
+	if len(function.Calls) == 0 {
+		return worthAdmitting(function)
+	}
+	return true
 }
 
 func documentedDeclarationNames(

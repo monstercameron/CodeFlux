@@ -350,12 +350,33 @@ func (flight preventiveLessonPreflight) contextItemsForSurface(
 	}
 	var body strings.Builder
 	fmt.Fprintf(&body, "Memory exposure surface: %s. Purpose: %s.\n", surface, policy.Purpose)
-	body.WriteString("Preventive constraints learned from deterministic validation or tool refusals in earlier runs follow. These are exact classifier outputs, not agent explanations or arbitrary stored observations. Apply each relevant constraint before the first write; current requirements and verification remain authoritative.\n\n")
+	body.WriteString("Preventive constraints learned from deterministic validation or tool refusals in earlier runs follow. Planning receives a bounded contract-level projection; implementation and repair receive the full construction rule. Current requirements and verification remain authoritative.\n\n")
 	for _, lesson := range selected {
-		fmt.Fprintf(&body, "- %s (memory revision %s)\n", lesson.Statement, lesson.Revision)
+		statement := lesson.Statement
+		if surface == memorySurfacePlanning {
+			statement = planningLessonProjection(statement)
+		}
+		fmt.Fprintf(&body, "- %s (memory revision %s)\n", statement, lesson.Revision)
 	}
 	return []agentloop.RepositoryContextItem{
 		agentContextItem("verified-preventive-constraints/"+string(surface), body.String()),
+	}
+}
+
+func planningLessonProjection(statement string) string {
+	_, key, _, ok := preventiveLessonOrigin(strings.TrimSpace(statement))
+	if !ok {
+		return statement
+	}
+	switch key {
+	case "command-error-exit":
+		return "A command's success output and its missing or malformed input failure status/channel are distinct observable boundaries; include both when the requested interface admits them."
+	case "bounded-combinatorial-search":
+		return "Constrained enumeration may have an exponential state space; preserve the exact constraints and the input dimension that governs search cost in the task contracts."
+	case "command-capability-injection":
+		return "Preserve only the input and output capabilities the requested command actually uses; do not invent a stream boundary for argv-only input."
+	default:
+		return statement
 	}
 }
 
@@ -424,8 +445,12 @@ func preventivePreseedApplicable(lesson storage.ProjectLesson, focus string) boo
 	switch key {
 	case "multi-file-first-action":
 		return has("multi-file", "multiple files", "more than one file", "package and command", "across packages", "real import", "cmd/", "internal/")
-	case "command-error-exit", "command-capability-injection":
+	case "command-error-exit":
 		return has("command", "standard input", "standard output", "stdin", "stdout", "reader", "writer")
+	case "command-capability-injection":
+		// argv-only commands need an output boundary, not a fictional input
+		// reader. Admit stream capability advice only when the task has a stream.
+		return has("standard input", "standard output", "stdin", "stdout", "reader", "writer", "stream")
 	case "checked-integer-arithmetic":
 		return has("integer", "int64", "uint64", "rational", "fraction", "arithmetic", "overflow", "underflow", "sum", "total", "mean", "average", "aggregate", "accumulate", "coefficient", "floating point", "linear system", "linear equation", "fibonacci", "factorial", "mathematical sequence", "combinatorial count", "matrix exponentiation", "repeated squaring")
 	case "protocol-preconditions":
@@ -443,7 +468,7 @@ func preventivePreseedApplicable(lesson storage.ProjectLesson, focus string) boo
 	case "semantic-equivalence-tests":
 		return has("equivalent", "equivalence", "alpha", "binder", "bound variable", "lambda calculus", "capture", "canonical", "unordered", "generated identifier", "fresh name")
 	case "bounded-combinatorial-search":
-		return has("constraint satisfaction", "satisfiability", "sat solver", "cnf", "dpll", "backtracking", "combinatorial search", "assignment", "state space")
+		return has("constraint satisfaction", "satisfiability", "sat solver", "cnf", "dpll", "backtracking", "combinatorial search", "assignment", "state space", "arrangements", "placements", "no two", "pairwise constraint", "constrained space")
 	case "language-evaluation-semantics":
 		return has("lisp", "scheme", "interpreter", "language evaluator", "special form", "lambda", "lexical environment", "closure", "unbound name", "arity")
 	case "automata-construction-semantics":
@@ -468,7 +493,14 @@ func (flight preventiveLessonPreflight) evidence() map[string]any {
 func (flight preventiveLessonPreflight) evidenceForSurface(
 	surface llmMemorySurface, focus string,
 ) map[string]any {
-	evidence := flight.evidenceWithPresented(flight.selectedForSurface(surface, focus))
+	selected := flight.selectedForSurface(surface, focus)
+	if surface == memorySurfacePlanning {
+		selected = append([]storage.ProjectLesson(nil), selected...)
+		for index := range selected {
+			selected[index].Statement = planningLessonProjection(selected[index].Statement)
+		}
+	}
+	evidence := flight.evidenceWithPresented(selected)
 	evidence["selection_surface"] = string(surface)
 	evidence["selection_focus_bytes"] = len(strings.TrimSpace(focus))
 	return evidence

@@ -44,7 +44,7 @@ func TestDecompositionDelegatedLayoutIsNotInventedWork(t *testing.T) {
 			"as unasked", unasked)
 	}
 	if detail := decompositionDetail(uncovered, unasked); !strings.Contains(
-		detail, "no step writes a file the request did not ask for") {
+		detail, "every inferred path belongs to the validated plan layout") {
 		t.Errorf("the recorded detail should read as a pass, got %q", detail)
 	}
 }

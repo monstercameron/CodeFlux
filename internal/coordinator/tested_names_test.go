@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -523,6 +524,31 @@ func readEntries(input io.Reader) ([]string, error) {
 		}
 	}
 	t.Fatalf("reader-backed JSON decoder was omitted: %v", boundaries)
+}
+
+func TestPIPE014_ScannerAndAtoiRunIsAFuzzBoundary(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/scannerboundary\n\ngo 1.26.0\n",
+		"main.go": `package main
+import (
+	"bufio"
+	"io"
+	"strconv"
+)
+func run(input io.Reader) error {
+	scanner := bufio.NewScanner(input)
+	for scanner.Scan() { if _, err := strconv.Atoi(scanner.Text()); err != nil { return err } }
+	return scanner.Err()
+}
+`,
+	})
+	boundaries, err := decodingBoundaries(worktree)
+	if err != nil {
+		t.Fatalf("enumerating boundaries: %v", err)
+	}
+	if !slices.Contains(boundaries, "run") {
+		t.Fatalf("scanner/Atoi CLI decoder was omitted: %v", boundaries)
+	}
 }
 
 // TestPIPE015_ControlTestsAreEstablishedPerBranchingFunction covers PIPE-015.

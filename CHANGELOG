@@ -50,6 +50,17 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260813-001
+Commit: pending
+Date: 2026-08-13
+Type: CHECKPOINT -- explicitly authorized collapse of the current integrated work
+Request-or-TODO: User instruction: "go ahead and remove all the older artifacts" after authorizing the complete current source state as a checkpoint.
+Outcome: Preserves the integrated adaptive-planning, semantic/evidence soundness, lifecycle/finalization, provider-accounting, and exact stage-correction work. Historical generated artifacts were removed while the latest R101 ladder artifact was retained outside version control.
+Affected-behavior: Planning frontiers and provider evidence are durably bound; candidate/report tree identity and lifecycle recovery are stricter; verifier evidence is more truthful; immutable exact-tree stage evaluations and root-only smart send-backs can avoid replaying unrelated stages; certified candidates reject further autonomous mutation.
+Compatibility-or-migration: Adds SQLite migrations 48 through 55. Existing databases migrate forward through the embedded ordered catalog. No generated artifact or executable is committed.
+Verification: Pending final checkpoint verification: generation checks, focused pipeline/storage/coordinator suites, repository compile/vet, diff hygiene, and staged-content inspection.
+Dev-Log: DL-20260813-002
+
 Change-ID: CL-20260810-006
 Commit: deliberately not back-filled -- see Outcome
 Date: 2026-08-10

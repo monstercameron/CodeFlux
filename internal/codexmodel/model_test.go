@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +17,53 @@ import (
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/providers"
 )
+
+func TestCancelledCodexTurnDoesNotWaitForDescendantHeldPipes(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the retained descendant-pipe stall was observed on Windows")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "main.go")
+	binary := filepath.Join(root, "codex-hang-fixture")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if err := os.WriteFile(source, []byte(`package main
+import (
+	"os"
+	"os/exec"
+	"time"
+)
+func main() {
+	child := exec.Command("powershell", "-NoProfile", "-Command", "Start-Sleep -Milliseconds 3000")
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
+	_ = child.Start()
+	time.Sleep(3 * time.Second)
+}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.CommandContext(
+		t.Context(), "go", "build", "-o", binary, source,
+	).Run(); err != nil {
+		t.Fatal(err)
+	}
+	model, err := New(Options{
+		Executable: binary, Model: "fixture", Timeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err = model.ObserveThink(t.Context(), agent.ModelInput{TaskGoal: "stop"})
+	if err == nil {
+		t.Fatal("cancelled Codex fixture unexpectedly completed")
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("cancelled Codex turn waited %s for a descendant-held pipe", elapsed)
+	}
+}
 
 func TestWorkingSchemaRestrictsToolsToCodeFluxDeclarations(t *testing.T) {
 	schema, structured, err := outputSchema(agent.ModelInput{
@@ -40,6 +90,60 @@ func TestWorkingSchemaRestrictsToolsToCodeFluxDeclarations(t *testing.T) {
 	}
 }
 
+func TestPlanningPromptOmitsImplementationOnlyStyle(t *testing.T) {
+	model := &Model{options: Options{StyleDirective: "Use apply-patch. Add BenchmarkName and call b.ReportAllocs. Never use go run."}}
+	prompt, err := model.prompt(agent.ModelInput{
+		TaskGoal: "decompose this",
+		StructuredOutput: &providers.StructuredOutputRequirement{
+			Name: "plan", Strict: true, Schema: json.RawMessage(`{"type":"object"}`),
+		},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"apply-patch", "BenchmarkName", "ReportAllocs", "go run"} {
+		if strings.Contains(string(prompt), forbidden) {
+			t.Errorf("structured planning prompt contains implementation rule %q", forbidden)
+		}
+	}
+	working, err := model.prompt(agent.ModelInput{TaskGoal: "implement this"}, false)
+	if err != nil || !strings.Contains(string(working), "BenchmarkName") {
+		t.Fatalf("working prompt lost repository style: err=%v prompt=%s", err, working)
+	}
+}
+
+func TestPromptProvenanceBindsExactPromptSchemaReplyAndReplaySource(t *testing.T) {
+	model := &Model{options: Options{Model: "fixture", Effort: "low"}, audit: &PromptAudit{Directory: t.TempDir()}}
+	turn := model.withPromptProvenance(agent.ModelTurn{}, []byte("prompt"), []byte("schema"), []byte("reply"), []byte("event"), strings.Repeat("a", 64), "prompt-audit-replay")
+	p := turn.PromptProvenance
+	if p.ProviderPromptSHA256 != strings.Repeat("a", 64) ||
+		len(p.ReplayPromptSHA256) != 64 || len(p.SchemaSHA256) != 64 ||
+		len(p.ReplySHA256) != 64 || len(p.CaptureKey) != 64 ||
+		p.Source != "prompt-audit-replay" || p.Effort != "low" {
+		t.Fatalf("prompt provenance = %+v", p)
+	}
+}
+
+func TestWorkingSchemaRejectsContextOnlyPatchProposals(t *testing.T) {
+	schema, structured, err := outputSchema(agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
+			State: agent.StepPending, MaterialEdit: true,
+			ExpectedFiles:   []string{"main.go"},
+			CompletionTools: []executor.ToolName{executor.ToolApplyPatch},
+		}}},
+		ApprovedTools: []providers.ToolDeclaration{{
+			Name:        string(executor.ToolApplyPatch),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"patch":{"type":"string"}},"required":["path","patch"]}`),
+		}},
+	})
+	if err != nil || structured {
+		t.Fatalf("working schema = structured %t, err %v", structured, err)
+	}
+	if !strings.Contains(string(schema), `"pattern":"(?m)^[+-]"`) {
+		t.Fatalf("patch schema permits an actionless proposal: %s", schema)
+	}
+}
+
 func TestWorkingSchemaOmitsToolsNoOpenStepCanExecute(t *testing.T) {
 	input := agent.ModelInput{
 		Plan: agent.PlanProjection{Steps: []agent.PlanStep{{
@@ -57,7 +161,7 @@ func TestWorkingSchemaOmitsToolsNoOpenStepCanExecute(t *testing.T) {
 	}
 }
 
-func TestAvailableToolsWithholdsValidationUntilMaterialEditsLand(t *testing.T) {
+func TestAvailableToolsOffersFocusedValidationBetweenMaterialEdits(t *testing.T) {
 	input := agent.ModelInput{
 		Plan: agent.PlanProjection{Steps: []agent.PlanStep{
 			{State: agent.StepPending, MaterialEdit: true,
@@ -71,8 +175,29 @@ func TestAvailableToolsWithholdsValidationUntilMaterialEditsLand(t *testing.T) {
 		},
 	}
 	tools := availableTools(input)
-	if len(tools) != 1 || tools[0].Name != string(executor.ToolApplyEdit) {
-		t.Fatalf("available tools = %+v, want only the material edit tool", tools)
+	if len(tools) != 2 ||
+		tools[0].Name != string(executor.ToolApplyEdit) ||
+		tools[1].Name != string(executor.ToolTest) {
+		t.Fatalf("available tools = %+v, want material edit and focused validation", tools)
+	}
+}
+
+func TestMaterialWorkStillWithholdsUnrelatedNonValidationTools(t *testing.T) {
+	input := agent.ModelInput{
+		Plan: agent.PlanProjection{Steps: []agent.PlanStep{
+			{State: agent.StepPending, MaterialEdit: true,
+				CompletionTools: []executor.ToolName{executor.ToolApplyPatch}},
+			{State: agent.StepPending,
+				CompletionTools: []executor.ToolName{executor.ToolListDirectory}},
+		}},
+		ApprovedTools: []providers.ToolDeclaration{
+			{Name: string(executor.ToolApplyPatch), InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: string(executor.ToolListDirectory), InputSchema: json.RawMessage(`{"type":"object"}`)},
+		},
+	}
+	tools := availableTools(input)
+	if len(tools) != 1 || tools[0].Name != string(executor.ToolApplyPatch) {
+		t.Fatalf("available tools = %+v, want only material work", tools)
 	}
 }
 
@@ -188,10 +313,11 @@ func TestWorkingDecisionBindsAPathScopedToolToItsPlanStep(t *testing.T) {
 func TestUsageComesFromCompletedCodexEvent(t *testing.T) {
 	usage, completed := usageFromJSONL([]byte(strings.Join([]string{
 		`{"type":"turn.started"}`,
-		`{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":80,"output_tokens":14}}`,
+		`{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":80,"output_tokens":14,"reasoning_output_tokens":6}}`,
 	}, "\n")))
 	if !completed || !usage.Known || usage.Source != providers.UsageSourceProvider ||
-		usage.InputTokens != 120 || usage.CachedInputTokens != 80 || usage.OutputTokens != 14 {
+		usage.InputTokens != 120 || usage.CachedInputTokens != 80 ||
+		usage.OutputTokens != 14 || usage.ReasoningTokens != 6 {
 		t.Fatalf("completed=%v usage=%+v", completed, usage)
 	}
 }

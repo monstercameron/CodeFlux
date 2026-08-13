@@ -22,6 +22,7 @@ import (
 	"time"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/codexmodel"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/fingerprint"
 	"codeflux.dev/codeflux/internal/pipeline"
@@ -604,8 +605,9 @@ func ladderRungs() []generatedProgram {
 				"the value that key had in that version, or the word absent. " +
 				"Setting a key must not change any earlier version. Print nothing " +
 				"else.",
-			stdin:    "set a 1\nset b 2\nset a 3\nget 1 a\nget 2 a\nget 3 a\nget 1 b\n",
-			expected: "1\n2\n3\n1\n1\n3\nabsent",
+			stdin:           "set a 1\nset b 2\nset a 3\nget 1 a\nget 2 a\nget 3 a\nget 1 b\n",
+			expected:        "1\n2\n3\n1\n1\n3\nabsent",
+			emptyInputValid: true,
 		},
 		{
 			name: "33 searches a large constrained space",
@@ -5678,19 +5680,25 @@ type ladder struct {
 	// the same decision (CODEFLUX_ENGINE_FRONTEND).
 	observable engineFrontendRequest
 	// What the ladder accumulated, for the account at the end.
-	rungs    int
-	searched int
-	offered  int
-	names    []string
+	rungs       int
+	searched    int
+	offered     int
+	names       []string
+	promptAudit *codexmodel.PromptAudit
 }
 
 // startLadder reads the mode and, when it is shared, opens the one project.
 func startLadder(t *testing.T, key string) *ladder {
 	t.Helper()
+	promptAudit, err := codexmodel.PromptAuditFromEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := &ladder{
-		key:    key,
-		shared: strings.EqualFold(strings.TrimSpace(os.Getenv("CODEFLUX_LADDER")), "shared"),
-		strict: os.Getenv("CODEFLUX_LADDER_STRICT") != "",
+		key:         key,
+		shared:      strings.EqualFold(strings.TrimSpace(os.Getenv("CODEFLUX_LADDER")), "shared"),
+		strict:      os.Getenv("CODEFLUX_LADDER_STRICT") != "",
+		promptAudit: promptAudit,
 	}
 	// The whole ladder is watchable in a browser, not only its log lines
 	// (CODEFLUX_ENGINE_FRONTEND). The claim is taken here, before any fixture
@@ -5786,10 +5794,48 @@ func validateRetainedLadderRoot(base, named string) (string, error) {
 const ladderModelRequestTimeout = 90 * time.Second
 
 func (run *ladder) models() func(string) (agentloop.FixedModel, error) {
+	return run.modelsWith(newDefaultAgentModelWithTimeoutAndAudit)
+}
+
+type ladderModelBuilder func(
+	string, string, string, time.Duration, *codexmodel.PromptAudit,
+) (agentloop.FixedModel, error)
+
+func (run *ladder) modelsWith(
+	build ladderModelBuilder,
+) func(string) (agentloop.FixedModel, error) {
 	style := pipeline.DefaultSettings().CodeStyle
 	return func(named string) (agentloop.FixedModel, error) {
-		return newDefaultAgentModelWithTimeout(
-			run.key, named, style, ladderModelRequestTimeout)
+		return build(
+			run.key, named, style, ladderModelRequestTimeout, run.promptAudit)
+	}
+}
+
+func TestLadderModelFactoryCarriesTheSharedPromptAuditBoundary(t *testing.T) {
+	audit := &codexmodel.PromptAudit{Directory: t.TempDir(), MaximumNewTurns: 1}
+	run := &ladder{key: "fixture", promptAudit: audit}
+	called := false
+	factory := run.modelsWith(func(
+		key, named, style string,
+		timeout time.Duration,
+		got *codexmodel.PromptAudit,
+	) (agentloop.FixedModel, error) {
+		called = true
+		if key != "fixture" || named != "gpt-5.6-luna:low" || got != audit {
+			t.Fatalf("ladder factory lost audit boundary: key=%q model=%q audit=%p",
+				key, named, got)
+		}
+		if timeout != ladderModelRequestTimeout || style == "" {
+			t.Fatalf("ladder factory changed ordinary model settings: %s, %q",
+				timeout, style)
+		}
+		return &scriptedEngineModel{}, nil
+	})
+	if _, err := factory("gpt-5.6-luna:low"); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("ladder model builder was not called")
 	}
 }
 
@@ -6027,6 +6073,12 @@ type generatedProgram struct {
 	arguments   []string
 	stdin       string
 	expected    string
+	// emptyInputValid records the task's empty-stream semantics. Reading stdin
+	// is only a transport boundary: it does not by itself mean that zero
+	// records or commands are an error. Tasks that explicitly admit an empty
+	// collection set this so the hostile probe still checks termination and
+	// panic freedom without inventing a missing-input contract.
+	emptyInputValid bool
 	// minPackages is how many packages the work must be spread across,
 	// counting the command itself. Zero means the layout is not part of the
 	// requirement.
@@ -7339,10 +7391,10 @@ func (program generatedProgram) probeAdversarially(t *testing.T, binary string) 
 	t.Helper()
 	var findings []string
 	for _, hostile := range []hostileInput{
-		{name: "nothing at all", invalid: program.needsInput()},
+		{name: "nothing at all", invalid: program.emptyInputIsInvalid()},
 		{name: "unparseable text", arguments: []string{"!!!"},
 			stdin: "this is not the input you wanted\n", invalid: true},
-		{name: "empty but present", stdin: "\n", invalid: program.needsInput()},
+		{name: "empty but present", stdin: "\n", invalid: program.emptyInputIsInvalid()},
 		{name: "a very long line", arguments: []string{strings.Repeat("9", 4096)},
 			stdin: strings.Repeat("x ", 20000) + "\n", invalid: true},
 	} {
@@ -7358,9 +7410,27 @@ func (program generatedProgram) probeAdversarially(t *testing.T, binary string) 
 		filepath.Base(binary), strings.Join(findings, "\n  "))
 }
 
-// needsInput reports whether this program was given input at all.
-func (program generatedProgram) needsInput() bool {
-	return program.stdin != "" || len(program.arguments) > 0
+// emptyInputIsInvalid reports whether task intent makes an empty invocation an
+// error. The acceptance example establishes an input boundary; it does not
+// establish that the boundary must contain at least one item.
+func (program generatedProgram) emptyInputIsInvalid() bool {
+	usesInputBoundary := program.stdin != "" || len(program.arguments) > 0
+	return usesInputBoundary && !program.emptyInputValid
+}
+
+func TestEmptyInputValidityComesFromTaskIntent(t *testing.T) {
+	program := generatedProgram{
+		stdin:           "set key 1\n",
+		emptyInputValid: true,
+	}
+	if program.emptyInputIsInvalid() {
+		t.Error("a task that defines zero commands as a valid empty result was treated as missing required input")
+	}
+
+	program.emptyInputValid = false
+	if !program.emptyInputIsInvalid() {
+		t.Error("a task that requires a record was allowed to silently accept an empty stream")
+	}
 }
 
 // observeHostileRun runs one hostile input and reports what went wrong.

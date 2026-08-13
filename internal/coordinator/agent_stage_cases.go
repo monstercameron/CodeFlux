@@ -241,6 +241,9 @@ func casesForTypeUnfiltered(typeName string) []atomCase {
 				"input that cannot be parsed and must be refused", caseWrong},
 			{"a reader of invalid UTF-8 bytes",
 				"bytes that are not text at all", casePathological},
+			{"a reader with one more duplicate dependency record than the declared aggregate input limit",
+				"the total record bound must reject a duplicate-edge flood before storage or work grows without limit",
+				casePathological},
 		}
 	case typeName == "io.Writer":
 		return []atomCase{

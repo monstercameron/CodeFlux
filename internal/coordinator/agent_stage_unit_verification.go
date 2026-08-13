@@ -330,8 +330,9 @@ func checkFunctionCoverage(
 			strings.Join(result.Uncovered, ", ")), evidence)
 	}
 	return held(fmt.Sprintf(
-		"every one of the %d changed line(s) this run wrote is executed by a "+
-			"test", result.CoverableLines), evidence)
+		"100%% of the %d changed line(s) classified as coverable execute in a "+
+			"test; %d process-boundary line(s) are reported separately as excluded",
+		result.CoverableLines, len(result.Unreachable)), evidence)
 }
 
 // wholeModuleFunctionCoverage is the coverage measurement this stage used

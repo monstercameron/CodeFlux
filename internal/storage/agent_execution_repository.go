@@ -317,6 +317,11 @@ func (repositories *Repositories) GetLatestCompletionCandidateForTask(ctx contex
 		&value.AssumptionsJSON, &value.LimitationsJSON, &implemented, &validated,
 		&value.IdempotencyKey, &micros)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return CompletionCandidate{}, typedError(
+				ErrNotFound, "get latest completion candidate", err,
+			)
+		}
 		return CompletionCandidate{}, repositoryReadConstraint("get latest completion candidate", err)
 	}
 	value.ImplementationComplete, value.ValidationComplete = implemented != 0, validated != 0
@@ -605,6 +610,11 @@ func (repositories *Repositories) RecordPlanStepTransition(
 				errors.New("plan step transition is not permitted"),
 			)
 		}
+		if input.From == PlanStepInProgress && input.To == PlanStepValidated {
+			if err := authenticateDirectValidationTransition(ctx, transaction.sql, input); err != nil {
+				return err
+			}
+		}
 		var sequence uint64
 		if err := transaction.sql.QueryRowContext(
 			ctx,
@@ -868,7 +878,26 @@ func (repositories *Repositories) RecordPlanValidationAttributions(
 			if current == PlanStepValidated {
 				continue
 			}
-			if current != PlanStepImplemented {
+			if current == PlanStepPending {
+				var kind AgentPlanStepKind
+				if err := transaction.sql.QueryRowContext(ctx,
+					`SELECT step_kind FROM agent_plan_steps
+					 WHERE task_id = ? AND plan_revision = ? AND step_id = ?`,
+					input.TaskID, input.PlanRevision, stepID,
+				).Scan(&kind); err != nil {
+					return classify("read pending validation plan step", err)
+				}
+				if kind != StepKindTest && kind != StepKindBuild &&
+					kind != StepKindStaticAnalysis {
+					return typedError(
+						ErrConstraint, "validate attributed plan step",
+						fmt.Errorf(
+							"plan step %q is pending %s work, not executable validation",
+							stepID, kind,
+						),
+					)
+				}
+			} else if current != PlanStepImplemented {
 				return typedError(
 					ErrConstraint,
 					"validate attributed plan step",
@@ -885,6 +914,7 @@ func (repositories *Repositories) RecordPlanValidationAttributions(
 				transaction,
 				input,
 				stepID,
+				current,
 			); err != nil {
 				return err
 			}
@@ -1006,6 +1036,7 @@ func recordValidationStepTransitionTransaction(
 	transaction *Transaction,
 	input RecordPlanValidationAttributions,
 	stepID string,
+	from PlanStepState,
 ) error {
 	key := validationStepIdentity(input.IdempotencyKey+"/transition", stepID)
 	existing, found, err := findPlanStepTransition(
@@ -1019,13 +1050,14 @@ func recordValidationStepTransitionTransaction(
 	}
 	validationID := input.ValidationID
 	if found {
+		reason := validationStepTransitionReason(from)
 		if existing.TaskID != input.TaskID ||
 			existing.RunID != input.RunID ||
 			existing.PlanRevision != input.PlanRevision ||
 			existing.PlanStepID != stepID ||
-			existing.From != PlanStepImplemented ||
+			existing.From != from ||
 			existing.To != PlanStepValidated ||
-			existing.ReasonRedacted != "required validation passed" ||
+			existing.ReasonRedacted != reason ||
 			!existing.ModelRequestID.IsZero() ||
 			!sameValidationIDPointer(existing.ValidationID, &validationID) ||
 			existing.ToolRequestID != nil ||
@@ -1054,6 +1086,7 @@ func recordValidationStepTransitionTransaction(
 		"agent-validation-step/"+input.ValidationID.String(),
 		stepID,
 	)
+	reason := validationStepTransitionReason(from)
 	if _, err := transaction.sql.ExecContext(
 		ctx,
 		`INSERT INTO agent_plan_step_transitions (
@@ -1061,7 +1094,7 @@ func recordValidationStepTransitionTransaction(
 			from_state, to_state, reason_redacted, model_request_id,
 			validation_id, tool_request_id, idempotency_key,
 			created_at_unix_micros
-		) VALUES (?, ?, ?, ?, ?, ?, 'implemented', 'validated', ?, NULL, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'validated', ?, NULL, ?,
 		          NULL, ?, ?)`,
 		id,
 		input.TaskID,
@@ -1069,7 +1102,8 @@ func recordValidationStepTransitionTransaction(
 		input.PlanRevision,
 		stepID,
 		sequence,
-		"required validation passed",
+		from,
+		reason,
 		input.ValidationID,
 		key,
 		micros,
@@ -1077,6 +1111,13 @@ func recordValidationStepTransitionTransaction(
 		return repositoryWriteError("record validation plan step transition", err)
 	}
 	return nil
+}
+
+func validationStepTransitionReason(from PlanStepState) string {
+	if from == PlanStepPending {
+		return "required verification executed and passed"
+	}
+	return "required validation passed"
 }
 
 func validationStepIdentity(prefix, stepID string) string {
@@ -1247,6 +1288,26 @@ type TransitionRunToValidation struct {
 type TransitionedRunToValidation struct {
 	TaskRevision uint64
 	RunRevision  uint64
+}
+
+// TransitionRunToEnding is the atomic task/run disposition used when an
+// executing run cannot produce a completion candidate.
+type TransitionRunToEnding struct {
+	EventID              domain.EventID
+	TaskID               domain.TaskID
+	RunID                domain.RunID
+	ExpectedTaskRevision uint64
+	FromTaskState        domain.TaskState
+	ToTaskState          domain.TaskState
+	IdempotencyKey       string
+}
+
+// TransitionedRunToEnding reports the durable pair after disposition.
+type TransitionedRunToEnding struct {
+	TaskRevision uint64
+	RunRevision  uint64
+	TaskState    domain.TaskState
+	RunState     domain.RunState
 }
 
 // transitionRunStartingToRunning moves a run from "starting" to "running"
@@ -1487,6 +1548,165 @@ func (repositories *Repositories) TransitionRunToValidation(
 		return nil
 	})
 	return result, err
+}
+
+// TransitionRunToEnding atomically gives both the task and its owning run the
+// same non-completion disposition. A task-only transition leaves a durable run
+// claiming that work is still active after its worker has returned.
+func (repositories *Repositories) TransitionRunToEnding(
+	ctx context.Context,
+	input TransitionRunToEnding,
+) (TransitionedRunToEnding, error) {
+	switch {
+	case input.EventID.IsZero():
+		return TransitionedRunToEnding{}, errors.New("event ID must not be empty")
+	case input.TaskID.IsZero():
+		return TransitionedRunToEnding{}, errors.New("task ID must not be empty")
+	case input.RunID.IsZero():
+		return TransitionedRunToEnding{}, errors.New("run ID must not be empty")
+	}
+	if err := validateBounded(
+		"run ending transition idempotency key", input.IdempotencyKey, 255,
+	); err != nil {
+		return TransitionedRunToEnding{}, err
+	}
+	if err := domain.ValidateTaskTransition(domain.TaskTransition{
+		From: input.FromTaskState, To: input.ToTaskState,
+	}); err != nil {
+		return TransitionedRunToEnding{}, err
+	}
+	runEnding, err := runEndingForTaskEnding(input.ToTaskState)
+	if err != nil {
+		return TransitionedRunToEnding{}, err
+	}
+
+	var result TransitionedRunToEnding
+	err = repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		existing, found, err := findTaskEventByIdempotency(
+			ctx, transaction, input.TaskID, input.IdempotencyKey,
+		)
+		if err != nil {
+			return err
+		}
+		if found {
+			if existing.ID != input.EventID ||
+				existing.EventType != "task.state-transition" ||
+				!sameRunID(existing.RunID, &input.RunID) {
+				return typedError(
+					ErrConflict, "transition run to ending",
+					errors.New("idempotency key belongs to a different transition"),
+				)
+			}
+			return transaction.sql.QueryRowContext(ctx,
+				`SELECT task.revision, run.revision, task.state, run.state
+				 FROM tasks AS task JOIN runs AS run ON run.task_id = task.id
+				 WHERE task.id = ? AND run.id = ?`, input.TaskID, input.RunID,
+			).Scan(&result.TaskRevision, &result.RunRevision,
+				&result.TaskState, &result.RunState)
+		}
+
+		var currentRunState domain.RunState
+		var currentRunRevision uint64
+		if err := transaction.sql.QueryRowContext(ctx,
+			`SELECT state, revision FROM runs WHERE id = ? AND task_id = ?`,
+			input.RunID, input.TaskID,
+		).Scan(&currentRunState, &currentRunRevision); err != nil {
+			return classify("read run for ending transition", err)
+		}
+		path, err := runEndingTransitionPath(currentRunState, runEnding)
+		if err != nil {
+			return err
+		}
+		now, micros := repositories.timestamp()
+		payload, err := json.Marshal(map[string]any{
+			"from": input.FromTaskState, "to": input.ToTaskState,
+			"run_from": currentRunState, "run_to": runEnding,
+		})
+		if err != nil {
+			return err
+		}
+		if err := transitionTaskWithinAgentRecord(
+			ctx, transaction, input.TaskID, input.RunID,
+			input.ExpectedTaskRevision, input.FromTaskState, input.ToTaskState,
+			input.EventID, input.IdempotencyKey, string(payload), now, micros,
+		); err != nil {
+			return err
+		}
+		for _, next := range path {
+			if err := domain.ValidateRunTransition(currentRunState, next); err != nil {
+				return err
+			}
+			updated, err := transaction.sql.ExecContext(ctx,
+				`UPDATE runs
+				 SET state = ?, revision = revision + 1, updated_at_unix_micros = ?
+				 WHERE id = ? AND task_id = ? AND state = ? AND revision = ?`,
+				next, micros, input.RunID, input.TaskID,
+				currentRunState, currentRunRevision,
+			)
+			if err != nil {
+				return repositoryWriteError("transition run to ending", err)
+			}
+			if affected, _ := updated.RowsAffected(); affected != 1 {
+				return typedError(
+					ErrStaleRevision, "transition run to ending",
+					errors.New("run state or revision changed"),
+				)
+			}
+			currentRunState = next
+			currentRunRevision++
+		}
+		result = TransitionedRunToEnding{
+			TaskRevision: input.ExpectedTaskRevision + 1,
+			RunRevision:  currentRunRevision,
+			TaskState:    input.ToTaskState, RunState: currentRunState,
+		}
+		return nil
+	})
+	return result, err
+}
+
+func runEndingForTaskEnding(ending domain.TaskState) (domain.RunState, error) {
+	switch ending {
+	case domain.TaskStatePaused:
+		return domain.RunStatePaused, nil
+	case domain.TaskStateFailed:
+		return domain.RunStateFailed, nil
+	case domain.TaskStateRecoveryRequired:
+		return domain.RunStateRecoveryRequired, nil
+	default:
+		return "", fmt.Errorf("task state %q is not a run ending", ending)
+	}
+}
+
+func runEndingTransitionPath(
+	from, to domain.RunState,
+) ([]domain.RunState, error) {
+	if to == domain.RunStatePaused {
+		switch from {
+		case domain.RunStateStarting:
+			return []domain.RunState{
+				domain.RunStateRunning, domain.RunStatePausing, domain.RunStatePaused,
+			}, nil
+		case domain.RunStateRunning:
+			return []domain.RunState{domain.RunStatePausing, domain.RunStatePaused}, nil
+		case domain.RunStateValidating:
+			return []domain.RunState{
+				domain.RunStateRunning, domain.RunStatePausing, domain.RunStatePaused,
+			}, nil
+		case domain.RunStatePausing:
+			return []domain.RunState{domain.RunStatePaused}, nil
+		}
+	} else {
+		switch from {
+		case domain.RunStateStarting, domain.RunStateRunning,
+			domain.RunStatePausing, domain.RunStateValidating:
+			return []domain.RunState{to}, nil
+		}
+	}
+	return nil, typedError(
+		ErrConstraint, "transition run to ending",
+		fmt.Errorf("run cannot move from %q to %q", from, to),
+	)
 }
 
 // RecordCompletionCandidate atomically creates the candidate and its task
@@ -1799,15 +2019,72 @@ func validPlanStepTransition(from, to PlanStepState) bool {
 	case PlanStepPending:
 		return to == PlanStepInProgress || to == PlanStepSkipped
 	case PlanStepInProgress:
-		return to == PlanStepImplemented || to == PlanStepFailed
+		return to == PlanStepImplemented || to == PlanStepValidated || to == PlanStepFailed
 	case PlanStepImplemented:
 		return to == PlanStepValidated || to == PlanStepFailed ||
 			to == PlanStepInProgress
 	case PlanStepFailed:
 		return to == PlanStepInProgress || to == PlanStepSkipped
+	case PlanStepValidated:
+		// A later material edit bound to this step invalidates the validation
+		// evidence without erasing it. The new bytes are implemented, not
+		// validated, until the prescribed validation tool succeeds again.
+		return to == PlanStepImplemented
 	default:
 		return false
 	}
+}
+
+func authenticateDirectValidationTransition(
+	ctx context.Context, queries queryRower, input RecordPlanStepTransition,
+) error {
+	if input.ToolRequestID == nil || input.ModelRequestID.IsZero() || input.ValidationID != nil {
+		return typedError(ErrConstraint, "record plan step transition",
+			errors.New("direct validation requires model and tool attribution"))
+	}
+	var kind AgentPlanStepKind
+	if err := queries.QueryRowContext(ctx,
+		`SELECT step_kind FROM agent_plan_steps
+		 WHERE task_id = ? AND plan_revision = ? AND step_id = ?`,
+		input.TaskID, input.PlanRevision, input.PlanStepID,
+	).Scan(&kind); err != nil {
+		return classify("read direct validation plan step", err)
+	}
+	if kind != StepKindTest && kind != StepKindBuild && kind != StepKindStaticAnalysis {
+		return typedError(ErrConstraint, "record plan step transition",
+			errors.New("direct validation requires a validation plan step"))
+	}
+	var request AgentToolRequest
+	var resultState AgentToolResultState
+	err := queries.QueryRowContext(ctx,
+		`SELECT request.task_id, request.run_id, request.plan_revision,
+		        request.plan_step_id, request.model_request_id, request.tool_name,
+		        result.state
+		 FROM agent_tool_requests AS request
+		 JOIN agent_tool_results AS result ON result.tool_request_id = request.id
+		 WHERE request.run_id = ? AND request.id = ?`,
+		input.RunID, *input.ToolRequestID,
+	).Scan(&request.TaskID, &request.RunID, &request.PlanRevision,
+		&request.PlanStepID, &request.ModelRequestID, &request.ToolName, &resultState)
+	if errors.Is(err, sql.ErrNoRows) {
+		return typedError(ErrConstraint, "record plan step transition",
+			errors.New("direct validation tool attribution does not exist"))
+	}
+	if err != nil {
+		return classify("read direct validation tool attribution", err)
+	}
+	if request.TaskID != input.TaskID || request.RunID != input.RunID ||
+		request.PlanRevision != input.PlanRevision || request.PlanStepID != input.PlanStepID ||
+		request.ModelRequestID != input.ModelRequestID ||
+		(request.ToolName != "test" && request.ToolName != "build" && request.ToolName != "static-analysis") {
+		return typedError(ErrConstraint, "record plan step transition",
+			errors.New("direct validation tool attribution is not eligible"))
+	}
+	if resultState != AgentToolResultSucceeded {
+		return typedError(ErrConstraint, "record plan step transition",
+			errors.New("direct validation tool did not succeed"))
+	}
+	return nil
 }
 
 func validateCompletionCandidateInput(input RecordCompletionCandidate) error {

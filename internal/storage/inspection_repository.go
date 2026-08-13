@@ -18,21 +18,26 @@ import (
 type InspectionEntity string
 
 const (
-	InspectTask                  InspectionEntity = "task"
-	InspectRun                   InspectionEntity = "run"
-	InspectEvent                 InspectionEntity = "event"
-	InspectApproval              InspectionEntity = "approval"
-	InspectCheckpoint            InspectionEntity = "checkpoint"
-	InspectPlan                  InspectionEntity = "plan"
-	InspectMemory                InspectionEntity = "memory-artifact"
-	InspectGraph                 InspectionEntity = "graph-revision"
-	InspectAtomImplementation    InspectionEntity = "atom-implementation"
-	InspectAtomSemanticContract  InspectionEntity = "atom-semantic-contract"
-	InspectPipelineStageDecision InspectionEntity = "pipeline-stage-decision"
-	InspectAttemptTransition     InspectionEntity = "attempt-transition"
-	InspectAgentToolResult       InspectionEntity = "agent-tool-result"
-	InspectVerificationCoverage  InspectionEntity = "verification-coverage"
-	InspectProjectLessonKey      InspectionEntity = "project-lesson-key-observation"
+	InspectTask                     InspectionEntity = "task"
+	InspectRun                      InspectionEntity = "run"
+	InspectEvent                    InspectionEntity = "event"
+	InspectApproval                 InspectionEntity = "approval"
+	InspectCheckpoint               InspectionEntity = "checkpoint"
+	InspectPlan                     InspectionEntity = "plan"
+	InspectMemory                   InspectionEntity = "memory-artifact"
+	InspectGraph                    InspectionEntity = "graph-revision"
+	InspectAtomImplementation       InspectionEntity = "atom-implementation"
+	InspectAtomSemanticContract     InspectionEntity = "atom-semantic-contract"
+	InspectPipelineStageDecision    InspectionEntity = "pipeline-stage-decision"
+	InspectAttemptTransition        InspectionEntity = "attempt-transition"
+	InspectAgentToolResult          InspectionEntity = "agent-tool-result"
+	InspectPlanningGraph            InspectionEntity = "planning-graph"
+	InspectPlanningPhaseTurn        InspectionEntity = "planning-phase-turn"
+	InspectPlanningPhaseReview      InspectionEntity = "planning-phase-review"
+	InspectPlanningHostileReview    InspectionEntity = "planning-hostile-review"
+	InspectPlanningReviewResolution InspectionEntity = "planning-review-resolution"
+	InspectVerificationCoverage     InspectionEntity = "verification-coverage"
+	InspectProjectLessonKey         InspectionEntity = "project-lesson-key-observation"
 )
 
 // AllInspectionEntities returns every inspectable entity.
@@ -43,6 +48,9 @@ func AllInspectionEntities() []InspectionEntity {
 		InspectAtomImplementation, InspectAtomSemanticContract,
 		InspectPipelineStageDecision, InspectAttemptTransition,
 		InspectAgentToolResult,
+		InspectPlanningGraph, InspectPlanningPhaseTurn,
+		InspectPlanningPhaseReview, InspectPlanningHostileReview,
+		InspectPlanningReviewResolution,
 		InspectVerificationCoverage, InspectProjectLessonKey,
 	}
 }
@@ -64,6 +72,10 @@ type InspectionQuery struct {
 	ID string
 	// TaskID scopes event, approval, checkpoint, and plan queries.
 	TaskID string
+	// RunID scopes adaptive-planning records to their exact owning run. It is
+	// deliberately not inferred from task or timestamps because one task may
+	// retain multiple runs.
+	RunID string
 	// FromSequence and ToSequence bound an event query.
 	FromSequence uint64
 	ToSequence   uint64
@@ -351,8 +363,9 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 			FROM episode_attempt_transitions AS transition
 			JOIN episodes ON episodes.id = transition.episode_id
 			WHERE (? = '' OR transition.id = ?) AND (? = '' OR episodes.task_id = ?)
+			  AND (? = '' OR EXISTS (SELECT 1 FROM runs WHERE runs.id = ? AND runs.task_id = episodes.task_id))
 			ORDER BY transition.recorded_at_unix_micros DESC LIMIT ?`
-		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
 
 	case InspectAgentToolResult:
 		columns := []string{
@@ -369,8 +382,105 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 			FROM agent_tool_results AS result
 			JOIN agent_tool_requests AS request ON request.id = result.tool_request_id
 			WHERE (? = '' OR result.id = ?) AND (? = '' OR request.task_id = ?)
+			  AND (? = '' OR request.run_id = ?)
 			ORDER BY result.created_at_unix_micros, result.id LIMIT ?`
-		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID}, columns, nil
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
+
+	case InspectPlanningGraph:
+		columns := []string{
+			"id", "task_id", "run_id", "schema_version", "repository_revision",
+			"requirement_revision", "max_phase_nodes", "current_revision", "state",
+			"created_at_unix_micros", "updated_at_unix_micros",
+		}
+		statement := `SELECT id, task_id, run_id, schema_version, repository_revision,
+			requirement_revision, max_phase_nodes, current_revision, state,
+			created_at_unix_micros, updated_at_unix_micros
+			FROM planning_graphs
+			WHERE (? = '' OR id = ?) AND (? = '' OR task_id = ?)
+			  AND (? = '' OR run_id = ?)
+			ORDER BY created_at_unix_micros, id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
+
+	case InspectPlanningPhaseTurn:
+		columns := []string{
+			"id", "graph_id", "task_id", "predecessor_revision", "accepted_revision",
+			"phase", "subject", "state", "dispatch_key", "repair_review_id",
+			"model_identifier", "producer_provider", "producer_lineage", "producer_rank",
+			"model_effort", "route_basis_redacted", "provider_prompt_sha256",
+			"replay_prompt_sha256", "schema_sha256", "reply_sha256", "event_sha256",
+			"usage_redacted_json", "decode_result", "semantic_result",
+			"rejection_redacted", "turn_source", "derivation_rule_id", "derivation_rule_version", "created_at_unix_micros", "updated_at_unix_micros",
+		}
+		statement := `SELECT turn.id, turn.graph_id, graph.task_id,
+			turn.predecessor_revision, turn.accepted_revision, turn.phase, turn.subject,
+			turn.state, turn.dispatch_key, turn.repair_review_id, turn.model_identifier,
+			turn.producer_provider, turn.producer_lineage, turn.producer_rank,
+			turn.model_effort, turn.route_basis_redacted, turn.provider_prompt_sha256,
+			turn.replay_prompt_sha256, turn.schema_sha256, turn.reply_sha256,
+			turn.event_sha256, turn.usage_redacted_json, turn.decode_result,
+			turn.semantic_result, turn.rejection_redacted, turn.turn_source,
+			turn.derivation_rule_id, turn.derivation_rule_version,
+			turn.created_at_unix_micros, turn.updated_at_unix_micros
+			FROM planning_phase_turns AS turn
+			JOIN planning_graphs AS graph ON graph.id = turn.graph_id
+			WHERE (? = '' OR turn.id = ?) AND (? = '' OR graph.task_id = ?)
+			  AND (? = '' OR graph.run_id = ?)
+			ORDER BY turn.predecessor_revision, turn.created_at_unix_micros, turn.id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
+
+	case InspectPlanningPhaseReview:
+		columns := []string{
+			"id", "graph_id", "task_id", "frontier_revision", "phase_turn_id",
+			"reviewer_identifier", "reviewer_provider", "reviewer_lineage", "reviewer_rank",
+			"status", "report_sha256", "report_redacted", "created_at_unix_micros",
+		}
+		statement := `SELECT review.id, review.graph_id, graph.task_id,
+			review.frontier_revision, review.phase_turn_id, review.reviewer_identifier,
+			review.reviewer_provider, review.reviewer_lineage, review.reviewer_rank,
+			review.status, review.report_sha256, review.report_redacted,
+			review.created_at_unix_micros
+			FROM planning_phase_reviews AS review
+			JOIN planning_graphs AS graph ON graph.id = review.graph_id
+			WHERE (? = '' OR review.id = ?) AND (? = '' OR graph.task_id = ?)
+			  AND (? = '' OR graph.run_id = ?)
+			ORDER BY review.created_at_unix_micros, review.id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
+
+	case InspectPlanningHostileReview:
+		columns := []string{
+			"id", "graph_id", "task_id", "frontier_revision", "phase_turn_id",
+			"phase_review_id", "finding_id", "severity", "artifact_span_redacted",
+			"invariant_redacted", "counterexample_redacted", "regression_redacted",
+			"disposition", "blocks_successors", "created_at_unix_micros",
+		}
+		statement := `SELECT hostile.id, hostile.graph_id, graph.task_id,
+			hostile.frontier_revision, hostile.phase_turn_id, hostile.phase_review_id,
+			hostile.finding_id, hostile.severity, hostile.artifact_span_redacted,
+			hostile.invariant_redacted, hostile.counterexample_redacted,
+			hostile.regression_redacted, hostile.disposition, hostile.blocks_successors,
+			hostile.created_at_unix_micros
+			FROM planning_hostile_reviews AS hostile
+			JOIN planning_graphs AS graph ON graph.id = hostile.graph_id
+			WHERE (? = '' OR hostile.id = ?) AND (? = '' OR graph.task_id = ?)
+			  AND (? = '' OR graph.run_id = ?)
+			ORDER BY hostile.created_at_unix_micros, hostile.id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
+
+	case InspectPlanningReviewResolution:
+		columns := []string{
+			"review_id", "graph_id", "task_id", "resolver_turn_id",
+			"resolved_frontier_revision", "evidence_redacted", "created_at_unix_micros",
+		}
+		statement := `SELECT resolution.review_id, hostile.graph_id, graph.task_id,
+			resolution.resolver_turn_id, resolution.resolved_frontier_revision,
+			resolution.evidence_redacted, resolution.created_at_unix_micros
+			FROM planning_hostile_review_resolutions AS resolution
+			JOIN planning_hostile_reviews AS hostile ON hostile.id = resolution.review_id
+			JOIN planning_graphs AS graph ON graph.id = hostile.graph_id
+			WHERE (? = '' OR resolution.review_id = ?) AND (? = '' OR graph.task_id = ?)
+			  AND (? = '' OR graph.run_id = ?)
+			ORDER BY resolution.created_at_unix_micros, resolution.review_id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
 
 	case InspectVerificationCoverage:
 		columns := []string{

@@ -1,6 +1,7 @@
 package openaimodel
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,39 @@ import (
 	"codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/providers"
 )
+
+type countingModelLifecycle struct {
+	beginErr                                 error
+	begins, prepares, completes, settlements int
+}
+
+func (lifecycle *countingModelLifecycle) BeginLogicalRequest(
+	context.Context, providers.RequestIdentity, providers.TokenPrice,
+) error {
+	lifecycle.begins++
+	return lifecycle.beginErr
+}
+
+func (lifecycle *countingModelLifecycle) PrepareProviderAttempt(
+	context.Context, providers.PhysicalAttempt,
+) error {
+	lifecycle.prepares++
+	return nil
+}
+
+func (lifecycle *countingModelLifecycle) CompleteProviderAttempt(
+	context.Context, providers.AttemptRecord,
+) error {
+	lifecycle.completes++
+	return nil
+}
+
+func (lifecycle *countingModelLifecycle) CompleteLogicalRequest(
+	context.Context, providers.ModelCallCompletion,
+) error {
+	lifecycle.settlements++
+	return nil
+}
 
 // --- PIPE-066a: the real model path is routed through the admission point. ---
 //
@@ -87,6 +121,57 @@ func TestObserveThink_RetriesRateLimitedResponsesHonouringRetryAfter(t *testing.
 	}
 	if !turn.Usage.Known || turn.Usage.InputTokens != 1 || turn.Usage.OutputTokens != 1 {
 		t.Errorf("turn usage = %+v, want the second (successful) response's usage", turn.Usage)
+	}
+}
+
+func TestObserveThinkPersistsOneLogicalRequestAndEveryPhysicalRetry(t *testing.T) {
+	var requests int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		if atomic.AddInt32(&requests, 1) == 1 {
+			writer.Header().Set("Retry-After", "0")
+			writer.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(minimalResponsesReplyBody))
+	}))
+	defer server.Close()
+	model, err := New(testPricedOptions(server))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle := &countingModelLifecycle{}
+	ctx := providers.WithModelCallLifecycle(t.Context(), lifecycle)
+	if _, err := model.ObserveThink(ctx, agent.ModelInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if lifecycle.begins != 1 || lifecycle.prepares != 2 ||
+		lifecycle.completes != 2 || lifecycle.settlements != 1 {
+		t.Fatalf("lifecycle = logical %d, physical %d/%d, settlements %d; want 1, 2/2, 1",
+			lifecycle.begins, lifecycle.prepares, lifecycle.completes, lifecycle.settlements)
+	}
+}
+
+func TestObserveThinkRefusesProviderIOWhenLogicalAccountingFails(t *testing.T) {
+	var requests int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&requests, 1)
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(minimalResponsesReplyBody))
+	}))
+	defer server.Close()
+	model, err := New(testPricedOptions(server))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle := &countingModelLifecycle{beginErr: errors.New("synthetic durable accounting failure")}
+	ctx := providers.WithModelCallLifecycle(t.Context(), lifecycle)
+	if _, err := model.ObserveThink(ctx, agent.ModelInput{}); err == nil {
+		t.Fatal("accounting failure was not surfaced")
+	}
+	if requests != 0 || lifecycle.prepares != 0 || lifecycle.settlements != 0 {
+		t.Fatalf("provider requests=%d prepares=%d settlements=%d; want all zero after failed intent",
+			requests, lifecycle.prepares, lifecycle.settlements)
 	}
 }
 

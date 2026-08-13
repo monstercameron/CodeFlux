@@ -60,6 +60,24 @@ func TestSeveralExamplesAreAllRead(t *testing.T) {
 	}
 }
 
+func TestAcceptanceInvariantNamesStdinAsWellAsArguments(t *testing.T) {
+	instruction := acceptanceInvariant([]acceptanceExample{{
+		Stdin:    "set a 1\nget 1 a\n",
+		Expected: "1\n1",
+	}})
+	for _, wanted := range []string{
+		"no command-line arguments",
+		`standard input "set a 1\nget 1 a\n"`,
+	} {
+		if !strings.Contains(instruction, wanted) {
+			t.Errorf("acceptance invariant omits %q: %s", wanted, instruction)
+		}
+	}
+	if strings.Contains(instruction, "with no arguments must print") {
+		t.Errorf("stdin-driven acceptance was described as an empty invocation: %s", instruction)
+	}
+}
+
 // TestAFailureNamesTheLineThatDiffers keeps the feedback actionable.
 //
 // A diff of two forty-line outputs buries the one character that matters, and

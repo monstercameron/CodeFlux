@@ -44,6 +44,14 @@ func (model *scriptedEngineModel) Identity() providers.ModelIdentity {
 	}
 }
 
+func (model *scriptedEngineModel) PreparePrompt(input agentloop.ModelInput) (agentloop.PreparedModelPrompt, error) {
+	schema := ""
+	if input.StructuredOutput != nil {
+		schema = string(input.StructuredOutput.Schema)
+	}
+	return agentloop.PreparedModelPrompt{ProviderPromptRedacted: input.TaskGoal, ReplayPromptRedacted: input.TaskGoal, SchemaRedactedJSON: schema}, nil
+}
+
 func (model *scriptedEngineModel) ObserveThink(
 	_ context.Context, input agentloop.ModelInput,
 ) (agentloop.ModelTurn, error) {
@@ -68,6 +76,12 @@ func (model *scriptedEngineModel) stamp(turn agentloop.ModelTurn) agentloop.Mode
 	}
 	amount, _ := providers.NewExactAmount("USD", 1, 1000)
 	turn.Cost = amount
+	if turn.PromptEvidence.ReplyRedacted == "" {
+		turn.PromptEvidence.ReplyRedacted = turn.MessageRedacted
+	}
+	if turn.PromptEvidence.ProviderEventRedacted == "" {
+		turn.PromptEvidence.ProviderEventRedacted = `{"type":"scripted-response"}`
+	}
 	return turn
 }
 
@@ -179,8 +193,8 @@ func TestTheEngineCarriesARequirementThroughToRealWorkOnDisk(t *testing.T) {
 	// leaving nothing behind is exactly the failure this test exists to catch.
 	written := filepath.Join(binding.WorktreePath, "cmd", "hello", "main.go")
 	engine.waitFor(t, "the agent to write the file it was asked for", func() bool {
-		_, err := os.Stat(written)
-		return err == nil
+		content, err := os.ReadFile(written)
+		return err == nil && string(content) == program
 	})
 	produced, err := os.ReadFile(written)
 	if err != nil {
@@ -227,6 +241,7 @@ func TestTheEngineCarriesARequirementThroughToRealWorkOnDisk(t *testing.T) {
 		"run_plan_bindings":          1,
 		"providers":                  1,
 		"provider_logical_requests":  1,
+		"agent_prompt_projections":   1,
 		"agent_tool_requests":        1,
 		"agent_tool_results":         1,
 		"graph_nodes":                2,

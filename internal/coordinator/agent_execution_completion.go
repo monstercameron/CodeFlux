@@ -2,8 +2,6 @@ package coordinator
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -18,6 +16,7 @@ import (
 	"codeflux.dev/codeflux/internal/events"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/storage"
+	"codeflux.dev/codeflux/internal/workspace"
 )
 
 // buildAgentExecutionCompletion constructs the production RepairCompletionService
@@ -178,8 +177,24 @@ func (execution *AgentExecution) completeRunIfPossible(
 	}
 	execution.completionValidations.markVerified(runID, profile.Name)
 	defer execution.completionValidations.unmark(runID)
+	treeSHA256, treeErr := workspace.ProducedTreeSHA256(scope.worktree)
+	if treeErr != nil || len(treeSHA256) != 64 {
+		execution.say(ctx, scope, events.KindMessageFinal,
+			"The run's exact produced tree could not be identified, so completion stays fail-closed.")
+		return finalization{Reason: "completion could not be recorded"}
+	}
+	taskRevision, _, revisionErr := execution.currentTaskAndRunRevision(
+		ctx, taskID, runID,
+	)
+	if revisionErr != nil {
+		execution.say(ctx, scope, events.KindMessageFinal,
+			"The run's exact validation series could not be identified, so completion stays fail-closed: "+revisionErr.Error())
+		return finalization{Reason: "completion could not be recorded"}
+	}
 	idempotencyPrefix := agentExecutionKey(
-		"agent-completion-validation-", runID.String())
+		"agent-completion-validation-",
+		fmt.Sprintf("%s-%s-taskrev%d", runID, treeSHA256, taskRevision),
+	)
 	outcome, err := execution.completion.ValidateAndRepair(
 		ctx, ValidationRepairInput{
 			TaskID: taskID, RunID: runID, PlanRevision: plan.Revision,
@@ -218,13 +233,6 @@ func (execution *AgentExecution) completeRunIfPossible(
 	// implemented-to-validated transition against a step already validated
 	// by the pass above. There is nothing left to do here but proceed.
 	execution.completionGate.markReady(taskID, runID)
-	taskRevision, runRevision, err := execution.currentTaskAndRunRevision(ctx, taskID, runID)
-	if err != nil {
-		execution.say(ctx, scope, events.KindMessageFinal,
-			"The run's current revision could not be read, so completion was "+
-				"not recorded: "+err.Error())
-		return finalization{Reason: "completion could not be recorded"}
-	}
 	validationEventID, err := domain.NewEventID()
 	if err != nil {
 		execution.say(ctx, scope, events.KindMessageFinal,
@@ -232,13 +240,8 @@ func (execution *AgentExecution) completeRunIfPossible(
 				"event, so it stays running: "+err.Error())
 		return finalization{Reason: "completion could not be recorded"}
 	}
-	transitioned, err := execution.repositories.TransitionRunToValidation(
-		ctx, storage.TransitionRunToValidation{
-			EventID: validationEventID, TaskID: taskID, RunID: runID,
-			ExpectedTaskRevision: taskRevision, ExpectedRunRevision: runRevision,
-			IdempotencyKey: agentExecutionKey(
-				"agent-run-validating-", runID.String()),
-		},
+	transitioned, err := execution.transitionVerifiedRunToValidation(
+		ctx, taskID, runID, validationEventID, treeSHA256,
 	)
 	if err != nil {
 		execution.say(ctx, scope, events.KindMessageFinal,
@@ -259,8 +262,9 @@ func (execution *AgentExecution) completeRunIfPossible(
 		ExpectedRunRevision:  transitioned.RunRevision,
 		EventID:              completionEventID,
 		EventIdempotencyKey: agentExecutionKey(
-			"agent-completion-event-", runID.String()),
-		IdempotencyKey: agentExecutionKey("agent-completion-", runID.String()),
+			"agent-completion-event-", runID.String()+"-"+treeSHA256),
+		IdempotencyKey: agentExecutionKey(
+			"agent-completion-", runID.String()+"-"+treeSHA256),
 	})
 	if err != nil {
 		execution.say(ctx, scope, events.KindMessageFinal,
@@ -276,6 +280,62 @@ func (execution *AgentExecution) completeRunIfPossible(
 		Reason:    "every required gate held and the work is awaiting review",
 		TaskState: domain.TaskStateAwaitingReview,
 	}
+}
+
+// transitionVerifiedRunToValidation closes the small optimistic-concurrency
+// window between reading the task/run revisions and applying their atomic
+// validation transition. Repository projections may legitimately advance a
+// revision while leaving both lifecycle states running. One fresh retry is
+// enough to distinguish that harmless churn from a real state change: the
+// repository still refuses recovery-required, paused, cancelled, or otherwise
+// changed state, so this never turns a recovery decision into completion.
+func (execution *AgentExecution) transitionVerifiedRunToValidation(
+	ctx context.Context,
+	taskID domain.TaskID,
+	runID domain.RunID,
+	eventID domain.EventID,
+	treeSHA256 string,
+) (storage.TransitionedRunToValidation, error) {
+	return retryRunValidationTransition(
+		func() (uint64, uint64, error) {
+			return execution.currentTaskAndRunRevision(ctx, taskID, runID)
+		},
+		func(taskRevision, runRevision uint64) (
+			storage.TransitionedRunToValidation, error,
+		) {
+			return execution.repositories.TransitionRunToValidation(
+				ctx, storage.TransitionRunToValidation{
+					EventID: eventID, TaskID: taskID, RunID: runID,
+					ExpectedTaskRevision: taskRevision,
+					ExpectedRunRevision:  runRevision,
+					IdempotencyKey: agentExecutionKey(
+						"agent-run-validating-", runID.String()+"-"+treeSHA256),
+				},
+			)
+		},
+	)
+}
+
+func retryRunValidationTransition(
+	readRevisions func() (uint64, uint64, error),
+	transition func(uint64, uint64) (storage.TransitionedRunToValidation, error),
+) (storage.TransitionedRunToValidation, error) {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		taskRevision, runRevision, err := readRevisions()
+		if err != nil {
+			return storage.TransitionedRunToValidation{}, err
+		}
+		transitioned, err := transition(taskRevision, runRevision)
+		if err == nil {
+			return transitioned, nil
+		}
+		lastErr = err
+		if !errors.Is(err, storage.ErrStaleRevision) {
+			break
+		}
+	}
+	return storage.TransitionedRunToValidation{}, lastErr
 }
 
 // finalValidationCommand describes the one required validation completion's
@@ -490,11 +550,15 @@ func (inspector *agentExecutionFinalRepositoryInspector) InspectFinalRepository(
 		return agentloop.RepositoryCompletionSummary{}, fmt.Errorf(
 			"read the worktree's git diff: %w", err)
 	}
-	digest := sha256.Sum256(diffOutput)
+	digest, err := workspace.ProducedTreeSHA256(binding.WorktreePath)
+	if err != nil {
+		return agentloop.RepositoryCompletionSummary{}, fmt.Errorf(
+			"identify the complete produced tree: %w", err)
+	}
 	return agentloop.RepositoryCompletionSummary{
 		StatusRedacted: string(statusOutput),
 		DiffRedacted:   string(diffOutput),
-		DiffSHA256:     hex.EncodeToString(digest[:]),
+		DiffSHA256:     digest,
 		ChangedFiles:   changedFilesFromPorcelainStatus(string(statusOutput)),
 	}, nil
 }

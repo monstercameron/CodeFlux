@@ -113,6 +113,29 @@ func TestSimpleNumericTaskIsNotBiasedTowardMultiFileDecomposition(t *testing.T) 
 	}
 }
 
+func TestConstrainedArgvTaskGetsSearchMemoryWithoutInventedInputReader(t *testing.T) {
+	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
+	scope.requirement = "Write a command-line program that counts arrangements with no two pieces attacking; N is its first command-line argument."
+	execution.ensurePreseededLessons(t.Context(), scope)
+	flight := execution.loadPreventiveLessons(t.Context(), scope)
+	items := flight.contextItemsForSurface(memorySurfacePlanning, scope.requirement)
+	if len(items) != 1 {
+		t.Fatalf("planning memory context = %#v", items)
+	}
+	context := items[0].ContentRedacted
+	if !strings.Contains(context, "Constrained enumeration may have an exponential state space") {
+		t.Fatalf("constraint-search memory was omitted:\n%s", context)
+	}
+	if strings.Contains(context, "explicit reader and writer capabilities") {
+		t.Fatalf("argv-only task inherited stdin-reader advice:\n%s", context)
+	}
+	for _, forbidden := range []string{"benchmark", "resource limit", "generate assignments"} {
+		if strings.Contains(strings.ToLower(context), forbidden) {
+			t.Fatalf("planning inherited implementation-only %q advice:\n%s", forbidden, context)
+		}
+	}
+}
+
 func TestCheckedArithmeticPreseedRanksIntoNumericImplementationContext(t *testing.T) {
 	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
 	scope.requirement = "compute the integer mean and maximum of command-line arguments"

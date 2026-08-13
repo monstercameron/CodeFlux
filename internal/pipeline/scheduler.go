@@ -102,6 +102,12 @@ type ScheduleOptions struct {
 	// never required for correctness: RunConcurrently's own result does not
 	// depend on it being set.
 	OnWave func(wave []Number)
+	// PrerequisiteResults supplies authenticated results for dependencies that
+	// are intentionally outside this invocation's correction frontier. They
+	// participate in readiness and blocking but are never returned as newly
+	// evaluated decisions. This is the safe alternative to deleting external
+	// dependency edges with RestrictToStages when performing a correction.
+	PrerequisiteResults map[Number]Decision
 }
 
 // RunConcurrently executes every stage named in requirements, honoring each
@@ -147,12 +153,21 @@ func RunConcurrently(
 ) []Decision {
 	requiresOf := make(map[Number][]Number, len(requirements))
 	pending := make(map[Number]bool, len(requirements))
+	declared := make(map[Number]bool, len(requirements))
 	for _, requirement := range requirements {
 		requiresOf[requirement.Stage] = requirement.Requires
 		pending[requirement.Stage] = true
+		declared[requirement.Stage] = true
 	}
 
 	decisions := make(map[Number]Decision, len(requirements))
+	for stage, decision := range options.PrerequisiteResults {
+		if declared[stage] {
+			continue
+		}
+		decision.Stage = stage
+		decisions[stage] = decision
+	}
 	running := make(map[Number]bool, len(requirements))
 	completed := make(chan Decision, len(requirements))
 	for len(pending) > 0 || len(running) > 0 {
@@ -231,7 +246,10 @@ func RunConcurrently(
 	}
 
 	results := make([]Decision, 0, len(decisions))
-	for _, decision := range decisions {
+	for stage, decision := range decisions {
+		if !declared[stage] {
+			continue
+		}
 		results = append(results, decision)
 	}
 	sort.Slice(results, func(first, second int) bool {

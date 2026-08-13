@@ -122,6 +122,310 @@ type ResumeControlledTask struct {
 	IdempotencyKey       string
 }
 
+// RecoverReviewedPlanningBoundary restores only an accepted adaptive-planning
+// frontier to the paused review boundary it had durably reached. It is not a
+// general missing-checkpoint escape: the exact accepted turn and immutable
+// sealed clearance must exist, and no provider turn may be live.
+type RecoverReviewedPlanningBoundary struct {
+	EventID              domain.EventID
+	TaskID               domain.TaskID
+	RunID                domain.RunID
+	GraphID              string
+	FrontierRevision     uint64
+	PhaseTurnID          string
+	PhaseReviewID        string
+	ExpectedTaskRevision uint64
+	ExpectedRunRevision  uint64
+	ReasonRedacted       string
+	IdempotencyKey       string
+}
+
+// RecoverRejectedPlanningBoundary restores a fully retained, safely rejected
+// planning turn to a paused retry boundary. It is deliberately narrower than
+// general recovery: corrupt evidence, a live/accepted successor, a moved
+// frontier, or an exhausted retry budget all fail closed.
+type RecoverRejectedPlanningBoundary struct {
+	EventID                                                     domain.EventID
+	TaskID                                                      domain.TaskID
+	RunID                                                       domain.RunID
+	GraphID                                                     string
+	PhaseTurnID                                                 string
+	FrontierRevision, ExpectedTaskRevision, ExpectedRunRevision uint64
+	ReasonRedacted, IdempotencyKey                              string
+}
+
+func (repositories *Repositories) RecoverRejectedPlanningBoundary(ctx context.Context, input RecoverRejectedPlanningBoundary) (TaskControlSnapshot, error) {
+	if input.EventID.IsZero() || input.TaskID.IsZero() || input.RunID.IsZero() || strings.TrimSpace(input.GraphID) == "" || strings.TrimSpace(input.PhaseTurnID) == "" || input.FrontierRevision == 0 {
+		return TaskControlSnapshot{}, errors.New("rejected planning recovery identities are required")
+	}
+	if err := validateControlText("rejected planning recovery reason", input.ReasonRedacted, 2048); err != nil {
+		return TaskControlSnapshot{}, err
+	}
+	payload := mustControlJSON(map[string]any{"graph_id": input.GraphID, "frontier_revision": input.FrontierRevision, "phase_turn_id": input.PhaseTurnID, "reason_redacted": input.ReasonRedacted})
+	return repositories.mutateTaskControl(ctx, controlMutation{eventID: input.EventID, taskID: input.TaskID, runID: input.RunID, expectedTaskRevision: input.ExpectedTaskRevision, expectedRunRevision: input.ExpectedRunRevision, eventType: "task.planning-rejection-boundary-recovered", payloadJSON: payload, idempotencyKey: input.IdempotencyKey, apply: func(ctx context.Context, transaction *Transaction, current TaskControlSnapshot, micros int64) error {
+		if current.TaskState != domain.TaskStateRecoveryRequired || current.RunState != domain.RunStateRecoveryRequired {
+			return typedError(ErrStaleRevision, "recover rejected planning boundary", errors.New("task and run are not recovery-required"))
+		}
+		var providerPrompt, providerSHA, replayPrompt, replaySHA, schemaBody, schemaSHA, replyBody, replySHA, eventBody, eventSHA string
+		var rejectedCount int
+		err := transaction.sql.QueryRowContext(ctx, `SELECT turn.provider_prompt_redacted,turn.provider_prompt_sha256,turn.replay_prompt_redacted,turn.replay_prompt_sha256,turn.schema_redacted_json,turn.schema_sha256,turn.reply_redacted,turn.reply_sha256,turn.event_redacted,turn.event_sha256,
+		 (SELECT count(*) FROM planning_phase_turns prior WHERE prior.graph_id=graph.id AND prior.predecessor_revision=graph.current_revision AND prior.phase=turn.phase AND prior.state='rejected')
+		 FROM planning_graphs graph JOIN planning_phase_turns turn ON turn.graph_id=graph.id
+		 WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.state='planning' AND graph.current_revision=?
+		 AND turn.id=? AND turn.predecessor_revision=graph.current_revision AND turn.phase IN ('interface','semantics','architecture') AND turn.state='rejected'
+		 AND turn.rejection_redacted IS NOT NULL
+		 AND turn.id=(SELECT latest.id FROM planning_phase_turns latest WHERE latest.graph_id=graph.id AND latest.predecessor_revision=graph.current_revision AND latest.phase=turn.phase AND latest.state='rejected' ORDER BY latest.updated_at_unix_micros DESC,latest.id DESC LIMIT 1)
+		 AND NOT EXISTS (SELECT 1 FROM planning_phase_turns live WHERE live.graph_id=graph.id AND live.state IN ('dispatched','responded','accepted'))`,
+			input.GraphID, input.TaskID, input.RunID, input.FrontierRevision, input.PhaseTurnID).Scan(&providerPrompt, &providerSHA, &replayPrompt, &replaySHA, &schemaBody, &schemaSHA, &replyBody, &replySHA, &eventBody, &eventSHA, &rejectedCount)
+		if err != nil {
+			return typedError(ErrConflict, "recover rejected planning boundary", err)
+		}
+		if rejectedCount >= 5 || planningBodySHA(providerPrompt) != providerSHA || planningBodySHA(replayPrompt) != replaySHA || planningBodySHA(schemaBody) != schemaSHA || planningBodySHA(replyBody) != replySHA || planningBodySHA(eventBody) != eventSHA {
+			return typedError(ErrConflict, "recover rejected planning boundary", errors.New("rejected turn evidence is corrupt or retry budget is exhausted"))
+		}
+		runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state='recovery-required' AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
+		if err != nil {
+			return err
+		}
+		if err = requireControlAffected(runResult, "pause recovered rejected planning run"); err != nil {
+			return err
+		}
+		taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks SET state='paused',pause_reason=?,invalidation_reason=NULL,updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND state='recovery-required' AND revision=?`, domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
+		if err != nil {
+			return err
+		}
+		return requireControlAffected(taskResult, "pause recovered rejected planning task")
+	}})
+}
+
+type RecoverSealedVerificationBoundary struct {
+	EventID                                                     domain.EventID
+	TaskID                                                      domain.TaskID
+	RunID                                                       domain.RunID
+	GraphID                                                     string
+	FrontierRevision, ExpectedTaskRevision, ExpectedRunRevision uint64
+	ReasonRedacted, IdempotencyKey                              string
+}
+
+type RecoverCompiledPlanningBoundary struct {
+	EventID                                                     domain.EventID
+	TaskID                                                      domain.TaskID
+	RunID                                                       domain.RunID
+	GraphID                                                     string
+	FrontierRevision, ExpectedTaskRevision, ExpectedRunRevision uint64
+	ReasonRedacted, IdempotencyKey                              string
+}
+
+// RecoverStoppedExecutionBoundary reopens one user-authorized, fully stopped
+// coding boundary that has no checkpoint. It grants no verification or
+// completion authority: it only moves the exact recovery-required pair to
+// paused so the ordinary resume path can rebuild and reverify the hash-bound
+// worktree. Live workers and unresolved tool effects fail closed.
+type RecoverStoppedExecutionBoundary struct {
+	EventID                                   domain.EventID
+	TaskID                                    domain.TaskID
+	RunID                                     domain.RunID
+	ExpectedTaskRevision, ExpectedRunRevision uint64
+	ProducedTreeSHA256, ReasonRedacted        string
+	IdempotencyKey                            string
+}
+
+func (repositories *Repositories) RecoverStoppedExecutionBoundary(ctx context.Context, input RecoverStoppedExecutionBoundary) (TaskControlSnapshot, error) {
+	if input.EventID.IsZero() || input.TaskID.IsZero() || input.RunID.IsZero() ||
+		!validSHA256(input.ProducedTreeSHA256) {
+		return TaskControlSnapshot{}, errors.New("stopped execution recovery identities are required")
+	}
+	if err := validateControlText("stopped execution recovery reason", input.ReasonRedacted, 2048); err != nil {
+		return TaskControlSnapshot{}, err
+	}
+	payload := mustControlJSON(map[string]any{
+		"produced_tree_sha256": input.ProducedTreeSHA256,
+		"reason_redacted":      input.ReasonRedacted,
+	})
+	return repositories.mutateTaskControl(ctx, controlMutation{
+		eventID: input.EventID, taskID: input.TaskID, runID: input.RunID,
+		expectedTaskRevision: input.ExpectedTaskRevision,
+		expectedRunRevision:  input.ExpectedRunRevision,
+		eventType:            "task.stopped-execution-boundary-recovered",
+		payloadJSON:          payload, idempotencyKey: input.IdempotencyKey,
+		apply: func(ctx context.Context, transaction *Transaction, current TaskControlSnapshot, micros int64) error {
+			if current.TaskState != domain.TaskStateRecoveryRequired || current.RunState != domain.RunStateRecoveryRequired {
+				return typedError(ErrStaleRevision, "recover stopped execution boundary", errors.New("task and run are not recovery-required"))
+			}
+			var activeLeases, unresolvedTools, boundPlans int
+			if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM worker_leases WHERE task_id=? AND run_id=? AND state IN ('starting','running','paused','stopping')`, input.TaskID, input.RunID).Scan(&activeLeases); err != nil {
+				return err
+			}
+			if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM agent_tool_requests request LEFT JOIN agent_tool_results result ON result.tool_request_id=request.id WHERE request.task_id=? AND request.run_id=? AND result.id IS NULL`, input.TaskID, input.RunID).Scan(&unresolvedTools); err != nil {
+				return err
+			}
+			if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM run_plan_bindings binding JOIN agent_plan_steps step ON step.task_id=binding.task_id AND step.plan_revision=binding.plan_revision WHERE binding.task_id=? AND binding.run_id=?`, input.TaskID, input.RunID).Scan(&boundPlans); err != nil {
+				return err
+			}
+			if activeLeases != 0 || unresolvedTools != 0 || boundPlans == 0 {
+				return typedError(ErrConflict, "recover stopped execution boundary", errors.New("execution boundary is live, ambiguous, or unplanned"))
+			}
+			runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state='recovery-required' AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
+			if err != nil {
+				return err
+			}
+			if err = requireControlAffected(runResult, "pause recovered stopped run"); err != nil {
+				return err
+			}
+			taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks SET state='paused',pause_reason=?,invalidation_reason=NULL,updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND state='recovery-required' AND revision=?`, domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
+			if err != nil {
+				return err
+			}
+			return requireControlAffected(taskResult, "pause recovered stopped task")
+		},
+	})
+}
+
+func (repositories *Repositories) RecoverCompiledPlanningBoundary(ctx context.Context, input RecoverCompiledPlanningBoundary) (TaskControlSnapshot, error) {
+	if input.EventID.IsZero() || input.TaskID.IsZero() || input.RunID.IsZero() || strings.TrimSpace(input.GraphID) == "" || input.FrontierRevision == 0 {
+		return TaskControlSnapshot{}, errors.New("compiled planning recovery identities are required")
+	}
+	payload := mustControlJSON(map[string]any{"graph_id": input.GraphID, "frontier_revision": input.FrontierRevision, "reason_redacted": input.ReasonRedacted})
+	return repositories.mutateTaskControl(ctx, controlMutation{eventID: input.EventID, taskID: input.TaskID, runID: input.RunID, expectedTaskRevision: input.ExpectedTaskRevision, expectedRunRevision: input.ExpectedRunRevision, eventType: "task.compiled-planning-boundary-recovered", payloadJSON: payload, idempotencyKey: input.IdempotencyKey, apply: func(ctx context.Context, transaction *Transaction, current TaskControlSnapshot, micros int64) error {
+		if current.TaskState != domain.TaskStateRecoveryRequired || current.RunState != domain.RunStateRecoveryRequired {
+			return typedError(ErrStaleRevision, "recover compiled planning boundary", errors.New("task and run are not recovery-required"))
+		}
+		var valid int
+		if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_graphs graph
+			JOIN planning_frontier_revisions frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+			WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.state='compiled' AND graph.current_revision=?
+			AND frontier.compiled_plan_sha256 IS NOT NULL
+			AND EXISTS (SELECT 1 FROM planning_phase_reviews review JOIN planning_phase_review_seals seal ON seal.review_id=review.id
+				WHERE review.graph_id=graph.id AND review.frontier_revision=graph.current_revision AND review.status='cleared')`, input.GraphID, input.TaskID, input.RunID, input.FrontierRevision).Scan(&valid); err != nil {
+			return err
+		}
+		if valid != 1 {
+			return typedError(ErrConflict, "recover compiled planning boundary", errors.New("exact compiled boundary is not recoverable"))
+		}
+		runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state='recovery-required' AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
+		if err != nil {
+			return err
+		}
+		if err = requireControlAffected(runResult, "pause recovered compiled run"); err != nil {
+			return err
+		}
+		taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks SET state='paused',pause_reason=?,invalidation_reason=NULL,updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND state='recovery-required' AND revision=?`, domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
+		if err != nil {
+			return err
+		}
+		return requireControlAffected(taskResult, "pause recovered compiled task")
+	}})
+}
+
+func (repositories *Repositories) RecoverSealedVerificationBoundary(ctx context.Context, input RecoverSealedVerificationBoundary) (TaskControlSnapshot, error) {
+	if input.EventID.IsZero() || input.TaskID.IsZero() || input.RunID.IsZero() || strings.TrimSpace(input.GraphID) == "" || input.FrontierRevision == 0 {
+		return TaskControlSnapshot{}, errors.New("sealed verification recovery identities are required")
+	}
+	payload := mustControlJSON(map[string]any{"graph_id": input.GraphID, "frontier_revision": input.FrontierRevision, "reason_redacted": input.ReasonRedacted})
+	return repositories.mutateTaskControl(ctx, controlMutation{eventID: input.EventID, taskID: input.TaskID, runID: input.RunID, expectedTaskRevision: input.ExpectedTaskRevision, expectedRunRevision: input.ExpectedRunRevision, eventType: "task.sealed-verification-boundary-recovered", payloadJSON: payload, idempotencyKey: input.IdempotencyKey, apply: func(ctx context.Context, transaction *Transaction, current TaskControlSnapshot, micros int64) error {
+		if current.TaskState != domain.TaskStateRecoveryRequired || current.RunState != domain.RunStateRecoveryRequired {
+			return typedError(ErrStaleRevision, "recover sealed verification boundary", errors.New("task and run are not recovery-required"))
+		}
+		var valid int
+		if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_graphs graph
+			JOIN planning_frontier_revisions frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+			WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.state='planning' AND graph.current_revision=?
+			AND EXISTS (SELECT 1 FROM planning_frontier_revisions prior JOIN planning_phase_reviews review ON review.graph_id=prior.graph_id AND review.frontier_revision=prior.revision JOIN planning_phase_review_seals seal ON seal.review_id=review.id WHERE prior.graph_id=graph.id AND prior.revision=graph.current_revision-1 AND review.status='cleared')
+			AND NOT EXISTS (SELECT 1 FROM planning_phase_turns live WHERE live.graph_id=graph.id AND live.state IN ('dispatched','responded'))`, input.GraphID, input.TaskID, input.RunID, input.FrontierRevision).Scan(&valid); err != nil {
+			return err
+		}
+		if valid != 1 {
+			return typedError(ErrConflict, "recover sealed verification boundary", errors.New("exact promoted boundary is not recoverable"))
+		}
+		runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state='recovery-required' AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
+		if err != nil {
+			return err
+		}
+		if err = requireControlAffected(runResult, "pause recovered verification run"); err != nil {
+			return err
+		}
+		taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks SET state='paused',pause_reason=?,invalidation_reason=NULL,updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND state='recovery-required' AND revision=?`, domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
+		if err != nil {
+			return err
+		}
+		return requireControlAffected(taskResult, "pause recovered verification task")
+	}})
+}
+
+func (repositories *Repositories) RecoverReviewedPlanningBoundary(
+	ctx context.Context,
+	input RecoverReviewedPlanningBoundary,
+) (TaskControlSnapshot, error) {
+	if input.EventID.IsZero() || input.TaskID.IsZero() || input.RunID.IsZero() ||
+		strings.TrimSpace(input.GraphID) == "" || input.FrontierRevision == 0 ||
+		strings.TrimSpace(input.PhaseTurnID) == "" || strings.TrimSpace(input.PhaseReviewID) == "" {
+		return TaskControlSnapshot{}, errors.New("reviewed planning recovery identities are required")
+	}
+	if err := validateControlText("reviewed planning recovery reason", input.ReasonRedacted, 2048); err != nil {
+		return TaskControlSnapshot{}, err
+	}
+	payload := mustControlJSON(map[string]any{
+		"graph_id": input.GraphID, "frontier_revision": input.FrontierRevision,
+		"phase_turn_id": input.PhaseTurnID, "phase_review_id": input.PhaseReviewID,
+		"reason_redacted": input.ReasonRedacted,
+	})
+	return repositories.mutateTaskControl(ctx, controlMutation{
+		eventID: input.EventID, taskID: input.TaskID, runID: input.RunID,
+		expectedTaskRevision: input.ExpectedTaskRevision,
+		expectedRunRevision:  input.ExpectedRunRevision,
+		eventType:            "task.planning-review-boundary-recovered", payloadJSON: payload,
+		idempotencyKey: input.IdempotencyKey,
+		apply: func(ctx context.Context, transaction *Transaction, current TaskControlSnapshot, micros int64) error {
+			if current.TaskState != domain.TaskStateRecoveryRequired || current.RunState != domain.RunStateRecoveryRequired {
+				return typedError(ErrStaleRevision, "recover reviewed planning boundary", errors.New("task and run are not recovery-required"))
+			}
+			var valid int
+			if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*)
+				FROM planning_graphs graph
+				JOIN planning_phase_turns turn ON turn.graph_id = graph.id
+				JOIN planning_phase_reviews review ON review.graph_id = graph.id
+				 AND review.phase_turn_id = turn.id AND review.frontier_revision = turn.accepted_revision
+				JOIN planning_phase_review_seals seal ON seal.review_id = review.id
+				WHERE graph.id = ? AND graph.task_id = ? AND graph.run_id = ?
+				 AND graph.state = 'planning' AND graph.current_revision = ?
+				 AND turn.id = ? AND turn.state = 'accepted' AND turn.accepted_revision = ?
+				 AND review.id = ? AND review.status IN ('cleared','blocked')
+				 AND ((review.status='cleared' AND seal.finding_count=0 AND NOT EXISTS
+				   (SELECT 1 FROM planning_hostile_reviews finding WHERE finding.phase_review_id=review.id AND finding.blocks_successors=1))
+				  OR (review.status='blocked' AND seal.finding_count>0 AND EXISTS
+				   (SELECT 1 FROM planning_hostile_reviews finding WHERE finding.phase_review_id=review.id AND finding.disposition='confirmed' AND finding.blocks_successors=1)))
+				 AND NOT EXISTS (SELECT 1 FROM planning_phase_turns live
+				   WHERE live.graph_id = graph.id AND live.state IN ('dispatched','responded'))`,
+				input.GraphID, input.TaskID, input.RunID, input.FrontierRevision,
+				input.PhaseTurnID, input.FrontierRevision, input.PhaseReviewID).Scan(&valid); err != nil {
+				return classify("verify reviewed planning recovery boundary", err)
+			}
+			if valid != 1 {
+				return typedError(ErrConflict, "recover reviewed planning boundary", errors.New("exact sealed planning boundary is not recoverable"))
+			}
+			runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs
+				SET state = 'paused', updated_at_unix_micros = ?, revision = revision + 1
+				WHERE id = ? AND task_id = ? AND state = 'recovery-required' AND revision = ?`,
+				micros, input.RunID, input.TaskID, input.ExpectedRunRevision)
+			if err != nil {
+				return repositoryWriteError("pause recovered planning run", err)
+			}
+			if err := requireControlAffected(runResult, "pause recovered planning run"); err != nil {
+				return err
+			}
+			taskResult, err := transaction.sql.ExecContext(ctx, `UPDATE tasks
+				SET state = 'paused', pause_reason = ?, invalidation_reason = NULL,
+				 updated_at_unix_micros = ?, revision = revision + 1
+				WHERE id = ? AND state = 'recovery-required' AND revision = ?`,
+				domain.PauseReasonRecoveryUncertain, micros, input.TaskID, input.ExpectedTaskRevision)
+			if err != nil {
+				return repositoryWriteError("pause recovered planning task", err)
+			}
+			return requireControlAffected(taskResult, "pause recovered planning task")
+		},
+	})
+}
+
 // AuthorizeSafeResumeRecovery atomically binds a user recovery decision and
 // started attempt to the exact safe-resume assessment, transitions recovery
 // state to a paused execution boundary, and appends its durable event.

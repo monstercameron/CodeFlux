@@ -1,0 +1,1443 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/planning"
+)
+
+const maximumPlanningSnapshotBytes = 1 << 20
+
+type CreatePlanningGraph struct {
+	TaskID              domain.TaskID
+	RunID               domain.RunID
+	GraphID             string
+	RepositoryRevision  string
+	RequirementRevision uint64
+}
+
+type RecordPlanningPhaseDispatch struct {
+	ID                     string
+	GraphID                string
+	PredecessorRevision    uint64
+	Phase                  planning.PhaseKind
+	Subject                string
+	DispatchKey            string
+	RepairReviewID         string
+	ModelIdentifier        string
+	ProducerProvider       string
+	ProducerLineage        string
+	ProducerRank           uint8
+	ModelEffort            string
+	RouteBasisRedacted     string
+	ProviderPromptSHA256   string
+	ProviderPromptRedacted string
+	ReplayPromptSHA256     string
+	ReplayPromptRedacted   string
+	SchemaSHA256           string
+	SchemaRedactedJSON     string
+	TurnSource             string
+	DerivationRuleID       string
+	DerivationRuleVersion  string
+}
+
+type RecordPlanningPhaseResponse struct {
+	ID                string
+	ReplySHA256       string
+	ReplyRedacted     string
+	EventSHA256       string
+	EventRedacted     string
+	UsageRedactedJSON string
+	DecodeAccepted    bool
+	SemanticAccepted  bool
+}
+
+type PlanningPhaseTurn struct {
+	ID                     string
+	GraphID                string
+	PredecessorRevision    uint64
+	Phase                  planning.PhaseKind
+	Subject                string
+	State                  string
+	DispatchKey            string
+	RepairReviewID         string
+	ModelIdentifier        string
+	ProducerProvider       string
+	ProducerLineage        string
+	ProducerRank           uint8
+	ModelEffort            string
+	ProviderPromptSHA256   string
+	ProviderPromptRedacted string
+	ReplayPromptSHA256     string
+	ReplayPromptRedacted   string
+	SchemaSHA256           string
+	SchemaRedactedJSON     string
+	ReplySHA256            string
+	ReplyRedacted          string
+	EventSHA256            string
+	EventRedacted          string
+	UsageRedactedJSON      string
+	DecodeResult           string
+	SemanticResult         string
+	RejectionRedacted      string
+	RouteBasisRedacted     string
+	AcceptedRevision       uint64
+	TurnSource             string
+	DerivationRuleID       string
+	DerivationRuleVersion  string
+}
+
+type RejectPlanningPhase struct {
+	ID             string
+	ReasonRedacted string
+}
+
+type RecordPlanningHostileReview struct {
+	ID                     string
+	GraphID                string
+	FrontierRevision       uint64
+	PhaseTurnID            string
+	PhaseReviewID          string
+	FindingID              string
+	Severity               string
+	ArtifactSpanRedacted   string
+	InvariantRedacted      string
+	CounterexampleRedacted string
+	RegressionRedacted     string
+	Disposition            string
+	BlocksSuccessors       bool
+}
+
+type RecordPlanningPhaseReview struct {
+	ID                 string
+	GraphID            string
+	FrontierRevision   uint64
+	PhaseTurnID        string
+	ReviewerIdentifier string
+	ReviewerProvider   string
+	ReviewerLineage    string
+	ReviewerRank       uint8
+	Status             string
+	ReportSHA256       string
+	ReportRedacted     string
+}
+
+type RecordSealedPlanningPhaseReview struct {
+	Review   RecordPlanningPhaseReview
+	Findings []RecordPlanningHostileReview
+}
+
+type CompiledPlanningImplementation struct {
+	Graph       planning.Graph
+	Plan        planning.CompiledPlan
+	GraphSHA256 string
+}
+
+// LoadCompiledPlanningImplementation is the sole coding-stage handoff. It
+// authenticates the exact reviewed graph and its compiled projection together;
+// consumers never receive an opaque plan detached from semantic authority.
+func (repositories *Repositories) LoadCompiledPlanningImplementation(ctx context.Context, graphID string,
+	taskID domain.TaskID, runID domain.RunID, repositoryRevision string) (CompiledPlanningImplementation, error) {
+	var graphBody, graphSHA, planBody string
+	var revision uint64
+	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json,
+		frontier.graph_sha256, frontier.compiled_plan_redacted_json, graph.current_revision
+		FROM planning_graphs AS graph
+		JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.state='compiled'
+		AND frontier.compiled_plan_sha256 IS NOT NULL
+		AND EXISTS (SELECT 1 FROM planning_phase_reviews AS review JOIN planning_phase_review_seals AS seal ON seal.review_id=review.id
+			WHERE review.graph_id=graph.id AND review.frontier_revision=graph.current_revision AND review.status='cleared')`,
+		graphID, taskID, runID, repositoryRevision).Scan(&graphBody, &graphSHA, &planBody, &revision)
+	if err != nil {
+		return CompiledPlanningImplementation{}, fmt.Errorf("load compiled planning implementation: %w", ErrConflict)
+	}
+	if planningBodySHA(graphBody) != graphSHA {
+		return CompiledPlanningImplementation{}, errors.New("load compiled planning implementation: graph hash mismatch")
+	}
+	var graph planning.Graph
+	if json.Unmarshal([]byte(graphBody), &graph) != nil || graph.Revision != revision || graph.Validate() != nil {
+		return CompiledPlanningImplementation{}, errors.New("load compiled planning implementation: graph is corrupt")
+	}
+	var plan planning.CompiledPlan
+	if json.Unmarshal([]byte(planBody), &plan) != nil {
+		return CompiledPlanningImplementation{}, errors.New("load compiled planning implementation: plan is corrupt")
+	}
+	plan.CanonicalJSON = []byte(planBody)
+	if plan.GraphID != graph.ID || plan.GraphRevision != graph.Revision || plan.RepositoryRevision != graph.RepositoryRevision || planning.ValidateCompiledPlanEncoding(plan) != nil {
+		return CompiledPlanningImplementation{}, errors.New("load compiled planning implementation: plan binding is corrupt")
+	}
+	return CompiledPlanningImplementation{Graph: graph, Plan: plan, GraphSHA256: graphSHA}, nil
+}
+
+// RecordSealedPlanningPhaseReview commits the independent verdict, its entire
+// finding set, and the immutable completion seal as one transaction.
+func (repositories *Repositories) RecordSealedPlanningPhaseReview(ctx context.Context, input RecordSealedPlanningPhaseReview) error {
+	if err := validatePlanningPhaseReview(input.Review); err != nil || len(input.Findings) > 128 {
+		return errors.New("record sealed planning review: too many findings")
+	}
+	canonical := append([]RecordPlanningHostileReview(nil), input.Findings...)
+	slices.SortFunc(canonical, func(a, b RecordPlanningHostileReview) int { return strings.Compare(a.ID, b.ID) })
+	for _, finding := range canonical {
+		if err := validatePlanningHostileReview(finding); err != nil || finding.PhaseReviewID != input.Review.ID || finding.GraphID != input.Review.GraphID || finding.FrontierRevision != input.Review.FrontierRevision || finding.PhaseTurnID != input.Review.PhaseTurnID {
+			return errors.New("record sealed planning review: finding linkage is invalid")
+		}
+	}
+	confirmedBlockers := slices.ContainsFunc(canonical, func(finding RecordPlanningHostileReview) bool {
+		return finding.Disposition == "confirmed" && finding.BlocksSuccessors
+	})
+	if input.Review.Status == "blocked" && !confirmedBlockers {
+		return errors.New("record sealed planning review: blocked review has no confirmed blocking finding")
+	}
+	if input.Review.Status == "cleared" && len(canonical) != 0 {
+		return errors.New("record sealed planning review: cleared review cannot retain findings")
+	}
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		return err
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		if err := insertPlanningPhaseReviewTx(ctx, transaction, input.Review, micros); err != nil {
+			return err
+		}
+		for _, finding := range canonical {
+			if err := insertPlanningHostileReviewTx(ctx, transaction, finding, micros); err != nil {
+				return err
+			}
+		}
+		result, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_phase_review_seals
+			(review_id, finding_count, findings_sha256, created_at_unix_micros) VALUES (?, ?, ?, ?)`,
+			input.Review.ID, len(canonical), planningBodySHA(string(encoded)), micros)
+		if err != nil {
+			return repositoryWriteError("seal planning phase review", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("seal planning phase review: %w", ErrConflict)
+		}
+		if input.Review.Status == "cleared" {
+			if err := resolveRepairedPlanningFindingsTx(ctx, transaction, input.Review, micros); err != nil {
+				return err
+			}
+			if err := promoteReviewedCompiledPlanningGraphTx(ctx, transaction, input.Review, micros); err != nil {
+				return err
+			}
+		} else if input.Review.Status == "blocked" {
+			// A rejected compiled proposal must re-enter planning so its exact
+			// execution phase can be corrected. The sealed review remains the
+			// sole authority for that repair dispatch.
+			if _, err := transaction.sql.ExecContext(ctx, `UPDATE planning_graphs SET state='planning', updated_at_unix_micros=?
+				WHERE id=? AND current_revision=? AND state='awaiting-final-review'`, micros, input.Review.GraphID, input.Review.FrontierRevision); err != nil {
+				return repositoryWriteError("reopen blocked compiled plan", err)
+			}
+		}
+		return nil
+	})
+}
+
+func resolveRepairedPlanningFindingsTx(ctx context.Context, transaction *Transaction, review RecordPlanningPhaseReview, micros int64) error {
+	var repairReviewID string
+	if err := transaction.sql.QueryRowContext(ctx, `SELECT coalesce(repair_review_id, '')
+		FROM planning_phase_turns WHERE id=? AND graph_id=? AND accepted_revision=?`,
+		review.PhaseTurnID, review.GraphID, review.FrontierRevision).Scan(&repairReviewID); err != nil {
+		return fmt.Errorf("load repaired planning review: %w", ErrConflict)
+	}
+	if repairReviewID == "" {
+		return nil
+	}
+	reviewIDs := []string{}
+	seen := map[string]bool{}
+	for repairReviewID != "" {
+		if seen[repairReviewID] {
+			return fmt.Errorf("resolve repaired planning findings: cyclic repair chain: %w", ErrConflict)
+		}
+		seen[repairReviewID] = true
+		reviewIDs = append(reviewIDs, repairReviewID)
+		var parent string
+		err := transaction.sql.QueryRowContext(ctx, `SELECT coalesce(turn.repair_review_id,'')
+			FROM planning_phase_reviews AS blocked
+			JOIN planning_phase_review_seals AS seal ON seal.review_id=blocked.id
+			JOIN planning_phase_turns AS turn ON turn.id=blocked.phase_turn_id AND turn.graph_id=blocked.graph_id
+			WHERE blocked.id=? AND blocked.graph_id=? AND blocked.status='blocked'`, repairReviewID, review.GraphID).Scan(&parent)
+		if err != nil {
+			return fmt.Errorf("load causal planning repair chain: %w", ErrConflict)
+		}
+		repairReviewID = parent
+	}
+	resolved := int64(0)
+	for _, blockedReviewID := range reviewIDs {
+		result, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_review_resolutions (
+		review_id, resolver_turn_id, resolved_frontier_revision, evidence_redacted, created_at_unix_micros
+	) SELECT finding.id, ?, ?, ?, ?
+	  FROM planning_hostile_reviews AS finding
+	  JOIN planning_phase_reviews AS blocked ON blocked.id=finding.phase_review_id AND blocked.status='blocked'
+	  JOIN planning_phase_review_seals AS seal ON seal.review_id=blocked.id
+	  WHERE blocked.id=? AND blocked.graph_id=? AND finding.disposition='confirmed' AND finding.blocks_successors=1
+	    AND NOT EXISTS (SELECT 1 FROM planning_hostile_review_resolutions AS resolution WHERE resolution.review_id=finding.id)`,
+			review.PhaseTurnID, review.FrontierRevision, "independent hostile re-review cleared the complete accepted repair chain", micros,
+			blockedReviewID, review.GraphID)
+		if err != nil {
+			return repositoryWriteError("resolve repaired planning findings", err)
+		}
+		changed, _ := result.RowsAffected()
+		resolved += changed
+	}
+	if resolved == 0 {
+		return fmt.Errorf("resolve repaired planning findings: causal chain has no unresolved blocker: %w", ErrConflict)
+	}
+	return nil
+}
+
+func promoteReviewedCompiledPlanningGraphTx(ctx context.Context, transaction *Transaction, review RecordPlanningPhaseReview, micros int64) error {
+	promotion, err := transaction.sql.ExecContext(ctx,
+		`UPDATE planning_graphs SET state = 'compiled', updated_at_unix_micros = ?
+		 WHERE id = ? AND current_revision = ? AND state = 'awaiting-final-review'
+		   AND EXISTS (SELECT 1 FROM planning_frontier_revisions
+		               WHERE graph_id = ? AND revision = ? AND compiled_plan_sha256 IS NOT NULL)`,
+		micros, review.GraphID, review.FrontierRevision, review.GraphID, review.FrontierRevision)
+	if err != nil {
+		return repositoryWriteError("promote reviewed compiled plan", err)
+	}
+	if changed, _ := promotion.RowsAffected(); changed != 1 {
+		var state string
+		if err := transaction.sql.QueryRowContext(ctx,
+			`SELECT state FROM planning_graphs WHERE id = ? AND current_revision = ?`,
+			review.GraphID, review.FrontierRevision).Scan(&state); err != nil || state != "planning" {
+			return fmt.Errorf("promote reviewed compiled plan: %w", ErrConflict)
+		}
+	}
+	return nil
+}
+
+func insertPlanningPhaseReviewTx(ctx context.Context, transaction *Transaction, input RecordPlanningPhaseReview, micros int64) error {
+	result, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_phase_reviews (
+		id, graph_id, frontier_revision, phase_turn_id, reviewer_identifier, reviewer_provider,
+		reviewer_lineage, reviewer_rank, status, report_sha256, report_redacted, created_at_unix_micros)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+		 SELECT 1 FROM planning_phase_turns WHERE id = ? AND graph_id = ? AND accepted_revision = ?
+		 AND model_identifier <> ? AND producer_provider <> ? AND producer_lineage <> ? AND producer_rank <= ?)`,
+		input.ID, input.GraphID, input.FrontierRevision, input.PhaseTurnID, input.ReviewerIdentifier,
+		input.ReviewerProvider, input.ReviewerLineage, input.ReviewerRank, input.Status, input.ReportSHA256,
+		input.ReportRedacted, micros, input.PhaseTurnID, input.GraphID, input.FrontierRevision,
+		input.ReviewerIdentifier, input.ReviewerProvider, input.ReviewerLineage, input.ReviewerRank)
+	if err != nil {
+		return repositoryWriteError("record planning phase review", err)
+	}
+	if changed, _ := result.RowsAffected(); changed != 1 {
+		return fmt.Errorf("record planning phase review: %w", ErrConflict)
+	}
+	return nil
+}
+
+func insertPlanningHostileReviewTx(ctx context.Context, transaction *Transaction, input RecordPlanningHostileReview, micros int64) error {
+	blocks := 0
+	if input.BlocksSuccessors {
+		blocks = 1
+	}
+	result, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_reviews (
+		id, graph_id, frontier_revision, phase_turn_id, phase_review_id, finding_id, severity,
+		artifact_span_redacted, invariant_redacted, counterexample_redacted, regression_redacted,
+		disposition, blocks_successors, created_at_unix_micros)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+		 SELECT 1 FROM planning_phase_reviews WHERE id = ? AND graph_id = ? AND frontier_revision = ? AND phase_turn_id = ? AND status = 'blocked')`,
+		input.ID, input.GraphID, input.FrontierRevision, input.PhaseTurnID, input.PhaseReviewID, input.FindingID,
+		input.Severity, input.ArtifactSpanRedacted, input.InvariantRedacted, input.CounterexampleRedacted,
+		input.RegressionRedacted, input.Disposition, blocks, micros, input.PhaseReviewID, input.GraphID,
+		input.FrontierRevision, input.PhaseTurnID)
+	if err != nil {
+		return repositoryWriteError("record planning hostile review", err)
+	}
+	if changed, _ := result.RowsAffected(); changed != 1 {
+		return fmt.Errorf("record planning hostile review: %w", ErrConflict)
+	}
+	return nil
+}
+
+func validatePlanningPhaseReview(input RecordPlanningPhaseReview) error {
+	if cleanStorageID(input.ID) == "" || cleanStorageID(input.GraphID) == "" || input.FrontierRevision == 0 || cleanStorageID(input.PhaseTurnID) == "" || cleanStorageID(input.ReviewerIdentifier) == "" || cleanStorageID(input.ReviewerProvider) == "" || cleanStorageID(input.ReviewerLineage) == "" || input.ReviewerRank == 0 || !oneOf(input.Status, "cleared", "blocked") || !validPlanningBody(input.ReportRedacted) || planningBodySHA(input.ReportRedacted) != input.ReportSHA256 {
+		return errors.New("record planning phase review: evidence is invalid")
+	}
+	return nil
+}
+
+func validatePlanningHostileReview(input RecordPlanningHostileReview) error {
+	if cleanStorageID(input.ID) == "" || cleanStorageID(input.GraphID) == "" || input.FrontierRevision == 0 || cleanStorageID(input.PhaseTurnID) == "" || cleanStorageID(input.PhaseReviewID) == "" || cleanStorageID(input.FindingID) == "" || !oneOf(input.Severity, "blocker", "high", "medium", "low") || !oneOf(input.Disposition, "confirmed", "duplicate", "unsupported", "accepted-limitation") || input.BlocksSuccessors != (input.Disposition == "confirmed" && oneOf(input.Severity, "blocker", "high")) {
+		return errors.New("record planning hostile review: identity is invalid")
+	}
+	for _, value := range []string{input.ArtifactSpanRedacted, input.InvariantRedacted, input.CounterexampleRedacted, input.RegressionRedacted} {
+		if strings.TrimSpace(value) == "" || len(value) > 8192 {
+			return errors.New("record planning hostile review: evidence is invalid")
+		}
+	}
+	return nil
+}
+
+// ReviewedPlanningResume is the exact immutable boundary from which one
+// successor planning phase may be dispatched. The graph remains owned by the
+// same task and run; a resume never manufactures a replacement session.
+type ReviewedPlanningResume struct {
+	Graph          planning.Graph
+	AcceptedTurnID string
+	ReviewID       string
+	NextPhase      planning.PhaseKind
+	NextSubject    string
+}
+
+type BlockedPlanningRepair struct {
+	Graph    planning.Graph
+	ReviewID string
+	Phase    planning.PhaseKind
+	Subject  string
+	Report   string
+	Findings []RecordPlanningHostileReview
+	Attempt  uint32
+}
+
+type PlanningRecoveryState string
+
+const (
+	PlanningRecoveryAcceptedUnreviewed PlanningRecoveryState = "accepted-unreviewed"
+	PlanningRecoveryResponded          PlanningRecoveryState = "responded"
+	PlanningRecoveryRejectedRetry      PlanningRecoveryState = "rejected-retry"
+	PlanningRecoveryDispatchedUnsafe   PlanningRecoveryState = "dispatched-unsafe"
+)
+
+type RecoverablePlanningTurn struct {
+	State   PlanningRecoveryState
+	Graph   planning.Graph
+	Turn    PlanningPhaseTurn
+	Attempt uint32
+}
+
+// LoadRecoverablePlanningTurn classifies non-reviewed current-frontier states
+// without contacting a provider. A dispatched turn is deliberately reported
+// as unsafe until retained provider request identity makes replay exactly-once.
+func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Context, graphID string,
+	taskID domain.TaskID, runID domain.RunID, repositoryRevision string, requirementRevision uint64) (RecoverablePlanningTurn, error) {
+	var encoded string
+	var current uint64
+	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json, graph.current_revision
+		FROM planning_graphs AS graph JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+		JOIN tasks AS task ON task.id=graph.task_id AND task.state='running'
+		JOIN runs AS run ON run.id=graph.run_id AND run.task_id=graph.task_id AND run.state IN ('starting','running')
+		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.requirement_revision=? AND graph.state='planning'`,
+		graphID, taskID, runID, repositoryRevision, requirementRevision).Scan(&encoded, &current)
+	if err != nil {
+		return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: %w", ErrConflict)
+	}
+	var graph planning.Graph
+	if json.Unmarshal([]byte(encoded), &graph) != nil || graph.Revision != current || graph.Validate() != nil {
+		return RecoverablePlanningTurn{}, errors.New("load recoverable planning turn: retained frontier is corrupt")
+	}
+	var turn PlanningPhaseTurn
+	var acceptedRevision *int64
+	err = repositories.database.sql.QueryRowContext(ctx, `SELECT id, graph_id, predecessor_revision, phase, subject, state,
+		dispatch_key, coalesce(repair_review_id,''), model_identifier, producer_provider, producer_lineage, producer_rank, model_effort, route_basis_redacted, provider_prompt_sha256,
+		provider_prompt_redacted, replay_prompt_sha256, replay_prompt_redacted, schema_sha256,
+		schema_redacted_json, coalesce(reply_sha256,''), coalesce(reply_redacted,''), coalesce(event_sha256,''),
+		coalesce(event_redacted,''), coalesce(usage_redacted_json,''), coalesce(decode_result,''),
+		coalesce(semantic_result,''), coalesce(rejection_redacted,''), accepted_revision, turn_source, coalesce(derivation_rule_id,''), coalesce(derivation_rule_version,'')
+		FROM planning_phase_turns WHERE graph_id=? AND (predecessor_revision=? OR accepted_revision=?)
+		ORDER BY updated_at_unix_micros DESC, id DESC LIMIT 1`, graphID, current, current).Scan(
+		&turn.ID, &turn.GraphID, &turn.PredecessorRevision, &turn.Phase, &turn.Subject, &turn.State, &turn.DispatchKey, &turn.RepairReviewID,
+		&turn.ModelIdentifier, &turn.ProducerProvider, &turn.ProducerLineage, &turn.ProducerRank, &turn.ModelEffort, &turn.RouteBasisRedacted, &turn.ProviderPromptSHA256, &turn.ProviderPromptRedacted,
+		&turn.ReplayPromptSHA256, &turn.ReplayPromptRedacted, &turn.SchemaSHA256, &turn.SchemaRedactedJSON, &turn.ReplySHA256,
+		&turn.ReplyRedacted, &turn.EventSHA256, &turn.EventRedacted, &turn.UsageRedactedJSON, &turn.DecodeResult, &turn.SemanticResult, &turn.RejectionRedacted, &acceptedRevision, &turn.TurnSource, &turn.DerivationRuleID, &turn.DerivationRuleVersion)
+	if err != nil {
+		return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: %w", ErrConflict)
+	}
+	if acceptedRevision != nil {
+		turn.AcceptedRevision = uint64(*acceptedRevision)
+	}
+	var state PlanningRecoveryState
+	switch turn.State {
+	case "accepted":
+		var reviews int
+		_ = repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_reviews WHERE graph_id=? AND frontier_revision=?`, graphID, current).Scan(&reviews)
+		if reviews != 0 {
+			return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: reviewed frontier has another scheduler state: %w", ErrConflict)
+		}
+		state = PlanningRecoveryAcceptedUnreviewed
+	case "responded":
+		state = PlanningRecoveryResponded
+	case "dispatched":
+		state = PlanningRecoveryDispatchedUnsafe
+	case "rejected":
+		var attempts uint32
+		if err := repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns WHERE graph_id=? AND predecessor_revision=? AND phase=? AND state='rejected'`, graphID, current, turn.Phase).Scan(&attempts); err != nil {
+			return RecoverablePlanningTurn{}, err
+		}
+		if attempts >= 5 {
+			return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: rejected retry budget exhausted: %w", ErrConflict)
+		}
+		state = PlanningRecoveryRejectedRetry
+	default:
+		return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: unsupported state %q: %w", turn.State, ErrConflict)
+	}
+	return RecoverablePlanningTurn{State: state, Graph: graph, Turn: turn, Attempt: func() uint32 {
+		if state == PlanningRecoveryRejectedRetry {
+			var n uint32
+			_ = repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns WHERE graph_id=? AND predecessor_revision=? AND phase=? AND state='rejected'`, graphID, current, turn.Phase).Scan(&n)
+			return n + 1
+		}
+		return 1
+	}()}, nil
+}
+
+// LoadBlockedPlanningRepair returns only a sealed, complete hostile finding
+// set. An unsealed review is indistinguishable from a reviewer still writing
+// findings and therefore cannot authorize provider work.
+func (repositories *Repositories) LoadBlockedPlanningRepair(ctx context.Context, graphID string,
+	taskID domain.TaskID, runID domain.RunID, repositoryRevision string, requirementRevision uint64) (BlockedPlanningRepair, error) {
+	var encoded, reviewID, phaseText, subject, report string
+	var current uint64
+	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json,
+		graph.current_revision, review.id, turn.phase, turn.subject, review.report_redacted
+		FROM planning_graphs AS graph
+		JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+		JOIN planning_phase_turns AS turn ON turn.graph_id=graph.id AND turn.accepted_revision=graph.current_revision
+		JOIN planning_phase_reviews AS review ON review.graph_id=graph.id AND review.frontier_revision=graph.current_revision AND review.phase_turn_id=turn.id AND review.status='blocked'
+		JOIN planning_phase_review_seals AS seal ON seal.review_id=review.id
+		JOIN tasks AS task ON task.id=graph.task_id AND task.state='running'
+		JOIN runs AS run ON run.id=graph.run_id AND run.task_id=graph.task_id AND run.state IN ('starting','running')
+		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.requirement_revision=? AND graph.state='planning'
+		AND NOT EXISTS (SELECT 1 FROM planning_phase_turns AS live WHERE live.graph_id=graph.id AND live.predecessor_revision=graph.current_revision AND live.state IN ('dispatched','responded'))`,
+		graphID, taskID, runID, repositoryRevision, requirementRevision).Scan(&encoded, &current, &reviewID, &phaseText, &subject, &report)
+	if err != nil {
+		return BlockedPlanningRepair{}, fmt.Errorf("load blocked planning repair: %w", ErrConflict)
+	}
+	var graph planning.Graph
+	if json.Unmarshal([]byte(encoded), &graph) != nil || graph.Revision != current || graph.Validate() != nil {
+		return BlockedPlanningRepair{}, errors.New("load blocked planning repair: retained frontier is corrupt")
+	}
+	rows, err := repositories.database.sql.QueryContext(ctx, `SELECT id, graph_id, frontier_revision,
+		phase_turn_id, phase_review_id, finding_id, severity, artifact_span_redacted,
+		invariant_redacted, counterexample_redacted, regression_redacted, disposition, blocks_successors
+		FROM planning_hostile_reviews WHERE phase_review_id=? ORDER BY id`, reviewID)
+	if err != nil {
+		return BlockedPlanningRepair{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	findings := []RecordPlanningHostileReview{}
+	for rows.Next() {
+		var finding RecordPlanningHostileReview
+		var blocks int
+		if err := rows.Scan(&finding.ID, &finding.GraphID, &finding.FrontierRevision, &finding.PhaseTurnID, &finding.PhaseReviewID, &finding.FindingID, &finding.Severity, &finding.ArtifactSpanRedacted, &finding.InvariantRedacted, &finding.CounterexampleRedacted, &finding.RegressionRedacted, &finding.Disposition, &blocks); err != nil {
+			return BlockedPlanningRepair{}, err
+		}
+		finding.BlocksSuccessors = blocks == 1
+		findings = append(findings, finding)
+	}
+	if len(findings) == 0 || !slices.ContainsFunc(findings, func(f RecordPlanningHostileReview) bool { return f.BlocksSuccessors }) {
+		return BlockedPlanningRepair{}, fmt.Errorf("load blocked planning repair: no blocking findings: %w", ErrConflict)
+	}
+	var rejected uint32
+	if err := repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns
+		WHERE graph_id=? AND predecessor_revision=? AND phase=? AND repair_review_id=? AND state='rejected'`,
+		graphID, current, phaseText, reviewID).Scan(&rejected); err != nil {
+		return BlockedPlanningRepair{}, err
+	}
+	if rejected >= 5 {
+		return BlockedPlanningRepair{}, fmt.Errorf("load blocked planning repair: rejected retry budget exhausted: %w", ErrConflict)
+	}
+	return BlockedPlanningRepair{Graph: graph, ReviewID: reviewID, Phase: planning.PhaseKind(phaseText), Subject: subject, Report: report, Findings: findings, Attempt: rejected + 1}, nil
+}
+
+// LoadReviewedPlanningResume authenticates a paused adaptive-planning
+// frontier before any provider is contacted. RecordPlanningPhaseDispatch is
+// still the final CAS, so concurrent resumers cannot both spend a turn.
+func (repositories *Repositories) LoadReviewedPlanningResume(ctx context.Context, graphID string,
+	taskID domain.TaskID, runID domain.RunID, repositoryRevision string, requirementRevision uint64) (ReviewedPlanningResume, error) {
+	if repositories == nil || repositories.database == nil || cleanStorageID(graphID) == "" ||
+		taskID.String() == "" || runID.String() == "" || strings.TrimSpace(repositoryRevision) == "" || requirementRevision == 0 {
+		return ReviewedPlanningResume{}, errors.New("load reviewed planning resume: identity is invalid")
+	}
+	var encoded, turnID, reviewID string
+	var current uint64
+	err := repositories.database.sql.QueryRowContext(ctx, `
+		SELECT frontier.graph_redacted_json, graph.current_revision, turn.id, review.id
+		FROM planning_graphs AS graph
+		JOIN planning_frontier_revisions AS frontier
+		  ON frontier.graph_id = graph.id AND frontier.revision = graph.current_revision
+		JOIN planning_phase_turns AS turn
+		  ON turn.graph_id = graph.id AND turn.accepted_revision = graph.current_revision
+		JOIN planning_phase_reviews AS review
+		  ON review.graph_id = graph.id AND review.frontier_revision = graph.current_revision
+		 AND review.phase_turn_id = turn.id AND review.status = 'cleared'
+		JOIN planning_phase_review_seals AS seal ON seal.review_id = review.id
+		WHERE graph.id = ? AND graph.task_id = ? AND graph.run_id = ?
+		  AND graph.repository_revision = ? AND graph.requirement_revision = ?
+		  AND graph.state = 'planning'
+		  AND EXISTS (SELECT 1 FROM tasks AS task WHERE task.id = graph.task_id AND task.state = 'running')
+		  AND EXISTS (SELECT 1 FROM runs AS run WHERE run.id = graph.run_id AND run.task_id = graph.task_id AND run.state IN ('starting','running'))
+		  AND NOT EXISTS (
+		    SELECT 1 FROM planning_hostile_reviews AS finding
+		    WHERE finding.phase_review_id = review.id
+		      AND finding.disposition = 'confirmed' AND finding.blocks_successors = 1
+		      AND NOT EXISTS (SELECT 1 FROM planning_hostile_review_resolutions AS resolution
+		                      WHERE resolution.review_id = finding.id))
+		  AND NOT EXISTS (
+		    SELECT 1 FROM planning_phase_turns AS live
+		    WHERE live.graph_id = graph.id AND live.predecessor_revision = graph.current_revision
+		      AND live.state IN ('dispatched','responded','rejected'))`,
+		graphID, taskID, runID, repositoryRevision, requirementRevision).Scan(&encoded, &current, &turnID, &reviewID)
+	if err != nil {
+		return ReviewedPlanningResume{}, fmt.Errorf("load reviewed planning resume: %w", ErrConflict)
+	}
+	var graph planning.Graph
+	if err := json.Unmarshal([]byte(encoded), &graph); err != nil || graph.Revision != current || graph.Validate() != nil {
+		return ReviewedPlanningResume{}, errors.New("load reviewed planning resume: retained frontier is corrupt")
+	}
+	phase, subject, ok := graph.NextRequiredWork()
+	if !ok {
+		return ReviewedPlanningResume{}, fmt.Errorf("load reviewed planning resume: frontier has no successor: %w", ErrConflict)
+	}
+	return ReviewedPlanningResume{Graph: graph, AcceptedTurnID: turnID, ReviewID: reviewID, NextPhase: phase, NextSubject: subject}, nil
+}
+
+// LoadSealedVerificationExecutionResume loads only the trusted verification
+// promotion frontier. It exists because that coordinator mutation has no
+// provider phase turn of its own, while execution must consume its exact hash.
+func (repositories *Repositories) LoadSealedVerificationExecutionResume(ctx context.Context, graphID string, taskID domain.TaskID, runID domain.RunID) (planning.Graph, error) {
+	var encoded string
+	var current uint64
+	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json, graph.current_revision
+		FROM planning_graphs AS graph JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.state='planning'
+		AND EXISTS (SELECT 1 FROM planning_frontier_revisions AS prior WHERE prior.graph_id=graph.id AND prior.revision=graph.current_revision-1
+		AND EXISTS (SELECT 1 FROM planning_phase_reviews AS review JOIN planning_phase_review_seals AS seal ON seal.review_id=review.id WHERE review.graph_id=graph.id AND review.frontier_revision=prior.revision AND review.status='cleared'))`, graphID, taskID, runID).Scan(&encoded, &current)
+	if err != nil {
+		return planning.Graph{}, fmt.Errorf("load sealed verification execution resume: %w", ErrConflict)
+	}
+	var graph planning.Graph
+	if json.Unmarshal([]byte(encoded), &graph) != nil || graph.Revision != current || graph.Validate() != nil {
+		return planning.Graph{}, errors.New("sealed verification frontier is corrupt")
+	}
+	phase, _, ok := graph.NextRequiredWork()
+	if !ok || phase != planning.PhaseExecution {
+		return planning.Graph{}, fmt.Errorf("sealed verification frontier does not require execution: %w", ErrConflict)
+	}
+	return graph, nil
+}
+
+func (repositories *Repositories) CreatePlanningGraph(
+	ctx context.Context,
+	input CreatePlanningGraph,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("create planning graph: repository is unavailable")
+	}
+	if input.TaskID.IsZero() || input.RunID.IsZero() || cleanStorageID(input.GraphID) == "" ||
+		cleanStorageID(input.RepositoryRevision) == "" || input.RequirementRevision == 0 {
+		return errors.New("create planning graph: binding or initial revision is invalid")
+	}
+	_, micros := repositories.timestamp()
+	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		var body, expectedSHA string
+		if err := transaction.sql.QueryRowContext(ctx,
+			`SELECT message.body_redacted, requirement.original_body_sha256
+			 FROM task_requirement_revisions AS requirement
+			 JOIN messages AS message ON message.id = requirement.message_id
+			 JOIN runs AS run ON run.id = ? AND run.task_id = requirement.task_id
+			 WHERE requirement.task_id = ? AND requirement.revision = ?`,
+			input.RunID, input.TaskID, input.RequirementRevision).Scan(&body, &expectedSHA); err != nil {
+			return fmt.Errorf("load planning seed authority: %w", ErrConflict)
+		}
+		graph, err := planning.NewSeed(planning.SeedInput{GraphID: input.GraphID,
+			RepositoryRevision: input.RepositoryRevision, RequirementRevision: input.RequirementRevision,
+			RequirementBody: body, RequirementSHA256: expectedSHA})
+		if err != nil {
+			return fmt.Errorf("construct planning seed: %w", err)
+		}
+		encoded, digest, err := encodedPlanningGraph(graph)
+		if err != nil {
+			return fmt.Errorf("encode planning seed: %w", err)
+		}
+		if _, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_graphs (
+				id, task_id, run_id, schema_version, repository_revision, requirement_revision,
+				max_phase_nodes, current_revision, state,
+				created_at_unix_micros, updated_at_unix_micros
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'planning', ?, ?)`,
+			graph.ID, input.TaskID, input.RunID, graph.SchemaVersion,
+			graph.RepositoryRevision, graph.RequirementRevision, graph.MaxPhaseNodes, micros, micros); err != nil {
+			return repositoryWriteError("insert planning graph", err)
+		}
+		if _, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_frontier_revisions (
+				graph_id, revision, predecessor_revision, graph_sha256,
+				graph_redacted_json, created_at_unix_micros
+			) VALUES (?, 1, 0, ?, ?, ?)`,
+			graph.ID, digest, string(encoded), micros); err != nil {
+			return repositoryWriteError("insert initial planning frontier", err)
+		}
+		return nil
+	})
+	return err
+}
+
+func (repositories *Repositories) RecordPlanningPhaseDispatch(
+	ctx context.Context,
+	input RecordPlanningPhaseDispatch,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("record planning phase dispatch: repository is unavailable")
+	}
+	if input.TurnSource == "" {
+		input.TurnSource = "provider"
+	}
+	if err := validatePlanningDispatch(input); err != nil {
+		return err
+	}
+	var frontierJSON string
+	if err := repositories.database.sql.QueryRowContext(ctx,
+		`SELECT frontier.graph_redacted_json
+		 FROM planning_graphs AS graph
+		 JOIN planning_frontier_revisions AS frontier
+		   ON frontier.graph_id = graph.id AND frontier.revision = graph.current_revision
+		 JOIN tasks AS task ON task.id = graph.task_id AND task.state = 'running'
+		 JOIN runs AS run ON run.id = graph.run_id AND run.task_id = graph.task_id
+		   AND run.state IN ('starting','running')
+		 WHERE graph.id = ? AND graph.current_revision = ? AND graph.state = 'planning'`,
+		input.GraphID, input.PredecessorRevision).Scan(&frontierJSON); err != nil {
+		return fmt.Errorf("load planning dispatch frontier: %w", ErrConflict)
+	}
+	var frontier planning.Graph
+	if err := json.Unmarshal([]byte(frontierJSON), &frontier); err != nil {
+		return fmt.Errorf("decode planning dispatch frontier: %w", err)
+	}
+	if input.RepairReviewID == "" {
+		next, subject, ok := frontier.NextRequiredWork()
+		if !ok || next != input.Phase || subject != "" && subject != input.Subject {
+			return fmt.Errorf("record planning phase dispatch: phase %q is not next required phase %q: %w", input.Phase, next, ErrConflict)
+		}
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		result, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_phase_turns (
+			id, graph_id, predecessor_revision, phase, subject, state,
+			dispatch_key, repair_review_id, model_identifier, producer_provider,
+			producer_lineage, producer_rank, model_effort, route_basis_redacted,
+			provider_prompt_sha256, provider_prompt_redacted,
+			replay_prompt_sha256, replay_prompt_redacted,
+			schema_sha256, schema_redacted_json,
+			turn_source, derivation_rule_id, derivation_rule_version,
+			created_at_unix_micros, updated_at_unix_micros
+		) SELECT ?, ?, ?, ?, ?, 'dispatched',
+		         ?, ?, ?, ?, ?, ?, ?, ?,
+		         ?, ?,
+		         ?, ?,
+		         ?, ?,
+		         ?, ?, ?,
+		         ?, ?
+		WHERE EXISTS (
+			SELECT 1 FROM planning_graphs AS graph
+			JOIN tasks AS task ON task.id = graph.task_id AND task.state = 'running'
+			JOIN runs AS run ON run.id = graph.run_id AND run.task_id = graph.task_id
+			  AND run.state IN ('starting','running')
+			WHERE graph.id = ? AND graph.current_revision = ? AND graph.state = 'planning'
+			  AND (
+			    (? IS NULL AND (
+			      NOT EXISTS (
+			        SELECT 1 FROM planning_phase_turns AS accepted_turn
+			        WHERE accepted_turn.graph_id = ?
+			          AND accepted_turn.accepted_revision = ?
+			      )
+			      OR EXISTS (
+			        SELECT 1 FROM planning_phase_reviews AS phase_review
+			        JOIN planning_phase_review_seals AS seal ON seal.review_id = phase_review.id
+			        WHERE phase_review.graph_id = ?
+			          AND phase_review.frontier_revision = ?
+			          AND phase_review.status = 'cleared'
+			      )
+			    ))
+			    OR
+			    (? IS NOT NULL AND EXISTS (
+			      SELECT 1 FROM planning_phase_reviews AS phase_review
+			      JOIN planning_phase_review_seals AS seal ON seal.review_id = phase_review.id
+			      JOIN planning_phase_turns AS reviewed_turn ON reviewed_turn.id = phase_review.phase_turn_id
+			      WHERE phase_review.id = ? AND phase_review.graph_id = ?
+			        AND phase_review.frontier_revision = ?
+			        AND phase_review.status = 'blocked'
+			        AND reviewed_turn.phase = ?
+			        AND EXISTS (SELECT 1 FROM planning_hostile_reviews AS review
+			                    WHERE review.phase_review_id = phase_review.id
+			                      AND review.disposition = 'confirmed' AND review.blocks_successors = 1)
+			    ))
+			  )
+		)`,
+			input.ID, input.GraphID, input.PredecessorRevision, input.Phase,
+			input.Subject, input.DispatchKey, nullablePlanningString(input.RepairReviewID),
+			input.ModelIdentifier, input.ProducerProvider, input.ProducerLineage, input.ProducerRank, input.ModelEffort,
+			input.RouteBasisRedacted, input.ProviderPromptSHA256,
+			input.ProviderPromptRedacted, input.ReplayPromptSHA256,
+			input.ReplayPromptRedacted, input.SchemaSHA256, input.SchemaRedactedJSON,
+			input.TurnSource, nullablePlanningString(input.DerivationRuleID), nullablePlanningString(input.DerivationRuleVersion),
+			micros, micros,
+			input.GraphID, input.PredecessorRevision,
+			nullablePlanningString(input.RepairReviewID), input.GraphID, input.PredecessorRevision,
+			input.GraphID, input.PredecessorRevision,
+			nullablePlanningString(input.RepairReviewID), input.RepairReviewID, input.GraphID,
+			input.PredecessorRevision, input.Phase)
+		if err != nil {
+			return repositoryWriteError("record planning phase dispatch", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("record planning phase dispatch: %w", ErrConflict)
+		}
+		return nil
+	})
+}
+
+func (repositories *Repositories) RecordPlanningPhaseResponse(
+	ctx context.Context,
+	input RecordPlanningPhaseResponse,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("record planning phase response: repository is unavailable")
+	}
+	if cleanStorageID(input.ID) == "" || !validPlanningBody(input.ReplyRedacted) ||
+		!validPlanningBody(input.EventRedacted) ||
+		planningBodySHA(input.ReplyRedacted) != input.ReplySHA256 ||
+		planningBodySHA(input.EventRedacted) != input.EventSHA256 ||
+		!json.Valid([]byte(input.UsageRedactedJSON)) ||
+		input.SemanticAccepted && !input.DecodeAccepted {
+		return errors.New("record planning phase response: evidence is invalid")
+	}
+	decodeResult, semanticResult := "rejected", "rejected"
+	if input.DecodeAccepted {
+		decodeResult = "accepted"
+	}
+	if input.SemanticAccepted {
+		semanticResult = "accepted"
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		result, err := transaction.sql.ExecContext(ctx,
+			`UPDATE planning_phase_turns
+		 SET state = 'responded', reply_sha256 = ?, reply_redacted = ?,
+		     event_sha256 = ?, event_redacted = ?,
+		     usage_redacted_json = ?, decode_result = ?, semantic_result = ?,
+		     updated_at_unix_micros = ?
+		 WHERE id = ? AND state = 'dispatched'`,
+			input.ReplySHA256, input.ReplyRedacted, input.EventSHA256,
+			input.EventRedacted, input.UsageRedactedJSON,
+			decodeResult, semanticResult, micros, input.ID)
+		if err != nil {
+			return repositoryWriteError("record planning phase response", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("record planning phase response: %w", ErrConflict)
+		}
+		return nil
+	})
+}
+
+func (repositories *Repositories) PlanningPhaseTurnByDispatchKey(
+	ctx context.Context,
+	graphID string,
+	dispatchKey string,
+) (PlanningPhaseTurn, error) {
+	if repositories == nil || repositories.database == nil {
+		return PlanningPhaseTurn{}, errors.New("read planning phase turn: repository is unavailable")
+	}
+	if cleanStorageID(graphID) == "" || cleanStorageID(dispatchKey) == "" {
+		return PlanningPhaseTurn{}, errors.New("read planning phase turn: identity is invalid")
+	}
+	var turn PlanningPhaseTurn
+	var acceptedRevision *int64
+	err := repositories.database.sql.QueryRowContext(ctx,
+		`SELECT id, graph_id, predecessor_revision, phase, subject, state,
+		        dispatch_key, coalesce(repair_review_id, ''), model_identifier, producer_provider, producer_lineage, producer_rank, model_effort, route_basis_redacted,
+		        provider_prompt_sha256, provider_prompt_redacted,
+		        replay_prompt_sha256, replay_prompt_redacted,
+		        schema_sha256, schema_redacted_json,
+		        coalesce(reply_sha256, ''), coalesce(reply_redacted, ''),
+		        coalesce(event_sha256, ''), coalesce(event_redacted, ''),
+		        coalesce(usage_redacted_json, ''), coalesce(decode_result, ''),
+		        coalesce(semantic_result, ''), coalesce(rejection_redacted, ''),
+		        accepted_revision, turn_source, coalesce(derivation_rule_id,''), coalesce(derivation_rule_version,'')
+		 FROM planning_phase_turns WHERE graph_id = ? AND dispatch_key = ?`,
+		graphID, dispatchKey).Scan(
+		&turn.ID, &turn.GraphID, &turn.PredecessorRevision, &turn.Phase,
+		&turn.Subject, &turn.State, &turn.DispatchKey, &turn.RepairReviewID, &turn.ModelIdentifier,
+		&turn.ProducerProvider, &turn.ProducerLineage, &turn.ProducerRank, &turn.ModelEffort, &turn.RouteBasisRedacted,
+		&turn.ProviderPromptSHA256, &turn.ProviderPromptRedacted,
+		&turn.ReplayPromptSHA256, &turn.ReplayPromptRedacted,
+		&turn.SchemaSHA256, &turn.SchemaRedactedJSON,
+		&turn.ReplySHA256, &turn.ReplyRedacted, &turn.EventSHA256,
+		&turn.EventRedacted, &turn.UsageRedactedJSON, &turn.DecodeResult,
+		&turn.SemanticResult, &turn.RejectionRedacted, &acceptedRevision, &turn.TurnSource, &turn.DerivationRuleID, &turn.DerivationRuleVersion)
+	if err != nil {
+		return PlanningPhaseTurn{}, classify("read planning phase turn", err)
+	}
+	if acceptedRevision != nil {
+		turn.AcceptedRevision = uint64(*acceptedRevision)
+	}
+	return turn, nil
+}
+
+func (repositories *Repositories) AcceptPlanningPhase(
+	ctx context.Context,
+	turnID string,
+	expectedRevision uint64,
+	graph planning.Graph,
+	compileOptions *planning.CompileOptions,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("accept planning phase: repository is unavailable")
+	}
+	if cleanStorageID(turnID) == "" || graph.Revision != expectedRevision+1 {
+		return errors.New("accept planning phase: turn or revision is invalid")
+	}
+	encoded, digest, err := encodedPlanningGraph(graph)
+	if err != nil {
+		return fmt.Errorf("accept planning phase: %w", err)
+	}
+	var compiledHash any
+	var compiledJSON any
+	var compilePolicyID any
+	var compilePolicySHA any
+	if compileOptions != nil {
+		compiled, err := planning.Compile(graph, *compileOptions)
+		if err != nil {
+			return fmt.Errorf("accept planning phase: deterministic compilation: %w", err)
+		}
+		if !validPlanningSHA(compiled.PlanSHA256) || len(compiled.CanonicalJSON) > maximumPlanningSnapshotBytes {
+			return errors.New("accept planning phase: compiled plan is invalid")
+		}
+		if err := planning.ValidateCompiledPlanEncoding(compiled); err != nil {
+			return fmt.Errorf("accept planning phase: %w", err)
+		}
+		compiledHash, compiledJSON = compiled.PlanSHA256, string(compiled.CanonicalJSON)
+		compilePolicyID, compilePolicySHA = compiled.CompilePolicyID, compiled.CompilePolicySHA256
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		var previousJSON string
+		var acceptedPhase planning.PhaseKind
+		var repairReviewID string
+		if err := transaction.sql.QueryRowContext(ctx,
+			`SELECT frontier.graph_redacted_json, turn.phase,
+			        coalesce(turn.repair_review_id, '')
+			 FROM planning_graphs AS graph
+			 JOIN planning_frontier_revisions AS frontier
+			   ON frontier.graph_id = graph.id AND frontier.revision = graph.current_revision
+			 JOIN planning_phase_turns AS turn ON turn.id = ? AND turn.graph_id = graph.id
+			 WHERE graph.id = ? AND graph.current_revision = ? AND graph.state = 'planning'
+			   AND graph.schema_version = ? AND graph.repository_revision = ?
+			   AND graph.max_phase_nodes = ?`,
+			turnID, graph.ID, expectedRevision, graph.SchemaVersion,
+			graph.RepositoryRevision, graph.MaxPhaseNodes).Scan(
+			&previousJSON, &acceptedPhase, &repairReviewID); err != nil {
+			return fmt.Errorf("load predecessor planning frontier: %w", ErrConflict)
+		}
+		var previous planning.Graph
+		if err := json.Unmarshal([]byte(previousJSON), &previous); err != nil {
+			return fmt.Errorf("decode predecessor planning frontier: %w", err)
+		}
+		if err := planning.ValidateTransition(previous, graph, acceptedPhase); err != nil {
+			return fmt.Errorf("accept planning phase transition: %w", err)
+		}
+		result, err := transaction.sql.ExecContext(ctx,
+			`UPDATE planning_graphs
+			 SET current_revision = ?, updated_at_unix_micros = ?,
+			     state = CASE WHEN ? IS NULL THEN state ELSE 'awaiting-final-review' END
+			 WHERE id = ? AND current_revision = ? AND state = 'planning'`,
+			graph.Revision, micros, compiledHash, graph.ID, expectedRevision)
+		if err != nil {
+			return repositoryWriteError("advance planning graph frontier", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("advance planning graph frontier: %w", ErrConflict)
+		}
+		if _, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_frontier_revisions (
+				graph_id, revision, predecessor_revision, graph_sha256,
+				graph_redacted_json, compiled_plan_sha256,
+				compiled_plan_redacted_json, compile_policy_id, compile_policy_sha256,
+				created_at_unix_micros
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			graph.ID, graph.Revision, expectedRevision, digest, string(encoded),
+			compiledHash, compiledJSON, compilePolicyID, compilePolicySHA, micros); err != nil {
+			return repositoryWriteError("insert planning frontier", err)
+		}
+		turn, err := transaction.sql.ExecContext(ctx,
+			`UPDATE planning_phase_turns
+			 SET state = 'accepted', accepted_revision = ?, updated_at_unix_micros = ?
+			 WHERE id = ? AND graph_id = ? AND predecessor_revision = ?
+			   AND state = 'responded' AND decode_result = 'accepted'
+			   AND semantic_result = 'accepted'`,
+			graph.Revision, micros, turnID, graph.ID, expectedRevision)
+		if err != nil {
+			return repositoryWriteError("accept planning phase turn", err)
+		}
+		if changed, _ := turn.RowsAffected(); changed != 1 {
+			return fmt.Errorf("accept planning phase turn: %w", ErrConflict)
+		}
+		return nil
+	})
+}
+
+func (repositories *Repositories) RejectPlanningPhase(
+	ctx context.Context,
+	input RejectPlanningPhase,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("reject planning phase: repository is unavailable")
+	}
+	if cleanStorageID(input.ID) == "" || strings.TrimSpace(input.ReasonRedacted) == "" ||
+		len(input.ReasonRedacted) > 8192 {
+		return errors.New("reject planning phase: evidence is invalid")
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		result, err := transaction.sql.ExecContext(ctx,
+			`UPDATE planning_phase_turns
+		 SET state = 'rejected', rejection_redacted = ?, updated_at_unix_micros = ?
+		 WHERE id = ? AND state = 'responded'`, input.ReasonRedacted, micros, input.ID)
+		if err != nil {
+			return repositoryWriteError("reject planning phase", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("reject planning phase: %w", ErrConflict)
+		}
+		return nil
+	})
+}
+
+func (repositories *Repositories) recordUnsealedPlanningHostileReviewForLegacyTest(
+	ctx context.Context,
+	input RecordPlanningHostileReview,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("record planning hostile review: repository is unavailable")
+	}
+	if cleanStorageID(input.ID) == "" || cleanStorageID(input.GraphID) == "" ||
+		input.FrontierRevision == 0 || cleanStorageID(input.PhaseTurnID) == "" ||
+		cleanStorageID(input.PhaseReviewID) == "" ||
+		cleanStorageID(input.FindingID) == "" ||
+		!oneOf(input.Severity, "blocker", "high", "medium", "low") ||
+		!oneOf(input.Disposition, "confirmed", "duplicate", "unsupported", "accepted-limitation") {
+		return errors.New("record planning hostile review: identity is invalid")
+	}
+	if input.BlocksSuccessors != (input.Disposition == "confirmed" &&
+		oneOf(input.Severity, "blocker", "high")) {
+		return errors.New("record planning hostile review: blocking disposition is inconsistent")
+	}
+	for _, value := range []string{input.ArtifactSpanRedacted, input.InvariantRedacted,
+		input.CounterexampleRedacted, input.RegressionRedacted} {
+		if strings.TrimSpace(value) == "" || len(value) > 8192 {
+			return errors.New("record planning hostile review: evidence is invalid")
+		}
+	}
+	blocks := 0
+	if input.BlocksSuccessors {
+		blocks = 1
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		result, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_hostile_reviews (
+			id, graph_id, frontier_revision, phase_turn_id, phase_review_id, finding_id,
+			severity, artifact_span_redacted, invariant_redacted,
+			counterexample_redacted, regression_redacted, disposition,
+			blocks_successors, created_at_unix_micros
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE EXISTS (
+			SELECT 1 FROM planning_phase_turns AS turn
+			JOIN planning_phase_reviews AS phase_review
+			  ON phase_review.id = ? AND phase_review.phase_turn_id = turn.id
+			WHERE turn.id = ? AND turn.graph_id = ? AND turn.accepted_revision = ?
+			  AND phase_review.status = 'blocked'
+		)`,
+			input.ID, input.GraphID, input.FrontierRevision, input.PhaseTurnID,
+			input.PhaseReviewID, input.FindingID, input.Severity, input.ArtifactSpanRedacted,
+			input.InvariantRedacted, input.CounterexampleRedacted,
+			input.RegressionRedacted, input.Disposition, blocks, micros,
+			input.PhaseReviewID, input.PhaseTurnID, input.GraphID, input.FrontierRevision)
+		if err != nil {
+			return repositoryWriteError("record planning hostile review", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("record planning hostile review: %w", ErrConflict)
+		}
+		return nil
+	})
+}
+
+func (repositories *Repositories) recordUnsealedPlanningPhaseReviewForLegacyTest(
+	ctx context.Context,
+	input RecordPlanningPhaseReview,
+) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("record planning phase review: repository is unavailable")
+	}
+	if cleanStorageID(input.ID) == "" || cleanStorageID(input.GraphID) == "" ||
+		input.FrontierRevision == 0 || cleanStorageID(input.PhaseTurnID) == "" ||
+		cleanStorageID(input.ReviewerIdentifier) == "" || cleanStorageID(input.ReviewerProvider) == "" ||
+		cleanStorageID(input.ReviewerLineage) == "" || input.ReviewerRank == 0 ||
+		!oneOf(input.Status, "cleared", "blocked") ||
+		!validPlanningBody(input.ReportRedacted) ||
+		planningBodySHA(input.ReportRedacted) != input.ReportSHA256 {
+		return errors.New("record planning phase review: evidence is invalid")
+	}
+	_, micros := repositories.timestamp()
+	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		result, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_phase_reviews (
+			id, graph_id, frontier_revision, phase_turn_id,
+			reviewer_identifier, reviewer_provider, reviewer_lineage, reviewer_rank,
+			status, report_sha256, report_redacted,
+			created_at_unix_micros
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE EXISTS (
+			SELECT 1 FROM planning_phase_turns
+			WHERE id = ? AND graph_id = ? AND accepted_revision = ?
+			  AND model_identifier <> ? AND producer_provider <> ?
+			  AND producer_lineage <> ? AND producer_rank <= ?
+		)`, input.ID, input.GraphID, input.FrontierRevision, input.PhaseTurnID,
+			input.ReviewerIdentifier, input.ReviewerProvider, input.ReviewerLineage, input.ReviewerRank,
+			input.Status, input.ReportSHA256, input.ReportRedacted, micros,
+			input.PhaseTurnID, input.GraphID,
+			input.FrontierRevision, input.ReviewerIdentifier, input.ReviewerProvider,
+			input.ReviewerLineage, input.ReviewerRank)
+		if err != nil {
+			return repositoryWriteError("record planning phase review", err)
+		}
+		if changed, _ := result.RowsAffected(); changed != 1 {
+			return fmt.Errorf("record planning phase review: %w", ErrConflict)
+		}
+		return nil
+	})
+}
+
+func (repositories *Repositories) applyPlanningScreeningsForTest(ctx context.Context, graphID string,
+	expectedRevision uint64, screened []planning.FeatureEvidence) (planning.Graph, error) {
+	return repositories.applyTrustedPlanningMutation(ctx, graphID, expectedRevision, false,
+		func(_ *Transaction, graph planning.Graph) (planning.Graph, error) {
+			return planning.ApplyTrustedScreenings(graph, screened)
+		})
+}
+
+func (repositories *Repositories) promotePlanningVerificationForTest(ctx context.Context, graphID string,
+	expectedRevision uint64, evidence planning.TrustedEvidence) (planning.Graph, error) {
+	return repositories.applyTrustedPlanningMutation(ctx, graphID, expectedRevision, true,
+		func(_ *Transaction, graph planning.Graph) (planning.Graph, error) {
+			return planning.PromoteVerification(graph, evidence)
+		})
+}
+
+// SealPlanningVerificationFrontier atomically composes requirement acceptance
+// and independent-review authority from one exact reviewed predecessor.
+func (repositories *Repositories) SealPlanningVerificationFrontier(ctx context.Context, graphID string,
+	expectedRevision, requirementRevision uint64, acceptanceSourceID, reviewSourceID string) (planning.Graph, error) {
+	if requirementRevision == 0 || cleanStorageID(acceptanceSourceID) == "" || cleanStorageID(reviewSourceID) == "" {
+		return planning.Graph{}, errors.New("planning verification evidence keys are invalid")
+	}
+	return repositories.applyTrustedPlanningMutation(ctx, graphID, expectedRevision, true,
+		func(transaction *Transaction, graph planning.Graph) (planning.Graph, error) {
+			var analysisJSON, contentSHA string
+			if err := transaction.sql.QueryRowContext(ctx,
+				`SELECT analysis_json, content_sha256 FROM task_requirement_revisions AS requirement
+				 JOIN planning_graphs AS planning_graph ON planning_graph.task_id = requirement.task_id
+				 WHERE planning_graph.id = ? AND planning_graph.requirement_revision = ?
+				   AND requirement.revision = planning_graph.requirement_revision`, graphID, requirementRevision).Scan(&analysisJSON, &contentSHA); err != nil {
+				return planning.Graph{}, fmt.Errorf("load acceptance evidence: %w", ErrConflict)
+			}
+			var analysis RequirementAnalysis
+			if json.Unmarshal([]byte(analysisJSON), &analysis) != nil || analysis.Validate() != nil ||
+				hashJSON(analysisJSON) != contentSHA {
+				return planning.Graph{}, errors.New("acceptance evidence is corrupt")
+			}
+			sourceIndex := slices.IndexFunc(graph.Nodes, func(node planning.Node) bool { return node.ID == acceptanceSourceID })
+			if sourceIndex < 0 {
+				return planning.Graph{}, errors.New("acceptance proposal is missing")
+			}
+			covered := []string{}
+			for _, obligationID := range graph.Nodes[sourceIndex].InputObligationIDs {
+				for _, obligation := range graph.Obligations {
+					if obligation.ID == obligationID && obligation.Authority == planning.AuthorityUser &&
+						obligation.SourceNodeID == "intent-1" {
+						covered = append(covered, obligationID)
+					}
+				}
+			}
+			if len(covered) != len(graph.Nodes[sourceIndex].InputObligationIDs) {
+				return planning.Graph{}, errors.New("requirement acceptance proposal includes uncovered obligations")
+			}
+			composed, err := planning.PromoteVerification(graph, planning.TrustedEvidence{
+				ID: fmt.Sprintf("requirement-acceptance-%d", requirementRevision), SHA256: contentSHA,
+				OracleClass: planning.OracleAcceptance, RuleID: "promote-exact-acceptance",
+				RuleVersion: "v1", SourceNodeID: acceptanceSourceID})
+			if err != nil {
+				return planning.Graph{}, err
+			}
+			acceptanceOracleID := promotedOracleID(composed, graph)
+			// Compose in memory into the same successor revision.
+			composed.Revision = graph.Revision
+			sourceIndex = slices.IndexFunc(composed.Nodes, func(node planning.Node) bool { return node.ID == reviewSourceID })
+			if sourceIndex < 0 {
+				return planning.Graph{}, errors.New("independent review proposal is missing")
+			}
+			source := composed.Nodes[sourceIndex]
+			if source.Verification == nil || source.Verification.OracleClass != planning.OracleImplementationCandidate || source.Verification.Strategy != "property-feasibility-optimality" {
+				return planning.Graph{}, errors.New("independent review proposal has wrong candidate class")
+			}
+			for _, obligationID := range source.InputObligationIDs {
+				index := slices.IndexFunc(composed.Obligations, func(obligation planning.Obligation) bool { return obligation.ID == obligationID })
+				if index < 0 || composed.Obligations[index].State != planning.ObligationActive ||
+					slices.Contains([]planning.AuthorityClass{planning.AuthorityUser}, composed.Obligations[index].Authority) {
+					return planning.Graph{}, errors.New("independent review proposal covers non-model authority")
+				}
+			}
+			var reviewID, reportSHA string
+			if err := transaction.sql.QueryRowContext(ctx,
+				`SELECT id, report_sha256 FROM planning_phase_reviews
+				 WHERE graph_id = ? AND frontier_revision = ? AND status = 'cleared'`,
+				graphID, graph.Revision).Scan(&reviewID, &reportSHA); err != nil {
+				return planning.Graph{}, fmt.Errorf("load independent review evidence: %w", ErrConflict)
+			}
+			if !validPlanningSHA(reportSHA) {
+				return planning.Graph{}, errors.New("independent review evidence has invalid identity")
+			}
+			sealed, err := planning.PromoteVerification(composed, planning.TrustedEvidence{ID: reviewID,
+				SHA256: reportSHA, OracleClass: planning.OracleIndependentReview,
+				RuleID: "promote-independent-review", RuleVersion: "v1", SourceNodeID: reviewSourceID})
+			if err != nil {
+				return planning.Graph{}, err
+			}
+			reviewOracleID := promotedOracleID(sealed, composed)
+			if acceptanceOracleID == "" || reviewOracleID == "" {
+				return planning.Graph{}, errors.New("verification seal did not create both trusted oracles")
+			}
+			// Every active obligation must resolve exactly to one oracle created
+			// by this seal, with matching input membership and verified-by edge.
+			for _, obligation := range sealed.Obligations {
+				if obligation.State != planning.ObligationActive {
+					continue
+				}
+				if obligation.OracleProvenanceID != acceptanceOracleID && obligation.OracleProvenanceID != reviewOracleID {
+					return planning.Graph{}, fmt.Errorf("verification seal leaves obligation %q outside trusted promotions", obligation.ID)
+				}
+				oracleIndex := slices.IndexFunc(sealed.Nodes, func(node planning.Node) bool { return node.ID == obligation.OracleProvenanceID })
+				if oracleIndex < 0 || sealed.Nodes[oracleIndex].Kind != planning.NodeVerification ||
+					sealed.Nodes[oracleIndex].Authority != planning.AuthorityCoordinator ||
+					!slices.Contains(sealed.Nodes[oracleIndex].InputObligationIDs, obligation.ID) ||
+					!slices.ContainsFunc(sealed.Edges, func(edge planning.Edge) bool {
+						return edge.From == obligation.SourceNodeID && edge.To == obligation.OracleProvenanceID && edge.Kind == planning.EdgeVerifiedBy
+					}) {
+					return planning.Graph{}, fmt.Errorf("verification seal gives obligation %q invalid oracle lineage", obligation.ID)
+				}
+			}
+			return sealed, nil
+		})
+}
+
+func promotedOracleID(after, before planning.Graph) string {
+	beforeIDs := map[string]bool{}
+	for _, node := range before.Nodes {
+		beforeIDs[node.ID] = true
+	}
+	for _, node := range after.Nodes {
+		if !beforeIDs[node.ID] && node.Kind == planning.NodeVerification && node.Authority == planning.AuthorityCoordinator {
+			return node.ID
+		}
+	}
+	return ""
+}
+
+// ApplyPlanningRequirementScreenings loads immutable deterministic intake by
+// key; callers cannot assert repository/coordinator evidence fields.
+func (repositories *Repositories) ApplyPlanningRequirementScreenings(ctx context.Context, graphID string,
+	expectedRevision, requirementRevision uint64) (planning.Graph, error) {
+	return repositories.applyTrustedPlanningMutation(ctx, graphID, expectedRevision, false,
+		func(transaction *Transaction, graph planning.Graph) (planning.Graph, error) {
+			var analysisJSON string
+			if err := transaction.sql.QueryRowContext(ctx,
+				`SELECT analysis_json FROM task_requirement_revisions AS requirement
+				 JOIN planning_graphs AS planning_graph ON planning_graph.task_id = requirement.task_id
+				 WHERE planning_graph.id = ? AND planning_graph.requirement_revision = ?
+				   AND requirement.revision = planning_graph.requirement_revision`, graphID, requirementRevision).Scan(&analysisJSON); err != nil {
+				return planning.Graph{}, fmt.Errorf("load screening evidence: %w", ErrConflict)
+			}
+			var analysis RequirementAnalysis
+			if err := json.Unmarshal([]byte(analysisJSON), &analysis); err != nil {
+				return planning.Graph{}, err
+			}
+			var storedSHA string
+			if err := transaction.sql.QueryRowContext(ctx,
+				`SELECT content_sha256 FROM task_requirement_revisions AS requirement
+				 JOIN planning_graphs AS planning_graph ON planning_graph.task_id = requirement.task_id
+				 WHERE planning_graph.id = ? AND planning_graph.requirement_revision = ?
+				   AND requirement.revision = planning_graph.requirement_revision`, graphID, requirementRevision).Scan(&storedSHA); err != nil ||
+				analysis.Validate() != nil || hashJSON(analysisJSON) != storedSHA {
+				return planning.Graph{}, errors.New("screening evidence is corrupt")
+			}
+			facts := map[planning.RiskDimension]bool{planning.RiskAmbiguity: len(analysis.Ambiguities) > 0,
+				planning.RiskRequirementSize: len(analysis.AcceptanceCriteria)+len(analysis.ExplicitFiles)+len(analysis.ExplicitSymbols) > 12,
+				planning.RiskAcceptance:      len(analysis.AcceptanceCriteria) > 0}
+			updates := make([]planning.FeatureEvidence, 0, len(graph.Profile.Screenings))
+			for _, dimension := range graph.Profile.Screenings {
+				present, known := facts[dimension]
+				state := planning.EvidenceUnknown
+				if known && present {
+					state = planning.EvidencePresent
+				}
+				if known && !present {
+					state = planning.EvidenceAbsent
+				}
+				evidence := fmt.Sprintf("durable requirement analysis %d screened %s; known=%t present=%t", requirementRevision, dimension, known, present)
+				updates = append(updates, planning.FeatureEvidence{Dimension: dimension, State: state, Evidence: evidence,
+					Origin: planning.AuthorityCoordinator, SourceRevision: fmt.Sprintf("requirement-%d", requirementRevision),
+					RuleVersion: "requirement-screening-v1", ContentSHA256: planningBodySHA(evidence), Confidence: map[bool]uint8{true: 100, false: 0}[known], Screened: true})
+			}
+			return planning.ApplyTrustedScreenings(graph, updates)
+		})
+}
+
+func (repositories *Repositories) applyTrustedPlanningMutation(ctx context.Context, graphID string,
+	expectedRevision uint64, requiresClearedReview bool,
+	mutate func(*Transaction, planning.Graph) (planning.Graph, error)) (planning.Graph, error) {
+	if repositories == nil || repositories.database == nil || cleanStorageID(graphID) == "" || expectedRevision == 0 {
+		return planning.Graph{}, errors.New("trusted planning mutation: identity is invalid")
+	}
+	_, micros := repositories.timestamp()
+	var resultGraph planning.Graph
+	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		var encodedPrevious string
+		query := `SELECT frontier.graph_redacted_json FROM planning_graphs AS graph
+		 JOIN planning_frontier_revisions AS frontier ON frontier.graph_id = graph.id AND frontier.revision = graph.current_revision
+		 WHERE graph.id = ? AND graph.current_revision = ? AND graph.state = 'planning'`
+		if requiresClearedReview {
+			query += ` AND EXISTS (SELECT 1 FROM planning_phase_reviews AS review
+			 WHERE review.graph_id = graph.id AND review.frontier_revision = graph.current_revision AND review.status = 'cleared')`
+		}
+		if err := transaction.sql.QueryRowContext(ctx, query, graphID, expectedRevision).Scan(&encodedPrevious); err != nil {
+			return fmt.Errorf("load trusted planning frontier: %w", ErrConflict)
+		}
+		var previous planning.Graph
+		if err := json.Unmarshal([]byte(encodedPrevious), &previous); err != nil {
+			return err
+		}
+		proposed, err := mutate(transaction, previous)
+		if err != nil {
+			return err
+		}
+		if proposed.ID != previous.ID || proposed.Revision != previous.Revision+1 ||
+			proposed.RepositoryRevision != previous.RepositoryRevision {
+			return errors.New("trusted planning mutation changed identity")
+		}
+		encoded, digest, err := encodedPlanningGraph(proposed)
+		if err != nil {
+			return err
+		}
+		advance, err := transaction.sql.ExecContext(ctx,
+			`UPDATE planning_graphs SET current_revision = ?, max_phase_nodes = ?, updated_at_unix_micros = ?
+			 WHERE id = ? AND current_revision = ? AND state = 'planning'`,
+			proposed.Revision, proposed.MaxPhaseNodes, micros, graphID, expectedRevision)
+		if err != nil {
+			return repositoryWriteError("advance trusted planning frontier", err)
+		}
+		if changed, _ := advance.RowsAffected(); changed != 1 {
+			return fmt.Errorf("advance trusted planning frontier: %w", ErrConflict)
+		}
+		if _, err := transaction.sql.ExecContext(ctx,
+			`INSERT INTO planning_frontier_revisions (graph_id, revision, predecessor_revision,
+			 graph_sha256, graph_redacted_json, created_at_unix_micros) VALUES (?, ?, ?, ?, ?, ?)`,
+			graphID, proposed.Revision, expectedRevision, digest, string(encoded), micros); err != nil {
+			return repositoryWriteError("insert trusted planning frontier", err)
+		}
+		resultGraph = proposed
+		return nil
+	})
+	return resultGraph, err
+}
+
+func encodedPlanningGraph(graph planning.Graph) ([]byte, string, error) {
+	if err := graph.Validate(); err != nil {
+		return nil, "", err
+	}
+	encoded, err := graph.CanonicalJSON()
+	if err != nil {
+		return nil, "", err
+	}
+	if len(encoded) > maximumPlanningSnapshotBytes {
+		return nil, "", errors.New("planning graph exceeds snapshot bound")
+	}
+	sum := sha256.Sum256(encoded)
+	return encoded, hex.EncodeToString(sum[:]), nil
+}
+
+func validatePlanningDispatch(input RecordPlanningPhaseDispatch) error {
+	for _, value := range []string{input.ID, input.GraphID, input.Subject,
+		input.DispatchKey, input.ModelIdentifier, input.ProducerProvider, input.ProducerLineage,
+		input.ModelEffort, input.RouteBasisRedacted} {
+		if cleanStorageID(value) == "" {
+			return errors.New("record planning phase dispatch: identity is invalid")
+		}
+	}
+	if input.PredecessorRevision == 0 || input.ProducerRank == 0 || len(input.Subject) > 1024 ||
+		len(input.RouteBasisRedacted) > 4096 ||
+		!validPlanningBody(input.ProviderPromptRedacted) ||
+		!validPlanningBody(input.ReplayPromptRedacted) ||
+		!json.Valid([]byte(input.SchemaRedactedJSON)) ||
+		planningBodySHA(input.ProviderPromptRedacted) != input.ProviderPromptSHA256 ||
+		planningBodySHA(input.ReplayPromptRedacted) != input.ReplayPromptSHA256 ||
+		planningBodySHA(input.SchemaRedactedJSON) != input.SchemaSHA256 {
+		return errors.New("record planning phase dispatch: evidence is invalid")
+	}
+	if input.RepairReviewID != "" && cleanStorageID(input.RepairReviewID) == "" {
+		return errors.New("record planning phase dispatch: repair review is invalid")
+	}
+	if !oneOf(input.TurnSource, "provider", "coordinator-derivation") ||
+		(input.TurnSource == "coordinator-derivation") != (cleanStorageID(input.DerivationRuleID) != "" && cleanStorageID(input.DerivationRuleVersion) != "") {
+		return errors.New("record planning phase dispatch: source provenance is invalid")
+	}
+	return nil
+}
+
+func validPlanningSHA(value string) bool {
+	return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == ""
+}
+
+func validPlanningBody(value string) bool {
+	return value != "" && len(value) <= 256<<10
+}
+
+func planningBodySHA(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+func cleanStorageID(value string) string {
+	if strings.TrimSpace(value) != value || value == "" || len(value) > 255 {
+		return ""
+	}
+	return value
+}
+
+func oneOf(value string, allowed ...string) bool {
+	for _, candidate := range allowed {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func nullablePlanningString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}

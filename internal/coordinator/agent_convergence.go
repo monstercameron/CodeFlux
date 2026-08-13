@@ -157,6 +157,15 @@ func newConvergence(settings pipeline.Settings) *convergence {
 	return &convergence{settings: settings, rung: settings.FirstRung()}
 }
 
+func newConvergenceAt(settings pipeline.Settings, rung string) *convergence {
+	for _, candidate := range settings.ModelLadder {
+		if candidate == rung {
+			return &convergence{settings: settings, rung: rung}
+		}
+	}
+	return newConvergence(settings)
+}
+
 // beginAttempt counts one attempt against the current rung and the run.
 func (tracker *convergence) beginAttempt() {
 	tracker.spent++

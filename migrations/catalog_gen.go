@@ -52,4 +52,12 @@ var Catalog = []Descriptor{
 	{Number: 45, Name: "000045_atom_semantic_contracts.sql", SHA256: "02bddf46ad34e4283920aa737d192191d1f4dd9161d35d916b2ad671eddc0f2d"},
 	{Number: 46, Name: "000046_verification_decision_telemetry.sql", SHA256: "2d01007a0418bac5bba7e3e23b596155090a570ca6a37ccece66cd4795fb48ac"},
 	{Number: 47, Name: "000047_project_lesson_key_observations.sql", SHA256: "c997491ac11c5006284febd9eb8744399d6bc9a83e21b590ad3769e81ed78bd9"},
+	{Number: 48, Name: "000048_validation_completes_verification_steps.sql", SHA256: "0ff221e1efb8dcbb8cc5823d50ae1167392230bd7604e4f07e94279ea2fc9538"},
+	{Number: 49, Name: "000049_agent_prompt_projections.sql", SHA256: "d35aa15615e88a243837b13609867f61b3310166139f06b6356e993635df110d"},
+	{Number: 50, Name: "000050_adaptive_planning_graphs.sql", SHA256: "8e8ac5675fe440661c59290f67d49cb549b5985b47dd3f7a3739203f86bccb09"},
+	{Number: 51, Name: "000051_planning_review_seals.sql", SHA256: "ed611864ca1ac35df26ef22607e12d2b2446ed2413e9773349eb0e262533b49f"},
+	{Number: 52, Name: "000052_planning_repair_retries.sql", SHA256: "896bfe9a2b54833b5f12dcaa1e30fbbd43fac16dfa143d184c40c0e7389523d0"},
+	{Number: 53, Name: "000053_planning_turn_sources.sql", SHA256: "6d465d751224f8256f44f71016938274d4bfc6b414dfe56766a24617ce696d83"},
+	{Number: 54, Name: "000054_repeatable_validation_operations.sql", SHA256: "23dedf31dee7cabbc90a255f3da75bb7189112ea4947bb4f7c07c09d898fc597"},
+	{Number: 55, Name: "000055_pipeline_stage_evaluations.sql", SHA256: "90692fb49ddcf202df5232205946a32feb314883bd2e17c1a2eba1a9fe665f3c"},
 }

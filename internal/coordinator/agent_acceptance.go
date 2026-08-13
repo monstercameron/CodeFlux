@@ -2,12 +2,16 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // acceptanceExample is one thing the finished program must do.
@@ -312,6 +316,38 @@ func (execution *AgentExecution) checkAcceptanceOracle(
 				"this run's own work, so the example(s) are shown to "+
 				"discriminate it: %s", outcome.Detail), evidence)
 	}
+}
+
+// hasRetainedAcceptanceDiscrimination reuses only an earlier immutable stage
+// decision from this exact task/run. A resumed run must not re-run the
+// pre-synthesis oracle against its already-produced worktree and then claim
+// the example was non-discriminating. The retained evidence must explicitly
+// say the original baseline rejected the example as required.
+func (execution *AgentExecution) hasRetainedAcceptanceDiscrimination(
+	ctx context.Context,
+	taskID domain.TaskID,
+	runID domain.RunID,
+	currentAttempt uint64,
+) bool {
+	if execution == nil || execution.repositories == nil || currentAttempt <= 1 {
+		return false
+	}
+	for attempt := currentAttempt - 1; attempt > 0; attempt-- {
+		records, err := execution.repositories.ListPipelineStagesForRun(ctx, taskID, runID.String(), attempt)
+		if err != nil {
+			return false
+		}
+		for _, record := range records {
+			if record.Stage != pipeline.StageAcceptanceOracle || record.State != pipeline.StateSatisfied {
+				continue
+			}
+			var evidence map[string]any
+			if json.Unmarshal([]byte(record.EvidenceJSON), &evidence) == nil && evidence["baseline_outcome"] == "rejected-as-required" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // acceptanceBuildTags reads the build constraint the examples agree on
@@ -628,8 +664,8 @@ func acceptanceInvariant(examples []acceptanceExample) string {
 		"\n\nThis must remain true, whatever else changes. It is not what is " +
 			"being asked for; it is what the work above must not cost:\n")
 	for _, example := range examples {
-		fmt.Fprintf(&block, "  running it with %s must print exactly:\n",
-			describeArguments(example.Arguments))
+		fmt.Fprintf(&block, "  running it with %s and standard input %q must print exactly:\n",
+			describeArguments(example.Arguments), example.Stdin)
 		for _, line := range strings.Split(
 			strings.TrimRight(example.Expected, "\n"), "\n",
 		) {
@@ -646,7 +682,7 @@ func acceptanceInvariant(examples []acceptanceExample) string {
 // describeArguments renders an argument list the way a person would type it.
 func describeArguments(arguments []string) string {
 	if len(arguments) == 0 {
-		return "no arguments"
+		return "no command-line arguments"
 	}
-	return "the arguments " + strings.Join(arguments, " ")
+	return "the command-line arguments " + strings.Join(arguments, " ")
 }

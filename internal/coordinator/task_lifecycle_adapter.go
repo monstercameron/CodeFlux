@@ -355,4 +355,4 @@ func (adapter *TaskLifecycleAdapter) providerKeyForPolicy(
 //
 // It is generous because real work takes minutes, and bounded because a
 // goroutine with no deadline outlives the thing it was started for.
-const agentRunTimeout = 20 * time.Minute
+const agentRunTimeout = 30 * time.Minute

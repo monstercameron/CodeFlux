@@ -531,19 +531,25 @@ func (store *storageRepairCompletionStore) ReadFinalValidationReport(
 		return agentloop.ValidationReport{},
 			ErrRequiredValidationIncomplete
 	}
-	var finalRound uint64
-	for _, execution := range executions {
-		if execution.Round > finalRound {
-			finalRound = execution.Round
-		}
+	// Each immutable validation operation persists the exact series prefix in
+	// its idempotency key: <series>/validation/<round>/<command>. A run can
+	// legitimately contain several tree-bound series with the same round and
+	// ordinal coordinates. Select the newest series as a unit; never assemble
+	// a report by mixing commands from different produced trees.
+	latest := executions[len(executions)-1]
+	series, ok := validationOperationSeries(latest.IdempotencyKey)
+	if !ok {
+		return agentloop.ValidationReport{}, ErrRequiredValidationIncomplete
 	}
+	finalRound := latest.Round
 	if finalRound > math.MaxUint32 {
 		return agentloop.ValidationReport{},
 			errors.New("durable validation round is unbounded")
 	}
 	final := make([]storage.DurableValidationExecution, 0, len(profile.Commands))
 	for _, execution := range executions {
-		if execution.Round == finalRound {
+		executionSeries, valid := validationOperationSeries(execution.IdempotencyKey)
+		if valid && executionSeries == series && execution.Round == finalRound {
 			final = append(final, execution)
 		}
 	}
@@ -617,6 +623,20 @@ func (store *storageRepairCompletionStore) ReadFinalValidationReport(
 			errors.Join(ErrRequiredValidationIncomplete, err)
 	}
 	return report, nil
+}
+
+func validationOperationSeries(key string) (string, bool) {
+	marker := "/validation/"
+	index := strings.LastIndex(key, marker)
+	if index < 0 {
+		// Rows retained before validation-series identities were introduced
+		// belong to the single legacy series permitted by the old primary key.
+		return "legacy-validation-series", true
+	}
+	if index == 0 || index+len(marker) >= len(key) {
+		return "", false
+	}
+	return key[:index], true
 }
 
 func validDurableFailureLinkage(

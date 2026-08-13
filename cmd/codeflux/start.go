@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -22,12 +23,13 @@ import (
 
 // startArguments are the parsed flags for `codeflux start` (M23-001).
 type startArguments struct {
-	database       string
-	address        string
-	assets         string
-	repository     string
-	openBrowser    bool
-	nonInteractive bool
+	database        string
+	address         string
+	assets          string
+	repository      string
+	openBrowser     bool
+	nonInteractive  bool
+	sessionTokenEnv string
 }
 
 // parseStartArguments reads the flags, refusing anything it does not know
@@ -44,7 +46,7 @@ func parseStartArguments(args []string) (startArguments, error) {
 
 	for index := 0; index < len(remaining); index++ {
 		switch remaining[index] {
-		case "--database", "--address", "--assets", "--repository":
+		case "--database", "--address", "--assets", "--repository", "--session-token-env":
 			name := remaining[index]
 			if index+1 >= len(remaining) {
 				return startArguments{}, fmt.Errorf("%s requires a value", name)
@@ -61,6 +63,8 @@ func parseStartArguments(args []string) (startArguments, error) {
 				arguments.assets = value
 			case "--repository":
 				arguments.repository = value
+			case "--session-token-env":
+				arguments.sessionTokenEnv = value
 			default:
 				arguments.address = value
 			}
@@ -191,7 +195,17 @@ func runStart(
 		return exitUnavailable
 	}
 
-	application, err := coordinator.StartApplication(ctx, coordinator.ApplicationOptions{
+	var sessionRandom func([]byte) (int, error)
+	if arguments.sessionTokenEnv != "" {
+		token := os.Getenv(arguments.sessionTokenEnv)
+		decoded, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		if decodeErr != nil || len(decoded) != 32 {
+			fmt.Fprintln(stderr, "codeflux start: session token environment must contain a 32-byte base64url token")
+			return exitUnavailable
+		}
+		sessionRandom = func(target []byte) (int, error) { return copy(target, decoded), nil }
+	}
+	applicationOptions := coordinator.ApplicationOptions{
 		DatabasePath:          databasePath,
 		BackupDirectory:       filepath.Join(filepath.Dir(databasePath), "backups"),
 		ListenAddress:         arguments.address,
@@ -199,7 +213,11 @@ func runStart(
 		FrontendAssets:        resolved,
 		RepositoryPath:        target.Path,
 		RepositoryGitIdentity: target.Identity,
-	})
+	}
+	if sessionRandom != nil {
+		applicationOptions.Random = sessionRandom
+	}
+	application, err := coordinator.StartApplication(ctx, applicationOptions)
 	if err != nil {
 		fmt.Fprintf(stderr, "codeflux start: %v\n", err)
 		return exitFailure

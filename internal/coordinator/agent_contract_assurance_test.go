@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/planning"
 )
 
 func TestDecisionTelemetryDoesNotPromoteIncompleteContracts(t *testing.T) {
@@ -28,6 +29,40 @@ func TestDecisionTelemetryDoesNotPromoteIncompleteContracts(t *testing.T) {
 	}
 }
 
+func TestReviewedFileOwnershipDoesNotMasqueradeAsFunctionSemanticIdentity(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod":   "module codeflux.test/contract-binding\n\ngo 1.26.0\n",
+		"value.go": "package value\nfunc Read(value int) int { return value }\n",
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &planning.CompiledPlan{
+		GraphID: "planning-task-run", GraphRevision: 7,
+		Units: []planning.ExecutionUnit{{
+			ID: "unit-value", Path: "value.go",
+			ObligationIDs:   []string{"obligation-read"},
+			VerificationIDs: []string{"verification-read"},
+		}},
+	}
+	if _, err := deriveAtomDocumentationFromPlan(worktree, functions, plan); err != nil {
+		t.Fatal(err)
+	}
+	outcome := describeContracts(worktree)
+	if !outcome.Held {
+		t.Fatalf("contract fixture failed: %s", outcome.Detail)
+	}
+	if got := outcome.Evidence["planning_semantic_binding"]; got != "unbound" {
+		t.Fatalf("file ownership was laundered into semantic identity: %v", got)
+	}
+	contracts := outcome.Evidence["contracts"].(map[string]any)
+	read := contracts["Read"].(map[string]any)
+	if binding := read["planning_execution_file_binding"]; binding != nil {
+		t.Fatalf("file ownership entered function semantics: %v", binding)
+	}
+}
+
 func TestContractRepairShowsTheExactAcceptedSchema(t *testing.T) {
 	instruction := contractRepairInstruction(stageOutcome{
 		Detail: "run has no source-declared semantic contract",
@@ -42,6 +77,122 @@ func TestContractRepairShowsTheExactAcceptedSchema(t *testing.T) {
 	} {
 		if !strings.Contains(instruction, required) {
 			t.Fatalf("contract repair omitted %q:\n%s", required, instruction)
+		}
+	}
+}
+
+func TestContractEvidenceDoesNotClaimAnUnmappedPlanningBinding(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod":   "module codeflux.test/contract-binding\n\ngo 1.26.0\n",
+		"value.go": "package value\nfunc Read(value int) int { return value }\n",
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deriveAtomDocumentation(worktree, functions); err != nil {
+		t.Fatal(err)
+	}
+	outcome := describeContracts(worktree)
+	if !outcome.Held {
+		t.Fatalf("contract fixture failed: %s", outcome.Detail)
+	}
+	if got := outcome.Evidence["planning_semantic_binding"]; got != "unbound" {
+		t.Fatalf("unmapped planning semantics reported as %v", got)
+	}
+	if outcome.Evidence["task_intent_consistency"] != "not-checked" ||
+		outcome.Evidence["semantic_completeness"] != "not-checked" {
+		t.Fatalf("source contract inherited whole-plan assurance: %v", outcome.Evidence)
+	}
+}
+
+func TestReviewedBehaviorUnitsBindExactlyOnceToDeclarations(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/behavior-binding\n\ngo 1.26.0\n",
+		"value.go": `package value
+// codeflux:behavior-unit unit-parse
+func Parse(value int) int { return value }
+// codeflux:behavior-unit unit-compute
+func Compute(value int) int { return value + 1 }
+`,
+	})
+	functions, err := readProducedFunctions(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deriveAtomDocumentation(worktree, functions); err != nil {
+		t.Fatal(err)
+	}
+	plan := &planning.CompiledPlan{Units: []planning.ExecutionUnit{{Path: "value.go", Role: planning.FileProductionSource}}, Implementation: planning.ImplementationContext{
+		BehaviorUnits: []planning.BehaviorUnit{{ID: "unit-parse"}, {ID: "unit-compute"}},
+	}}
+	outcome := describeContractsWithPlan(worktree, plan)
+	if !outcome.Held {
+		t.Fatalf("exact declaration binding failed: %s", outcome.Detail)
+	}
+	if got := outcome.Evidence["planning_semantic_binding"]; got != "reviewed-behavior-unit-production-declaration-binding/v1" {
+		t.Fatalf("binding = %v", got)
+	}
+}
+
+func TestReviewedBehaviorUnitBindingRejectsMissingDuplicateAndUnknown(t *testing.T) {
+	functions := []producedFunction{
+		{Name: "First", File: "main.go", PlanningBehaviorUnitIDs: []string{"unit-a", "unit-foreign"}},
+		{Name: "Second", File: "main.go", PlanningBehaviorUnitIDs: []string{"unit-a"}},
+	}
+	plan := &planning.CompiledPlan{Units: []planning.ExecutionUnit{{Path: "main.go", Role: planning.FileProductionSource}}, Implementation: planning.ImplementationContext{
+		BehaviorUnits: []planning.BehaviorUnit{{ID: "unit-a"}, {ID: "unit-b"}},
+	}}
+	state, problems := planningDeclarationBinding(functions, plan)
+	if state != "invalid-reviewed-behavior-unit-declaration-binding/v1" {
+		t.Fatalf("state = %q", state)
+	}
+	joined := strings.Join(problems, "\n")
+	for _, want := range []string{"duplicate unit-a", "missing unit-b", "unknown unit-foreign"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("problems omitted %q: %v", want, problems)
+		}
+	}
+}
+
+func TestReviewedBehaviorUnitBindingRejectsTestAndUnownedFileMarkers(t *testing.T) {
+	plan := &planning.CompiledPlan{
+		Units: []planning.ExecutionUnit{
+			{Path: "main.go", Role: planning.FileProductionSource},
+			{Path: "main_test.go", Role: planning.FileTestSource},
+		},
+		Implementation: planning.ImplementationContext{BehaviorUnits: []planning.BehaviorUnit{{ID: "unit-run"}}},
+	}
+	for _, fixture := range []producedFunction{
+		{Name: "TestRun", File: "main_test.go", IsTest: true, PlanningBehaviorUnitIDs: []string{"unit-run"}},
+		{Name: "helper", File: "extra.go", PlanningBehaviorUnitIDs: []string{"unit-run"}},
+	} {
+		state, problems := planningDeclarationBinding([]producedFunction{fixture}, plan)
+		if state != "invalid-reviewed-behavior-unit-declaration-binding/v1" ||
+			!strings.Contains(strings.Join(problems, "\n"), "ineligible owner") {
+			t.Fatalf("fixture %+v accepted: state=%s problems=%v", fixture, state, problems)
+		}
+	}
+	state, problems := planningDeclarationBinding([]producedFunction{{
+		Name: "run", File: "main.go", PlanningBehaviorUnitIDs: []string{"unit-run"},
+	}}, plan)
+	if state != "reviewed-behavior-unit-production-declaration-binding/v1" || len(problems) != 0 {
+		t.Fatalf("exact production owner rejected: state=%s problems=%v", state, problems)
+	}
+}
+
+func TestCompiledExecutionRequiresExactBehaviorUnitMarkers(t *testing.T) {
+	plan := planning.CompiledPlan{GraphID: "graph", GraphRevision: 3,
+		Units:          []planning.ExecutionUnit{{ID: "prod", Path: "main.go", Role: planning.FileProductionSource}},
+		Implementation: planning.ImplementationContext{BehaviorUnits: []planning.BehaviorUnit{{ID: "unit-output"}, {ID: "unit-input"}}},
+	}
+	steps := executionStepsFromCompiledPlan(plan)
+	if len(steps) < 1 {
+		t.Fatal("compiled execution has no production step")
+	}
+	for _, want := range []string{"//codeflux:behavior-unit <id>", "unit-input, unit-output"} {
+		if !strings.Contains(steps[0].SummaryRedacted, want) {
+			t.Fatalf("production step omitted %q: %s", want, steps[0].SummaryRedacted)
 		}
 	}
 }

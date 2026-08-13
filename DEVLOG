@@ -25,6 +25,853 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260813-003
+Date: 2026-08-13
+Status: Complete
+Change-ID: None until a commit is authorized
+Commit: None
+Request-or-TODO: R39-CACHE-001; Carson storage design requested by operator
+Goal: Establish the immutable exact-input stage-evaluation record needed
+  before any verifier-result reuse can be sound.
+Assumptions: Dependency result order is meaningful and therefore remains part
+  of canonical identity; evaluation body is evidence, not identity, so changed
+  output under identical inputs is drift and must fail.
+Decisions: Derive the record ID from run, stage, produced-tree digest,
+  verifier ID/version, canonical input-manifest hash, and canonical dependency
+  result hash. Reject duplicate JSON keys and trailing values. Keep scheduler
+  integration out of this slice.
+Files-or-schemas: migrations/000055_pipeline_stage_evaluations.sql,
+  migrations/catalog_gen.go,
+  internal/storage/pipeline_stage_evaluation_repository.go and tests.
+Validation: Focused storage tests cover canonical idempotency, exact identity
+  dimensions, body drift, persisted hashes, raw SQL update/delete attacks,
+  duplicate keys, malformed top-level shapes, and readback. Hostile follow-up
+  tests additionally prove NUL separator collisions are refused, length-framed
+  identities remain distinct, and Get/Find reject corrupt body, manifest hash,
+  dependency canonical bytes, and exact identity fields. Migration and
+  generated-file checks pass.
+Failures-or-discarded-approaches: Rejected caller-selected evaluation IDs and
+  stage/tree-only cache keys because both permit accidental aliasing. Used
+  INSERT OR IGNORE followed by exact comparison so concurrent identical retries
+  converge while divergent evidence is still refused.
+Known-limitations: No coordinator stage reads or writes this store yet; this
+  task intentionally proves only the immutable persistence boundary.
+Next-safe-step: Bind scheduler lookup/write to exact stage dependency manifests
+  and invalidate by identity miss rather than mutable cache eviction.
+
+Dev-Log: DL-20260813-004
+Date: 2026-08-13
+Status: Complete
+Change-ID: None until a commit is authorized
+Commit: None
+Request-or-TODO: R39-ECON-001; user requested truthful rung economics
+Goal: Make real adaptive-planning and coding calls attributable as logical
+  requests, physical retries, terminal usage/cost, and evidence without
+  charging deterministic replay or derivation.
+Assumptions: Prompt-audit replay is retained deterministic evidence rather
+  than new provider work; failed pre-I/O persistence must prevent provider I/O.
+Decisions: Put one context-bound lifecycle at the adapter boundary; reuse the
+  existing durable physical-attempt recorder and SQLite accounting schema;
+  retain unknown accounting for failed attempts whose provider reported no
+  usage; reject duplicate terminal settlement.
+Files-or-schemas: internal/providers/model_call_lifecycle.go,
+  internal/openaimodel/model.go, internal/codexmodel/model.go,
+  internal/coordinator/agent_model_accounting.go,
+  internal/coordinator/agent_tool_journal.go and focused tests; no schema.
+Validation: OpenAI lifecycle retry and pre-I/O refusal tests, Codex replay-zero
+  test, SQLite logical/physical/final-settlement test, and focused coordinator
+  journal/provider regressions pass.
+Failures-or-discarded-approaches: Rejected a synthetic outer attempt because
+  it would hide OpenAI retries; rejected planning requests from tool calls
+  because that happens after I/O and used a synthetic request hash; retained
+  explicit unknown usage for rate-limited attempts rather than inventing zero.
+Known-limitations: Failed provider attempts without provider-reported usage
+  remain explicitly unknown, so an aggregate request can be incomplete even
+  when the successful final attempt has exact usage and cost.
+Next-safe-step: Include the new durable counters in the R39 economics report
+  and compare them with planning-turn and coding-turn phase attribution.
+
+Dev-Log: DL-20260812-001
+Date: 2026-08-12
+Status: In progress; Rung 35 architecture revision 7 cleared; behavior plumbing under hostile review
+Change-ID: None until a commit is authorized
+Commit: None
+Request-or-TODO: PIPE-139co-a through PIPE-139co-e; user requested five
+  hostile refinements per varied rung, continued ascent through Rung 50, then a
+  loop to Rung 1 without rung-specific prompting.
+Goal: Replace the overloaded planner with a typed adaptive DAG whose phases
+  preserve authority monotonically and whose accepted output is consumable by
+  downstream construction only after independent review.
+Assumptions: Each provider phase must stop at a durable review boundary. A chat
+  verdict is not database authority, and a new run or graph is not a legitimate
+  substitute for resuming the reviewed planning session.
+Decisions: Rung 35's interface phase completed five hostile refinement cycles.
+  The interface now retains typed stdin grammars, exact parsed acceptance
+  witnesses, canonical non-overlapping policy leaves, output terminator choice,
+  and exact deferred semantic authority. Program semantics are compiled by the
+  coordinator from a globally qualified interface-source catalog; model
+  interpretations are advisory response material and cannot enter the durable
+  authoritative specification. Semantics validation is scoped to the exact
+  reconciled interface generation, preserves coupled-field order, and requires
+  authenticated read/emit/return effects. Automatic interface-to-semantics
+  chaining was removed after SQLite correctly rejected the missing-review
+  bypass. One invocation now accepts one phase and pauses the task/run; an exact
+  cleared independent review permits one successor dispatch from the same
+  graph and owning run.
+  Semantics revision 4 failed hostile review, was corrected through a bounded
+  rejected repair attempt and accepted repair attempt 2, then cleared at
+  revision 5 with both blocker findings atomically resolved. The architecture
+  phase exposes only a source-rich semantic-relation partition to the model;
+  component classes, quotient dependencies, and boundaries are derived
+  deterministically. Model prose, packages, files, algorithms, and tests cannot
+  enter architecture authority.
+  Architecture revision 6 was blocked because a universal singleton partition
+  turned verification evidence into runtime components. Revision 7 corrected
+  this to three typed components (input record, knapsack domain, output), two
+  exact dependencies, and an oracle attachment to the output producer; its
+  sealed clearance resolved the revision-6 finding. The proposed behavior
+  model call was then removed entirely: behavior is now an exact local
+  derivation with one unit per cleared architecture component, rederived
+  atom/molecule class, exact dependencies, and oracle-to-unit attachment.
+  Migration 53 distinguishes provider turns from coordinator derivations and
+  records an immutable rule ID/version. Local dispatch and response crash states
+  are recomputable without a provider call, and reports label them
+  derived-and-validated with zero provider usage.
+Files-or-schemas: `internal/planning/graph.go` and tests;
+  `internal/coordinator/adaptive_planning.go`, agent lifecycle integration, and
+  tests; `internal/storage/planning_graph_repository.go` and tests;
+  `migrations/000053_planning_turn_sources.sql`; adaptive run reporting;
+  `TODOS.md`.
+Validation: `go test ./internal/planning -count=1`; focused coordinator semantics,
+  interface, stdin, and real-engine pause/resume tests; storage reviewed-resume
+  tests; `git diff --check`. The real-engine integration proves invocation A
+  creates one interface turn and pauses, an independent clearance is recorded,
+  invocation B adds one semantics turn to the same graph/run, and no legacy plan
+  or replacement planning graph is created. The retained paid Rung 35 run then
+  advanced that same graph through corrected/cleared semantics revision 5 and
+  accepted architecture revision 6, pausing after every accepted provider turn.
+  Its partial report is retained as `run-report-semantics-r1.txt`; the exact
+  prompt/schema/reply/events are retained under
+  `.artifacts/prompt-audit-rung35-semantics-r1-20260812-020326/`.
+Failures-or-discarded-approaches: A single invocation that called semantics
+  immediately after interface was rejected with a database conflict because no
+  hostile review had cleared the accepted interface. Treating the audit boundary
+  as an error also sent a correct intentional stop to recovery-required. Both
+  approaches were discarded. Earlier semantic answers could omit sources,
+  launder prose authority, reorder coupled fields after persistence, and ignore
+  non-stdin inputs; those paths now fail mechanically.
+Known-limitations: The retained-run test harness now exposes exact review and
+  resume, but the ordinary development command still needs that surface.
+  Verification, execution,
+  final compilation, crash recovery of responded turns, and concurrent provider
+  dispatch integration remain incomplete. Blocked review of an accepted
+  Architecture repair is append-only and bounded, but future multiple-subject
+  correction should bind the reviewed producer node explicitly rather than rely
+  on a sole-active-artifact invariant. The retained run initially lacked a code
+  checkpoint; a new narrow storage operation recovers only an exact sealed,
+  idle accepted planning frontier and cannot recover arbitrary work.
+  A blocked deterministic behavior review still needs typed remediation
+  routing: coordinator-rule defects require a registered direct rule successor;
+  upstream grouping defects require a separately authorized architecture
+  correction that invalidates its exact behavior descendant. Review prose is
+  navigation, never mutation authority. The broad storage/core test command
+  continues to hang in a pre-existing long engine test; focused discriminating
+  suites and compile-only package checks are green.
+Next-safe-step: Complete typed behavior-remediation routing and its cross-phase
+  conservation tests, then persist Rung 35 behavior revision 8, stop, and obtain
+  a fresh sealed hostile review before implementing verification planning.
+
+Dev-Log: DL-20260811-003
+Date: 2026-08-11
+Status: Paused after Rung 33 evidence and report-plumbing repair
+Change-ID: None until a commit is authorized
+Commit: None
+Request-or-TODO: PIPE-139cl through PIPE-139ds; user capped the interface
+  refinement to two further iterations, requested a holistic Rung 33 attempt,
+  then requested the run-report program account for adaptive planning sub-stages.
+Goal: Establish whether the adaptive planner and downstream harness converge on
+  Rung 33, and make the retained report faithfully expose planning authority.
+Assumptions: Adaptive phase turns are not pipeline attempts and carry no durable
+  attempt foreign key. A report must not infer phase names, response sources, or
+  frontier mutation causes that the database did not record.
+Decisions: The two capped interface refinements ended without another isolated
+  interface replay. Carson's final static blocker (forgeable interface-choice
+  resolutions) was repaired with coordinator-owned resolution creation and
+  graph validation of execution/verification nodes and edges. The holistic run
+  was then attempted once. The deterministic report now renders a separate,
+  run-scoped adaptive planning journal with literal graph/turn/review/finding/
+  resolution state, provenance hashes, bounded queries, and fail-closed linkage.
+  Missing frontier and response provenance is labeled unrecorded rather than
+  guessed. PIPE-139dq through PIPE-139ds retain the schema and integration-test
+  work Carson correctly refused to consider complete.
+Files-or-schemas: `internal/coordinator/adaptive_planning.go` and tests;
+  `internal/storage/inspection_repository.go`, `pipeline_stage_repository.go`;
+  `cmd/codeflux-dev/run_report.go` and tests; `TODOS.md`; retained evidence at
+  `.artifacts/engine-rung33-holistic-20260811-224741/`.
+Validation: Rung 33 ran for 16m41s and crossed legacy planning into construction,
+  generated and tested a queens program, built an executable, printed exactly
+  724 for argument 10, and survived every hostile input. It nevertheless ended
+  `recovery-required` after ten attempts. The upgraded report was generated at
+  `.artifacts/engine-rung33-holistic-20260811-224741/run-report.txt`. Focused
+  coordinator/storage/report tests and `git diff --check` pass.
+Failures-or-discarded-approaches: This run is not evidence that the adaptive
+  planner works end to end. The database contains zero `planning_graphs` and
+  zero `planning_phase_turns`. Root cause: the activation predicate accepted
+  `1/true/yes`, while continuation required `full`, making full mode unreachable.
+  The predicate now accepts `full` and a truth-table regression proves full mode
+  implies activation. The run also spent repeated attempts on documentation,
+  coverage, benchmark, and assembly frontiers despite a behaviorally correct
+  program; two provider streams disconnected and one attempt made no write.
+Known-limitations: The live adaptive planner currently executes only the
+  interface boundary before the legacy downstream planner. Frontier revisions
+  created by seed/screening/seal/promotion/compile lack typed origin, planning
+  responses lack live-versus-replay provenance, and the new report still needs
+  database-backed two-run/corruption/order/upgrade coverage. Rung 33 did not
+  converge and must not be called complete.
+Next-safe-step: Pause. When authorized, verify adaptive activation on a bounded
+  retained run before spending on Rung 35, then use Rung 35's different prompt
+  to refine the next planning boundary and downstream convergence defects.
+
+Dev-Log: DL-20260811-002
+Date: 2026-08-11
+Status: In progress
+Change-ID: None until a commit is authorized
+Commit: None
+Request-or-TODO: User authorized a paid Rung 33 prompt-hardening campaign and
+  requested PIPE-139cl through PIPE-139cn: advance prompt boundary by prompt
+  boundary, retain partial reports, require aggressively hostile independent
+  review before advancing, then run and holistically review the full pipeline.
+Goal: Make every model-facing Rung 33 projection independently inspectable and
+  capable of monotonic progress before trusting a complete run. Preserve the
+  distinction between actual model prompts and deterministic pipeline stages,
+  while still checking all 41 stage outcomes in order at the final pass.
+Assumptions: "Stage by stage" means each actual prompt boundary -- structured
+  planning, initial implementation, and every distinct repair-category prompt
+  the live frontier produces. Calling a deterministic validator a prompt stage
+  would fabricate evidence; rerunning the same provider task 41 times would
+  spend heavily without testing 41 different prompts. The user explicitly
+  authorizes live Codex-exec use for Rung 33 and repeated refinements.
+Decisions: No prompt boundary advances on self-review. Each retained prompt,
+  output schema, structured reply/tool proposal, relevant database projection,
+  partial run report, and resulting frontier goes to the hostile subagent. A
+  complaint closes only with a general source regression and clean re-review,
+  not prose agreement. Preserve exact roots beneath `.artifacts/ladder/`; do
+  not reuse, overwrite, or delete earlier Rung 31/32 evidence. Reject the
+  literal aspiration that "any arbitrary prompt" or "god tier" output can be
+  proven: the achievable exit is no remaining demonstrated material defect,
+  explicit limits, and adversarially tested convergence invariants.
+
+  The first valid Stage 1 pass retained exactly one provider turn at
+  `.artifacts/ladder/20260811T230508Z-isolated-rung-33-1461459291` and the
+  digest-keyed prompt artifacts under
+  `.artifacts/ladder/20260811-rung33-prompt-audit/22b01e7c7aa20d7f3aaced0bf523f7d83e21bdf22977d0272a7d740c014993f6`.
+  Carson's independent hostile review returned FAIL. It found a zero-difficulty
+  route for combinatorial constraint search, a JSON/line-only protocol
+  contradiction, implementation/tool/style pollution in a no-tool planning
+  turn, an invented unsupported-input range, loss of the non-attacking
+  invariant, missing acceptance preservation, generic command memory displacing
+  search guidance, file steps claiming every behaviour, a weak schema, inflated
+  mechanical assurance, and inconsistent reasoning-token capture. No later
+  prompt boundary ran.
+
+  Repair these as shared planning/harness rules, never as Rung-33 switches:
+  recognize constrained-enumeration shape with generic controls; give structured
+  planning a planning-only instruction; bound and close its schema and carry
+  acceptance examples separately; reject duplicate, invented-limit, and erased
+  negative-invariant answers; classify model decomposition as model-derived;
+  select stream-capability memory only for actual streams and select general
+  combinatorial-search memory for constrained arrangements; replace all-program
+  ownership with planner file responsibility; capture reasoning tokens; and let
+  audit replay ignore only regenerated memory revision IDs while preserving all
+  substantive prompt content in its key.
+
+  Carson's second Stage 1 review also returned FAIL. The exact reply fixed the
+  original N-queens omissions, but the harness falsely published three lexical
+  tripwires as semantic completeness, did not require the necessary
+  missing/non-integer argv boundary, left behavior-to-file ownership as free
+  prose, omitted replay provenance from authoritative stage evidence, silently
+  deduplicated conflicting file guidance, retained implementation/benchmark
+  directions in planning memory, and rendered a prepared-but-undispatched
+  implementation projection ambiguously. Replace the planning schema with
+  stable behavior IDs, exact requirement evidence, requested versus
+  derived-boundary classification, exact structured acceptance fields, and
+  file ownership by behavior ID. Make only declared ID statements executable
+  write authority. Record semantic completeness and intent consistency as
+  unknown-not-measured; retain only structural grounding checks. Bind the stage
+  decision to prompt/schema/reply hashes, capture key, source, effort and usage;
+  label ordinary loop projections as prepared before provider dispatch. Project
+  planning memory to contract/cost shape only, broaden constrained-enumeration
+  routing by compositional task shape, and correct inferred-layout report prose.
+Files-or-schemas: `TODOS.md`, `DEVLOG`, and the prompt capture/replay, partial
+  report, Rung 33 harness, and general prompt/harness code demonstrated by the
+  campaign. Exact paths will be appended as they change.
+Validation: Repository `AGENTS.md`, plan sections 0 and 21, the 41-stage flow,
+  Rung 33 requirement/acceptance fixture, live-ladder gating, and retained-root
+  behavior inspected. Prompt audit unit coverage proves one unseen turn is
+  admitted, a second is stopped, exact reviewed input replays, and any change
+  to prompt/schema/model/effort invalidates replay. The first attempted live
+  pass exposed a factory-wiring defect described below and was terminated.
+  Focused regressions for the hostile findings and the semantic replay key pass
+  in `internal/codexmodel` and `internal/coordinator`; `git diff --check` passes.
+  An unfiltered two-package sweep produced no failure output but exceeded both
+  120-second and 300-second command bounds, so it is not claimed as a pass and
+  will be diagnosed separately from the stage gate.
+Failures-or-discarded-approaches: Do not equate all pipeline stages with model
+  calls; most are deterministic validators and have no prompt to tune. Do not
+  defer review until after the complete run, which repeats the context-poisoned
+  audit failure the user called out. The first `prompt-stage-1` launch used the
+  ladder's explicit `AgentModelFactory`, while the audit object had been wired
+  only into the production default factory. It therefore crossed multiple
+  prompt boundaries and reached attempt 3 before inspection caught it. The
+  process was terminated immediately; retained root
+  `.artifacts/ladder/20260811T230016Z-isolated-rung-33-3676874680` remains
+  `running`/`running` because of that forced stop and is invalid stage-audit
+  evidence. Preserve it as the proof of the bypass. The ladder factory now
+  receives the same shared audit controller directly; do not restart live work
+  until a deterministic check confirms this exact construction path.
+  The revised `prompt-stage-1c` pass reached the provider but its response
+  schema was refused before inference because strict structured outputs do not
+  permit JSON Schema `uniqueItems`. Retain
+  `.artifacts/ladder/20260811T232414Z-isolated-rung-33-4018114062` and audit
+  digest `e6113787599f8bf2db68ce308fbe15398471a6c886c6961d60fadf8c36e1b351`
+  as failed harness evidence. Duplicate behavior rejection remains in the
+  deterministic decoder; remove the unsupported keyword and rerun Stage 1.
+Known-limitations: The current database prompt projection retains counts,
+  structure, and a digest but not enough exact redacted prompt/schema/reply
+  material for an independent stage audit. The existing ladder runs a task to
+  terminal state rather than pausing at model boundaries. These are the first
+  harness gaps to close before spending on Rung 33.
+Next-safe-step: Rerun only Rung 33's revised planning boundary, retain its new
+  prompt/schema/reply and partial database report, then send that exact evidence
+  back to Carson. Do not run the implementation boundary unless Carson clears
+  Stage 1 with no material complaint.
+
+Rung-33 prompt-hardening protocol and results checkpoint (user-directed,
+2026-08-11):
+  The user requires prompt-boundary-by-prompt-boundary work on Rung 33. For each
+  boundary: run no more than that boundary; retain the exact redacted prompt,
+  schema, reply, provider events, usage, and a partial database report; send the
+  result to the aggressively hostile independent subagent; repair every material
+  general defect and repeat until the reviewer has no complaint; only then
+  advance. Reviewed replies must persist into the next run so later work carries
+  the tuning forward. Any substantive earlier prompt change invalidates replay
+  and forces re-review. After all prompt boundaries clear, run all 41 stages
+  fresh, perform a separate holistic hostile review, and iterate. Keep TODOS and
+  DEVLOG current so context poisoning cannot reintroduce closed defects. Pause
+  after the requested revisions when the user asks; never start an unreviewed
+  next boundary. Do not claim arbitrary prompts or universal program quality.
+
+  Stage 1 review history:
+  1. Initial accepted capture `22b01e...` / run root
+     `20260811T230508Z-isolated-rung-33-1461459291` failed hostile review for
+     trivial routing, contradictory line/JSON protocols, implementation-style
+     pollution, invented unsupported input, erased attack invariant, missing
+     acceptance, irrelevant memory, weak ownership/schema, and false mechanical
+     closure.
+  2. `prompt-stage-1c` / `e61137...` was not a review candidate: the provider
+     rejected unsupported JSON Schema `uniqueItems`. Preserve it as harness
+     failure evidence.
+  3. Capture `db7010...` and replay root
+     `20260811T232715Z-isolated-rung-33-147151257` fixed the exact reply, route,
+     role pollution, memory relevance, file responsibility, and telemetry, but
+     failed the second hostile review because narrow lexical checks were falsely
+     called semantic completeness, argv failure was omitted, ownership remained
+     free prose, and replay provenance was out of band.
+  4. Capture `e26026...` was structurally rejected because the planner confused
+     the ACCEPTANCE marker with a build tag and added a trailing output newline.
+     The harness now treats a rejected planner answer as a failed gate rather
+     than blessing the generic fallback.
+  5. Capture `71e0c7...` / replay root
+     `20260811T234418Z-isolated-rung-33-877210961` added exact acceptance fields,
+     behavior IDs/evidence/kinds, ownership IDs, honest unknown semantic claims,
+     durable replay hashes and source, and prepared-before-dispatch labeling.
+     The third hostile review still found fused input/computation, vague failure
+     semantics, explicit-file ownership bypass, one-token paraphrase authority,
+     overgeneral argv derivation, ambiguous provider/replay prompt hashes, and
+     noncanonical IDs.
+  6. Capture `f3bffc...` produced the first exact Stage 1 reply the hostile
+     reviewer considers materially correct: canonical `b1..b4` independently
+     cover argv acquisition; typed missing/malformed failure with nonzero exit,
+     stderr, and no successful stdout; exact non-attacking counting; and exact
+     one-line output. Acceptance is exactly args `10`, expected `724`; all four
+     IDs are owned by `main.go`; Terra-low routing is justified. Replay root
+     `20260811T235541Z-isolated-rung-33-1726056271` separately records provider
+     prompt hash, reconstructed replay hash, schema/reply hashes, canonical key,
+     replay source, effort, and original usage. Structured ownership truncation
+     was also repaired.
+
+  Fourth hostile verdict: FAIL overall even though the exact Rung 33 reply now
+  passes. Two general authority bypasses remain blockers: schema-invalid output
+  is still converted from arbitrary model prose into executable behaviors, and
+  model-selected derivation rules are not rejected when the coordinator did not
+  establish that rule as applicable. Atomicity remains an English-prefix toy;
+  typed argv classification remains integer-phrase based; explicit test-only
+  file ownership is unsupported. No implementation provider turn has run at
+  any point. Stage 2 remains locked.
+
+  Next safe step after this documentation checkpoint: remove invalid-reply prose
+  authority entirely; validate every derived behavior against a coordinator-
+  produced applicable rule set; replace prose atomicity inference with a
+  structured action/boundary field; represent argv cardinality/domain explicitly
+  enough for missing/malformed policy; decide and enforce test-only task scope;
+  add discriminating regressions; rerun only Stage 1; regenerate its partial
+  report; and request another hostile review.
+
+Hierarchical/adaptive planning directive (user-directed, 2026-08-11):
+  The user rejected making the existing planner merely larger or more clever.
+  CodeFlux planning is to become a typed, adaptively expandable DAG whose model
+  calls each own one narrow semantic layer. The initial graph is selected by a
+  Plan Depth Controller using ambiguity, behavior count, boundary count,
+  statefulness, persistence, effects, interaction surface, security,
+  concurrency, dependencies, migration, performance, algorithm novelty,
+  cross-package impact, blast radius, reusable artifacts, requirement size,
+  and acceptance density. A phase may add new planning nodes when it discovers
+  evidence the initial classifier missed; expansion adds obligations and never
+  weakens the already accepted frontier.
+
+  The authoritative artifact order is business/intent; optional interaction
+  semantics for CLI, API, GUI, or protocol behavior; program semantics for
+  data, state, transitions, ownership, mutation, aliasing, effects, I/O,
+  errors, resources, concurrency, ordering, persistence, and security;
+  architecture and capability boundaries; atom/molecule/control behavior
+  decomposition; a pre-construction verification graph; and an execution graph
+  containing files, dependency order, tools, and model routes. Interaction is
+  reconciled with domain semantics before final behavior decomposition because
+  loading, cancellation, retry, process-exit, malformed-input, and similar
+  interaction behavior create real program obligations rather than decorative
+  presentation concerns.
+
+  Planning must refine monotonically. Stable trace links carry a business rule
+  through program behavior, behavior/control ownership, contract obligation,
+  verification evidence, and execution work. Every downstream phase must
+  preserve, resolve, or explicitly reject each applicable upstream obligation;
+  omission and contradiction fail the phase. Verification is planned before
+  code and may include examples, boundaries, properties, failure paths,
+  mutation classes, complexity, and resource expectations. The final detailed
+  plan is a deterministic compiled view of the retained graph, never another
+  model-authored summary that could silently alter semantics.
+
+  PIPE-139co through PIPE-139cu record this architecture. The existing Rung 33
+  protocol remains in force at the finer planning-phase granularity: retain
+  exact redacted evidence and a partial database report for each real model
+  boundary, obtain a fresh hostile review, and refine general prompts/schemas
+  until that boundary has no material complaint before releasing its
+  successors. No implementation turn or new rung is authorized during this
+  planning redesign. The immediate engineering prerequisite is a fail-closed,
+  compiling Stage 1 baseline: structured action boundaries, coordinator-owned
+  derivation applicability, typed input/cardinality/domain evidence, and
+  explicit test-file ownership must replace the remaining prose heuristics and
+  authority bypasses identified in Carson's fourth review.
+
+  Carson's first hostile architecture review did not clear the design. Its
+  verdict was that a typed adaptive DAG is promising but unsafe if implemented
+  from the directive alone: the depth controller asks for semantic facts that
+  are themselves planning outputs; strict preservation can immortalize an
+  early mistake; trace IDs do not prove conservation; dynamic expansion lacks
+  a termination measure; interaction cannot be silently optional; and a
+  deterministic renderer can reproducibly compile bad authority. The accepted
+  correction is a narrow Rung 33 vertical slice before broad rollout.
+
+  PIPE-139cv through PIPE-139dg retain the review's mechanically required
+  remedies. Risk input is tri-state with evidence and conservative handling of
+  unknowns. Obligations are immutable history but active membership is
+  revisioned: a supported correction dispositions the prior record and
+  invalidates descendants. Every transition performs total conservation
+  accounting, including typed split/merge/supersession records. The graph uses
+  closed node/edge/authority/disposition types, legal adjacency, revision
+  binding, and a finite expansion lattice with deduplication and a progress
+  measure. A mandatory interface inventory prevents skipped boundary analysis,
+  while an authority matrix prevents invented retry, cancellation, or error
+  behavior. Verification records oracle provenance and cannot self-certify or
+  strengthen unspecified contracts. Compilation refuses ambiguity, stale
+  context, unknowns, cycles, conflicts, missing ownership/verification,
+  unavailable tools, routing-floor violations, and non-ready dependencies.
+
+  Phase prompts receive only an authorized projection and cannot alter upstream
+  layers. Persistence uses graph/frontier compare-and-swap and retains crash-
+  replay identities. Hostile findings are themselves typed and bounded so a
+  critic can demonstrate a blocker but cannot invent product authority. The
+  MVP must first prove one Go CLI slice with exact Rung 33 intent, interface,
+  behavior, verification, execution, and compiled-plan evidence; broader file
+  roles and general-agent claims remain unproven until their explicit typed
+  ownership exists. No additional planning phase or provider call advances
+  merely because this architecture review was recorded.
+
+Adaptive-planning plumbing/refinement checkpoint (2026-08-11):
+  The first implementation slice is deliberately disconnected from live
+  planning. `internal/planning` now defines closed phase, node, edge, claim,
+  authority, state, disposition, expansion, interface, behavior-action,
+  verification-oracle, file-role, and execution-specification types. The depth
+  profile retains every risk dimension as present, absent-with-evidence, or
+  unknown; canonicalizes feature order; makes interface inventory mandatory;
+  screens every unknown; raises complexity and the route-risk floor for
+  uncertainty; and sizes its finite node budget to contain the minimum graph.
+
+  Graph validation rejects backward edges/cycles, illegal adjacency, authority
+  amplification, grounding from unaccepted authority, ungrounded model inputs,
+  reverse ownership gaps, foreign disposition outputs, duplicate or silent
+  obligation disposition, model rejection of user/coordinator authority,
+  uncoupled conflicts, untyped interface/behavior/verification payloads,
+  invalid typed references, repeated expansion subjects, non-progressing or
+  over-budget expansions, and resolved expansions without an accepted result
+  node. Revisioned supersession permits A->B->C history while requiring an
+  active terminal successor.
+
+  `ValidateTransition` compares the exact predecessor and proposed frontier.
+  It preserves graph/repository/schema/budget identity; retains every prior
+  node, obligation, edge, disposition, and expansion; restricts all provider-
+  phase additions to model-proposal authority and the dispatched phase; gives
+  every prior active obligation exactly one disposition in the new phase;
+  permits verification provenance only in verification; and requires a
+  correction to supersede explicitly and invalidate its source and retained
+  descendants. New edges/dispositions cannot be attached retroactively to an
+  old node.
+
+  The deterministic compiler no longer accepts caller-supplied execution
+  units. It derives canonical units solely from retained execution-node
+  specifications, checks exact oracle consumption and `verified-by` lineage,
+  excludes model/self and implementation-candidate oracles, requires every
+  active obligation to have exactly one execution owner and its exact oracle,
+  canonicalizes set-valued fields, rejects path/tool/dependency conflicts, and
+  compares each route against a trusted minimum. Compiled JSON and its hash are
+  mutually revalidated before persistence.
+
+  Migration 50 and the storage repository retain immutable frontier snapshots;
+  phase dispatch/response/accept/reject state; exact redacted provider prompt,
+  replay prompt, schema, reply, event, usage, and their recomputed hashes;
+  model/effort/route basis; review reports and typed findings; and repair
+  resolutions. Acceptance loads the exact predecessor inside the CAS
+  transaction and runs transition validation before advancing. An unreviewed
+  accepted frontier blocks successors; a cleared review releases them; a
+  confirmed blocker releases only one explicit same-phase repair, whose new
+  frontier requires fresh review. Rejected or unrelated graphs, stale identity,
+  double acceptance, and invalid in-memory candidates cannot advance.
+
+  The legacy Stage 1 gate also now consumes and validates the structured action
+  field, permits only coordinator-applicable derived rules exactly once,
+  represents optional typed argv malformed behavior independently from missing
+  input, recovers Rung 33's integer domain from the explicitly bound N-by-N
+  board dimension rather than the old loose phrase list, and carries explicitly
+  named `_test.go` ownership into step guidance. Invalid provider prose remains
+  non-authoritative. Focused planning, storage, coordinator, migration,
+  generation, and diff checks pass. No provider call, implementation boundary,
+  or new rung has run. Carson's second hostile code review is in progress; this
+  checkpoint is not a clearance claim.
+
+  Carson's second code review returned FAIL and exposed a genuine authority
+  contradiction: phase transitions allowed only model verification nodes while
+  compilation correctly rejected model-authored oracles. It also demonstrated
+  parasitic zero-input obligations, forgeable initial trusted authority,
+  unenforced durable phase order, caller-submitted compiled plans, premature
+  `compiled` state, single-finding repair, missing reviewer independence,
+  weaker-authority rejection of repository evidence, pre-resolved expansion
+  insertion, coarse multi-obligation invalidation, noncanonical JSON/snapshot
+  acceptance, caller-ordered route ladders, and unauthenticated depth evidence.
+  PIPE-139dh through PIPE-139dp retain these findings.
+
+  The current refinement closes a first mechanically tested subset. New model
+  obligations require retained inputs and disposition reachability; artifact
+  nodes produce at most one independently correctable obligation; any weaker
+  authority is barred from rejecting a stronger one; new expansions must enter
+  requested at the new revision from a new trigger; graph snapshots have one
+  sorted canonical encoding; compiled plans require exact canonical bytes;
+  route levels come from an identified rank map; and depth evidence now names
+  authority origin, source revision, rule version, content hash, and confidence.
+  Typed interface, behavior, verification, and execution payloads have explicit
+  invalid-shape/reference regressions. Verification promotion now has an
+  explicit model-proposal -> coordinator-derivation lineage with a closed rule
+  ID, version, evidence identity/hash, and matching obligation set; it remains
+  disconnected until storage, rather than a caller, constructs that derivation.
+  Focused planning tests pass. A third Carson review has been requested against
+  this exact tree; no provider call or rung has started.
+
+  Carson's third review also returned FAIL. Confirmed blockers were coordinator
+  authority laundering through caller-authored derivation fields; canonical
+  expansion ordering that could persist a graph its own replay rejected;
+  non-atomic final-review promotion; incomplete handling of multiple blocking
+  findings; and a conservative profile whose screenings were recorded but
+  could not adapt phases or route floors. High findings covered self-asserted
+  reviewer independence, unrelated/stale typed references, syntactic-only depth
+  hashes, missing compile-policy provenance, and duplicate live dispatch spend.
+
+  The next refinement removed coordinator authority from provider transitions.
+  `PromoteVerification` now computes the promoted node at a separate trusted
+  boundary and requires exact oracle class, evidence ID/hash, source proposal,
+  rule ID/version, and obligation lineage. Canonical expansion order is by
+  progress then ID and has a validate/encode/decode/validate regression. Phase
+  reviews and final compiled-state promotion share one checked transaction.
+  Repair dispatch is bound to the blocked phase review, and a fresh cleared
+  review resolves every retained confirmed blocker from that review together.
+  Depth evidence rejects model authority and recomputes content hashes;
+  `ApplyTrustedScreenings` resolves only unknown dimensions and deterministically
+  rebuilds required phases, budget, uncertainty, and route floor. Typed evidence
+  and contracts must be active inputs. Plans retain the compile-policy identity
+  and hash. Turns retain producer provider/lineage/rank; reviewers must differ in
+  model, provider, and lineage and meet the producer rank. A partial unique index
+  permits only one live dispatch per graph/revision/phase. Focused planning and
+  storage tests, generation check, migration check, and diff check pass. Carson's
+  fourth hostile review is pending; no model/provider rung work has run.
+
+  Carson's fourth review found three remaining integration deadlocks: cleared
+  intermediate reviews rolled back because every clearance attempted a final
+  compile promotion; trusted verification promotion had no durable CAS route;
+  and adaptive screening likewise existed only as a pure function that ordinary
+  provider transition validation correctly could not persist. The storage
+  boundary now distinguishes intermediate clearance from final clearance,
+  keeping intermediate graphs in `planning`. Dedicated trusted mutation APIs
+  load the exact retained frontier, compute screening/promotion internally,
+  advance under CAS, and store a canonical immutable revision; provider graph
+  input cannot smuggle either coordinator mutation. Verification promotion also
+  requires a cleared retained review. Integration regressions cover intermediate
+  clearance, screening persistence/stale CAS, and fail-closed unreviewed oracle
+  promotion. Focused tests plus generation, migration, and diff checks pass.
+  Carson's fifth review is pending. No rung/provider turn has run.
+
+  Carson's fifth review found that mandatory screenings and unresolved expansion
+  subjects were not scheduler work, and that exported trusted mutation APIs
+  still accepted caller-asserted authority metadata. `NextRequiredWork` now
+  blocks ordinary phases while any mandatory screening remains and prioritizes
+  each unresolved expansion's exact phase/subject; dispatch enforces both.
+  Public screening and acceptance-promotion APIs now accept only immutable
+  requirement revision/source keys, load the durable requirement analysis and
+  content identity within the CAS transaction, and derive authority fields and
+  closed rules internally. Raw mutation seams are unexported test helpers.
+  Focused scheduling/planning/storage, generation, migration, and diff checks
+  pass. Carson's sixth review is pending; no provider call or rung has run.
+
+  Carson's sixth review found production could discharge only three of eighteen
+  screens and did not retain which requirement revision seeded the graph.
+  `FeatureEvidence` now separates semantic state from `Screened`: deterministic
+  intake marks known ambiguity/size/acceptance dimensions present or absent and
+  marks every other dimension screened-but-unknown, preserving uncertainty and
+  conservative architecture/routing without deadlocking the scheduler. Graph
+  snapshots and `planning_graphs` retain immutable `requirement_revision`; all
+  trusted evidence queries require that exact binding. An exported-API test
+  creates a real graph, clears every screening, dispatches interface work, and
+  rejects a mismatched requirement revision. Focused tests and generated
+  migration checks pass. Carson's seventh review is pending; no provider/rung
+  work has run.
+
+  Carson's seventh review found the profile route floor was computed but inert
+  and authentic requirement acceptance could be applied to model-selected
+  unrelated obligations. Compilation now requires the durable route policy's
+  minimum rank to meet `Profile.RouteRiskFloor`, with that policy already in
+  the compiled hash. Requirement acceptance promotion is restricted to the
+  seed user-intent obligation; model/derived obligations require their own
+  applicable oracle class. Both screening and promotion verify the stored
+  requirement analysis hash and structural validator before deriving authority.
+  Focused planning/storage and migration checks pass. Carson's eighth review is
+  pending; no provider call or rung has run.
+
+  Carson's eighth review found compilation unreachable for derived model
+  obligations once acceptance smearing was closed, and allowed empty
+  verification polarity. A production coordinator-refinement promotion now
+  operates only after cleared review, loads the exact retained graph under CAS,
+  accepts only active model-authority obligations, fixes the proposal evidence
+  ID to the retained revision, hashes the canonical frontier internally, and
+  applies one closed versioned rule. Requirement acceptance remains user-only.
+  Verification requires positive or negative coverage. Focused checks pass;
+  Carson's ninth review is pending. No provider/rung work has run.
+
+  Carson's ninth review correctly rejected the coordinator-refinement oracle as
+  circular self-certification: hashing a structurally valid claim proves its
+  identity, not its correctness. That production promotion is deleted. Derived
+  model obligations may now be promoted only through the immutable independent
+  hostile review for the exact graph/frontier. The proposal must name that
+  review ID, storage loads its cleared status and report hash inside CAS, and a
+  closed independent-review rule binds only active model obligations. Focused
+  tests pass; Carson's tenth review is pending. No provider/rung work has run.
+
+  Carson's tenth review found separate acceptance and independent-review
+  promotions could not compose because each advanced beyond the one reviewed
+  predecessor. They are replaced by one atomic verification seal: within one
+  CAS transaction CodeFlux loads the exact reviewed frontier and bound
+  requirement evidence, composes both promotions in memory, requires every
+  active obligation to have oracle provenance, and advances exactly one
+  canonical successor revision. Focused checks pass; Carson's eleventh review
+  is pending. No provider/rung work has run.
+
+  Carson's eleventh review found the atomic seal treated any nonempty oracle ID
+  as coverage. The seal now records the exact two coordinator oracle nodes it
+  created and requires every active obligation to reference one of those IDs,
+  appear in that oracle's inputs, and have the exact source-to-oracle
+  `verified-by` edge. Provider-populated or stale provenance cannot satisfy the
+  seal. Focused checks pass; Carson's twelfth review is pending. No provider or
+  rung work has run.
+
+  Carson's twelfth hostile review returned PASS: no confirmed blocker or high-
+  severity defect remains in the disconnected adaptive-planning plumbing. The
+  final seal composes user acceptance and independent-review authority from one
+  immutable reviewed predecessor, advances once under CAS, and accepts only
+  exact oracle nodes/edges created by that transaction. PIPE-139cv through
+  PIPE-139dd and PIPE-139df through PIPE-139dp are closed; PIPE-139de and the
+  broader PIPE-139co through PIPE-139cu remain open because live phase-specific
+  prompt projections, Rung 33 vertical integration, and the requested stage-by-
+  stage campaign have deliberately not started. The remaining non-blocking
+  coverage improvement is a full exported seal/reload/compile integration test.
+  Per the user's instruction, pause here before live integration or provider use.
+
+Dev-Log: DL-20260811-001
+Date: 2026-08-11
+Status: Complete
+Change-ID: None until a commit is authorized
+Commit: None
+Request-or-TODO: User requested restarting the live isolated ladder at Rung 31,
+  ascending sequentially, and repairing general agent or harness defects as
+  they are demonstrated; PIPE-139bz governs the retained Rung 32 oracle defect.
+Goal: Re-establish Rung 31 as a clean baseline under the current checkpoint,
+  converge Rung 32 without inventing a non-empty-input requirement, then ascend
+  one isolated rung at a time while preserving attributable run evidence.
+Assumptions: The request authorizes the paid Codex-exec ladder path for this
+  campaign. Rung 31 remains the last previously converged control, but it must
+  pass again under the current source before Rung 32 or later rungs are trusted.
+Decisions: Use a fresh unique `.artifacts/ladder/` child per run; never reuse or
+  delete retained databases or worktrees. Classify each earliest failure as
+  generated-program, agent, deterministic harness/oracle, provider, or
+  environment debt before changing source. Add a focused deterministic
+  regression before each Codeflux-owned repair, and advance only after the
+  failed rung passes its full certification path. The retained `refined-v23`
+  Rung 31 candidate built, returned the exact Fibonacci value for 90, and
+  passed hostile probes, but its 20-minute agent context expired as the seventh
+  three-minute attempt finished. The cancelled context refused all late ledger
+  writes and completion, after which task-only fallback finalization wrote
+  `failed` while leaving the run `running`. Repair both causes: reserve the
+  next attempt's own bound as well as finalization time, make the run timeout
+  cover the full nine-attempt converging allowance, and disposition task/run
+  together in one storage transaction. `refined-v24` then converged in two
+  attempts and proved the lifecycle/ledger repair: task and run both reached
+  `paused`, attempt 2 retained all 41 stages and a convergence transition, and
+  the executable passed build, suite, exact acceptance, and hostile probes.
+  Its next exact refusal was PIPE-139ca: final validation really passed, but
+  its pending test step could not move to validated. Migration 48 permits that
+  direct validation-attributed transition only for executable verification
+  step kinds; edit provenance remains model/tool-only. `refined-v25` then
+  exposed PIPE-139cb: after a genuine attempt-1 compiler send-back, attempt 2's
+  Codex CLI descendant retained output handles after cancellation and kept
+  `exec.Cmd.Wait` blocked until the outer ladder process was killed. Bound the
+  command's post-cancellation pipe drain so the attempt/run contexts regain
+  control even when CLI descendants do not exit with the direct process. After
+  the user requested a hostile prompt audit, convert every finding into
+  PIPE-139cc through PIPE-139ck and repair them without another live rung. The
+  convergence path now (1) classifies only narrowly proven map-capacity
+  mutations as equivalent, (2) derives empty-input behavior from task intent
+  and renders stdin in acceptance, (3) carries the planner's semantic rung into
+  implementation, (4) presents at most two compatible categories while
+  retaining the full frontier, (5) offers focused tests between edit batches
+  but still demands a pass after the last write, (6) restores and routes from
+  the complete convergence gate, (7) refreshes current file context, permits
+  the authorized path to replace a redundant patch header, and excludes
+  context-only patches in the output schema, (8) rejects renamed duplicate Go
+  test bodies while preserving distinct literals/assertions, and (9) records
+  bounded pre-provider prompt evidence in migration 49. Per the user's stop
+  instruction, do not launch Rung 32 again or begin the new testing strategy.
+Files-or-schemas: `TODOS.md`, `DEVLOG`, coordinator run-deadline/finalization
+  paths and regressions, the agent-execution storage repository/tests,
+  migrations 48 and 49, generated migration/build version catalogs, the
+  Codex-exec command boundary/tests, agent prompt-projection journal, executor
+  patch preflight, and deterministic convergence-flow regressions.
+Validation: Governing AGENTS.md, Plan sections 0 and 21, PIPE-139 ladder tasks,
+  current Git state, and DL-20260810-046 handoff inspected. Retained live Rung
+  31 evidence: `.artifacts/ladder/20260811T174421Z-isolated-rung-31-1166853756`.
+  The pre-repair regression failed exactly `run state = running, want failed`;
+  it now passes. Atomic failed/paused/recovery-required disposition and
+  idempotent retry tests pass. Deadline-reserve and full converging-allowance
+  tests pass. `go test ./internal/storage -count=1` passes in 202.784s.
+  Focused coordinator tests pass. The full coordinator package is not a clean
+  baseline: its 10-minute sweep timed out in the long PIPE-019a fixture after
+  reporting unrelated existing assertions, none in the changed tests.
+  Retained `refined-v24` evidence:
+  `.artifacts/ladder/20260811T183608Z-isolated-rung-31-2586338696`.
+  PIPE-139ca's modified pre-repair test failed exactly on pending `step-002`,
+  then passed with the restricted transition; a direct pending-edit insert is
+  refused. Migration tests pass. The post-migration full storage suite passes
+  in 176.591s; focused finalization/deadline coordinator tests pass.
+  Retained `refined-v25` evidence:
+  `.artifacts/ladder/20260811T185150Z-isolated-rung-31-366353461`; its database
+  remains `running`/`running` at attempt 2 because the outer test process was
+  forcibly killed. The descendant-pipe regression took 3.077s before the fix
+  against a 100ms turn bound and now passes in the full codexmodel package
+  (1.433s package time).
+  Retained `refined-v26` evidence:
+  `.artifacts/ladder/20260811T205810Z-isolated-rung-31-2115576187`. This run
+  proves PIPE-139cb live: bounded Terra/Sol calls returned control repeatedly,
+  the 30-minute reserve refused further work in time to certify, all 41 final
+  stages were written, and task/run both ended `paused`. It did not converge:
+  attempt 10's program passed build, suite, exact acceptance, and hostile
+  probes, but atom mutation found two surviving boundary mutants (10/12 caught,
+  83%). That is generated-test debt, not a new coordinator defect.
+  Retained `refined-v27` evidence:
+  `.artifacts/ladder/20260811T212724Z-isolated-rung-31-2912411822`. The fresh
+  control passed in 371.903s. Its database records task `awaiting-review`, run
+  `validating` (the intentional review-open pair), two attempts, all 41 stages
+  on the final attempt, deterministic refinement, and convergence. This closes
+  PIPE-139r, PIPE-139ca, and PIPE-139cb on live evidence rather than only unit
+  coverage. For PIPE-139bz, the focused empty-stream intent regression failed
+  before the harness change on the missing intent field/helper and now passes;
+  Rung 32 explicitly admits zero commands as a valid zero-output execution.
+  Retained Rung 32 `intent-v1` evidence:
+  `.artifacts/ladder/20260811T213756Z-isolated-rung-32-1276847448`. Attempt 1
+  did not return a malformed tool call: its single Luna model turn reached the
+  wall-clock deadline before returning any completed call, after which the
+  mechanical route escalated to Terra. The acceptance reminder's "no
+  arguments" wording is ambiguous for a stdin-driven task and the complete
+  model context is broad, but the durable outcome is timeout/no-call rather
+  than schema rejection. The run ultimately built, matched acceptance, and
+  survived hostile probes, then paused coherently after nine attempts because
+  mutation testing treated a map allocation capacity-hint change as a
+  behaviorally observable defect. PIPE-139cc records that harness blocker.
+  Adversarial prompt audit (no additional live rung): the initial request was
+  only 490 bytes and the Codex boundary explicitly requires one schema-typed
+  decision, so attempt 1 supplies no evidence of a malformed call; it is a
+  completed-turn latency/no-call failure. Refinement quality is materially
+  worse. `acceptanceInvariant` renders only argv and omits stdin, producing
+  the misleading “no arguments” reminder for an input-driven command.
+  Attempts 2 through 8 retain 2,038--2,046 characters of normalized feedback
+  apiece at the durable truncation boundary, while the model receives the
+  larger assembled instruction, repository context, plan, factual events,
+  tool schemas, and prior results. The run retained 75 tool results: 48
+  succeeded and 27 failed (36%); 11 failures were context-only patches, four
+  omitted the required file header, and the rest were chiefly ambiguous or
+  stale hunks. The staged frontier did shrink from five items to two and then
+  one, so batching was not wholly ineffective, but patch-affordance waste
+  consumed substantial bounded rounds. At the terminal frontier the prompt
+  itself was internally reasonable only if the mutation were viable; because
+  the selector mislabeled a map capacity hint, its commands to derive a
+  distinguishing public input and avoid production changes were impossible.
+  Attempts 8 and 9 followed that bad premise by adding tests, with eight tool
+  calls each, and could not converge. The focused local regression fails
+  pre-repair by grading both the capacity-hint mutation and its associated
+  empty-map guard as viable, confirming PIPE-139cc without another provider
+  run. PIPE-139cd through PIPE-139cf retain the separate prompt/affordance and
+  auditability findings. Post-repair, focused regressions for PIPE-139bz and
+  PIPE-139cc through PIPE-139ck pass. The full `internal/agent`,
+  `internal/codexmodel`, and `internal/executor` suites pass; the full storage
+  suite, including migration 49 and immutable prompt evidence, passes in
+  263.113s. `codeflux-dev generate-check` and `migration-check` pass. The
+  deterministic engine flow writes the requested program, persists at least
+  one `agent_prompt_projections` row, and passes alongside the focused
+  planning-floor, repair-slice, rollback-frontier, acceptance, empty-input, and
+  mutation-equivalence simulations. One Windows cleanup run transiently found
+  `.codeflux-coverage.out` held open after the test body passed; an immediate
+  isolated rerun passed in 7.682s. No new provider call or ladder rung was run.
+Failures-or-discarded-approaches: Reading the retained database while the run
+  was active was kept read-only; an initial run-report invocation treated the
+  intended output path as a task ID and wrote nothing, then corrected explicit
+  output paths produced the monitoring projections. A two-minute combined
+  package sweep was too short for storage and was replaced by the measured
+  standalone run. The full coordinator sweep is recorded rather than claimed
+  green: it timed out with existing failures including adversarial-review,
+  stage-attribution, registration, workspace, collection, and ladder fixtures.
+Known-limitations: The repository-root untracked `codeflux-dev` binary predates
+  this work and is preserved as unrelated state. The accidental untracked
+  nested `codeflux/` path is also preserved because cleanup was not authorized.
+  The broad coordinator package still has the previously recorded non-clean
+  baseline and was not represented as globally green. Deterministic safeguards
+  remove the demonstrated impossible frontier and routing/tool-loop dead ends;
+  they cannot guarantee that every stochastic model proposal is correct.
+Next-safe-step: Pause here. Await the user's new testing strategy; do not start
+  another rung or paid provider turn until the user explicitly directs it.
+
 Dev-Log: DL-20260810-049
 Date: 2026-08-10
 Status: Complete
@@ -14977,3 +15824,41 @@ Known-limitations: No commit exists yet and this request does not itself
   authorize creating one
 Next-safe-step: Validate the rules and ledgers; add a CHANGELOG entry only when
   an atomic commit is explicitly authorized
+Dev-Log: DL-20260812-002
+Date: 2026-08-12
+Status: In progress
+Request-or-TODO: R36-SPINE-001 through R36-SPINE-014; R37-GRAMMAR-001; R37-TRANSPORT-001
+Goal: Convert Rung 36's layered-planning success into one truthful semantic spine before restarting Rung 37
+Decisions: Keep manual/operator review as promotion authority; distinguish plan review from implementation acceptance; avoid adding verification stages; treat structural leaves and reusable semantic atoms as different identities; report pipeline snapshots separately from provider planning turns; require empirical complexity evidence to be honestly measured
+Files-or-schemas: coordinator finalization and delivery authority, atom/contract population, capability analysis, mutation and performance evidence, run-report counters, OpenAI prompt evidence, adaptive stdin repeated-field grammar
+Validation: Focused planning, storage, OpenAI transport, capability, mutation, complexity, interface grammar, and run-report tests pass; broad package suite is still running/being repaired before Rung 37 restarts
+Failures-or-discarded-approaches: Rejected auto-promoting arbitrary recovery-required runs; rejected treating hostile plan review as user acceptance; rejected attaching the same opaque base64 planning graph to every function as semantic identity; rejected accepting zero benchmark samples as measured growth
+Known-limitations: Durable baseline oracle, exact execution-unit-to-function bindings, typed attempt kinds, actual per-turn capabilities, multidimensional resource evidence, and prompt-cost reductions remain explicit follow-up items
+Next-safe-step: Finish scoped code-identity binding and broad regression pass, obtain Carson hostile clearance, then start Rung 37 from a fresh artifact
+
+Dev-Log: DL-20260813-001
+Date: 2026-08-13
+Status: Complete
+Change-ID: CL-20260813-001
+Request-or-TODO: User requested stage-level corrections and smart send-backs; PIPE-065/PIPE-065a
+Goal: Stop replaying an entire run when one verifier fails and stop sending downstream/infrastructure noise to the coding model
+Decisions: Keep pipeline_stage_records as historical projections; add immutable stage evaluations keyed by exact tree, verifier/version, canonical input manifest, and dependency-result hashes; retain full dependency edges during correction and require authenticated external prerequisites; prompt only candidate-defect roots; rerun volatile final checks rather than caching them
+Files-or-schemas: migration 000055, pipeline descriptors/correction scheduler, storage stage-evaluation repository, coordinator correction scheduler and repair-frontier routing, hard-skip certification policy
+Validation: Focused pipeline, storage, coordinator correction/frontier, evidence, migration-generation, and diff checks pass; adversarial review cleared the bounded correction slice; the preserved R101 candidate completed with current tree-bound verification
+Failures-or-discarded-approaches: Rejected using first-write-wins pipeline_stage_records as cache authority; rejected RestrictToStages for correction because it deletes external prerequisites; rejected treating infrastructure and blocked descendants as coding instructions
+Known-limitations: The sound vertical slice is available for exact-tree corrections; broad cross-run recalled-atom cache reuse remains PIPE-065
+Next-safe-step: Exercise the correction cache on later ladder failures and measure verifier/model work avoided without weakening final volatile checks
+
+Dev-Log: DL-20260813-002
+Date: 2026-08-13
+Status: Complete
+Change-ID: CL-20260813-001
+Request-or-TODO: User authorized a complete checkpoint commit and removal of older generated artifacts
+Goal: Preserve the integrated adaptive-planning, verifier-soundness, lifecycle, provider-accounting, and stage-correction work as one explicit checkpoint
+Assumptions: The current changes are intentionally checkpointed together despite crossing feature boundaries; generated artifacts are not source authority and only the latest R101 ladder artifact needs to remain locally available
+Decisions: Exclude ignored binaries and generated artifacts from version control; retain the latest R101 ladder artifact; send older repository-local artifacts to the Recycle Bin; bind the checkpoint to one CHANGELOG entry and explicit trailers
+Files-or-schemas: Adaptive planning and prompt evidence, migrations 48 through 55, coordinator lifecycle/finalization/verifier refinements, provider accounting, immutable stage evaluations, smart repair-frontier routing, tests, TODO ledger, CHANGELOG, and DEVLOG
+Validation: Repository generation, focused pipeline/storage/coordinator tests, full compile/vet checks, diff hygiene, and staged-content inspection are run immediately before the checkpoint commit
+Failures-or-discarded-approaches: Rejected committing generated binaries or historical ladder worktrees; rejected deleting artifact directories outside this repository; the shell policy rejected a computed recursive deletion, so exact repository-local paths were sent to the Recycle Bin instead
+Known-limitations: This is an explicitly authorized checkpoint rather than a feature-atomic commit; open TODOs remain open, human acceptance remains user-owned, and the retained R101 artifact is intentionally untracked
+Next-safe-step: Continue the ladder from the committed control-plane baseline, using exact stage correction instead of replaying already-green verifier stages

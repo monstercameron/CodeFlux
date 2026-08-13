@@ -134,9 +134,13 @@ func composeCompositionObligations(
 	_, molecules := atomsAndMolecules(functions)
 	statements := map[string]string{}
 	for _, molecule := range molecules {
+		if !needsOwnTest(molecule) {
+			continue
+		}
 		statements[molecule.Name] = fmt.Sprintf(
-			"joining %d part(s) in %s produces the whole answer, not merely a "+
-				"type-compatible one", len(molecule.Calls), molecule.Name)
+			"a direct named test executes %s and its %d composed part(s); semantic "+
+				"whole-answer completeness remains independently unmeasured",
+			molecule.Name, len(molecule.Calls))
 	}
 	evidence := map[string]any{
 		"compositions":                       len(statements),
@@ -184,13 +188,13 @@ func composeControlObligations(
 	statements := map[string]string{}
 	paths := 0
 	for _, function := range functions {
-		if isTestScaffolding(function) || function.Branches == 0 {
+		if !needsOwnTest(function) || function.Branches == 0 {
 			continue
 		}
 		paths += function.Branches
 		statements[function.Name] = fmt.Sprintf(
-			"every one of the %d path(s) through %s terminates and reports its "+
-				"outcome rather than exiting silently",
+			"aggregate analysis recognizes %d decision point(s) in %s and a direct "+
+				"named test executes the function; branch completeness remains unmeasured",
 			function.Branches, function.Name)
 	}
 	evidence := map[string]any{
@@ -286,17 +290,34 @@ func dischargeControlFlow(
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
 	}
 	settled := map[string]string{}
+	eligibleDecisions := 0
+	tested, testErr := testedNames(worktree)
+	if testErr != nil {
+		return broke("the tests could not be attributed to control obligations: "+testErr.Error(), nil)
+	}
 	for _, function := range functions {
-		if isTestScaffolding(function) || function.Branches == 0 {
+		if !needsOwnTest(function) || function.Branches == 0 {
+			continue
+		}
+		eligibleDecisions += function.Branches
+		if !tested[function.Name] {
 			continue
 		}
 		settled[function.Name] = fmt.Sprintf(
-			"control-flow analysis found every path through %s terminating",
+			"aggregate control-flow analysis held and a direct test names %s",
 			function.Name)
+	}
+	evidence := map[string]any{
+		"control_flow_detail": outcome.Detail,
+		"branch_completeness": "unmeasured",
+		"decision_points":     eligibleDecisions,
+	}
+	if decisions, ok := outcome.Evidence["branches"]; ok {
+		evidence["total_program_decision_points"] = decisions
 	}
 	return dischargeStage(ctx, scope, storage.ObligationControlPath,
 		pipeline.StageControlFlow, settled,
-		map[string]any{"control_flow_detail": outcome.Detail},
+		evidence,
 		func(discharged int) string {
 			return fmt.Sprintf(
 				"%d control obligation(s) discharged by control-flow analysis",
@@ -315,19 +336,16 @@ func dischargeMoleculeVerification(
 		return outcome
 	}
 
-	functions, err := readProducedFunctions(worktree)
-	if err != nil {
-		return broke("the produced source could not be parsed: "+err.Error(), nil)
-	}
-	_, molecules := atomsAndMolecules(functions)
 	settled := map[string]string{}
-	for _, molecule := range molecules {
-		settled[molecule.Name] = fmt.Sprintf(
-			"molecule-verification exercised %s as a composition", molecule.Name)
+	if proven, ok := outcome.Evidence["proven_by"].(map[string]any); ok {
+		for name := range proven {
+			settled[name] = fmt.Sprintf(
+				"molecule-verification ran the direct tests recorded for %s", name)
+		}
 	}
 	return dischargeStage(ctx, scope, storage.ObligationComposition,
 		pipeline.StageMoleculeVerification, settled,
-		map[string]any{"verification_detail": outcome.Detail},
+		map[string]any{"verification_detail": outcome.Detail, "semantic_completeness": "unmeasured"},
 		func(discharged int) string {
 			return fmt.Sprintf(
 				"%d composition obligation(s) discharged by molecule-verification",

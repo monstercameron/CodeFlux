@@ -122,7 +122,7 @@ func New(options Options) (*Model, error) {
 		return nil, fmt.Errorf("build the model's HTTP transport: %w", err)
 	}
 	retries, err := providers.NewRetryExecutor(
-		options.RetryPolicy, noDurableAttemptRecorder{},
+		options.RetryPolicy, providers.ContextAttemptRecorder{},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("build the model's retry executor: %w", err)
@@ -146,34 +146,6 @@ func New(options Options) (*Model, error) {
 
 // Identity reports what this client speaks to.
 func (model *Model) Identity() providers.ModelIdentity { return model.identity }
-
-// noDurableAttemptRecorder satisfies providers.AttemptRecorder without
-// persisting anything.
-//
-// A durable per-attempt ledger belongs to the storage-backed execution path
-// (providerExecutionService / BudgetedProviderExecutionService in
-// internal/coordinator), which owns a *storage.Repositories and a
-// domain.TaskID-scoped logical request row neither of which this port has:
-// agent.FixedModel.ObserveThink receives only a context and a ModelInput. Not
-// recording here does not lose the retry and backoff behaviour those attempts
-// still get — the admission ceiling, the backoff schedule, and the
-// Retry-After handling are all enforced by providers.RetryExecutor regardless
-// of what its recorder does — it only means this client's individual physical
-// attempts are not separately queryable after the fact, the same gap that
-// existed before this port had any retry executor to call.
-type noDurableAttemptRecorder struct{}
-
-func (noDurableAttemptRecorder) PrepareProviderAttempt(
-	context.Context, providers.PhysicalAttempt,
-) error {
-	return nil
-}
-
-func (noDurableAttemptRecorder) CompleteProviderAttempt(
-	context.Context, providers.AttemptRecord,
-) error {
-	return nil
-}
 
 // ObserveThink runs one round: it sends the observation and returns the tool
 // calls the model chose and whether it considers the work done.
@@ -219,6 +191,12 @@ func (model *Model) ObserveThink(
 		IdempotencyKey: requestID.String(),
 		RequestHash:    hex.EncodeToString(hash[:]),
 	}
+	lifecycle := providers.ModelCallLifecycleFromContext(ctx)
+	if lifecycle != nil {
+		if err := lifecycle.BeginLogicalRequest(ctx, identity, model.price.Price); err != nil {
+			return agent.ModelTurn{}, fmt.Errorf("persist model request before provider I/O: %w", err)
+		}
+	}
 
 	var reply responsesReply
 	_, executeErr := model.retries.Execute(
@@ -249,11 +227,70 @@ func (model *Model) ObserveThink(
 		},
 	)
 	if executeErr != nil {
+		if lifecycle != nil {
+			executeErr = errors.Join(executeErr, lifecycle.CompleteLogicalRequest(
+				context.WithoutCancel(ctx), providers.ModelCallCompletion{
+					Identity: identity, Err: executeErr,
+				}))
+		}
 		return agent.ModelTurn{}, executeErr
 	}
 	turn, err := model.decodeTurn(input, requestID, reply)
+	if err == nil {
+		event, marshalErr := json.Marshal(reply)
+		if marshalErr != nil {
+			return agent.ModelTurn{}, fmt.Errorf("encode retained model event: %w", marshalErr)
+		}
+		prepared, prepareErr := model.PreparePrompt(input)
+		if prepareErr != nil {
+			return agent.ModelTurn{}, prepareErr
+		}
+		turn.PromptEvidence = agent.ModelPromptEvidence{
+			ProviderPromptRedacted: prepared.ProviderPromptRedacted,
+			ReplayPromptRedacted:   prepared.ReplayPromptRedacted,
+			SchemaRedactedJSON:     prepared.SchemaRedactedJSON,
+			ReplyRedacted:          turn.MessageRedacted,
+			ProviderEventRedacted:  string(event),
+		}
+		digest := func(value string) string {
+			sum := sha256.Sum256([]byte(value))
+			return hex.EncodeToString(sum[:])
+		}
+		turn.PromptProvenance = agent.ModelPromptProvenance{
+			ProviderPromptSHA256: digest(prepared.ProviderPromptRedacted),
+			ReplayPromptSHA256:   digest(prepared.ReplayPromptRedacted),
+			SchemaSHA256:         digest(prepared.SchemaRedactedJSON),
+			ReplySHA256:          digest(turn.MessageRedacted),
+			Source:               "provider", Effort: model.options.Effort,
+		}
+	}
 	traceReply(model.identity.Model, turn, err)
+	if lifecycle != nil {
+		err = errors.Join(err, lifecycle.CompleteLogicalRequest(
+			context.WithoutCancel(ctx), providers.ModelCallCompletion{
+				Identity: identity, Usage: turn.Usage, Cost: turn.Cost,
+				EvidenceRedacted: turn.PromptEvidence.ProviderEventRedacted,
+				Err:              err,
+			}))
+	}
 	return turn, err
+}
+
+// PreparePrompt exposes the exact request bytes ObserveThink will send. This
+// lets adaptive planning durably record dispatch evidence before provider I/O.
+func (model *Model) PreparePrompt(input agent.ModelInput) (agent.PreparedModelPrompt, error) {
+	body, err := json.Marshal(model.buildRequest(input))
+	if err != nil {
+		return agent.PreparedModelPrompt{}, fmt.Errorf("encode the model request: %w", err)
+	}
+	schema := "{}"
+	if input.StructuredOutput != nil && len(input.StructuredOutput.Schema) > 0 {
+		schema = string(input.StructuredOutput.Schema)
+	}
+	return agent.PreparedModelPrompt{
+		ProviderPromptRedacted: string(body), ReplayPromptRedacted: string(body),
+		SchemaRedactedJSON: schema,
+	}, nil
 }
 
 // traceRequest writes the outgoing prompt to the live trace.

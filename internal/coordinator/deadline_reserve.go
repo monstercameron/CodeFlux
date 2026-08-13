@@ -15,6 +15,11 @@ import (
 // record that says nothing — while a verified revision sits on disk.
 const finalisationReserve = 60 * time.Second
 
+// attemptStartReserve includes the complete model-loop allowance as well as
+// finalisation. Checking only finalisationReserve allowed a three-minute model
+// attempt to begin with barely one minute left in the run.
+const attemptStartReserve = agentLoopWallClock + finalisationReserve
+
 // tooLateToStartAnAttempt reports whether beginning another model attempt would
 // threaten the run's ability to finish.
 //
@@ -27,5 +32,5 @@ func tooLateToStartAnAttempt(ctx context.Context) (bool, time.Duration) {
 		return false, 0
 	}
 	remaining := time.Until(deadline)
-	return remaining < finalisationReserve, remaining
+	return remaining < attemptStartReserve, remaining
 }

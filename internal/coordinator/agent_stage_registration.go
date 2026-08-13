@@ -102,7 +102,7 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 		// on a missing field, and the other two had never been mentioned. Two
 		// places deciding one fact, disagreeing, and the ledger reporting the
 		// stricter one as the truth.
-		if !worthAdmitting(atoms[name]) {
+		if !needsRegistrableSemanticContract(atoms[name]) {
 			continue
 		}
 		if verified != nil && !verified[name] {
@@ -306,7 +306,7 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 		// a molecule that never reached the registry, for a declaration nothing
 		// had ever asked about — "0 of 1 produced molecule(s) reached the
 		// registry" on ladder rung 4, where the one molecule was main.
-		if function.Name == "main" || isTestScaffolding(function) {
+		if !needsRegistrableSemanticContract(function) {
 			continue
 		}
 		candidates = append(candidates, registrationCandidate{

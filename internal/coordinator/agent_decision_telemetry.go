@@ -23,7 +23,16 @@ func stageDecisionTelemetry(
 ) storage.PipelineDecisionTelemetry {
 	method, strength, independence := "static-analysis", "closure", "mechanically-derived"
 	source := "mechanical-rule-check"
+	actor := "mechanical"
 	switch stage {
+	case pipeline.StageAtomicInstructions:
+		// The model authored the decomposition. JSON-schema and path checks
+		// establish shape, not semantic coverage of the user's request.
+		method, strength, independence, source, actor = "static-analysis", "none", "same-source", "agent-self-report", "model"
+		if evidence["semantic_completeness"] == "checked" &&
+			evidence["task_intent_consistency"] == "checked" {
+			strength = "supporting"
+		}
 	case pipeline.StageContracts, pipeline.StageCompositionObligations,
 		pipeline.StageControlObligations, pipeline.StageControlFlow,
 		pipeline.StageMoleculeVerification:
@@ -113,7 +122,7 @@ func stageDecisionTelemetry(
 	build := buildinfo.Current()
 	return storage.PipelineDecisionTelemetry{
 		RationaleCode: rationaleCode, RationaleRedacted: detail,
-		Actor: "mechanical", CandidateModel: candidateModel,
+		Actor: actor, CandidateModel: candidateModel,
 		VerificationMethod: method, EvidenceSource: source,
 		AssuranceStrength: strength, Independence: independence,
 		Claims: claimsForStage(stage, evidence),

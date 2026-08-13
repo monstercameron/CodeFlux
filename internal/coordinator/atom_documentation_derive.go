@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"codeflux.dev/codeflux/internal/planning"
 )
 
 // deriveAtomDocumentation writes the registry schema from what the run already
@@ -28,6 +30,12 @@ import (
 // Reports how many atoms it documented, and the first error that stopped it.
 func deriveAtomDocumentation(
 	worktree string, functions []producedFunction,
+) (int, error) {
+	return deriveAtomDocumentationFromPlan(worktree, functions, nil)
+}
+
+func deriveAtomDocumentationFromPlan(
+	worktree string, functions []producedFunction, plan *planning.CompiledPlan,
 ) (int, error) {
 	missing := declarationsWithoutSemanticDocumentation(worktree, functions)
 	if len(missing) == 0 {
@@ -110,8 +118,16 @@ func deriveAtomDocumentation(
 // run reading "None: this function reaches nothing outside its arguments" knows
 // something, and one reading a blank line does not.
 func atomSchemaComment(function producedFunction) string {
+	return atomSchemaCommentWithPlan(function, nil)
+}
+
+func atomSchemaCommentWithPlan(function producedFunction, _ *planning.CompiledPlan) string {
 	var comment strings.Builder
-	comment.WriteString("//codeflux:atom\n")
+	fmt.Fprintf(&comment, "// %s is the declaration identified by this Codeflux contract.\n", function.Name)
+	// Render the marker as ordinary doc prose. The schema reader trims the
+	// comment prefix, while gofmt must not treat it as a Go directive and move
+	// it below/reindent the structured field body.
+	comment.WriteString("// codeflux:atom\n")
 	comment.WriteString("// Codeflux atom documentation (schema v1):\n")
 	// Seven of the nineteen fields are lists, and a list is read from lines
 	// beginning with a dash. Written as prose they parse as empty, and the
@@ -142,7 +158,7 @@ func atomSchemaComment(function producedFunction) string {
 		{label: "Security and privacy", prose: derivedSecurity(function)},
 		{label: "Dependencies and bindings", prose: derivedDependencies(function)},
 		{label: "Complexity and limits", prose: derivedComplexity(function)},
-		{label: "Examples", items: derivedExampleItems(function)},
+		{label: "Examples", items: derivedExampleItems(function, nil)},
 		{label: "Verification", prose: derivedVerification(function)},
 		{label: "Retrieval concepts", prose: derivedRetrievalConcepts(function)},
 	} {
@@ -462,10 +478,32 @@ func derivedFailureItems(function producedFunction) []string {
 			"failure remain unproved rather than being treated as impossible."}
 }
 
-func derivedExampleItems(function producedFunction) []string {
-	return []string{
+func derivedExampleItems(
+	function producedFunction, plan *planning.CompiledPlan,
+) []string {
+	items := []string{
 		"atom-specific examples are supplied by direct tests when the verification stage establishes them; syntax alone does not invent one",
 	}
+	if plan == nil {
+		return items
+	}
+	for _, unit := range plan.Units {
+		if filepath.ToSlash(unit.Path) != filepath.ToSlash(function.File) {
+			continue
+		}
+		// This is deliberately a file-ownership binding, not a claim that each
+		// declaration in the file implements every semantic relation covered by
+		// the verifier. The reviewed execution schema currently owns files; a
+		// later implementation-shape binding must name declarations before this
+		// can honestly become a function-level semantic identity.
+		items = append(items, fmt.Sprintf(
+			"codeflux-planning-file-binding-v1 graph=%s revision=%d unit=%s obligations=%s verifications=%s",
+			plan.GraphID, plan.GraphRevision, unit.ID,
+			strings.Join(unit.ObligationIDs, ","),
+			strings.Join(unit.VerificationIDs, ","),
+		))
+	}
+	return items
 }
 
 // consumesAStream reports whether an argument is read rather than passed.

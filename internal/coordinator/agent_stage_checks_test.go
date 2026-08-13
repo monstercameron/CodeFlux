@@ -191,19 +191,19 @@ func TestAnAtomIsWhatCallsNothingElse(t *testing.T) {
 func TestAnUntestedAtomIsReported(t *testing.T) {
 	worktree := writeWorktree(t, map[string]string{
 		"cmd/thing/main.go": "package main\n\n" +
-			"func used(value int) int {\n\treturn value\n}\n\n" +
-			"func ignored(value int) int {\n\treturn value\n}\n\nfunc main() {}\n",
+			"func Used(value int) int {\n\treturn value\n}\n\n" +
+			"func Ignored(value int) int {\n\treturn value\n}\n\nfunc main() {}\n",
 		"cmd/thing/main_test.go": "package main\n\nimport \"testing\"\n\n" +
-			"func TestUsed(t *testing.T) {\n\tif used(1) != 1 {\n\t\tt.Fatal(\"no\")\n\t}\n}\n",
+			"func TestUsed(t *testing.T) {\n\tif Used(1) != 1 {\n\t\tt.Fatal(\"no\")\n\t}\n}\n",
 	})
 	outcome := checkAtomTests(worktree, newProducedFunctionCache(worktree))
 	if outcome.Held {
 		t.Error("an atom no test mentions was reported as covered")
 	}
-	if !strings.Contains(outcome.Detail, "ignored") {
+	if !strings.Contains(outcome.Detail, "Ignored") {
 		t.Errorf("the finding does not name the untested atom: %q", outcome.Detail)
 	}
-	if strings.Contains(outcome.Detail, "used,") {
+	if strings.Contains(outcome.Detail, "Used,") {
 		t.Errorf("a tested atom was reported as untested: %q", outcome.Detail)
 	}
 }
@@ -283,6 +283,22 @@ func TestCapabilitiesAreReportedAndOnlyDeclaredOnesAreRefused(t *testing.T) {
 	if !strings.Contains(refused.Detail, "declared") {
 		t.Errorf("the refusal does not say the restriction was declared: %q",
 			refused.Detail)
+	}
+}
+
+func TestOSProcessAdaptersDoNotClaimFilesystemCapability(t *testing.T) {
+	stdio := writeWorktree(t, map[string]string{
+		"main.go": "package main\n\nimport \"os\"\n\nfunc main(){ _, _ = os.Stdout.Write([]byte(\"ok\")); _ = os.Stdin; os.Exit(0) }\n",
+	})
+	outcome := checkGlobalInvariants(stdio, nil)
+	if !outcome.Held || strings.Contains(outcome.Detail, "filesystem") || strings.Contains(outcome.Detail, "environment") {
+		t.Fatalf("stdio/exit was misclassified as filesystem authority: %+v", outcome)
+	}
+	filesystem := writeWorktree(t, map[string]string{
+		"main.go": "package main\n\nimport \"os\"\n\nfunc main(){ _, _ = os.ReadFile(\"x\") }\n",
+	})
+	if outcome := checkGlobalInvariants(filesystem, nil); !strings.Contains(outcome.Detail, "filesystem") {
+		t.Fatalf("actual os filesystem access was not reported: %+v", outcome)
 	}
 }
 

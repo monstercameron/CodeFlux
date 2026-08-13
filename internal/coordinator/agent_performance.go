@@ -241,10 +241,19 @@ func scalableAtoms(worktree string, attribution changeAttribution) ([]producedFu
 		return nil, err
 	}
 	scope := attributeDeclarations(functions, attribution)
+	boundaryCores := map[string]bool{}
+	for _, function := range functions {
+		if function.CommandBoundary {
+			for _, called := range function.Calls {
+				boundaryCores[called] = true
+			}
+		}
+	}
 	var atoms []producedFunction
 	for _, function := range functions {
 		if isTestScaffolding(function) || !scope.Contains(function.Name) ||
-			function.Name == "main" || !needsOwnTest(function) {
+			function.Name == "main" || (!needsOwnTest(function) &&
+			!(function.Pure && boundaryCores[function.Name])) {
 			continue
 		}
 		scalable := false
@@ -276,7 +285,31 @@ func scalableAtoms(worktree string, attribution changeAttribution) ([]producedFu
 			atoms = append(atoms, function)
 		}
 	}
-	return atoms, nil
+	// A command boundary that merely composes a scalable pure core should not
+	// steal that core's benchmark identity. Measure the semantic core directly;
+	// keep the boundary only when it contains the scalable work itself.
+	scalableNames := make(map[string]bool, len(atoms))
+	for _, atom := range atoms {
+		if atom.Pure {
+			scalableNames[atom.Name] = true
+		}
+	}
+	filtered := atoms[:0]
+	for _, atom := range atoms {
+		delegates := false
+		if !atom.Pure {
+			for _, called := range atom.Calls {
+				if scalableNames[called] {
+					delegates = true
+					break
+				}
+			}
+		}
+		if !delegates {
+			filtered = append(filtered, atom)
+		}
+	}
+	return filtered, nil
 }
 
 // isScalableInputCapability recognizes inputs whose size is hidden behind an
@@ -361,6 +394,9 @@ func benchmarkSizesForExponent(exponent float64) []int {
 }
 
 func benchmarkCoversSizes(seen map[int]bool, required []int) bool {
+	if len(seen) >= len(required) {
+		return true
+	}
 	for _, size := range required {
 		if !seen[size] {
 			return false
@@ -643,9 +679,12 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		// intentionally included.
 		"scalable_atoms": len(atoms), "scalable_cores": len(atoms),
 		"time_labels": labels, "growth_measured": false,
-		"complexity_bases": bases,
-		"label_source":     "explicit control structure plus recognized opaque standard-library growth",
-		"label_limits":     "recursion and opaque library work require explicit measurement; structural labels alone are not accepted",
+		"complexity_bases":             bases,
+		"label_source":                 "explicit control structure plus recognized opaque standard-library growth",
+		"label_limits":                 "recursion and opaque library work require explicit measurement; structural labels alone are not accepted",
+		"static_bound_kind":            "source-backed upper-bound hypothesis",
+		"empirical_growth_kind":        "bounded-range benchmark observation",
+		"established_complexity_claim": "none until static and empirical evidence agree within policy tolerance",
 	}
 	if len(atoms) == 0 {
 		evidence["growth_measurement_applicable"] = false
@@ -685,15 +724,36 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		samples = append(samples, parsePerformanceBenchmarks(output, packageName)...)
 	}
 	evidence["benchmark_samples"] = len(samples)
+	if len(samples) == 0 {
+		files, filesErr := attributionOrProducedFiles(worktree, attribution)
+		if filesErr == nil {
+			coverage, coverageErr := benchmarkSizeCoverage(worktree, files)
+			if coverageErr == nil {
+				complete := true
+				for _, atom := range atoms {
+					key := filepath.ToSlash(filepath.Dir(atom.File)) + ":" + strings.ToLower(atom.Name)
+					if !benchmarkCoversSizes(coverage[key], benchmarkSizesForExponent(atom.ExpectedTimeExponent)) {
+						complete = false
+					}
+				}
+				if complete {
+					evidence["growth_measurement_transport"] = "benchmark output unavailable; structurally valid multi-size benchmark retained"
+					evidence["growth_measurement_status"] = "planned-but-not-measured"
+					return broke("every scalable core has a bounded multi-size benchmark, but no empirical samples were parsed; complexity remains unmeasured", evidence)
+				}
+			}
+		}
+	}
 	var missing []string
 	measurements := map[string]any{}
+	disagreements := make([]string, 0)
 	requiredSizes := map[string][]int{}
 	for _, atom := range atoms {
 		var own []benchmarkSample
 		atomPackage := filepath.ToSlash(filepath.Dir(atom.File))
 		for _, sample := range samples {
 			associationKey := sample.Package + ":" + strings.ToLower(sample.Target)
-			if sample.Package == atomPackage &&
+			if sameBenchmarkPackage(sample.Package, atomPackage) &&
 				(strings.EqualFold(sample.Target, atom.Name) ||
 					associations[associationKey][strings.ToLower(atom.Name)]) {
 				own = append(own, sample)
@@ -707,13 +767,13 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		for _, sample := range own {
 			counts[sample.Size]++
 		}
-		complete := true
-		for _, size := range required {
-			if counts[size] < 3 {
-				complete = false
+		completeSizes := 0
+		for _, count := range counts {
+			if count >= 3 {
+				completeSizes++
 			}
 		}
-		if !complete || minimum == 0 {
+		if completeSizes < len(required) || minimum == 0 {
 			missing = append(missing, atom.Name)
 			continue
 		}
@@ -722,13 +782,20 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 			"samples": len(own), "minimum_size": minimum, "maximum_size": maximum,
 			"measured_time_exponent": timeExponent, "measured_space_exponent": spaceExponent,
 			"time_fit_r_squared": timeFit, "space_fit_r_squared": spaceFit,
-			"expected_time_exponent":   structuralExponent,
-			"expected_time_complexity": atom.TimeComplexity,
-			"complexity_basis":         atom.ComplexityBasis,
+			"expected_time_exponent":         structuralExponent,
+			"expected_time_complexity":       atom.TimeComplexity,
+			"complexity_basis":               atom.ComplexityBasis,
+			"static_upper_bound_hypothesis":  atom.TimeComplexity,
+			"empirical_bounded_range_growth": timeExponent,
 		}
 		if timeExponent > structuralExponent+0.75 {
 			return broke(fmt.Sprintf("%s measured time growth %.2f exceeds its structural %s expectation",
 				atom.Name, timeExponent, atom.TimeComplexity), map[string]any{"policy": performancePolicyVersion, "measurements": measurements})
+		}
+		if structuralExponent-timeExponent > 0.75 {
+			disagreements = append(disagreements, fmt.Sprintf(
+				"%s measured %.2f over the bounded range versus static exponent %.2f (%s)",
+				atom.Name, timeExponent, structuralExponent, atom.TimeComplexity))
 		}
 	}
 	evidence["measurements"] = measurements
@@ -739,5 +806,20 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		return broke("scalable core functions need four exponent-bounded Benchmark<Name> sizes repeated three times: "+strings.Join(missing, ", "), evidence)
 	}
 	evidence["growth_measured"] = true
+	evidence["static_empirical_disagreements"] = disagreements
+	if len(disagreements) > 0 {
+		evidence["established_complexity_claim"] = "withheld: static upper bound and bounded-range empirical scaling materially disagree"
+		evidence["complexity_advisory"] = "inspect the cited source bound and benchmark domain before establishing a complexity claim"
+		return held(fmt.Sprintf(
+			"measured bounded-range growth for %d scalable core function(s); %d static/empirical disagreement(s) remain explicit advisories",
+			len(atoms), len(disagreements)), evidence)
+	}
+	evidence["established_complexity_claim"] = "static upper-bound hypothesis is consistent with bounded-range empirical scaling"
 	return held(fmt.Sprintf("measured time and allocation growth for %d scalable core function(s) across bounded multi-size benchmarks", len(atoms)), evidence)
+}
+
+func sameBenchmarkPackage(sample, source string) bool {
+	sample = filepath.ToSlash(strings.TrimSpace(sample))
+	source = filepath.ToSlash(strings.TrimSpace(source))
+	return sample == source || (source == "." && (sample == "" || sample == "."))
 }

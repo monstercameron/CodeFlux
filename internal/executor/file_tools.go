@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -452,10 +455,70 @@ func patchWorktreeFile(target, raw string) (string, error) {
 	if err := goSourceIsWellFormed(target, patched); err != nil {
 		return "", fmt.Errorf("the patch applies but the result is broken: %w", err)
 	}
+	if err := rejectRedundantAddedGoTest(target, existing, patched); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(target, []byte(patched), 0o600); err != nil {
 		return "", errors.New("the patched file could not be written")
 	}
 	return outcome.Summary(), nil
+}
+
+// rejectRedundantAddedGoTest catches the cheapest and most damaging duplicate
+// repair shape before it lands: a newly named Test function whose executable
+// body is already present under another Test name. Names and comments are not
+// evidence of a new behavioral discriminator. Literal inputs and assertion
+// expressions remain part of the formatted body, so genuinely distinct
+// boundary, error, and history cases are not collapsed.
+func rejectRedundantAddedGoTest(target, existing, patched string) error {
+	if !strings.HasSuffix(filepath.ToSlash(target), "_test.go") {
+		return nil
+	}
+	before, err := goTestBodyFingerprints(existing)
+	if err != nil {
+		return nil // Existing parse errors are diagnosed by the ordinary Go checks.
+	}
+	after, err := goTestBodyFingerprints(patched)
+	if err != nil {
+		return nil // goSourceIsWellFormed owns this diagnostic.
+	}
+	seen := make(map[string]string, len(before))
+	for name, fingerprint := range before {
+		seen[fingerprint] = name
+	}
+	for name, fingerprint := range after {
+		if _, existed := before[name]; existed {
+			continue
+		}
+		if prior := seen[fingerprint]; prior != "" {
+			return fmt.Errorf(
+				"the patch adds %s, but its public call/input/assertion body is already present in %s; nothing was written. Add a genuinely different behavioral discriminator or repair production code instead",
+				name, prior)
+		}
+		seen[fingerprint] = name
+	}
+	return nil
+}
+
+func goTestBodyFingerprints(source string) (map[string]string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), "candidate_test.go", source, 0)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]string{}
+	for _, declaration := range file.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Recv != nil || function.Body == nil ||
+			!strings.HasPrefix(function.Name.Name, "Test") {
+			continue
+		}
+		var rendered bytes.Buffer
+		if err := format.Node(&rendered, token.NewFileSet(), function.Body); err != nil {
+			return nil, err
+		}
+		result[function.Name.Name] = rendered.String()
+	}
+	return result, nil
 }
 
 func patchTextNamesAFile(raw string) bool {

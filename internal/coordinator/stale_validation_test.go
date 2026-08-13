@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,20 @@ func TestValidationVerdictIsStaleAfterAWrite(t *testing.T) {
 	if !strings.Contains(detail, "written after the last test run") {
 		t.Errorf("the reason should say why the verdict does not hold, got %q",
 			detail)
+	}
+}
+
+func TestFinalTreeCanBeIndependentlyRevalidated(t *testing.T) {
+	worktree := t.TempDir()
+	if err := os.WriteFile(worktree+"/go.mod", []byte("module test.example/final\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(worktree+"/main_test.go", []byte("package final\nimport \"testing\"\nfunc TestFinal(t *testing.T) {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	held, detail := revalidateAfterWrite(t.Context(), worktree)
+	if !held || !strings.Contains(detail, "passed") {
+		t.Fatalf("revalidation held=%v detail=%q", held, detail)
 	}
 }
 

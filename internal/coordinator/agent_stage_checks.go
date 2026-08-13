@@ -295,7 +295,6 @@ var capabilityOfImport = map[string]string{
 	"net":       pipeline.CapabilityNetwork,
 	"net/http":  pipeline.CapabilityNetwork,
 	"os/exec":   pipeline.CapabilityProcesses,
-	"os":        pipeline.CapabilityFilesystem,
 	"io/ioutil": pipeline.CapabilityFilesystem,
 	"syscall":   pipeline.CapabilitySyscalls,
 	"unsafe":    pipeline.CapabilityUnsafe,
@@ -340,11 +339,22 @@ func checkGlobalInvariants(
 	// counting one as a capability would fail a run for describing what it
 	// deliberately does not do.
 	taken := map[string][]string{}
+	primitiveTaken := map[string][]string{}
 	for _, file := range files {
 		parsed, parseErr := parser.ParseFile(token.NewFileSet(),
-			filepath.Join(worktree, file), nil, parser.ImportsOnly)
+			filepath.Join(worktree, file), nil, 0)
 		if parseErr != nil {
 			continue
+		}
+		imports := importMap(parsed)
+		for _, declaration := range parsed.Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			for _, capability := range primitiveProcessCapabilities(function, imports) {
+				primitiveTaken[capability] = append(primitiveTaken[capability], file)
+			}
 		}
 		for _, imported := range parsed.Imports {
 			path, quoteErr := strconv.Unquote(imported.Path.Value)
@@ -354,11 +364,17 @@ func checkGlobalInvariants(
 			if capability, ok := capabilityOfImport[path]; ok {
 				taken[capability] = append(taken[capability], file)
 			}
+			if path == "os" && fileUsesOSFilesystem(parsed) {
+				taken[pipeline.CapabilityFilesystem] = append(taken[pipeline.CapabilityFilesystem], file)
+			}
 		}
 	}
 	var named []string
 	for capability := range taken {
 		named = append(named, capabilityMeaning[capability])
+	}
+	for capability := range primitiveTaken {
+		named = append(named, capability)
 	}
 	sort.Strings(named)
 
@@ -374,6 +390,7 @@ func checkGlobalInvariants(
 	evidence := map[string]any{
 		"files_examined": len(files), "capabilities": named,
 		"declared_forbidden": forbidden, "exceeded": exceeded,
+		"primitive_process_capabilities": primitiveTaken,
 	}
 	hazards, hazardErr := uncheckedIntegerAccumulations(worktree)
 	if hazardErr != nil {
@@ -409,6 +426,36 @@ func checkGlobalInvariants(
 	}
 	return held(fmt.Sprintf("%d produced file(s); the program %s",
 		len(files), strings.Join(named, ", ")), evidence)
+}
+
+// fileUsesOSFilesystem distinguishes process adapters such as os.Stdin,
+// os.Stdout, os.Stderr and os.Exit from actual filesystem/environment access.
+// Importing os is not itself a capability claim.
+func fileUsesOSFilesystem(file *ast.File) bool {
+	filesystem := map[string]bool{
+		"Chdir": true, "Chmod": true, "Chown": true, "Create": true,
+		"CreateTemp": true, "Environ": true, "Getenv": true, "Lstat": true,
+		"Mkdir": true, "MkdirAll": true, "MkdirTemp": true, "Open": true,
+		"OpenFile": true, "ReadDir": true, "ReadFile": true, "Readlink": true,
+		"Remove": true, "RemoveAll": true, "Rename": true, "Setenv": true,
+		"Stat": true, "Symlink": true, "TempDir": true, "Truncate": true,
+		"Unsetenv": true, "UserCacheDir": true, "UserConfigDir": true,
+		"UserHomeDir": true, "WriteFile": true,
+	}
+	used := false
+	ast.Inspect(file, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok || !filesystem[selector.Sel.Name] {
+			return !used
+		}
+		identifier, ok := selector.X.(*ast.Ident)
+		if ok && identifier.Name == "os" {
+			used = true
+			return false
+		}
+		return true
+	})
+	return used
 }
 
 // checkNonFunctional times the suite against a budget.

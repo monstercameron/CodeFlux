@@ -67,6 +67,38 @@ func (journal *agentToolJournal) Failure() error {
 	return journal.failure
 }
 
+// PersistPromptProjection writes evidence before the provider turn starts.
+// It deliberately does not depend on a completed model request row: timeouts
+// and cancellations are the turns whose unseen prompt most needs explaining.
+func (journal *agentToolJournal) PersistPromptProjection(
+	ctx context.Context,
+	record agentloop.PromptProjectionRecord,
+) error {
+	if journal == nil || journal.repositories == nil {
+		return nil
+	}
+	id, err := domain.NewEventID()
+	if err != nil {
+		return journal.note(err)
+	}
+	err = journal.repositories.RecordPromptProjection(ctx, storage.RecordPromptProjection{
+		ID: id.String(), TaskID: record.TaskID, RunID: record.RunID,
+		Round:                  record.Round,
+		ProviderAdapter:        record.Model.Provider.Adapter,
+		ProviderAdapterVersion: record.Model.Provider.AdapterVersion,
+		ModelIdentifier:        record.Model.Model, ModelRevision: record.Model.Revision,
+		TaskGoalBytes:          record.TaskGoalBytes,
+		RepositoryContextBytes: record.RepositoryContextBytes,
+		PlanBytes:              record.PlanBytes, FactualEventsBytes: record.FactualEventsBytes,
+		ToolSchemasBytes:       record.ToolSchemasBytes,
+		PreviousResultsBytes:   record.PreviousResultsBytes,
+		TotalProjectionBytes:   record.TotalProjectionBytes,
+		ProjectionSHA256:       record.ProjectionSHA256,
+		ProjectionRedactedJSON: record.ProjectionRedactedJSON,
+	})
+	return journal.note(err)
+}
+
 // note keeps the first reason the durable record could not be written.
 func (journal *agentToolJournal) note(err error) error {
 	if err == nil {
@@ -120,6 +152,26 @@ func (journal *agentToolJournal) recordModelRequest(
 	journal.mutex.Unlock()
 	if already {
 		return nil
+	}
+	// Real provider turns are now planned and settled at the provider boundary,
+	// before any tool call can emerge from them. Reuse that exact request row;
+	// planning a second synthetic row with a request-ID hash would conflict with
+	// the real prompt hash and corrupt attribution.
+	if existing, err := journal.repositories.GetProviderLogicalRequest(
+		ctx, modelRequestID,
+	); err == nil {
+		if existing.TaskID != journal.taskID || existing.RunID == nil ||
+			*existing.RunID != journal.runID ||
+			existing.ModelIdentifier != journal.model.Model ||
+			existing.ModelVersion != journal.model.Revision {
+			return errors.New("recorded provider request does not belong to this model turn")
+		}
+		journal.mutex.Lock()
+		journal.planned[modelRequestID] = true
+		journal.mutex.Unlock()
+		return nil
+	} else if !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("look up the model request: %w", err)
 	}
 	runID := journal.runID
 	if _, err := journal.repositories.PlanProviderLogicalRequest(

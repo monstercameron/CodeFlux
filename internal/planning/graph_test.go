@@ -1,0 +1,358 @@
+package planning
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func validPlanningGraph() Graph {
+	profile, _ := ConservativePlanningProfile("fixture", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	return Graph{
+		SchemaVersion: GraphSchemaVersion,
+		ID:            "plan-1", Revision: 1, RepositoryRevision: "repo-abc",
+		RequirementRevision: 1,
+		MaxPhaseNodes:       profile.PhaseNodeBudget, Profile: &profile,
+		Nodes: []Node{
+			{ID: "n-intent", Kind: NodeArtifact, Phase: PhaseIntent, State: NodeAccepted,
+				Authority: AuthorityUser, Claim: ClaimIntent, Subject: "requested greeting",
+				RepositoryRevision: "repo-abc", ProducedObligationIDs: []string{"o-intent"}},
+			{ID: "n-interface", Kind: NodeArtifact, Phase: PhaseInterface, State: NodeAccepted,
+				Authority: AuthorityModel, Claim: ClaimInterface, Subject: "stdout boundary",
+				RepositoryRevision: "repo-abc", InputObligationIDs: []string{"o-intent"},
+				ProducedObligationIDs: []string{"o-interface"}, Interface: testInterfaceSpecification()},
+		},
+		Edges: []Edge{
+			{From: "n-intent", To: "n-interface", Kind: EdgeGroundedIn},
+			{From: "n-intent", To: "n-interface", Kind: EdgeRefines},
+		},
+		Obligations: []Obligation{
+			{ID: "o-intent", Claim: ClaimIntent, Statement: "print exactly ok",
+				Authority: AuthorityUser, SourceNodeID: "n-intent", State: ObligationActive},
+			{ID: "o-interface", Claim: ClaimInterface, Statement: "write exactly ok to stdout",
+				Authority: AuthorityModel, SourceNodeID: "n-interface", State: ObligationActive},
+		},
+		Dispositions: []Disposition{{
+			PhaseNodeID: "n-interface", InputObligationID: "o-intent",
+			Kind: DispositionSpecialized, OutputObligationIDs: []string{"o-interface"},
+			Evidence: "stdout is the explicitly requested interaction boundary",
+		}},
+	}
+}
+
+func TestBehaviorSpecificationRederivesClassAndRejectsCycles(t *testing.T) {
+	valid := BehaviorSpecification{SchemaVersion: 2, Units: []BehaviorUnit{
+		{ID: "behavior-unit-a", ComponentID: "component-a", Class: "atom", SemanticRelationIDs: []string{"relation-a"}},
+		{ID: "behavior-unit-b", ComponentID: "component-b", Class: "molecule", SemanticRelationIDs: []string{"relation-b", "relation-c"}},
+	}, Dependencies: []BehaviorDependency{{FromUnitID: "behavior-unit-a", ToUnitID: "behavior-unit-b"}}}
+	if !validBehaviorSpecification(valid) {
+		t.Fatal("valid deterministic behavior specification rejected")
+	}
+	wrongClass := valid
+	wrongClass.Units = append([]BehaviorUnit(nil), valid.Units...)
+	wrongClass.Units[1].Class = "atom"
+	if validBehaviorSpecification(wrongClass) {
+		t.Fatal("false atom classification accepted")
+	}
+	cyclic := valid
+	cyclic.Dependencies = append(append([]BehaviorDependency(nil), valid.Dependencies...), BehaviorDependency{FromUnitID: "behavior-unit-b", ToUnitID: "behavior-unit-a"})
+	if validBehaviorSpecification(cyclic) {
+		t.Fatal("cyclic behavior quotient accepted")
+	}
+}
+
+func testInterfaceSpecification() *InterfaceSpecification {
+	return &InterfaceSpecification{Transport: TransportArgv, Cardinality: CardinalityRequiredOne,
+		Domain: DomainOpaqueString, MissingPolicy: PolicyRejected,
+		MalformedPolicy: PolicyNotApplicable, SuccessChannel: "stdout",
+		FailureChannel: "stderr", StatusPolicy: "nonzero-on-failure",
+		EvidenceIDs: []string{"o-intent"}}
+}
+
+func TestPlanningGraphAcceptsGroundedConservativeRefinement(t *testing.T) {
+	if err := validPlanningGraph().Validate(); err != nil {
+		t.Fatalf("valid graph rejected: %v", err)
+	}
+}
+
+func validStdinInventory() InterfaceSpecification {
+	return InterfaceSpecification{ID: "inventory", Kind: "inventory",
+		EvidenceRecords: []InterfaceEvidence{{ID: "e-1", Fragment: "first line then records separated by a space", Start: 0, End: 44}},
+		Surfaces: []InterfaceSurface{{ID: "if-cli", Kind: "cli",
+			Inputs: []InterfaceInput{
+				{ID: "in-header", Name: "header", Transport: TransportStdin, Position: -1, Cardinality: CardinalityRequiredOne, Domain: DomainInteger, MissingPolicy: PolicyUnspecified, MalformedPolicy: PolicyUnspecified, EvidenceIDs: []string{"e-1"}},
+				{ID: "in-left", Name: "left", Transport: TransportStdin, Position: -1, Cardinality: CardinalityRepeated, Domain: DomainInteger, MissingPolicy: PolicyUnspecified, MalformedPolicy: PolicyUnspecified, EvidenceIDs: []string{"e-1"}},
+				{ID: "in-right", Name: "right", Transport: TransportStdin, Position: -1, Cardinality: CardinalityRepeated, Domain: DomainInteger, MissingPolicy: PolicyUnspecified, MalformedPolicy: PolicyUnspecified, EvidenceIDs: []string{"e-1"}},
+			},
+			Outputs: []InterfaceOutput{{ID: "out-result", Channel: "stdout", Domain: DomainInteger, Cardinality: CardinalityRequiredOne, Framing: "one line", Condition: "success", AdditionalOutputPolicy: PolicyRejected, TerminatorPolicy: "unspecified", EvidenceIDs: []string{"e-1"}}},
+			Grammars: []InterfaceGrammar{{ID: "grammar-stdin", Transport: TransportStdin, Framing: "ordered-records", FinalTerminatorPolicy: "unspecified", EvidenceIDs: []string{"e-1"}, Segments: []InterfaceGrammarSegment{
+				{ID: "segment-header", Order: 0, Cardinality: CardinalityRequiredOne, OccurrencePolicy: "exactly-one", InputIDs: []string{"in-header"}, FieldDelimiter: "none", RecordDelimiter: "newline", EvidenceIDs: []string{"e-1"}},
+				{ID: "segment-records", Order: 1, Cardinality: CardinalityRepeated, OccurrencePolicy: "unspecified", InputIDs: []string{"in-left", "in-right"}, FieldDelimiter: "space", RecordDelimiter: "newline", EvidenceIDs: []string{"e-1"}},
+			}},
+			}}},
+		AcceptanceVectors: []InterfaceAcceptanceVector{{ID: "acceptance-1", SurfaceID: "if-cli", RawInput: &InterfaceAcceptanceRawInput{Transport: TransportStdin, GrammarID: "grammar-stdin", Value: "2\n1 3\n", FullyConsumed: true, Records: []InterfaceAcceptanceRecord{{SegmentID: "segment-header", RecordIndex: 0, Fields: []InterfaceAcceptanceField{{InputID: "in-header", Value: "2"}}}, {SegmentID: "segment-records", RecordIndex: 0, Fields: []InterfaceAcceptanceField{{InputID: "in-left", Value: "1"}, {InputID: "in-right", Value: "3"}}}}}, OutputBindings: []InterfaceAcceptanceOutput{{OutputID: "out-result", Value: "3"}}}},
+	}
+}
+
+func TestStdinGrammarRejectsStructuralBypasses(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*InterfaceSpecification)
+	}{
+		{"missing grammar", func(s *InterfaceSpecification) { s.Surfaces[0].Grammars = nil }},
+		{"unbound grammar", func(s *InterfaceSpecification) { s.AcceptanceVectors[0].RawInput.GrammarID = "other" }},
+		{"noncontiguous order", func(s *InterfaceSpecification) { s.Surfaces[0].Grammars[0].Segments[1].Order = 2 }},
+		{"duplicate membership", func(s *InterfaceSpecification) { s.Surfaces[0].Grammars[0].Segments[1].InputIDs[1] = "in-left" }},
+		{"omitted stdin input", func(s *InterfaceSpecification) { s.Surfaces[0].Grammars[0].Segments[1].InputIDs = []string{"in-left"} }},
+		{"wrong delimiter type", func(s *InterfaceSpecification) { s.Surfaces[0].Grammars[0].Segments[1].FieldDelimiter = "invented" }},
+		{"missing grammar evidence", func(s *InterfaceSpecification) { s.Surfaces[0].Grammars[0].EvidenceIDs = nil }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := validStdinInventory()
+			test.mutate(&spec)
+			if validInterfaceSpecification(spec) {
+				t.Fatal("invalid stdin grammar accepted")
+			}
+		})
+	}
+}
+
+func TestRepeatedFieldPackingSeparatesRecordAndFieldCardinality(t *testing.T) {
+	spec := validStdinInventory()
+	surface := &spec.Surfaces[0]
+	surface.Inputs = []InterfaceInput{{ID: "in-roots", Name: "root", Transport: TransportStdin, Position: -1, Cardinality: CardinalityVariadic, Domain: DomainInteger, MissingPolicy: PolicyUnspecified, MalformedPolicy: PolicyUnspecified, EvidenceIDs: []string{"e-1"}}}
+	surface.Grammars[0].Segments = []InterfaceGrammarSegment{{ID: "segment-roots", Order: 0, Cardinality: CardinalityRequiredOne, OccurrencePolicy: "exactly-one", Packing: "single-record-repeated-field", InputIDs: []string{"in-roots"}, FieldDelimiter: "space", RecordDelimiter: "newline", Termination: "fixed", EvidenceIDs: []string{"e-1"}}}
+	spec.AcceptanceVectors[0].RawInput.Value = "1 4 6\n"
+	spec.AcceptanceVectors[0].RawInput.Records = []InterfaceAcceptanceRecord{{SegmentID: "segment-roots", RecordIndex: 0, Fields: []InterfaceAcceptanceField{{InputID: "in-roots", Value: "1"}, {InputID: "in-roots", Value: "4"}, {InputID: "in-roots", Value: "6"}}}}
+	if !validInterfaceSpecification(spec) {
+		t.Fatal("one required record containing a variadic logical field was rejected")
+	}
+}
+
+func TestPersistedSemanticsRejectsMutatedAuthorityAndReferences(t *testing.T) {
+	graph := validPlanningGraph()
+	interfaceSpec := graph.Nodes[1].Interface
+	interfaceSpec.DeferredSemantics = []InterfaceDeferredSemantic{{ID: "semantic-rule", Statement: "exact rule", EvidenceIDs: []string{"evidence-interface"}}}
+	sources := InterfaceSemanticCatalog("n-interface", *interfaceSpec)
+	var invariants []SemanticInvariant
+	for id, source := range sources {
+		invariants = append(invariants, SemanticInvariant{ID: "invariant-" + strings.ReplaceAll(id, "_", "-"), Statement: source.Text, SourceID: id})
+	}
+	semantic := Node{ID: "semantics-test", Kind: NodeReconcile, Phase: PhaseSemantics, State: NodeAccepted, Authority: AuthorityModel, Claim: ClaimBehavior, Subject: "semantics", RepositoryRevision: graph.RepositoryRevision, InputObligationIDs: []string{"o-intent", "o-interface"}, ProducedObligationIDs: []string{"o-semantics"}, Semantics: &ProgramSemanticsSpecification{Invariants: invariants}}
+	graph.Nodes = append(graph.Nodes, semantic)
+	graph.Obligations = append(graph.Obligations, Obligation{ID: "o-semantics", Claim: ClaimBehavior, Statement: "semantics", Authority: AuthorityModel, SourceNodeID: semantic.ID, State: ObligationActive})
+	graph.Edges = append(graph.Edges, Edge{From: "n-intent", To: semantic.ID, Kind: EdgeGroundedIn}, Edge{From: "n-interface", To: semantic.ID, Kind: EdgeReconciles})
+	graph.Dispositions = append(graph.Dispositions, Disposition{PhaseNodeID: semantic.ID, InputObligationID: "o-intent", Kind: DispositionReconciled, OutputObligationIDs: []string{"o-semantics"}, Evidence: "exact"}, Disposition{PhaseNodeID: semantic.ID, InputObligationID: "o-interface", Kind: DispositionReconciled, OutputObligationIDs: []string{"o-semantics"}, Evidence: "exact"})
+	if err := graph.Validate(); err != nil {
+		t.Fatalf("valid persisted semantics rejected: %v", err)
+	}
+	graph.Nodes[len(graph.Nodes)-1].Semantics.Invariants[0].Statement = "opposite"
+	if err := graph.Validate(); err == nil {
+		t.Fatal("mutated semantic authority accepted")
+	}
+}
+
+func TestSemanticCatalogKeepsStatusesGrammarAndCollidingLocalIDs(t *testing.T) {
+	spec := InterfaceSpecification{Surfaces: []InterfaceSurface{
+		{ID: "if-a", Kind: "api", Inputs: []InterfaceInput{{ID: "in-id", Name: "first"}}, Statuses: []InterfaceStatus{{ID: "status-missing", Policy: "404"}}, Grammars: []InterfaceGrammar{{ID: "grammar-a", FinalTerminatorPolicy: "required"}}},
+		{ID: "if-b", Kind: "api", Inputs: []InterfaceInput{{ID: "in-id", Name: "second"}}, Statuses: []InterfaceStatus{{ID: "status-missing", Policy: "200"}}},
+	}}
+	catalog := InterfaceSemanticCatalog("interface", spec)
+	for _, id := range []string{"source-interface-if-a-input-in-id", "source-interface-if-b-input-in-id", "source-interface-if-a-status-status-missing", "source-interface-if-b-status-status-missing", "source-interface-if-a-grammar-grammar-a"} {
+		if _, ok := catalog[id]; !ok {
+			t.Fatalf("catalog omitted %q: %#v", id, catalog)
+		}
+	}
+	if len(catalog) != 7 {
+		t.Fatalf("catalog size=%d, want 7: %#v", len(catalog), catalog)
+	}
+}
+
+func TestPlanningGraphRejectsSilentObligationLoss(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Dispositions = nil
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "silently drops") {
+		t.Fatalf("silent loss error = %v", err)
+	}
+}
+
+func TestPlanningGraphRejectsUngroundedAcceptedModelAuthority(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Edges = graph.Edges[1:]
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "no stronger grounding") {
+		t.Fatalf("ungrounded model error = %v", err)
+	}
+}
+
+func TestPlanningGraphRejectsAuthorityAmplificationAndForeignDispositionOutputs(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Obligations[1].Authority = AuthorityUser
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "amplifies") {
+		t.Fatalf("authority amplification error = %v", err)
+	}
+	graph = validPlanningGraph()
+	graph.Dispositions[0].OutputObligationIDs = []string{"o-intent"}
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "does not own") {
+		t.Fatalf("foreign disposition output error = %v", err)
+	}
+}
+
+func TestPlanningGraphRejectsModelRejectionOfRepositoryAuthority(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Nodes[0].Authority = AuthorityRepository
+	graph.Obligations[0].Authority = AuthorityRepository
+	graph.Nodes[1].Phase = PhaseSemantics
+	graph.Nodes[1].Claim = ClaimEffect
+	graph.Nodes[1].Interface = nil
+	graph.Obligations[1].Claim = ClaimEffect
+	graph.Nodes[1].State = NodeConflicting
+	graph.Obligations[0].State = ObligationConflict
+	graph.Dispositions[0].Kind = DispositionConflicting
+	graph.Dispositions[0].OutputObligationIDs = nil
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "stronger repository") {
+		t.Fatalf("repository authority rejection error = %v", err)
+	}
+}
+
+func TestPlanningGraphRejectsGroundingFromUnacceptedAuthority(t *testing.T) {
+	for _, state := range []NodeState{NodeProposed, NodeConflicting, NodeInvalidated} {
+		graph := validPlanningGraph()
+		graph.Nodes[0].State = state
+		if state == NodeInvalidated {
+			graph.Obligations[0].State = ObligationSuperseded
+			graph.Obligations[0].SupersededByID = "o-interface"
+		}
+		if err := graph.Validate(); err == nil {
+			t.Fatalf("grounding from %s node passed", state)
+		}
+	}
+}
+
+func TestPlanningGraphRetainsMultiRevisionCorrectionHistory(t *testing.T) {
+	graph := Graph{SchemaVersion: GraphSchemaVersion, ID: "corrections", Revision: 3,
+		RepositoryRevision: "repo", RequirementRevision: 1}
+	profile, _ := ConservativePlanningProfile("fixture", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	graph.MaxPhaseNodes, graph.Profile = profile.PhaseNodeBudget, &profile
+	for index, id := range []string{"a", "b", "c"} {
+		state := NodeInvalidated
+		obligationState := ObligationSuperseded
+		successor := "o-" + string(rune('b'+index))
+		if id == "c" {
+			state, obligationState, successor = NodeAccepted, ObligationActive, ""
+		}
+		graph.Nodes = append(graph.Nodes, Node{ID: "n-" + id, Kind: NodeArtifact,
+			Phase: PhaseSemantics, State: state, Authority: AuthorityCoordinator,
+			Claim: ClaimBehavior, Subject: id, RepositoryRevision: "repo",
+			ProducedObligationIDs: []string{"o-" + id}})
+		graph.Obligations = append(graph.Obligations, Obligation{ID: "o-" + id,
+			Claim: ClaimBehavior, Statement: id, Authority: AuthorityCoordinator,
+			SourceNodeID: "n-" + id, State: obligationState, SupersededByID: successor})
+	}
+	graph.Edges = []Edge{{From: "n-a", To: "n-b", Kind: EdgeRefines},
+		{From: "n-b", To: "n-c", Kind: EdgeRefines}}
+	if err := graph.Validate(); err != nil {
+		t.Fatalf("correction chain rejected: %v", err)
+	}
+}
+
+func TestPlanningGraphRejectsCyclesAndIllegalAdjacency(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Edges = append(graph.Edges,
+		Edge{From: "n-interface", To: "n-intent", Kind: EdgeRefines})
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "backward") {
+		t.Fatalf("backward edge error = %v", err)
+	}
+	graph = validPlanningGraph()
+	graph.Nodes[1].Phase = PhaseIntent
+	graph.Nodes[1].Claim = ClaimIntent
+	graph.Nodes[1].Interface = nil
+	graph.Edges = append(graph.Edges,
+		Edge{From: "n-interface", To: "n-intent", Kind: EdgeRefines})
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("cycle error = %v", err)
+	}
+}
+
+func TestPlanningCorrectionInvalidatesDescendantsOfSupersededObligation(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Obligations[0].State = ObligationSuperseded
+	graph.Obligations[0].SupersededByID = "o-interface"
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "consumes inactive") {
+		t.Fatalf("stale descendant error = %v", err)
+	}
+}
+
+func TestPlanningExpansionIsContentAddressedAndBounded(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Expansions = []ExpansionRequest{
+		{ID: "x1", Phase: PhaseKind("security"), Subject: "command input", FrontierRevision: 1,
+			ProgressMeasure: 1, TriggerNodeID: "n-interface", State: ExpansionRequested},
+	}
+	if err := graph.Validate(); err == nil {
+		t.Fatal("unknown expansion phase passed")
+	}
+	graph = validPlanningGraph()
+	graph.Expansions = []ExpansionRequest{
+		{ID: "x1", Phase: PhaseSemantics, Subject: "command input", FrontierRevision: 1,
+			ProgressMeasure: 1, TriggerNodeID: "n-interface", State: ExpansionRequested},
+		{ID: "x2", Phase: PhaseSemantics, Subject: "command input", FrontierRevision: 1,
+			ProgressMeasure: 2, TriggerNodeID: "n-interface", State: ExpansionRequested},
+	}
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "duplicated") {
+		t.Fatalf("duplicate expansion error = %v", err)
+	}
+	graph = validPlanningGraph()
+	graph.MaxPhaseNodes = 1
+	graph.Profile.PhaseNodeBudget = 1
+	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("phase budget error = %v", err)
+	}
+}
+
+func TestCanonicalGraphExpansionRoundTripRemainsValid(t *testing.T) {
+	graph := validPlanningGraph()
+	graph.Expansions = []ExpansionRequest{
+		{ID: "z", Phase: PhaseSemantics, Subject: "state-z", FrontierRevision: 1,
+			ProgressMeasure: 1, TriggerNodeID: "n-interface", State: ExpansionRequested},
+		{ID: "a", Phase: PhaseArchitecture, Subject: "boundary-a", FrontierRevision: 1,
+			ProgressMeasure: 2, TriggerNodeID: "n-interface", State: ExpansionRequested},
+	}
+	encoded, err := graph.CanonicalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replay Graph
+	if err := json.Unmarshal(encoded, &replay); err != nil {
+		t.Fatal(err)
+	}
+	if err := replay.Validate(); err != nil {
+		t.Fatalf("canonical replay invalid: %v", err)
+	}
+}
+
+func TestNextRequiredWorkBlocksOnScreeningAndReturnsExpansionSubject(t *testing.T) {
+	body := "build it"
+	graph, err := NewSeed(SeedInput{GraphID: "schedule", RepositoryRevision: "repo", RequirementRevision: 1,
+		RequirementBody: body, RequirementSHA256: evidenceSHA(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase, subject, ok := graph.NextRequiredWork()
+	if !ok || phase != PhaseDepth || subject != "mandatory-risk-screening" {
+		t.Fatalf("seed work = %q %q", phase, subject)
+	}
+	for index := range graph.Profile.Features {
+		graph.Profile.Features[index].State = EvidenceAbsent
+	}
+	profile, err := BuildPlanningProfile(graph.Profile.Features)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph.Profile, graph.MaxPhaseNodes = &profile, profile.PhaseNodeBudget
+	graph.Expansions = []ExpansionRequest{{ID: "x", Phase: PhaseInterface, Subject: "secondary protocol",
+		FrontierRevision: 1, ProgressMeasure: 1, TriggerNodeID: "intent-1", State: ExpansionRequested}}
+	phase, subject, ok = graph.NextRequiredWork()
+	if !ok || phase != PhaseInterface || subject != "secondary protocol" {
+		t.Fatalf("expansion work = %q %q", phase, subject)
+	}
+}

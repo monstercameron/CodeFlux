@@ -12,7 +12,7 @@ const (
 	// TaskRunRecoveryMissingOwnership identifies execution metadata that cannot
 	// be resumed safely because both worker ownership and the task worktree are
 	// absent after coordinator startup.
-	TaskRunRecoveryMissingOwnership = "nonterminal task run has neither active worker ownership nor an active worktree binding; outcome requires user recovery choice"
+	TaskRunRecoveryMissingOwnership = "nonterminal active task run has no worker ownership or queue position; outcome requires user recovery choice"
 	maximumUnownedRunCandidates     = 1000
 )
 

@@ -83,6 +83,7 @@ func commandRegistry() []commandSpec {
 				"secret printed to a terminal ends up in shell history and in scrollback.",
 			Flags: []flagSpec{
 				{"--database", "PATH", "database location; defaults to the standard user path"},
+				{"--session-token-env", "NAME", "read the local CLI session token from this environment variable"},
 				{"--address", "HOST:PORT", "loopback address to serve on; must be loopback"},
 				{"--no-browser", "", "do not open a browser; print the URL only"},
 				{"--non-interactive", "", "never prompt; exit 4 if a decision is required"},

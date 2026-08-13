@@ -40,7 +40,9 @@ func (execution *AgentExecution) enrichVerifiedWork(
 	if err != nil {
 		return 0
 	}
-	documented, deriveErr := deriveAtomDocumentation(scope.worktree, produced)
+	documented, deriveErr := deriveAtomDocumentationFromPlan(
+		scope.worktree, produced, scope.compiledPlan,
+	)
 	if documented == 0 {
 		return 0
 	}

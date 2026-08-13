@@ -1,0 +1,525 @@
+package coordinator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"codeflux.dev/codeflux/internal/codexmodel"
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/storage"
+)
+
+const adaptivePlanningResumeRootEnvironment = "CODEFLUX_ADAPTIVE_PLANNING_RESUME_ROOT"
+const adaptivePlanningReviewOnlyEnvironment = "CODEFLUX_ADAPTIVE_PLANNING_REVIEW_ONLY"
+const adaptivePlanningSealVerificationEnvironment = "CODEFLUX_ADAPTIVE_PLANNING_SEAL_VERIFICATION"
+const adaptivePlanningRequestRepairEnvironment = "CODEFLUX_ADAPTIVE_PLANNING_REQUEST_REPAIR"
+const adaptivePlanningReviewJSONEnvironment = "CODEFLUX_ADAPTIVE_PLANNING_REVIEW_JSON"
+
+type retainedHostileReviewSpec struct {
+	ProtocolVersion  string                                `json:"protocol_version"`
+	GraphID          string                                `json:"graph_id"`
+	TaskID           string                                `json:"task_id"`
+	RunID            string                                `json:"run_id"`
+	FrontierRevision uint64                                `json:"frontier_revision"`
+	PhaseTurnID      string                                `json:"phase_turn_id"`
+	ReviewID         string                                `json:"review_id"`
+	ReviewerLineage  string                                `json:"reviewer_lineage"`
+	Status           string                                `json:"status"`
+	Report           string                                `json:"report"`
+	Findings         []storage.RecordPlanningHostileReview `json:"findings"`
+}
+
+// retainedReviewForExactFrontier deliberately has no rung-specific defaults.
+// A cleared review may use the compact opt-in because its identity is derived
+// entirely from the retained frontier. A blocked review carries substantive
+// authority and therefore must be supplied as an exact, versioned envelope.
+// This prevents an older rung's findings or lineage from becoming inputs to a
+// later deterministic repair merely because this live harness remembered them.
+func retainedReviewForExactFrontier(
+	t *testing.T,
+	graph map[string]string,
+	taskID domain.TaskID,
+	runID domain.RunID,
+	frontier uint64,
+	accepted map[string]string,
+) (status, report, reviewID, lineage string, findings []storage.RecordPlanningHostileReview) {
+	t.Helper()
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(adaptivePlanningReviewOnlyEnvironment)), "cleared") {
+		identity := textSHA(strings.Join([]string{
+			graph["id"], taskID.String(), runID.String(), strconv.FormatUint(frontier, 10), accepted["id"],
+		}, "\x00"))
+		return "cleared",
+			"Operator-attested independent hostile review cleared the exact retained adaptive planning frontier for one successor phase.",
+			fmt.Sprintf("hostile-review-%s-r%d-cleared", identity[:16], frontier),
+			"retained-frontier-hostile-review/v1", nil
+	}
+	raw := strings.TrimSpace(os.Getenv(adaptivePlanningReviewJSONEnvironment))
+	if raw == "" {
+		t.Fatalf("set %s=cleared for an exact clearance or supply %s with a versioned exact-frontier review", adaptivePlanningReviewOnlyEnvironment, adaptivePlanningReviewJSONEnvironment)
+	}
+	var spec retainedHostileReviewSpec
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		t.Fatalf("decode %s: %v", adaptivePlanningReviewJSONEnvironment, err)
+	}
+	if spec.ProtocolVersion != "hostile-review/v1" ||
+		spec.GraphID != graph["id"] || spec.TaskID != taskID.String() ||
+		spec.RunID != runID.String() || spec.FrontierRevision != frontier ||
+		spec.PhaseTurnID != accepted["id"] {
+		t.Fatalf("%s is not bound to the exact retained graph/task/run/frontier/turn", adaptivePlanningReviewJSONEnvironment)
+	}
+	if spec.Status != "cleared" && spec.Status != "blocked" {
+		t.Fatalf("%s status must be cleared or blocked", adaptivePlanningReviewJSONEnvironment)
+	}
+	if strings.TrimSpace(spec.ReviewID) == "" || strings.TrimSpace(spec.ReviewerLineage) == "" || strings.TrimSpace(spec.Report) == "" {
+		t.Fatalf("%s requires review_id, reviewer_lineage, and report", adaptivePlanningReviewJSONEnvironment)
+	}
+	if spec.Status == "cleared" && len(spec.Findings) != 0 {
+		t.Fatalf("a cleared exact-frontier review cannot carry blocking findings")
+	}
+	if spec.Status == "blocked" && len(spec.Findings) == 0 {
+		t.Fatalf("a blocked exact-frontier review requires at least one finding")
+	}
+	for index := range spec.Findings {
+		finding := &spec.Findings[index]
+		// Linkage is coordinator-owned even though finding substance is operator
+		// supplied. Foreign linkage is rejected instead of silently rewritten.
+		if finding.GraphID != spec.GraphID || finding.FrontierRevision != frontier ||
+			finding.PhaseTurnID != spec.PhaseTurnID || finding.PhaseReviewID != spec.ReviewID {
+			t.Fatalf("finding %d is not bound to the exact review frontier", index+1)
+		}
+	}
+	return spec.Status, spec.Report, spec.ReviewID, spec.ReviewerLineage, spec.Findings
+}
+
+// TestResumeRetainedAdaptivePlanningFrontier is the deliberately opt-in paid
+// harness for advancing one already-retained adaptive planning graph by one
+// independently reviewed phase. It exists separately from the ladder because
+// a staged planner must resume the same run and graph; starting the rung again
+// would manufacture a second source of planning truth.
+func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("CODEFLUX_LADDER")) == "" {
+		t.Skip("set CODEFLUX_LADDER to opt in to a live provider resume")
+	}
+	if strings.TrimSpace(os.Getenv(adaptivePlanningStageAuditEnvironment)) == "" {
+		t.Setenv(adaptivePlanningStageAuditEnvironment, "semantics")
+	}
+	root := strings.TrimSpace(os.Getenv(adaptivePlanningResumeRootEnvironment))
+	if root == "" {
+		t.Skip("set " + adaptivePlanningResumeRootEnvironment + " to resume one retained adaptive frontier")
+	}
+	if !filepath.IsAbs(root) {
+		t.Fatal(adaptivePlanningResumeRootEnvironment + " must be absolute")
+	}
+	artifactRoot := filepath.Join(repositoryRootForTest(t), ".artifacts")
+	relative, err := filepath.Rel(artifactRoot, root)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		t.Fatalf("resume root must be retained beneath %s", artifactRoot)
+	}
+	for _, required := range []string{"codeflux.sqlite3", "repo"} {
+		if _, err := os.Stat(filepath.Join(root, required)); err != nil {
+			t.Fatalf("retained root is incomplete: %s: %v", required, err)
+		}
+	}
+	audit, err := codexmodel.PromptAuditFromEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if audit == nil || audit.MaximumNewTurns < 1 {
+		t.Fatal("retained adaptive resume requires a positive prompt audit boundary")
+	}
+	key := ReadProviderKey(repositoryRootForTest(t))
+	if key == "" && !usesCodexExecTransport() {
+		t.Skip("no provider key or Codex exec transport")
+	}
+	run := &ladder{key: key, promptAudit: audit}
+	engine := resumeEscalatingEngineFixtureAt(t, run.models(), root)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+
+	graphs, err := engine.repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectPlanningGraph, Limit: 2,
+	})
+	if err != nil || len(graphs.Rows) != 1 {
+		t.Fatalf("retained root must contain exactly one planning graph: rows=%d err=%v", len(graphs.Rows), err)
+	}
+	graph := graphs.Rows[0].Fields
+	taskID, err := domain.ParseTaskID(graph["task_id"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, err := domain.ParseRunID(graph["run_id"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontier, err := strconv.ParseUint(graph["current_revision"], 10, 64)
+	if err != nil {
+		t.Fatalf("parse current planning revision: %v", err)
+	}
+	turns, err := engine.repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectPlanningPhaseTurn, TaskID: taskID.String(),
+		RunID: runID.String(), Limit: 128,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if graph["state"] == "compiled" {
+		if strings.TrimSpace(os.Getenv(adaptivePlanningRequestRepairEnvironment)) != "" {
+			t.Fatal(adaptivePlanningRequestRepairEnvironment + " no longer accepts " +
+				"embedded rung-specific authority; record the exact task review decision " +
+				"through the review command, then resume this frontier")
+		}
+		control, controlErr := engine.repositories.ReadTaskControl(ctx, taskID)
+		if controlErr != nil {
+			t.Fatal(controlErr)
+		}
+		if control.Disposition == storage.TaskControlRecovery {
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			control, controlErr = engine.repositories.RecoverCompiledPlanningBoundary(ctx, storage.RecoverCompiledPlanningBoundary{EventID: eventID, TaskID: taskID, RunID: runID, GraphID: graph["id"], FrontierRevision: frontier, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, ReasonRedacted: "operator authorized exact sealed compiled planning recovery", IdempotencyKey: fmt.Sprintf("recover-compiled-%s-r%d-taskrev%d", graph["id"], frontier, control.TaskRevision)})
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+		}
+		if control.Disposition == storage.TaskControlPaused {
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			control, controlErr = engine.repositories.ResumeControlledTask(ctx, storage.ResumeControlledTask{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, IdempotencyKey: fmt.Sprintf("resume-compiled-%s-r%d-taskrev%d", graph["id"], frontier, control.TaskRevision)})
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+		}
+		// This harness invokes AgentExecution in-process, so it must retain the
+		// same durable ownership a real worker would hold. Without a lease the
+		// application's recovery monitor correctly quarantines the running pair
+		// mid-finalization, leaving a fully verified rung recovery-required.
+		worktree := filepath.Join(root, "worktrees", engine.repositoryID.String(), taskID.String())
+		leaseID := fmt.Sprintf("lease-live-resume-%s-%d", runID, time.Now().UnixNano())
+		lease, leaseErr := engine.repositories.AcquireWorkerLease(ctx, storage.AcquireWorkerLease{
+			ID: leaseID, TaskID: taskID, RunID: runID,
+			ProtocolVersion: 1, ToolSchemaVersion: 1, WorktreePath: worktree,
+			Endpoint:           "http://" + engine.application.Address(),
+			SessionTokenSHA256: strings.Repeat("a", 64),
+		})
+		if leaseErr != nil {
+			t.Fatal(leaseErr)
+		}
+		lease, leaseErr = engine.repositories.RecordWorkerProcessStarted(ctx, storage.RecordWorkerProcessStarted{
+			ID: lease.ID, ExpectedRevision: lease.Revision, ProcessID: os.Getpid(),
+		})
+		if leaseErr != nil {
+			t.Fatal(leaseErr)
+		}
+		lease, leaseErr = engine.repositories.RecordWorkerHeartbeat(ctx, storage.RecordWorkerHeartbeat{
+			ID: lease.ID, ExpectedRevision: lease.Revision, Sequence: 1,
+			State: storage.WorkerLeaseRunning, ProcessID: os.Getpid(), ObservedAt: time.Now().UTC(),
+		})
+		if leaseErr != nil {
+			t.Fatal(leaseErr)
+		}
+		runCtx, cancelRun := context.WithCancel(ctx)
+		defer cancelRun()
+		heartbeatCtx, stopHeartbeat := context.WithCancel(runCtx)
+		type heartbeatResult struct {
+			lease storage.WorkerLease
+			err   error
+		}
+		heartbeatDone := make(chan heartbeatResult, 1)
+		go func(current storage.WorkerLease) {
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			sequence := uint64(1)
+			for {
+				select {
+				case <-heartbeatCtx.Done():
+					heartbeatDone <- heartbeatResult{lease: current}
+					return
+				case observed := <-ticker.C:
+					sequence++
+					next, heartbeatErr := engine.repositories.RecordWorkerHeartbeat(context.WithoutCancel(ctx), storage.RecordWorkerHeartbeat{
+						ID: current.ID, ExpectedRevision: current.Revision, Sequence: sequence,
+						State: storage.WorkerLeaseRunning, ProcessID: os.Getpid(), ObservedAt: observed.UTC(),
+					})
+					if heartbeatErr != nil {
+						cancelRun()
+						heartbeatDone <- heartbeatResult{lease: current, err: heartbeatErr}
+						return
+					}
+					current = next
+				}
+			}
+		}(lease)
+		agent, ok := engine.lifecycle.agent.(*AgentExecution)
+		if !ok {
+			t.Fatal("application did not retain its adaptive agent execution")
+		}
+		runErr := agent.Run(runCtx, taskID, runID)
+		stopHeartbeat()
+		heartbeat := <-heartbeatDone
+		lease = heartbeat.lease
+		exitCode := 0
+		finishState := storage.WorkerLeaseExited
+		if runErr != nil || heartbeat.err != nil {
+			exitCode = 1
+			finishState = storage.WorkerLeaseCrashed
+		}
+		_, finishErr := engine.repositories.FinishWorkerLease(context.WithoutCancel(ctx), storage.FinishWorkerLease{
+			ID: lease.ID, ExpectedRevision: lease.Revision, State: finishState, ExitCode: &exitCode,
+		})
+		if heartbeat.err != nil || finishErr != nil {
+			t.Fatalf("worker ownership failed: heartbeat=%v finish=%v run=%v", heartbeat.err, finishErr, runErr)
+		}
+		if runErr != nil {
+			t.Fatalf("run compiled adaptive implementation: %v", runErr)
+		}
+		t.Logf("ran sealed compiled graph %s revision %d through coding pipeline", graph["id"], frontier)
+		return
+	}
+	var accepted map[string]string
+	var rejected map[string]string
+	for _, row := range turns.Rows {
+		if row.Fields["accepted_revision"] == strconv.FormatUint(frontier, 10) {
+			if accepted != nil {
+				t.Fatalf("frontier %d has multiple accepted turns", frontier)
+			}
+			accepted = row.Fields
+		}
+		if row.Fields["state"] == "rejected" && row.Fields["predecessor_revision"] == strconv.FormatUint(frontier, 10) {
+			rejected = row.Fields
+		}
+	}
+	if accepted == nil {
+		if rejected != nil {
+			control, controlErr := engine.repositories.ReadTaskControl(ctx, taskID)
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+			if control.Disposition == storage.TaskControlRecovery {
+				eventID, eventErr := domain.NewEventID()
+				if eventErr != nil {
+					t.Fatal(eventErr)
+				}
+				control, controlErr = engine.repositories.RecoverRejectedPlanningBoundary(ctx, storage.RecoverRejectedPlanningBoundary{EventID: eventID, TaskID: taskID, RunID: runID, GraphID: graph["id"], FrontierRevision: frontier, PhaseTurnID: rejected["id"], ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, ReasonRedacted: "operator authorized recovery of exact fully retained rejected planning turn", IdempotencyKey: fmt.Sprintf("recover-rejected-planning-%s-r%d-%s-taskrev%d", graph["id"], frontier, rejected["id"], control.TaskRevision)})
+				if controlErr != nil {
+					t.Fatal(controlErr)
+				}
+			}
+			if control.Disposition != storage.TaskControlPaused {
+				t.Fatalf("rejected planning boundary did not recover to paused: %s", control.Disposition)
+			}
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			if _, controlErr = engine.repositories.ResumeControlledTask(ctx, storage.ResumeControlledTask{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, IdempotencyKey: fmt.Sprintf("resume-rejected-planning-%s-r%d-%s-taskrev%d", graph["id"], frontier, rejected["id"], control.TaskRevision)}); controlErr != nil {
+				t.Fatal(controlErr)
+			}
+			agent := engine.lifecycle.agent.(*AgentExecution)
+			if runErr := agent.Run(ctx, taskID, runID); runErr != nil {
+				t.Fatal(runErr)
+			}
+			after, afterErr := engine.repositories.ReadTaskControl(ctx, taskID)
+			if afterErr == nil && after.Disposition == storage.TaskControlActive {
+				if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, agentScope{taskID: taskID}, taskID, runID); pauseErr != nil {
+					t.Fatalf("pause rejected interface retry: %v", pauseErr)
+				}
+				after, afterErr = engine.repositories.ReadTaskControl(ctx, taskID)
+			}
+			if afterErr != nil || after.Disposition != storage.TaskControlPaused {
+				t.Fatalf("rejected interface retry did not stop at controlled pause: disposition=%s err=%v", after.Disposition, afterErr)
+			}
+			t.Logf("retained rejected %s turn %s retried on the same graph/frontier", rejected["phase"], rejected["id"])
+			return
+		}
+		sealed, loadErr := engine.repositories.LoadSealedVerificationExecutionResume(ctx, graph["id"], taskID, runID)
+		if loadErr != nil {
+			t.Fatalf("frontier %d has no exact accepted producer turn: %v", frontier, loadErr)
+		}
+		control, controlErr := engine.repositories.ReadTaskControl(ctx, taskID)
+		if controlErr != nil {
+			t.Fatal(controlErr)
+		}
+		if control.Disposition == storage.TaskControlRecovery {
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			control, controlErr = engine.repositories.RecoverSealedVerificationBoundary(ctx, storage.RecoverSealedVerificationBoundary{EventID: eventID, TaskID: taskID, RunID: runID, GraphID: graph["id"], FrontierRevision: sealed.Revision, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, ReasonRedacted: "operator authorized recovery of exact sealed verification promotion", IdempotencyKey: fmt.Sprintf("recover-sealed-verification-%s-r%d-taskrev%d", graph["id"], sealed.Revision, control.TaskRevision)})
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+		}
+		if control.Disposition == storage.TaskControlPaused {
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			control, controlErr = engine.repositories.ResumeControlledTask(ctx, storage.ResumeControlledTask{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, IdempotencyKey: fmt.Sprintf("resume-sealed-verification-%s-r%d", graph["id"], sealed.Revision)})
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+		}
+		agent := engine.lifecycle.agent.(*AgentExecution)
+		report, executionErr := agent.runAdaptivePlanningExecutionPhase(ctx, graph["id"], sealed)
+		if executionErr != nil {
+			t.Fatalf("compile execution phase: %v", executionErr)
+		}
+		if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, agentScope{taskID: taskID}, taskID, runID); pauseErr != nil {
+			t.Fatalf("pause compiled plan: %v", pauseErr)
+		}
+		t.Log(report)
+		return
+	}
+	if accepted["phase"] != "interface" && accepted["phase"] != "semantics" && accepted["phase"] != "architecture" && accepted["phase"] != "behavior" && accepted["phase"] != "verification" && accepted["phase"] != "execution" {
+		t.Fatalf("refusing to advance: current accepted frontier is phase %q", accepted["phase"])
+	}
+	reviewStatus, report, reviewID, reviewerLineage, findings := retainedReviewForExactFrontier(
+		t, graph, taskID, runID, frontier, accepted,
+	)
+	reviewErr := engine.repositories.RecordSealedPlanningPhaseReview(ctx,
+		storage.RecordSealedPlanningPhaseReview{Review: storage.RecordPlanningPhaseReview{
+			ID: reviewID, GraphID: graph["id"], FrontierRevision: frontier,
+			PhaseTurnID: accepted["id"], ReviewerIdentifier: "carson-hostile-review",
+			ReviewerProvider: "operator-attested", ReviewerLineage: reviewerLineage,
+			ReviewerRank: 3, Status: reviewStatus, ReportSHA256: textSHA(report),
+			ReportRedacted: report,
+		}, Findings: findings})
+	if reviewErr != nil && !errors.Is(reviewErr, storage.ErrConflict) {
+		t.Fatalf("seal interface review: %v", reviewErr)
+	}
+	if errors.Is(reviewErr, storage.ErrConflict) {
+		reviews, inspectErr := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningPhaseReview, TaskID: taskID.String(), RunID: runID.String(), Limit: 128})
+		if inspectErr != nil {
+			t.Fatal(inspectErr)
+		}
+		found := false
+		for _, row := range reviews.Rows {
+			if row.Fields["frontier_revision"] == strconv.FormatUint(frontier, 10) && row.Fields["phase_turn_id"] == accepted["id"] {
+				reviewID, reviewStatus, found = row.Fields["id"], row.Fields["status"], true
+			}
+		}
+		if !found {
+			t.Fatalf("conflicting review has no exact retained identity at frontier %d", frontier)
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(adaptivePlanningReviewOnlyEnvironment)), "cleared") {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv(adaptivePlanningSealVerificationEnvironment)), "1") {
+			control, controlErr := engine.repositories.ReadTaskControl(ctx, taskID)
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+			if control.Disposition == storage.TaskControlRecovery {
+				eventID, eventErr := domain.NewEventID()
+				if eventErr != nil {
+					t.Fatal(eventErr)
+				}
+				control, controlErr = engine.repositories.RecoverReviewedPlanningBoundary(ctx, storage.RecoverReviewedPlanningBoundary{EventID: eventID, TaskID: taskID, RunID: runID, GraphID: graph["id"], FrontierRevision: frontier, PhaseTurnID: accepted["id"], PhaseReviewID: reviewID, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, ReasonRedacted: "operator authorized recovery of the exact sealed verification review boundary", IdempotencyKey: fmt.Sprintf("recover-reviewed-verification-%s-r%d-taskrev%d", graph["id"], frontier, control.TaskRevision)})
+				if controlErr != nil {
+					t.Fatal(controlErr)
+				}
+			}
+			sealed, sealErr := engine.repositories.SealPlanningVerificationFrontier(ctx, graph["id"], frontier, 1, fmt.Sprintf("verification-acceptance-r%d", frontier), fmt.Sprintf("verification-properties-r%d", frontier))
+			if sealErr != nil {
+				t.Fatalf("seal verification frontier: %v", sealErr)
+			}
+			control, controlErr = engine.repositories.ReadTaskControl(ctx, taskID)
+			if controlErr != nil {
+				t.Fatal(controlErr)
+			}
+			if control.Disposition == storage.TaskControlPaused {
+				eventID, eventErr := domain.NewEventID()
+				if eventErr != nil {
+					t.Fatal(eventErr)
+				}
+				control, controlErr = engine.repositories.ResumeControlledTask(ctx, storage.ResumeControlledTask{EventID: eventID, TaskID: taskID, RunID: runID, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, IdempotencyKey: fmt.Sprintf("resume-sealed-verification-%s-r%d", graph["id"], sealed.Revision)})
+				if controlErr != nil {
+					t.Fatal(controlErr)
+				}
+			}
+			agent := engine.lifecycle.agent.(*AgentExecution)
+			report, executionErr := agent.runAdaptivePlanningExecutionPhase(ctx, graph["id"], sealed)
+			if executionErr != nil {
+				t.Fatalf("compile execution phase: %v", executionErr)
+			}
+			if pauseErr := agent.pauseForAdaptivePlanningReview(ctx, agentScope{taskID: taskID}, taskID, runID); pauseErr != nil {
+				t.Fatalf("pause compiled plan: %v", pauseErr)
+			}
+			t.Log(report)
+			return
+		}
+		t.Logf("sealed independent clearance for graph %s revision %d", graph["id"], frontier)
+		return
+	}
+
+	control, err := engine.repositories.ReadTaskControl(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if control.Disposition == storage.TaskControlRecovery {
+		eventID, err := domain.NewEventID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		control, err = engine.repositories.RecoverReviewedPlanningBoundary(ctx, storage.RecoverReviewedPlanningBoundary{
+			EventID: eventID, TaskID: taskID, RunID: runID, GraphID: graph["id"],
+			FrontierRevision: frontier, PhaseTurnID: accepted["id"], PhaseReviewID: reviewID,
+			ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision,
+			ReasonRedacted: "operator authorized recovery of the exact sealed adaptive planning review boundary",
+			IdempotencyKey: fmt.Sprintf("recover-reviewed-planning-%s-r%d-taskrev%d", graph["id"], frontier, control.TaskRevision),
+		})
+		if err != nil {
+			t.Fatalf("recover exact reviewed planning boundary: %v; assessments=%+v", err, engine.application.RecoveryAssessments())
+		}
+	}
+	if control.Disposition == storage.TaskControlPaused {
+		eventID, err := domain.NewEventID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := engine.repositories.ResumeControlledTask(ctx, storage.ResumeControlledTask{
+			EventID: eventID, TaskID: taskID, RunID: runID,
+			ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision,
+			NonOverlappingFiles: []string{},
+			IdempotencyKey:      fmt.Sprintf("resume-reviewed-planning-%s-r%d-taskrev%d", graph["id"], frontier, control.TaskRevision),
+		}); err != nil {
+			t.Fatalf("resume reviewed interface frontier: %v", err)
+		}
+	} else if control.Disposition != storage.TaskControlActive {
+		t.Fatalf("retained task cannot resume from disposition %s", control.Disposition)
+	}
+	agent, ok := engine.lifecycle.agent.(*AgentExecution)
+	if !ok {
+		t.Fatal("application did not retain its adaptive agent execution")
+	}
+	if err := agent.Run(ctx, taskID, runID); err != nil {
+		t.Fatalf("advance reviewed adaptive frontier: %v", err)
+	}
+	after, err := engine.repositories.ReadTaskControl(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Disposition != storage.TaskControlPaused {
+		t.Fatalf("semantics successor did not stop at hostile review boundary: %s", after.Disposition)
+	}
+	afterGraphs, err := engine.repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectPlanningGraph, TaskID: taskID.String(), RunID: runID.String(), Limit: 2,
+	})
+	if err != nil || len(afterGraphs.Rows) != 1 {
+		t.Fatalf("inspect advanced graph: rows=%d err=%v", len(afterGraphs.Rows), err)
+	}
+	if afterGraphs.Rows[0].Fields["current_revision"] != strconv.FormatUint(frontier+1, 10) {
+		t.Fatalf("planning frontier advanced to %s, want %d", afterGraphs.Rows[0].Fields["current_revision"], frontier+1)
+	}
+	t.Logf("retained adaptive graph %s advanced from reviewed %s revision %d to one paused successor revision", graph["id"], accepted["phase"], frontier)
+}

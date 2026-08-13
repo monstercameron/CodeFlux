@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestRepairSlicePrioritizesCompatibleSemanticDebt(t *testing.T) {
+	categories := []string{
+		"atom-case-synthesis", "atom-complexity", "path-coverage",
+		"failure-handling", "adversarial",
+	}
+	indices := selectCompatibleRepairParts(categories)
+	var selected []string
+	for _, index := range indices {
+		selected = append(selected, categories[index])
+	}
+	if strings.Join(selected, ",") != "failure-handling,adversarial" {
+		t.Fatalf("repair slice = %v, want compatible semantic debt first", selected)
+	}
+}
+
 func TestSemanticFrontierRejectsCoverageExpansionAndNewCategories(t *testing.T) {
 	previous := outstanding{
 		instruction:           "cover the two preserved branches",

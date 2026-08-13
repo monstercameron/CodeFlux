@@ -65,7 +65,7 @@ func (execution *AgentExecution) examineStructure(
 	compiles bool,
 	verified bool,
 ) {
-	execution.examineStructureWithProfile(ctx, ledger, scope, compiles, verified, pipeline.ProfileDefault)
+	execution.examineStructureWithCorrection(ctx, ledger, scope, compiles, verified, pipeline.ProfileDefault, nil, nil)
 }
 
 // examineStructureWithProfile is examineStructure, extended with the run's
@@ -93,6 +93,23 @@ func (execution *AgentExecution) examineStructureWithProfile(
 	compiles bool,
 	verified bool,
 	profile pipeline.RunProfile,
+) {
+	execution.examineStructureWithCorrection(ctx, ledger, scope, compiles, verified, profile, nil, nil)
+}
+
+// examineStructureWithCorrection executes only stages in the digest-bound
+// correction frontier. A nil frontier is the ordinary full pass. Successful
+// unrelated stages are not invoked again; their immutable prior decisions are
+// carried by the caller's ledger.
+func (execution *AgentExecution) examineStructureWithCorrection(
+	ctx context.Context,
+	ledger *pipelineLedger,
+	scope agentScope,
+	compiles bool,
+	verified bool,
+	profile pipeline.RunProfile,
+	correction map[pipeline.Number]bool,
+	prerequisiteResults map[pipeline.Number]pipeline.Decision,
 ) {
 	worktree := scope.worktree
 	if !compiles {
@@ -180,7 +197,7 @@ func (execution *AgentExecution) examineStructureWithProfile(
 		case pipeline.StageAntiPatterns:
 			return outcomeParts(checkAntiPatterns(worktree, attribution))
 		case pipeline.StageContracts:
-			return outcomeParts(describeContracts(worktree))
+			return outcomeParts(describeContractsWithPlan(worktree, scope.compiledPlan))
 		case pipeline.StageAtomDocumentation:
 			return outcomeParts(checkAtomDocumentation(worktree, cache))
 		case pipeline.StageAtomPropertyTests:
@@ -214,12 +231,19 @@ func (execution *AgentExecution) examineStructureWithProfile(
 					"unconditional wave", stage), nil
 		}
 	}
+	unconditionalCandidates := pipeline.IntersectStages(examineStructureUnconditionalStages, correction)
 	unconditionalApplicable, unconditionalDeclines :=
-		declineProfiledStages(examineStructureUnconditionalStages, profile)
+		declineProfiledStages(unconditionalCandidates, profile)
 	recordProfileDeclines(ctx, ledger, profile, unconditionalDeclines)
+	unconditionalRequirements := pipeline.RestrictToStages(pipeline.Requirements, unconditionalApplicable)
+	unconditionalOptions := pipeline.ScheduleOptions{}
+	if correction != nil {
+		unconditionalRequirements = pipeline.RequirementsForStages(pipeline.Requirements, unconditionalApplicable)
+		unconditionalOptions.PrerequisiteResults = prerequisiteResults
+	}
 	for _, decision := range pipeline.RunConcurrently(
-		ctx, pipeline.RestrictToStages(pipeline.Requirements, unconditionalApplicable),
-		pipeline.ResourceClassMap(), unconditionalRun, pipeline.ScheduleOptions{},
+		ctx, unconditionalRequirements,
+		pipeline.ResourceClassMap(), unconditionalRun, unconditionalOptions,
 	) {
 		ledger.recordDecision(ctx, decision)
 	}
@@ -228,8 +252,9 @@ func (execution *AgentExecution) examineStructureWithProfile(
 	// priority over "blocked because the suite failed": a stage the profile
 	// already declined was never going to run regardless of what the suite
 	// did, and recording it blocked would misattribute the reason.
+	verifiedCandidates := pipeline.IntersectStages(examineStructureVerifiedGatedStages, correction)
 	verifiedApplicable, verifiedDeclines :=
-		declineProfiledStages(examineStructureVerifiedGatedStages, profile)
+		declineProfiledStages(verifiedCandidates, profile)
 	recordProfileDeclines(ctx, ledger, profile, verifiedDeclines)
 
 	if !verified {
@@ -297,9 +322,15 @@ func (execution *AgentExecution) examineStructureWithProfile(
 					"suite-verified wave", stage), nil
 		}
 	}
+	verifiedRequirements := pipeline.RestrictToStages(pipeline.Requirements, verifiedApplicable)
+	verifiedOptions := pipeline.ScheduleOptions{}
+	if correction != nil {
+		verifiedRequirements = pipeline.RequirementsForStages(pipeline.Requirements, verifiedApplicable)
+		verifiedOptions.PrerequisiteResults = prerequisiteResults
+	}
 	for _, decision := range pipeline.RunConcurrently(
-		ctx, pipeline.RestrictToStages(pipeline.Requirements, verifiedApplicable),
-		pipeline.ResourceClassMap(), verifiedGatedRun, pipeline.ScheduleOptions{},
+		ctx, verifiedRequirements,
+		pipeline.ResourceClassMap(), verifiedGatedRun, verifiedOptions,
 	) {
 		ledger.recordDecision(ctx, decision)
 	}
@@ -339,9 +370,23 @@ func recordProfileDeclines(
 	declines []pipeline.ProfileDecline,
 ) {
 	for _, decline := range declines {
+		descriptor, described := pipeline.DescriptorFor(decline.Stage)
+		if !described {
+			// Descriptor coverage is a startup invariant. Failing closed here
+			// prevents an unversioned skip from becoming certification evidence
+			// if that invariant is ever bypassed.
+			ledger.record(ctx, decline.Stage, pipeline.StateFailed,
+				"the run profile declined a stage with no verifier descriptor", nil)
+			continue
+		}
 		ledger.record(ctx, decline.Stage, pipeline.StateSkipped,
 			fmt.Sprintf("declined in advance by run profile %q: %s", profile.Name, decline.Reason),
-			nil)
+			map[string]any{
+				"skip_authority":               "declared-run-profile",
+				"profile":                      profile.Name,
+				"reason":                       decline.Reason,
+				"applicability_policy_version": descriptor.ApplicabilityPolicyVersion,
+			})
 	}
 }
 

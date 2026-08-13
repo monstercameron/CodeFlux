@@ -27,6 +27,21 @@ func TestRollbackResumesTheSurvivingFrontierNotTheVanishedRegression(t *testing.
 	}
 }
 
+func TestRollbackRoutesACombinedRestoredFrontierAsCombinedWork(t *testing.T) {
+	best := outstanding{
+		gate:                  "path-coverage",
+		instruction:           "fix failure handling and cover main.go:245",
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"failure-handling", "path-coverage"},
+	}
+	gate, _, _ := resumeAfterRejectedRefinement(
+		best, true, "candidate reopened adversarial behavior", "\ncheckpoint restored",
+		"adversarial", "fix hostile input", "hostile input failed")
+	if gate != "deterministic-refinement" {
+		t.Fatalf("combined restored frontier gate = %q, want deterministic-refinement", gate)
+	}
+}
+
 func TestRollbackWithoutCheckpointKeepsTheConcreteFailureActive(t *testing.T) {
 	gate, instruction, because := resumeAfterRejectedRefinement(
 		outstanding{}, false, "compile regression", "", "assembly",

@@ -170,6 +170,13 @@ const fieldHeaderIndent = "   "
 // is always body content, regardless of its shape, even if it happens to
 // read like "Word Word:" on its own line.
 func isFieldHeaderLine(raw, trimmed string) bool {
+	// gofmt formats doc-comment definition lists with one leading tab and
+	// aligns continuation lines beneath them. Accept that canonical rendering
+	// in addition to the authored three-space schema form; the label and field
+	// order remain closed by the schema validator.
+	if strings.HasPrefix(raw, "\t") && !strings.HasPrefix(raw, "\t\t") {
+		return fieldHeaderCandidatePattern.MatchString(strings.TrimSpace(raw))
+	}
 	if !strings.HasPrefix(raw, fieldHeaderIndent) {
 		return false
 	}

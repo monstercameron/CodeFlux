@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -380,6 +381,30 @@ func TestPIPE130_TheSameFixtureWithAThoroughTestPassesMutation(t *testing.T) {
 	}
 }
 
+func TestMutationThresholdCannotHideBehaviorallyDistinctSurvivor(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/survivor\n\ngo 1.26.0\n",
+	})
+	writeAttributionFile(t, worktree, "lib.go", `package survivor
+func Accept(value, limit int) bool { return value <= limit && value != 0 }
+`, true)
+	writeAttributionFile(t, worktree, "lib_test.go", `package survivor
+import "testing"
+func TestAccept(t *testing.T) { if Accept(0, 1) { t.Fatal("zero must be rejected") } }
+`, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	outcome := (&AgentExecution{}).checkMutations(t.Context(), worktree, attribution)
+	if outcome.Held {
+		t.Fatalf("a 50%% score hid a known behavioral survivor: %+v", outcome)
+	}
+	if score, _ := outcome.Evidence["score_percent"].(float64); score < 50 {
+		t.Fatalf("score = %v, want a passing breadth score: %+v", score, outcome.Evidence)
+	}
+	if survivors, _ := outcome.Evidence["behaviorally_distinct_survivors"].([]string); len(survivors) != 1 {
+		t.Fatalf("behavioral survivors = %v, want exactly one", survivors)
+	}
+}
+
 func TestAtomMutationDoesNotGradeEntrypointEffectHandling(t *testing.T) {
 	worktree, base := newAttributionFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/atomscope\n\ngo 1.26.0\n",
@@ -421,6 +446,56 @@ func TestMax(t *testing.T) { if Max([]int{1, 3, 2}) != 3 { t.Fatal("wrong max") 
 	outcome := (&AgentExecution{}).checkMutations(t.Context(), worktree, attribution)
 	if !outcome.Skipped || outcome.Held {
 		t.Fatalf("equivalent mutant was graded as a viable defect: %+v", outcome)
+	}
+	if got, _ := outcome.Evidence["mutations_equivalent_structural"].(int); got != 1 {
+		t.Fatalf("equivalent mutation count = %d, want 1: %+v", got, outcome.Evidence)
+	}
+}
+
+func TestEquivalentMapCapacityHintMutationIsClassifiedNotFailed(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/map-capacity\n\ngo 1.26.0\n",
+		"guard.go": `package mapcapacity
+func requireEntry(values map[string]int) {
+	for range values { return }
+	panic("empty")
+}
+`,
+	})
+	writeAttributionFile(t, worktree, "copy.go", `package mapcapacity
+func Copy(previous map[string]int) map[string]int {
+	next := make(map[string]int)
+	if len(previous) > 0 {
+		requireEntry(previous)
+		next = make(map[string]int, len(previous)+1)
+	}
+	for key, value := range previous { next[key] = value }
+	return next
+}
+`, true)
+	writeAttributionFile(t, worktree, "copy_test.go", `package mapcapacity
+import "testing"
+func TestCopy(t *testing.T) {
+	got := Copy(map[string]int{"a": 1})
+	if got["a"] != 1 { t.Fatal("copy lost value") }
+	if empty := Copy(nil); len(empty) != 0 { t.Fatal("empty copy is not empty") }
+}
+`, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	candidates := discoverASTMutationCandidates(worktree, "copy.go", attribution)
+	var capacity astMutationCandidate
+	for _, candidate := range candidates {
+		if candidate.From == token.ADD {
+			capacity = candidate
+		}
+	}
+	if capacity.EquivalentReason == "" {
+		t.Fatalf("map capacity-hint mutant was graded as viable: %+v", candidates)
+	}
+
+	outcome := (&AgentExecution{}).checkMutations(t.Context(), worktree, attribution)
+	if !outcome.Held {
+		t.Fatalf("the observable guard mutant was not caught after the capacity hint was excluded: %+v", outcome)
 	}
 	if got, _ := outcome.Evidence["mutations_equivalent_structural"].(int); got != 1 {
 		t.Fatalf("equivalent mutation count = %d, want 1: %+v", got, outcome.Evidence)

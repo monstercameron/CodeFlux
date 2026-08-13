@@ -96,6 +96,15 @@ func isDecodingBoundary(function *ast.FuncDecl, imports map[string]string) bool 
 			return true
 		}
 		path := imports[base.Name]
+		// Scanner/token conversion is the ordinary CLI decoding boundary. It
+		// must not disappear merely because the enclosing function is named run
+		// and accepts an io.Reader rather than raw []byte/string.
+		if (path == "bufio" && selector.Sel.Name == "NewScanner") ||
+			(path == "strconv" && (selector.Sel.Name == "Atoi" ||
+				strings.HasPrefix(selector.Sel.Name, "Parse"))) {
+			found = true
+			return false
+		}
 		if decoderPackages[path] && (strings.HasPrefix(selector.Sel.Name, "NewDecoder") ||
 			strings.HasPrefix(selector.Sel.Name, "NewReader") ||
 			strings.HasPrefix(selector.Sel.Name, "Unmarshal")) {

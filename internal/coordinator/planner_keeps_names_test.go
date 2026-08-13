@@ -40,7 +40,7 @@ func TestThePlannerIsToldToKeepTheNamesTheRequestGives(t *testing.T) {
 func TestThePlanningInstructionStillAsksForBehaviours(t *testing.T) {
 	instruction := planningInstruction()
 	for _, wanted := range []string{
-		"distinct behaviours", "observable test or check", "one behaviour per line",
+		"distinct behaviours", "observable test or check", "schema-requested JSON object",
 	} {
 		if !strings.Contains(instruction, wanted) {
 			t.Errorf("the instruction no longer asks for %q:\n%s",

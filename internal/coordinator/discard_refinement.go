@@ -90,11 +90,11 @@ func resumeAfterRejectedRefinement(
 	if restoreNote == "" || !bestKnown || !best.any() {
 		return fallbackGate, fallbackInstruction + restoreNote, fallbackBecause
 	}
-	return best.gate,
+	return best.convergenceGate(),
 		"The last refinement was rejected because it introduced this regression:\n\n" +
 			strings.TrimSpace(regression) + restoreNote +
 			"\n\nThe regression is gone with that discarded candidate. The actual " +
 			"frontier is still:\n\n" + best.instruction,
-		"it introduced a regression while addressing " + best.gate +
+		"it introduced a regression while addressing " + best.convergenceGate() +
 			"; the verified checkpoint was restored and that frontier remains"
 }

@@ -90,6 +90,27 @@ func TestLAD078_ConstraintSearchSynonymsDoNotManufactureSolSpend(t *testing.T) {
 	}
 }
 
+func TestLAD078_ConstrainedArrangementShapeStartsAtTerra(t *testing.T) {
+	settings := pipeline.DefaultSettings()
+	for _, requirement := range []string{
+		"Write a command-line program that counts the arrangements of N queens on an N by N board with no two attacking each other.",
+		"Count placements of tokens where no two tokens may share a row, column, or diagonal.",
+		"How many ways can K rooks occupy distinct ranks and files?",
+		"Return the number of ways to schedule jobs with mutually exclusive resources.",
+		"Count graph colorings where adjacent vertices have different colors.",
+	} {
+		route := choosePlanningRoute(settings, requirement)
+		if route.DifficultyScore < 4 || route.Rung != settings.ModelLadder[1] ||
+			implementationStartingRung(settings, route) != settings.ModelLadder[1] {
+			t.Fatalf("%q routed as %+v", requirement, route)
+		}
+	}
+	route := choosePlanningRoute(settings, "Count the lines in a small text file.")
+	if route.DifficultyScore >= 4 || route.Rung != settings.ModelLadder[0] {
+		t.Fatalf("simple count was mistaken for constrained search: %+v", route)
+	}
+}
+
 func TestLAD078_LanguageEvaluatorWordingStartsAtTerra(t *testing.T) {
 	settings := pipeline.DefaultSettings()
 	requirement := "Read a Lisp-like program, evaluate integer literals and the special forms define, if, and lambda, and support recursion."
@@ -135,6 +156,22 @@ func TestLAD078_PersistentStateHistoryStartsAtTerra(t *testing.T) {
 	}
 	if route.DifficultyScore < 4 {
 		t.Fatalf("persistent state-history difficulty = %d, want at least 4", route.DifficultyScore)
+	}
+}
+
+func TestLAD078_PersistentPlanningFloorCarriesIntoImplementation(t *testing.T) {
+	settings := pipeline.DefaultSettings()
+	route := choosePlanningRoute(settings,
+		"maintain a persistent immutable map and preserve every earlier version")
+	if route.Rung == settings.FirstRung() {
+		t.Fatalf("fixture did not establish a semantic planning floor: %+v", route)
+	}
+	if got := implementationStartingRung(settings, route); got != route.Rung {
+		t.Fatalf("implementation starts on %q, want planning floor %q", got, route.Rung)
+	}
+	tracker := newConvergenceAt(settings, route.Rung)
+	if tracker.currentModel() != route.Rung {
+		t.Fatalf("convergence starts on %q, want %q", tracker.currentModel(), route.Rung)
 	}
 }
 
@@ -197,6 +234,16 @@ func TestLAD078_OneMutantCannotEarnStrongAssurance(t *testing.T) {
 		"gpt-5.6-luna:low")
 	if decision.AssuranceStrength != "supporting" {
 		t.Fatalf("one-mutant assurance = %q", decision.AssuranceStrength)
+	}
+}
+
+func TestLAD078_ModelPlanningIsNotReportedAsMechanicalClosure(t *testing.T) {
+	decision := stageDecisionTelemetry(pipeline.StageAtomicInstructions,
+		pipeline.StateSatisfied, "schema-valid model decomposition",
+		map[string]any{"planning_rung": pipeline.ModelTerra}, pipeline.ModelTerra)
+	if decision.Actor != "model" || decision.EvidenceSource != "agent-self-report" ||
+		decision.AssuranceStrength != "none" || decision.Independence != "same-source" {
+		t.Fatalf("model decomposition telemetry = %+v", decision)
 	}
 }
 

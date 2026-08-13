@@ -2,12 +2,14 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -44,6 +46,10 @@ import (
 // makes the declared-effects half of an atom's contract worth anything,
 // where before nothing ever compared it against reality.
 func describeContracts(worktree string) stageOutcome {
+	return describeContractsWithPlan(worktree, nil)
+}
+
+func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) stageOutcome {
 	functions, err := readProducedFunctions(worktree)
 	if err != nil {
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
@@ -81,15 +87,16 @@ func describeContracts(worktree string) stageOutcome {
 			"complexity_basis": function.ComplexityBasis,
 			// The observed half: what the body was actually seen to do,
 			// independent of anything declared about it.
-			"observed_effects": function.Effects,
-			"observed_pure":    function.Pure,
+			"observed_effects":           function.Effects,
+			"observed_pure":              function.Pure,
+			"planning_behavior_unit_ids": function.PlanningBehaviorUnitIDs,
 		}
 		document, hasDeclaration := declared[function.Name]
 		if !hasDeclaration {
 			entry["declared"] = false
 			contracts[function.Name] = entry
 			undeclared = append(undeclared, function.Name)
-			if needsDeclaredSemanticContract(function) {
+			if needsRegistrableSemanticContract(function) {
 				requiredUndeclared = append(requiredUndeclared, function.Name)
 			} else if function.Name != "main" && function.Name != "init" {
 				privateImplementationUndeclared = append(privateImplementationUndeclared, function.Name)
@@ -115,11 +122,13 @@ func describeContracts(worktree string) stageOutcome {
 	sort.Strings(requiredUndeclared)
 	sort.Strings(privateImplementationUndeclared)
 	sort.Strings(disagreements)
+	planningBinding, bindingProblems := planningDeclarationBinding(functions, plan)
 	evidence := map[string]any{
 		"contracts":                        contracts,
 		"implementation_agreement_checked": true,
 		"task_intent_consistency":          "not-checked",
 		"semantic_completeness":            "not-checked",
+		"planning_semantic_binding":        planningBinding,
 		// false now for the entries this can vouch for: a declared entry's
 		// effects field is text the author wrote before this check ever ran,
 		// not a re-derivation of what the check itself just observed.
@@ -129,7 +138,11 @@ func describeContracts(worktree string) stageOutcome {
 		"undeclared":                        undeclared,
 		"required_undeclared":               requiredUndeclared,
 		"private_implementation_undeclared": privateImplementationUndeclared,
-		"contract_scope_policy":             "addressable-boundary-v2",
+		"contract_scope_policy":             "registration-identity-v3",
+	}
+	if len(bindingProblems) > 0 {
+		evidence["planning_binding_problems"] = bindingProblems
+		return broke("reviewed behavior-unit identities are not bound exactly once to produced declarations: "+strings.Join(bindingProblems, "; "), evidence)
 	}
 	if len(contracts) == 0 {
 		return skipped("the run produced no function to describe")
@@ -158,6 +171,54 @@ func describeContracts(worktree string) stageOutcome {
 		declaredCount, len(contracts)), evidence)
 }
 
+func planningDeclarationBinding(functions []producedFunction, plan *planning.CompiledPlan) (string, []string) {
+	if plan == nil {
+		return "unbound", nil
+	}
+	expected := map[string]bool{}
+	productionPaths := map[string]bool{}
+	for _, unit := range plan.Implementation.BehaviorUnits {
+		expected[unit.ID] = true
+	}
+	for _, unit := range plan.Units {
+		if unit.Role == planning.FileProductionSource {
+			productionPaths[unit.Path] = true
+		}
+	}
+	if len(expected) == 0 {
+		return "unbound-no-reviewed-behavior-units", nil
+	}
+	owners := map[string][]string{}
+	var problems []string
+	for _, function := range functions {
+		for _, id := range function.PlanningBehaviorUnitIDs {
+			if isTestScaffolding(function) || !productionPaths[function.File] {
+				problems = append(problems, "ineligible owner "+function.File+":"+function.Name+" for "+id)
+				continue
+			}
+			if !expected[id] {
+				problems = append(problems, "unknown "+id+" on "+function.Name)
+				continue
+			}
+			owners[id] = append(owners[id], function.File+":"+function.Name)
+		}
+	}
+	for id := range expected {
+		switch len(owners[id]) {
+		case 0:
+			problems = append(problems, "missing "+id)
+		case 1:
+		default:
+			problems = append(problems, "duplicate "+id+" on "+strings.Join(owners[id], ","))
+		}
+	}
+	sort.Strings(problems)
+	if len(problems) > 0 {
+		return "invalid-reviewed-behavior-unit-declaration-binding/v1", problems
+	}
+	return "reviewed-behavior-unit-production-declaration-binding/v1", nil
+}
+
 // recallKnownAtoms moved to agent_stage_recall.go (PIPE-050/PIPE-051): the
 // recall stage is now bound rather than advisory, and it belongs beside the
 // keys it matches on.
@@ -181,7 +242,7 @@ func (execution *AgentExecution) assembleEvidence(
 		return broke("the run's own record could not be read: "+err.Error(), nil), false
 	}
 	counts := map[pipeline.State]int{}
-	var failed, advisory, unexamined []string
+	var failed, advisory, unexamined, unavailableHard []string
 	for _, record := range recorded {
 		counts[record.State]++
 		switch record.State {
@@ -194,15 +255,23 @@ func (execution *AgentExecution) assembleEvidence(
 		case pipeline.StateNotImplemented, pipeline.StateBlocked,
 			pipeline.StateSkipped:
 			unexamined = append(unexamined, record.Name)
+			if hardGateUnavailable(record) {
+				unavailableHard = append(unavailableHard, record.Name)
+			}
 		}
 	}
 	evidence := map[string]any{
-		"stages_total":     len(recorded),
-		"satisfied":        counts[pipeline.StateSatisfied],
-		"failed":           failed,
-		"advisory":         advisory,
-		"not_examined":     unexamined,
-		"artifacts_stored": countArtifacts(ctx, execution.repositories, taskID),
+		"stages_total":          len(recorded),
+		"satisfied":             counts[pipeline.StateSatisfied],
+		"failed":                failed,
+		"advisory":              advisory,
+		"not_examined":          unexamined,
+		"hard_gate_unavailable": unavailableHard,
+		"artifacts_stored":      countArtifacts(ctx, execution.repositories, taskID),
+	}
+	contradictions := pipelineEvidenceContradictions(recorded)
+	evidence["cross_stage_consistency"] = map[string]any{
+		"checked": true, "contradictions": contradictions,
 	}
 	// The bundle is complete whether or not the news is good. Refusing to
 	// assemble it on a failing run would remove the evidence exactly when
@@ -213,13 +282,61 @@ func (execution *AgentExecution) assembleEvidence(
 	// longer has would be the bundle's first inaccuracy, in the one artifact
 	// whose whole purpose is to be accurate (PIPE-007).
 	evidence["stages_not_yet_recorded"] = len(pipeline.Flow) - len(recorded)
+	if len(contradictions) > 0 {
+		return broke(fmt.Sprintf(
+			"the evidence bundle contains %d cross-stage contradiction(s): %s",
+			len(contradictions), strings.Join(contradictions, "; ")), evidence), false
+	}
+	if len(unavailableHard) > 0 {
+		return broke(fmt.Sprintf(
+			"%d hard gate(s) were blocked or not implemented: %s",
+			len(unavailableHard), strings.Join(unavailableHard, ", ")), evidence), false
+	}
 	return held(fmt.Sprintf(
 		"of the %d stage(s) recorded before this one: %d satisfied, %d failed, "+
 			"%d failed advisorily, %d never examined; the %d delivery stage(s) "+
 			"after it are recorded separately",
 		len(recorded), counts[pipeline.StateSatisfied], len(failed),
 		len(advisory), len(unexamined), len(pipeline.Flow)-len(recorded)),
-		evidence), len(failed) == 0
+		evidence), len(failed) == 0 && len(unavailableHard) == 0
+}
+
+func hardGateUnavailable(record storage.PipelineStageRecord) bool {
+	if advisoryStages[record.Stage] {
+		return false
+	}
+	switch record.State {
+	case pipeline.StateBlocked, pipeline.StateNotImplemented:
+		return true
+	case pipeline.StateSkipped:
+		return !authorizedProfileSkip(record)
+	default:
+		return false
+	}
+}
+
+// authorizedProfileSkip accepts only the exact, versioned applicability
+// decision made before a run starts. A runtime "nothing to do" skip is not
+// evidence that a hard gate was inapplicable and therefore fails closed.
+func authorizedProfileSkip(record storage.PipelineStageRecord) bool {
+	var evidence struct {
+		Authority string `json:"skip_authority"`
+		Profile   string `json:"profile"`
+		Reason    string `json:"reason"`
+		Version   string `json:"applicability_policy_version"`
+	}
+	if json.Unmarshal([]byte(record.EvidenceJSON), &evidence) != nil ||
+		evidence.Authority != "declared-run-profile" {
+		return false
+	}
+	profile, found := pipeline.ProfileFor(evidence.Profile)
+	if !found {
+		return false
+	}
+	reason, declined := profile.DeclinedReason(record.Stage)
+	descriptor, described := pipeline.DescriptorFor(record.Stage)
+	return declined && described && reason == evidence.Reason &&
+		evidence.Version == descriptor.ApplicabilityPolicyVersion
 }
 
 // countArtifacts reports how much of the work survives the worktree.

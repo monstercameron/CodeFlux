@@ -12,6 +12,49 @@ import (
 	"codeflux.dev/codeflux/internal/executor"
 )
 
+func TestLatestCompletionCandidateReportsAbsenceAsNotFound(t *testing.T) {
+	fixture := createBoundAgentRunFixture(t, 5149)
+	_, err := fixture.repositories.GetLatestCompletionCandidateForTask(
+		t.Context(), fixture.task.ID,
+	)
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("completion candidate absence = %v, want ErrNotFound", err)
+	}
+}
+
+func TestPromptProjectionPersistsBoundedPerRoundEvidence(t *testing.T) {
+	fixture := createBoundAgentRunFixture(t, 5150)
+	input := RecordPromptProjection{
+		ID: "prompt-projection", TaskID: fixture.task.ID, RunID: fixture.runID,
+		Round: 1, ProviderAdapter: "codex-exec",
+		ProviderAdapterVersion: "v1", ModelIdentifier: "gpt-fixture",
+		ModelRevision: "low", TaskGoalBytes: 10, RepositoryContextBytes: 20,
+		PlanBytes: 30, FactualEventsBytes: 40, ToolSchemasBytes: 50,
+		PreviousResultsBytes: 60, TotalProjectionBytes: 210,
+		ProjectionSHA256:       strings.Repeat("a", 64),
+		ProjectionRedactedJSON: `{"plan_steps":2,"tools":["apply-patch"]}`,
+	}
+	if err := fixture.repositories.RecordPromptProjection(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	var total int
+	var evidence string
+	if err := fixture.repositories.database.sql.QueryRowContext(t.Context(),
+		`SELECT total_projection_bytes, projection_redacted_json
+		 FROM agent_prompt_projections WHERE id = ?`, input.ID,
+	).Scan(&total, &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if total != 210 || evidence != input.ProjectionRedactedJSON {
+		t.Fatalf("stored projection = %d, %s", total, evidence)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE agent_prompt_projections SET round = 2 WHERE id = ?`, input.ID,
+	); err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatalf("prompt projection update error = %v", err)
+	}
+}
+
 func TestAgentExecutionRepairAndCompletionAttributionLifecycle(t *testing.T) {
 	fixture := createBoundAgentRunFixture(t, 5200)
 	modelRequest := createAgentModelRequestFixture(t, fixture)
@@ -548,6 +591,229 @@ func TestTaskReviewDecisionsApplyAtomicLifecycle(t *testing.T) {
 	}
 }
 
+func TestMaterialEditMayInvalidateAValidatedPlanStep(t *testing.T) {
+	if !validPlanStepTransition(PlanStepValidated, PlanStepImplemented) {
+		t.Fatal("validated step could not return to implemented after material edit")
+	}
+	if validPlanStepTransition(PlanStepValidated, PlanStepInProgress) ||
+		validPlanStepTransition(PlanStepValidated, PlanStepFailed) {
+		t.Fatal("validated step admitted a transition other than explicit invalidation")
+	}
+}
+
+func TestSucceededValidationToolMayCompleteAnInProgressStep(t *testing.T) {
+	base := createAgentPlanFixture(t, 5380)
+	nodeID, err := domain.NewNodeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	editNodeID, err := domain.NewNodeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	validationPlan, err := BuildAgentPlan(base.requirement.Analysis, AgentPlanDraft{
+		Goal: "Validate the bounded widget behavior.", Scope: []string{"internal widget package"},
+		ExpectedFiles: []string{"internal/widget.go"},
+		Steps: []AgentPlanStepDraft{
+			{Kind: StepKindEdit, Title: "Implement widget",
+				DetailRedacted: "Apply the bounded implementation.", ExpectedFiles: []string{"internal/widget.go"},
+				GraphNodeIDs: []domain.NodeID{editNodeID}},
+			{Kind: StepKindTest, Title: "Validate widget",
+				DetailRedacted: "Run the approved validation suite.", GraphNodeIDs: []domain.NodeID{nodeID}},
+		},
+		Risks: []string{"validation failure"}, CompletionCriteria: []string{"tests pass"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := base.plan.Revision
+	redirect, err := base.repositories.AppendMessage(t.Context(), AppendMessage{
+		ID: testMessageID(t, 5438), ThreadID: base.task.ThreadID, Role: MessageRoleUser,
+		BodyRedacted: "Use the explicit validation plan.", IdempotencyKey: "direct-validation-redirect",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := base.planInput
+	input.Plan = validationPlan
+	input.SupersedesRevision = &previous
+	input.RedirectMessageID = &redirect.ID
+	input.IdempotencyKey = "direct-validation-plan"
+	base.plan, err = base.repositories.RecordPlanRevision(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := bindAgentPlanFixture(t, base, 5380)
+	model := createAgentModelRequestFixture(t, fixture)
+	stepID := fixture.plan.Plan.Steps[1].ID
+	if _, err := fixture.repositories.RecordPlanStepTransition(t.Context(), RecordPlanStepTransition{
+		ID: "direct-validation-start", TaskID: fixture.task.ID, RunID: fixture.runID,
+		PlanRevision: fixture.plan.Revision, PlanStepID: stepID,
+		From: PlanStepPending, To: PlanStepInProgress, ReasonRedacted: "start validation",
+		ModelRequestID: model.ID, IdempotencyKey: "direct-validation-start",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wrongRequest, err := fixture.repositories.RecordAgentToolRequest(t.Context(), RecordAgentToolRequest{
+		ID: "direct-validation-wrong-tool", TaskID: fixture.task.ID, RunID: fixture.runID,
+		PlanRevision: fixture.plan.Revision, PlanStepID: stepID, ModelRequestID: model.ID,
+		ToolName: "apply-edit", ToolSchemaVersion: 1, ArgumentsRedactedJSON: `{}`,
+		ArgumentsSHA256: hashJSON(`{}`), IdempotencyKey: "direct-validation-wrong-tool",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.RecordAgentToolResult(t.Context(), RecordAgentToolResult{
+		ID: "direct-validation-wrong-result", ToolRequestID: wrongRequest.ID,
+		State: AgentToolResultSucceeded, ResultRedactedJSON: `{}`, ResultSHA256: hashJSON(`{}`),
+		IdempotencyKey: "direct-validation-wrong-result",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wrongRequestID := wrongRequest.ID
+	if _, err := fixture.repositories.RecordPlanStepTransition(t.Context(), RecordPlanStepTransition{
+		ID: "direct-validation-wrong-complete", TaskID: fixture.task.ID, RunID: fixture.runID,
+		PlanRevision: fixture.plan.Revision, PlanStepID: stepID,
+		From: PlanStepInProgress, To: PlanStepValidated, ReasonRedacted: "wrong tool",
+		ModelRequestID: model.ID, ToolRequestID: &wrongRequestID,
+		IdempotencyKey: "direct-validation-wrong-complete",
+	}); !errors.Is(err, ErrConstraint) {
+		t.Fatalf("non-validation tool direct completion error = %v", err)
+	}
+	request, err := fixture.repositories.RecordAgentToolRequest(t.Context(), RecordAgentToolRequest{
+		ID: "direct-validation-tool", TaskID: fixture.task.ID, RunID: fixture.runID,
+		PlanRevision: fixture.plan.Revision, PlanStepID: stepID, ModelRequestID: model.ID,
+		ToolName: "test", ToolSchemaVersion: 1, ArgumentsRedactedJSON: `{}`,
+		ArgumentsSHA256: hashJSON(`{}`), IdempotencyKey: "direct-validation-tool",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.RecordAgentToolResult(t.Context(), RecordAgentToolResult{
+		ID: "direct-validation-result", ToolRequestID: request.ID, State: AgentToolResultSucceeded,
+		ResultRedactedJSON: `{}`, ResultSHA256: hashJSON(`{}`), IdempotencyKey: "direct-validation-result",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requestID := request.ID
+	transition, err := fixture.repositories.RecordPlanStepTransition(t.Context(), RecordPlanStepTransition{
+		ID: "direct-validation-complete", TaskID: fixture.task.ID, RunID: fixture.runID,
+		PlanRevision: fixture.plan.Revision, PlanStepID: stepID,
+		From: PlanStepInProgress, To: PlanStepValidated, ReasonRedacted: "approved validation passed",
+		ModelRequestID: model.ID, ToolRequestID: &requestID, IdempotencyKey: "direct-validation-complete",
+	})
+	if err != nil || transition.To != PlanStepValidated {
+		t.Fatalf("direct validation transition = %+v, %v", transition, err)
+	}
+}
+
+func TestTransitionRunToEndingMovesTheLifecyclePairAtomically(t *testing.T) {
+	tests := []struct {
+		name      string
+		taskState domain.TaskState
+		runState  domain.RunState
+		runMoves  uint64
+	}{
+		{name: "failed", taskState: domain.TaskStateFailed,
+			runState: domain.RunStateFailed, runMoves: 1},
+		{name: "paused", taskState: domain.TaskStatePaused,
+			runState: domain.RunStatePaused, runMoves: 2},
+		{name: "recovery-required", taskState: domain.TaskStateRecoveryRequired,
+			runState: domain.RunStateRecoveryRequired, runMoves: 1},
+	}
+	for index, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := createBoundAgentRunFixture(t, 5800+index*100)
+			task, err := fixture.repositories.GetTask(t.Context(), fixture.task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runRevision, err := fixture.repositories.GetRunRevision(
+				t.Context(), fixture.task.ID, fixture.runID,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := TransitionRunToEnding{
+				EventID: testEventID(t, 9300+index),
+				TaskID:  fixture.task.ID, RunID: fixture.runID,
+				ExpectedTaskRevision: task.Revision,
+				FromTaskState:        domain.TaskStateRunning,
+				ToTaskState:          test.taskState,
+				IdempotencyKey:       "run-ending-" + test.name,
+			}
+			moved, err := fixture.repositories.TransitionRunToEnding(
+				t.Context(), input,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if moved.TaskState != test.taskState || moved.RunState != test.runState ||
+				moved.TaskRevision != task.Revision+1 ||
+				moved.RunRevision != runRevision+test.runMoves {
+				t.Fatalf("moved lifecycle = %#v", moved)
+			}
+			retried, err := fixture.repositories.TransitionRunToEnding(
+				t.Context(), input,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if retried != moved {
+				t.Fatalf("idempotent retry = %#v, want %#v", retried, moved)
+			}
+			currentTask, err := fixture.repositories.GetTask(
+				t.Context(), fixture.task.ID,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var currentRun domain.RunState
+			if err := fixture.repositories.database.sql.QueryRowContext(
+				t.Context(), `SELECT state FROM runs WHERE id = ?`, fixture.runID,
+			).Scan(&currentRun); err != nil {
+				t.Fatal(err)
+			}
+			if currentTask.State != test.taskState || currentRun != test.runState {
+				t.Fatalf("stored lifecycle = %s/%s, want %s/%s",
+					currentTask.State, currentRun, test.taskState, test.runState)
+			}
+		})
+	}
+}
+
+func TestValidationCannotPretendAPendingEditWasImplemented(t *testing.T) {
+	bound := createBoundAgentRunFixture(t, 6450)
+	passed, err := bound.repositories.CreateValidation(
+		t.Context(),
+		CreateValidation{
+			ID: testValidationID(t, 6451), TaskID: bound.task.ID,
+			RunID: &bound.runID, State: domain.ValidationStatePassed,
+			Severity:        domain.ValidationSeverityBlocking,
+			ProfileName:     string(bound.plan.ValidationProfile),
+			SummaryRedacted: stringPointer("validation passed"),
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := bound.plan.Plan.Steps[0]
+	_, err = bound.repositories.database.sql.ExecContext(
+		t.Context(),
+		`INSERT INTO agent_plan_step_transitions (
+			id, task_id, run_id, plan_revision, plan_step_id, sequence,
+			from_state, to_state, reason_redacted, validation_id,
+			idempotency_key, created_at_unix_micros
+		) VALUES (?, ?, ?, ?, ?, 1, 'pending', 'validated', ?, ?, ?, 1)`,
+		"validation-cannot-implement-edit", bound.task.ID, bound.runID,
+		bound.plan.Revision, step.ID, "validation cannot implement an edit",
+		passed.ID, "validation-cannot-implement-edit",
+	)
+	if err == nil {
+		t.Fatal("a validation attributed pending edit was accepted as implemented")
+	}
+}
+
 func TestAgentToolRequestRejectsCrossRunModelAttribution(t *testing.T) {
 	first := createBoundAgentRunFixture(t, 5900)
 	request := createAgentModelRequestFixture(t, first)
@@ -676,6 +942,13 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 	bound := bindAgentPlanFixture(t, fixture, 6200)
 	modelRequest := createAgentModelRequestFixture(t, bound)
 	for index, step := range bound.plan.Plan.Steps {
+		// PIPE-139ca: the model implemented the edit step, while the test step
+		// remains pending until the selected validation command actually runs
+		// it. That validation must be allowed to be both its implementation
+		// evidence and its validating evidence without inventing a model tool.
+		if step.Kind == StepKindTest {
+			continue
+		}
 		startKey := "multi-step-start-" + step.ID
 		if _, err := bound.repositories.RecordPlanStepTransition(
 			t.Context(),
@@ -781,6 +1054,19 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 		!reflect.DeepEqual(selected.Commands, commands) {
 		t.Fatalf("selected validation profile = %#v, %v", selected, err)
 	}
+	replayed, err := bound.repositories.BindRunValidationProfile(
+		t.Context(),
+		BindRunValidationProfile{
+			TaskID: bound.task.ID, RunID: bound.runID,
+			PlanRevision: bound.plan.Revision,
+			ProfileName:  profileName, ProfileVersion: profileVersion,
+			ProfileDigest: profileDigest, Commands: commands,
+			IdempotencyKey: "same-profile-from-fresh-validation-attempt",
+		},
+	)
+	if err != nil || replayed.IdempotencyKey != selected.IdempotencyKey {
+		t.Fatalf("exact profile replay = %#v, %v", replayed, err)
+	}
 	if _, err := bound.repositories.BindRunValidationProfile(
 		t.Context(),
 		BindRunValidationProfile{
@@ -865,9 +1151,13 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 		t.Fatalf("multi-step statuses = %#v, %v", statuses, err)
 	}
 	for _, status := range statuses {
+		wantSequence := uint64(3)
+		if status.PlanStepID == bound.plan.Plan.Steps[1].ID {
+			wantSequence = 1
+		}
 		if status.PlanRevision != bound.plan.Revision ||
 			status.State != PlanStepValidated ||
-			status.Sequence != 3 {
+			status.Sequence != wantSequence {
 			t.Fatalf("validated status = %#v", status)
 		}
 	}
@@ -883,6 +1173,35 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 		bulkInput,
 	); err != nil || len(retried) != 2 {
 		t.Fatalf("idempotent bulk validation = %#v, %v", retried, err)
+	}
+	passedAgain, err := bound.repositories.CreateValidation(
+		t.Context(),
+		CreateValidation{
+			ID: testValidationID(t, 16271), TaskID: bound.task.ID,
+			RunID: &bound.runID, State: domain.ValidationStatePassed,
+			Severity:        domain.ValidationSeverityBlocking,
+			ProfileName:     string(bound.plan.ValidationProfile),
+			SummaryRedacted: stringPointer("same profile passed on a newer tree"),
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTreeInput := bulkInput
+	newTreeInput.ValidationID = passedAgain.ID
+	newTreeInput.IdempotencyKey = "multi-step-validation-new-tree"
+	newTreePresentation := string(mustJSON(validationOperationPresentation{
+		ValidationID: passedAgain.ID, CommandID: "targeted-widget-tests",
+		CommandFingerprint: commandFingerprint,
+		Required:           true, AcceptanceTest: true, PlanStepIDs: stepIDs,
+		State: domain.ValidationStatePassed,
+	}))
+	newTreeInput.PresentationRedactedJSON = newTreePresentation
+	newTreeInput.PresentationSHA256 = hashJSON(newTreePresentation)
+	if replayedLinks, err := bound.repositories.RecordPlanValidationAttributions(
+		t.Context(), newTreeInput,
+	); err != nil || len(replayedLinks) != 2 {
+		t.Fatalf("new-tree validation under same pass coordinates = %#v, %v", replayedLinks, err)
 	}
 	changed := bulkInput
 	changed.PlanRevision++
@@ -911,7 +1230,7 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 	executions, err := bound.repositories.ListDurableValidationExecutions(
 		t.Context(), bound.runID,
 	)
-	if err != nil || len(executions) != 1 ||
+	if err != nil || len(executions) != 2 ||
 		executions[0].ProfileDigest != profileDigest ||
 		executions[0].Ordinal != 1 ||
 		executions[0].State != domain.ValidationStatePassed ||
@@ -1000,7 +1319,7 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 		t.Context(),
 		bound.runID,
 	)
-	if err != nil || len(listed) != 2 {
+	if err != nil || len(listed) != 4 {
 		t.Fatalf("failed bulk link rollback = %#v, %v", listed, err)
 	}
 	trueValue := true
@@ -1035,14 +1354,14 @@ func TestPlanValidationAttributionsAreAtomicAndValidateEveryLinkedStep(
 	executions, err = bound.repositories.ListDurableValidationExecutions(
 		t.Context(), bound.runID,
 	)
-	if err != nil || len(executions) != 2 ||
-		!executions[1].FailurePresent ||
-		!executions[1].OutputTruncated ||
+	if err != nil || len(executions) != 3 ||
+		!executions[2].FailurePresent ||
+		!executions[2].OutputTruncated ||
 		!reflect.DeepEqual(
-			executions[1].FailureChangedFiles,
+			executions[2].FailureChangedFiles,
 			[]string{"internal/widget.go"},
 		) ||
-		!reflect.DeepEqual(executions[1].FailurePlanStepIDs, stepIDs) {
+		!reflect.DeepEqual(executions[2].FailurePlanStepIDs, stepIDs) {
 		t.Fatalf("durable failed validation = %#v, %v", executions, err)
 	}
 }

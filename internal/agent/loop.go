@@ -244,24 +244,37 @@ func (loop *ExecutionLoop) Run(
 			)
 			writesSinceContextRead = 0
 		}
-		turn, turnErr := loop.dependencies.Model.ObserveThink(
-			turnContext,
-			ModelInput{
-				TaskID: input.TaskID, RunID: input.RunID,
-				Model: modelIdentity, Round: rounds,
-				TaskGoal: input.TaskGoal,
-				RepositoryContext: append(
-					[]RepositoryContextItem(nil),
-					contextItems...,
-				),
-				Plan:          clonePlan(plan),
-				FactualEvents: append([]FactualEvent(nil), factualEvents...),
-				ApprovedTools: cloneToolDeclarations(declarations),
-				PreviousResults: feedbackForObservation(
-					previousResults, patchRoutingReminder,
-				),
-			},
-		)
+		modelInput := ModelInput{
+			TaskID: input.TaskID, RunID: input.RunID,
+			Model: modelIdentity, Round: rounds,
+			TaskGoal: input.TaskGoal,
+			RepositoryContext: append(
+				[]RepositoryContextItem(nil),
+				contextItems...,
+			),
+			Plan:          clonePlan(plan),
+			FactualEvents: append([]FactualEvent(nil), factualEvents...),
+			ApprovedTools: cloneToolDeclarations(declarations),
+			PreviousResults: feedbackForObservation(
+				previousResults, patchRoutingReminder,
+			),
+		}
+		if loop.dependencies.PromptProjections != nil {
+			projection, projectionErr := promptProjectionOf(modelInput)
+			if projectionErr != nil {
+				cancelTurn()
+				cancelDeadline()
+				return LoopOutcome{}, projectionErr
+			}
+			if projectionErr = loop.dependencies.PromptProjections.PersistPromptProjection(
+				context.WithoutCancel(ctx), projection,
+			); projectionErr != nil {
+				cancelTurn()
+				cancelDeadline()
+				return LoopOutcome{}, projectionErr
+			}
+		}
+		turn, turnErr := loop.dependencies.Model.ObserveThink(turnContext, modelInput)
 		cancelTurn()
 		cancelDeadline()
 		if turnErr != nil {
@@ -465,6 +478,13 @@ func (loop *ExecutionLoop) Run(
 						"to the last revision that passed.",
 				}}
 				continue
+			}
+			if writesSinceLastTest || lastTestFailed {
+				return finishLoopOutcome(
+					OutcomeImplementationComplete,
+					"implementation is complete but the retained validation is stale or failed",
+					rounds, toolCalls, tokens, cost.amount(), plan, true,
+				), nil
 			}
 			outcome := completionOutcome(
 				turn.Completion,
@@ -844,18 +864,27 @@ func (loop *ExecutionLoop) Run(
 			// The write itself has already happened and is not undone. What is
 			// skipped is only the bookkeeping that says the step is done, which
 			// it already was.
-			if succeeded && plan.Steps[stepIndex].State != StepImplemented {
-				if err := loop.transitionStep(
-					context.WithoutCancel(ctx),
-					input,
-					&plan,
-					stepIndex,
-					StepImplemented,
-					"approved tool action completed the plan step",
-					decoded.request.ID,
-					turn.ModelRequestID,
-				); err != nil {
-					return LoopOutcome{}, err
+			if succeeded {
+				targetState := StepImplemented
+				reason := "approved tool action completed the plan step"
+				if plan.Steps[stepIndex].ValidationRequired &&
+					executor.ToolName(decoded.request.Name) == executor.ToolTest {
+					targetState = StepValidated
+					reason = "approved validation tool completed the plan step"
+				}
+				if plan.Steps[stepIndex].State != targetState {
+					if err := loop.transitionStep(
+						context.WithoutCancel(ctx),
+						input,
+						&plan,
+						stepIndex,
+						targetState,
+						reason,
+						decoded.request.ID,
+						turn.ModelRequestID,
+					); err != nil {
+						return LoopOutcome{}, err
+					}
 				}
 			}
 			feedback := toolFeedback(result, decoded.request.Name)
@@ -943,7 +972,31 @@ func (loop *ExecutionLoop) Run(
 				return outcome, nil
 			}
 		}
+		// Durable validation evidence closes the loop immediately. Asking the
+		// model for another round after its last successful required test gives
+		// it an opportunity to rewrite already-green work and make that evidence
+		// stale. Every step, tool result, and post-tool control state has already
+		// been authenticated here.
+		if validationStepsComplete(plan) && !writesSinceLastTest && !lastTestFailed {
+			return finishLoopOutcome(
+				OutcomeValidationComplete,
+				"implementation and required validation are complete",
+				rounds, toolCalls, tokens, cost.amount(), plan, false,
+			), nil
+		}
 		previousResults = currentResults
+	}
+	// A successful validation tool can close the final durable step on the
+	// final allowed round. Requiring one more model turn merely to restate that
+	// fact turns proven work into limit-reached and discards its validation.
+	// The plan-step transition and retained tool result are the evidence; model
+	// prose is not.
+	if validationStepsComplete(plan) && !writesSinceLastTest && !lastTestFailed {
+		return finishLoopOutcome(
+			OutcomeValidationComplete,
+			"implementation and required validation completed on the final round",
+			rounds, toolCalls, tokens, cost.amount(), plan, false,
+		), nil
 	}
 	return finishLoopOutcome(
 		OutcomeLimitReached,
@@ -1412,9 +1465,21 @@ func implementationStepsComplete(plan PlanProjection) bool {
 }
 
 func validationStepsComplete(plan PlanProjection) bool {
+	validatedRepositoryTest := false
+	for _, step := range plan.Steps {
+		if step.Kind == StepKindTest && step.ValidationRequired &&
+			step.State == StepValidated {
+			validatedRepositoryTest = true
+			break
+		}
+	}
 	for _, step := range plan.Steps {
 		if step.ValidationRequired {
-			if step.State != StepValidated {
+			if step.State == StepValidated {
+				continue
+			}
+			if !step.MaterialEdit || step.State != StepImplemented ||
+				!validatedRepositoryTest {
 				return false
 			}
 			continue

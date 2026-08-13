@@ -263,6 +263,35 @@ func TestTaskControlRejectsStaleRevisionAndReplaysIdempotently(
 	}
 }
 
+func TestRecoverStoppedExecutionBoundaryRequiresStoppedUnambiguousPlan(t *testing.T) {
+	fixture := createRunningTaskControlFixture(t, 7350)
+	_, micros := fixture.repositories.timestamp()
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE tasks SET state='recovery-required', revision=revision+1, updated_at_unix_micros=? WHERE id=?`, micros, fixture.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE runs SET state='recovery-required', revision=revision+1, updated_at_unix_micros=? WHERE id=?`, micros, fixture.runID); err != nil {
+		t.Fatal(err)
+	}
+	control, err := fixture.repositories.ReadTaskControl(t.Context(), fixture.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := fixture.repositories.RecoverStoppedExecutionBoundary(t.Context(), RecoverStoppedExecutionBoundary{
+		EventID: testEventID(t, 7351), TaskID: fixture.task.ID, RunID: fixture.runID,
+		ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision,
+		ProducedTreeSHA256: strings.Repeat("a", 64), ReasonRedacted: "operator retained exact stopped tree",
+		IdempotencyKey: "recover-stopped-execution/paused",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Disposition != TaskControlPaused || recovered.TaskState != domain.TaskStatePaused || recovered.RunState != domain.RunStatePaused {
+		t.Fatalf("recovered = %#v", recovered)
+	}
+}
+
 func createRunningTaskControlFixture(
 	t *testing.T,
 	base int,

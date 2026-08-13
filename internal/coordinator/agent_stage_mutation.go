@@ -157,10 +157,100 @@ func discoverASTMutationCandidates(
 }
 
 func equivalentBoundaryMutation(body *ast.BlockStmt, binary *ast.BinaryExpr) string {
+	if reason := equivalentMapCapacityHintMutation(body, binary); reason != "" {
+		return reason
+	}
 	if reason := equivalentBoundaryAssignment(body, binary); reason != "" {
 		return reason
 	}
 	return equivalentTerminalLoopUpdate(body, binary)
+}
+
+// equivalentMapCapacityHintMutation excludes an arithmetic change that can
+// alter only a map's allocation hint. The proof is deliberately narrow: the
+// candidate must be len(identifier)+1 used as make(map[K]V, hint), and the
+// call must be inside a len(sameIdentifier)>0 guard. The -1 replacement is
+// therefore non-negative, and Go map contents and lookup behavior do not
+// depend on the implementation's chosen initial allocation.
+func equivalentMapCapacityHintMutation(body *ast.BlockStmt, binary *ast.BinaryExpr) string {
+	if body == nil || binary == nil || binary.Op != token.ADD ||
+		operatorMutations[binary.Op].To != token.SUB || !isIntegerLiteral(binary.Y, "1") {
+		return ""
+	}
+	name, ok := lenIdentifier(binary.X)
+	if !ok {
+		return ""
+	}
+	usedAsMapHint := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		call, callOK := node.(*ast.CallExpr)
+		if !callOK || len(call.Args) != 2 || call.Args[1] != binary {
+			return true
+		}
+		builtin, builtinOK := call.Fun.(*ast.Ident)
+		_, mapOK := call.Args[0].(*ast.MapType)
+		if builtinOK && builtin.Name == "make" && mapOK {
+			usedAsMapHint = true
+			return false
+		}
+		return true
+	})
+	if !usedAsMapHint {
+		return ""
+	}
+	guarded := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		branch, branchOK := node.(*ast.IfStmt)
+		if !branchOK || !containsNode(branch.Body, binary) {
+			return true
+		}
+		condition, conditionOK := branch.Cond.(*ast.BinaryExpr)
+		if !conditionOK {
+			return true
+		}
+		guardName, guardOK := lenIdentifier(condition.X)
+		if condition.Op == token.GTR && guardOK &&
+			guardName == name && isIntegerLiteral(condition.Y, "0") {
+			guarded = true
+			return false
+		}
+		return true
+	})
+	if !guarded {
+		return ""
+	}
+	return "the changed expression is only a non-negative initial-capacity hint for a map; map values and lookup behavior do not depend on that hint"
+}
+
+func lenIdentifier(expression ast.Expr) (string, bool) {
+	call, ok := expression.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false
+	}
+	builtin, ok := call.Fun.(*ast.Ident)
+	argument, argumentOK := call.Args[0].(*ast.Ident)
+	returnName := ""
+	if argumentOK {
+		returnName = argument.Name
+	}
+	return returnName, ok && builtin.Name == "len" && argumentOK
+}
+
+func isIntegerLiteral(expression ast.Expr, value string) bool {
+	literal, ok := expression.(*ast.BasicLit)
+	return ok && literal.Kind == token.INT && literal.Value == value
+}
+
+func containsNode(root ast.Node, wanted ast.Node) bool {
+	found := false
+	ast.Inspect(root, func(node ast.Node) bool {
+		if node == wanted {
+			found = true
+			return false
+		}
+		return !found
+	})
+	return found
 }
 
 // equivalentTerminalLoopUpdate excludes the narrow optimization guard exposed
@@ -475,7 +565,7 @@ func (execution *AgentExecution) checkMutations(
 		return discovered[first].Offset < discovered[second].Offset
 	})
 	var candidates []astMutationCandidate
-	var equivalent []string
+	equivalent := make([]string, 0)
 	for _, candidate := range discovered {
 		if candidate.EquivalentReason == "" {
 			candidates = append(candidates, candidate)
@@ -611,21 +701,24 @@ func (execution *AgentExecution) checkMutations(
 	score := float64(caught) / float64(applied) * 100
 	evidenceBase["score_percent"] = score
 	evidenceBase["survivors"] = survivors
-	// A known surviving viable mutant is an observed semantic hole, regardless
-	// of whether enough easier mutants were killed to clear an aggregate score.
-	// Keep the score as breadth telemetry, but never let it vote a concrete
-	// surviving defect out of existence.
+	evidenceBase["behaviorally_distinct_survivors"] = survivors
+	evidenceBase["survivor_policy"] = "mechanically equivalent candidates leave the denominator; remaining viable survivors are behavioral obligations"
+	// The score measures breadth, but it cannot erase a known behavioral hole.
+	// Mechanically equivalent candidates have already been removed from the
+	// denominator above; every remaining survivor is therefore an unresolved
+	// behavior obligation and must be killed or separately classified before
+	// the implementation is ready for review.
 	if score < threshold || len(survivors) > 0 {
 		return broke(fmt.Sprintf(
-			"the tests caught %d of %d deliberate defects (%.0f%%), so they "+
-				"cannot be relied on to notice a real one: %s",
-			caught, applied, score, strings.Join(survivors, "; ")), evidenceBase)
+			"the tests caught %d of %d deliberate defects (%.0f%%; threshold %.0f%%); "+
+				"%d behaviorally distinct candidate(s) remain unresolved: %s",
+			caught, applied, score, threshold, len(survivors), strings.Join(survivors, "; ")), evidenceBase)
 	}
 	return held(fmt.Sprintf(
-		"the tests caught %d of %d viable deliberate defects (%.0f%%) after "+
-			"evaluating all %d planned mutations; operator-class breadth is "+
-			"recorded, while domain-specific mutation coverage remains unproved",
-		caught, applied, score, len(sample)), evidenceBase)
+		"the tests caught %d of %d viable deliberate defects (%.0f%%), meeting "+
+			"the %.0f%% threshold after evaluating all %d planned mutations; %d "+
+			"surviving candidates remain explicit review feedback",
+		caught, applied, score, threshold, len(sample), len(survivors)), evidenceBase)
 }
 
 func mutationClass(operator token.Token) string {

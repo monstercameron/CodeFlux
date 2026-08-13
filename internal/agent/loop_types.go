@@ -178,10 +178,49 @@ type ModelTurn struct {
 	// asked the model a question — rather than asking it to work — had no way
 	// to read the answer. Carrying it costs nothing and makes a direct
 	// question answerable through the same port.
-	MessageRedacted string
-	Completion      CompletionSignal
-	Usage           providers.Usage
-	Cost            providers.ExactAmount
+	MessageRedacted  string
+	Completion       CompletionSignal
+	Usage            providers.Usage
+	Cost             providers.ExactAmount
+	PromptProvenance ModelPromptProvenance
+	// PromptEvidence is transient, redacted boundary evidence for coordinators
+	// that durably attest a model phase. It is deliberately separate from the
+	// compact provenance hashes used in ordinary event projections.
+	PromptEvidence ModelPromptEvidence
+}
+
+type ModelPromptEvidence struct {
+	ProviderPromptRedacted string
+	ReplayPromptRedacted   string
+	SchemaRedactedJSON     string
+	ReplyRedacted          string
+	ProviderEventRedacted  string
+}
+
+type PreparedModelPrompt struct {
+	ProviderPromptRedacted string
+	ReplayPromptRedacted   string
+	SchemaRedactedJSON     string
+}
+
+// ModelPromptPreparer exposes the exact redacted bytes a fixed model will send
+// before dispatch. Planning persistence uses this optional capability to
+// record a real dispatch rather than reconstructing evidence after a reply.
+type ModelPromptPreparer interface {
+	PreparePrompt(ModelInput) (PreparedModelPrompt, error)
+}
+
+// ModelPromptProvenance binds a decision to the exact redacted prompt,
+// response contract, and reply without claiming that replay was a new provider
+// request. The hashes remain durable even when disposable audit files do not.
+type ModelPromptProvenance struct {
+	ProviderPromptSHA256 string `json:"provider_prompt_sha256"`
+	ReplayPromptSHA256   string `json:"replay_prompt_sha256"`
+	SchemaSHA256         string `json:"schema_sha256"`
+	ReplySHA256          string `json:"reply_sha256"`
+	CaptureKey           string `json:"canonical_capture_key"`
+	Source               string `json:"source"`
+	Effort               string `json:"effort"`
 }
 
 // FixedModel is the already-budgeted fixed-provider turn boundary. Provider
@@ -382,6 +421,32 @@ type ToolFeedback struct {
 	IsError         bool
 }
 
+// PromptProjectionRecord is bounded, redacted evidence of the semantic input
+// assembled for one model round. The digest covers the complete projection;
+// the JSON keeps only structural summaries, while the component byte counts
+// make prompt growth attributable without retaining repository contents.
+type PromptProjectionRecord struct {
+	TaskID                 domain.TaskID
+	RunID                  domain.RunID
+	Round                  uint32
+	Model                  providers.ModelIdentity
+	TaskGoalBytes          int
+	RepositoryContextBytes int
+	PlanBytes              int
+	FactualEventsBytes     int
+	ToolSchemasBytes       int
+	PreviousResultsBytes   int
+	TotalProjectionBytes   int
+	ProjectionSHA256       string
+	ProjectionRedactedJSON string
+}
+
+// PromptProjectionStore persists prompt evidence before provider I/O, so a
+// timed-out or cancelled turn still leaves an auditable account of its input.
+type PromptProjectionStore interface {
+	PersistPromptProjection(context.Context, PromptProjectionRecord) error
+}
+
 // LoopLimits are immutable run ceilings. Provider and durable task budgets may
 // be stricter; these limits never grant additional authority.
 type LoopLimits struct {
@@ -456,6 +521,7 @@ type LoopDependencies struct {
 	Authority               AuthorityRouter
 	Tools                   ToolExecutor
 	Journal                 ToolJournal
+	PromptProjections       PromptProjectionStore
 	PlanSteps               PlanStepStore
 	Checkpoints             CheckpointStore
 	PlanApprovalCheckpoints PlanApprovedCheckpointStore

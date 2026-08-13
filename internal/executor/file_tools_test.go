@@ -111,3 +111,42 @@ func TestPatchWorktreeFileUsesAuthorizedPathWhenEnvelopeOmitsHeader(t *testing.T
 		t.Fatalf("patch result = %q; tool result = %q", got, result)
 	}
 }
+
+func TestPatchWorktreeFileRejectsANewNameForTheSameTestBody(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main_test.go")
+	existing := "package main\n\nimport \"testing\"\n\n" +
+		"func TestEmpty(t *testing.T) { if got := parse(\"\"); got != 0 { t.Fatal(got) } }\n"
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := patchWorktreeFile(path, "@@\n"+
+		" func TestEmpty(t *testing.T) { if got := parse(\"\"); got != 0 { t.Fatal(got) } }\n"+
+		"+func TestEmptyAgain(t *testing.T) { if got := parse(\"\"); got != 0 { t.Fatal(got) } }\n")
+	if err == nil || !strings.Contains(err.Error(), "already present in TestEmpty") {
+		t.Fatalf("redundant test repair error = %v", err)
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != existing {
+		t.Fatal("redundant repair changed the test file")
+	}
+}
+
+func TestPatchWorktreeFilePreservesDistinctBoundaryTests(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main_test.go")
+	existing := "package main\n\nimport \"testing\"\n\n" +
+		"func TestEmpty(t *testing.T) { if got := parse(\"\"); got != 0 { t.Fatal(got) } }\n"
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := patchWorktreeFile(path, "@@\n"+
+		" func TestEmpty(t *testing.T) { if got := parse(\"\"); got != 0 { t.Fatal(got) } }\n"+
+		"+func TestOne(t *testing.T) { if got := parse(\"x\"); got != 1 { t.Fatal(got) } }\n")
+	if err != nil {
+		t.Fatalf("distinct boundary test was refused: %v", err)
+	}
+}

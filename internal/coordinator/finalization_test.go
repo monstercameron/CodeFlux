@@ -1,10 +1,16 @@
 package coordinator
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/storage"
 )
 
 // TestARefinementGateDoesNotBlockCompletion is the decision recorded in code:
@@ -46,6 +52,57 @@ func TestARefinementGateDoesNotBlockCompletion(t *testing.T) {
 	}
 }
 
+func TestFinalValidationPromotionRetriesOneStaleRevision(t *testing.T) {
+	reads := 0
+	applies := 0
+	transitioned, err := retryRunValidationTransition(
+		func() (uint64, uint64, error) {
+			reads++
+			return uint64(reads), uint64(reads + 10), nil
+		},
+		func(taskRevision, runRevision uint64) (storage.TransitionedRunToValidation, error) {
+			applies++
+			if applies == 1 {
+				return storage.TransitionedRunToValidation{}, storage.ErrStaleRevision
+			}
+			return storage.TransitionedRunToValidation{
+				TaskRevision: taskRevision + 1, RunRevision: runRevision + 1,
+			}, nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 || applies != 2 {
+		t.Fatalf("reads=%d applies=%d, want one fresh retry", reads, applies)
+	}
+	if transitioned.TaskRevision != 3 || transitioned.RunRevision != 13 {
+		t.Fatalf("transition = %#v, want refreshed revisions", transitioned)
+	}
+}
+
+func TestFinalValidationPromotionDoesNotOverrideLifecycleChanges(t *testing.T) {
+	reads := 0
+	applies := 0
+	want := errors.New("run is recovery-required")
+	_, err := retryRunValidationTransition(
+		func() (uint64, uint64, error) {
+			reads++
+			return 7, 9, nil
+		},
+		func(uint64, uint64) (storage.TransitionedRunToValidation, error) {
+			applies++
+			return storage.TransitionedRunToValidation{}, want
+		},
+	)
+	if !errors.Is(err, want) {
+		t.Fatalf("error = %v, want lifecycle refusal", err)
+	}
+	if reads != 1 || applies != 1 {
+		t.Fatalf("reads=%d applies=%d, lifecycle changes must not retry", reads, applies)
+	}
+}
+
 // TestANonTerminalFinalizationIsNeverAccepted pins the invariant: a run may not
 // return with its task still running.
 func TestANonTerminalFinalizationIsNeverAccepted(t *testing.T) {
@@ -64,6 +121,57 @@ func TestANonTerminalFinalizationIsNeverAccepted(t *testing.T) {
 	done := finalization{Terminal: true, Reason: "every required gate held"}
 	if !done.Terminal {
 		t.Error("a completed run was not terminal")
+	}
+}
+
+// TestFinalisingANonTerminalRunEndsTheTaskAndRunTogether reproduces PIPE-139r:
+// the live rung 31 finalizer moved its task to failed while leaving the run
+// that owned the work in running. Those two rows are one lifecycle decision;
+// observing either one must never tell a different story from the other.
+func TestFinalisingANonTerminalRunEndsTheTaskAndRunTogether(t *testing.T) {
+	execution, scope, taskID, path := mustOpenRunEpisodeFixture(t)
+	mustSetTaskState(t, path, taskID, domain.TaskStateRunning)
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCreateRunRow(t, path, taskID, runID)
+
+	raw, err := sql.Open(
+		"sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.ExecContext(t.Context(),
+		`UPDATE runs SET state = 'running' WHERE id = ?`, runID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	result := execution.finaliseNonTerminalRun(
+		context.Background(), scope, taskID, runID, false, false,
+		"a required gate did not hold",
+	)
+	if !result.Terminal || result.TaskState != domain.TaskStateFailed {
+		t.Fatalf("finalization = %#v, want terminal failed", result)
+	}
+	task, err := execution.repositories.GetTask(t.Context(), taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != domain.TaskStateFailed {
+		t.Fatalf("task state = %s, want failed", task.State)
+	}
+	var runState domain.RunState
+	if err := raw.QueryRowContext(t.Context(),
+		`SELECT state FROM runs WHERE id = ?`, runID,
+	).Scan(&runState); err != nil {
+		t.Fatal(err)
+	}
+	if runState != domain.RunStateFailed {
+		t.Fatalf("run state = %s, want failed", runState)
 	}
 }
 

@@ -88,7 +88,8 @@ func TestExecutionLoopSuccessfulEditUsesBoundedApprovedContextAndCheckpoint(
 		!outcome.ValidationRequired ||
 		outcome.Rounds != 2 || outcome.ToolCalls != 1 ||
 		outcome.Plan.Steps[0].State != StepImplemented ||
-		outcome.CompletionMessageRedacted != "explicit completion report" {
+		outcome.Reason !=
+			"implementation is complete but the retained validation is stale or failed" {
 		t.Fatalf("outcome = %#v", outcome)
 	}
 	if len(observed) != 2 ||
@@ -747,6 +748,168 @@ func TestExecutionLoopCannotMarkValidationRequiredStepValidated(
 		if transition.To == StepValidated {
 			t.Fatalf("model-owned validation transition = %#v", transition)
 		}
+	}
+}
+
+func TestExecutionLoopFinalRoundSuccessfulTestCompletesValidation(t *testing.T) {
+	harness := newLoopHarness(t)
+	harness.input.Limits.MaximumRounds = 1
+	harness.input.Plan.Steps = []PlanStep{{
+		ID: "test", Kind: StepKindTest, SummaryRedacted: "Run tests",
+		State: StepPending, ValidationRequired: true,
+		CompletionTools: []executor.ToolName{executor.ToolTest},
+	}}
+	harness.input.ApprovedTools = []ApprovedTool{approvedTestTool(t)}
+	harness.model.steps = []modelStep{
+		func(context.Context, ModelInput) (ModelTurn, error) {
+			return successfulToolTurn(
+				harness.model.identity, newModelRequestID(t), "test-final-round",
+				executor.ToolTest,
+				`{"executable":"go","arg1":"test","arg2":"./..."}`,
+				"test", false,
+			), nil
+		},
+	}
+	harness.tools.result = executor.ToolResult{
+		RequestID: "test-final-round", SchemaVersion: executor.ToolSchemaVersion,
+		State: "succeeded", Summary: "tests passed",
+	}
+
+	outcome, err := harness.loop.Run(t.Context(), harness.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Kind != OutcomeValidationComplete || outcome.ValidationRequired ||
+		outcome.Plan.Steps[0].State != StepValidated {
+		t.Fatalf("outcome = %#v", outcome)
+	}
+}
+
+func TestExecutionLoopRecoveredImplementedTestCanBecomeValidated(t *testing.T) {
+	harness := newLoopHarness(t)
+	harness.input.Limits.MaximumRounds = 1
+	harness.input.Plan.Steps = []PlanStep{{
+		ID: "test", Kind: StepKindTest, SummaryRedacted: "Run tests",
+		State: StepImplemented, ValidationRequired: true,
+		CompletionTools: []executor.ToolName{executor.ToolTest},
+	}}
+	harness.input.ApprovedTools = []ApprovedTool{approvedTestTool(t)}
+	harness.model.steps = []modelStep{
+		func(context.Context, ModelInput) (ModelTurn, error) {
+			return successfulToolTurn(
+				harness.model.identity, newModelRequestID(t), "test-recovered",
+				executor.ToolTest,
+				`{"executable":"go","arg1":"test","arg2":"./..."}`,
+				"test", false,
+			), nil
+		},
+	}
+	harness.tools.result = executor.ToolResult{
+		RequestID: "test-recovered", SchemaVersion: executor.ToolSchemaVersion,
+		State: "succeeded", Summary: "tests passed",
+	}
+
+	outcome, err := harness.loop.Run(t.Context(), harness.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Kind != OutcomeValidationComplete ||
+		outcome.Plan.Steps[0].State != StepValidated {
+		t.Fatalf("outcome = %#v", outcome)
+	}
+}
+
+func TestExecutionLoopStopsImmediatelyAfterSuccessfulRequiredTest(t *testing.T) {
+	harness := newLoopHarness(t)
+	harness.input.Limits.MaximumRounds = 2
+	harness.input.Plan.Steps = []PlanStep{{
+		ID: "test", Kind: StepKindTest, SummaryRedacted: "Run tests",
+		State: StepImplemented, ValidationRequired: true,
+		CompletionTools: []executor.ToolName{executor.ToolTest},
+	}}
+	harness.input.ApprovedTools = []ApprovedTool{approvedTestTool(t)}
+	harness.model.steps = []modelStep{
+		func(context.Context, ModelInput) (ModelTurn, error) {
+			return successfulToolTurn(
+				harness.model.identity, newModelRequestID(t), "test-immediate",
+				executor.ToolTest,
+				`{"executable":"go","arg1":"test","arg2":"./..."}`,
+				"test", false,
+			), nil
+		},
+	}
+	harness.tools.result = executor.ToolResult{
+		RequestID: "test-immediate", SchemaVersion: executor.ToolSchemaVersion,
+		State: "succeeded", Summary: "tests passed",
+	}
+
+	outcome, err := harness.loop.Run(t.Context(), harness.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Kind != OutcomeValidationComplete || outcome.Rounds != 1 ||
+		outcome.Plan.Steps[0].State != StepValidated {
+		t.Fatalf("outcome = %#v", outcome)
+	}
+}
+
+func TestExecutionLoopValidationSuiteValidatesImplementedPlanSteps(t *testing.T) {
+	harness := newLoopHarness(t)
+	harness.input.Limits.MaximumRounds = 1
+	harness.input.Plan.Steps = []PlanStep{
+		{
+			ID: "edit", Kind: StepKindEdit, SummaryRedacted: "Implement main.go",
+			State: StepImplemented, MaterialEdit: true, ValidationRequired: true,
+			ExpectedFiles:   []string{"main.go"},
+			CompletionTools: []executor.ToolName{executor.ToolApplyEdit},
+		},
+		{
+			ID: "test", Kind: StepKindTest, SummaryRedacted: "Run tests",
+			State: StepImplemented, ValidationRequired: true,
+			CompletionTools: []executor.ToolName{executor.ToolTest},
+		},
+	}
+	harness.input.ApprovedTools = []ApprovedTool{approvedTestTool(t)}
+	harness.model.steps = []modelStep{
+		func(context.Context, ModelInput) (ModelTurn, error) {
+			return successfulToolTurn(
+				harness.model.identity, newModelRequestID(t), "test-plan",
+				executor.ToolTest,
+				`{"executable":"go","arg1":"test","arg2":"./..."}`,
+				"test", false,
+			), nil
+		},
+	}
+	harness.tools.result = executor.ToolResult{
+		RequestID: "test-plan", SchemaVersion: executor.ToolSchemaVersion,
+		State: "succeeded", Summary: "tests passed",
+	}
+
+	outcome, err := harness.loop.Run(t.Context(), harness.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Kind != OutcomeValidationComplete {
+		t.Fatalf("outcome = %#v", outcome)
+	}
+	if outcome.Plan.Steps[0].State != StepImplemented ||
+		outcome.Plan.Steps[1].State != StepValidated {
+		t.Fatalf("plan states = %#v", outcome.Plan.Steps)
+	}
+}
+
+func TestValidationStepsCompleteDoesNotTreatRepositoryTestAsBuildEvidence(t *testing.T) {
+	plan := PlanProjection{Steps: []PlanStep{
+		{Kind: StepKindEdit, State: StepImplemented, MaterialEdit: true, ValidationRequired: true},
+		{Kind: StepKindBuild, State: StepImplemented, ValidationRequired: true},
+		{Kind: StepKindTest, State: StepValidated, ValidationRequired: true},
+	}}
+	if validationStepsComplete(plan) {
+		t.Fatal("repository test incorrectly validated a stale build step")
+	}
+	plan.Steps[1].State = StepValidated
+	if !validationStepsComplete(plan) {
+		t.Fatal("own build evidence plus repository test did not complete validation")
 	}
 }
 

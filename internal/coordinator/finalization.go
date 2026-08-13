@@ -47,6 +47,7 @@ func (execution *AgentExecution) finaliseNonTerminalRun(
 	ctx context.Context,
 	scope agentScope,
 	taskID domain.TaskID,
+	runID domain.RunID,
 	// floorHeld is whether the tree that exists builds, passes its tests and
 	// reproduces the acceptance examples.
 	floorHeld bool,
@@ -109,12 +110,13 @@ func (execution *AgentExecution) finaliseNonTerminalRun(
 	case recoverable:
 		ending = domain.TaskStateRecoveryRequired
 	}
-	moved, err := execution.repositories.TransitionTask(ctx, storage.TransitionTask{
-		EventID:          eventID,
-		TaskID:           taskID,
-		ExpectedRevision: task.Revision,
-		From:             task.State,
-		To:               ending,
+	moved, err := execution.repositories.TransitionRunToEnding(ctx, storage.TransitionRunToEnding{
+		EventID:              eventID,
+		TaskID:               taskID,
+		RunID:                runID,
+		ExpectedTaskRevision: task.Revision,
+		FromTaskState:        task.State,
+		ToTaskState:          ending,
 		IdempotencyKey: agentExecutionKey(
 			"agent-run-not-completed-", taskID.String()),
 	})
@@ -145,6 +147,7 @@ func (execution *AgentExecution) ensureTerminal(
 	ctx context.Context,
 	scope agentScope,
 	taskID domain.TaskID,
+	runID domain.RunID,
 ) {
 	if execution == nil || execution.repositories == nil {
 		return
@@ -170,12 +173,13 @@ func (execution *AgentExecution) ensureTerminal(
 	if err != nil {
 		return
 	}
-	_, _ = execution.repositories.TransitionTask(ctx, storage.TransitionTask{
-		EventID:          eventID,
-		TaskID:           taskID,
-		ExpectedRevision: task.Revision,
-		From:             task.State,
-		To:               domain.TaskStateRecoveryRequired,
+	_, _ = execution.repositories.TransitionRunToEnding(ctx, storage.TransitionRunToEnding{
+		EventID:              eventID,
+		TaskID:               taskID,
+		RunID:                runID,
+		ExpectedTaskRevision: task.Revision,
+		FromTaskState:        task.State,
+		ToTaskState:          domain.TaskStateRecoveryRequired,
 		IdempotencyKey: agentExecutionKey(
 			"agent-run-left-active-", taskID.String()),
 	})
