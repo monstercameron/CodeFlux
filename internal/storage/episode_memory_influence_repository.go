@@ -41,6 +41,12 @@ type EligibleMemoryCandidate struct {
 	QueryID     string
 	RevisionID  domain.MemoryArtifactRevisionID
 	Rank        int
+	// CandidateSource is the discovery channel that found this candidate
+	// (MEM-038). It carries no eligibility weight -- the gate already ran --
+	// but an exact-identity hit is a prior episode with this task's exact
+	// fingerprint, which is a stronger reason to show something first than any
+	// structured-field match, so ranking reads it.
+	CandidateSource MemoryRetrievalCandidateSource
 }
 
 // ListEligibleMemoryForTask reads the durable eligible set RunPreWorkGate
@@ -80,6 +86,7 @@ func (repositories *Repositories) ListEligibleMemoryForTask(
 			eligible = append(eligible, EligibleMemoryCandidate{
 				CandidateID: candidate.ID, QueryID: candidate.QueryID,
 				RevisionID: candidate.RevisionID, Rank: candidate.Rank,
+				CandidateSource: candidate.CandidateSource,
 			})
 		}
 	}

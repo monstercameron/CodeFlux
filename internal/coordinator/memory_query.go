@@ -29,6 +29,12 @@ type MemoryArtifactReader interface {
 		ctx context.Context,
 		artifactID domain.MemoryArtifactID,
 	) (domain.ProjectID, bool, error)
+	// ListMemoryArtifactGateRejections answers MEM-039's question: why the
+	// retrieval gate keeps refusing this artifact.
+	ListMemoryArtifactGateRejections(
+		ctx context.Context,
+		artifactID domain.MemoryArtifactID,
+	) ([]storage.MemoryGateRejectionGroup, error)
 }
 
 // MemoryQueryService answers the memory inspector's read.
@@ -105,6 +111,13 @@ func (service *MemoryQueryService) GetMemoryArtifact(
 	if err != nil {
 		return transport.MemoryArtifactDetailView{}, err
 	}
+	// MEM-039: why the gate refused this, in the same read that opens it. A
+	// separate round trip would mean the reasons appear after the artifact and
+	// a reader would draw a conclusion before they arrive.
+	rejections, err := service.repositories.ListMemoryArtifactGateRejections(ctx, query.ArtifactID)
+	if err != nil {
+		return transport.MemoryArtifactDetailView{}, err
+	}
 	view := transport.MemoryArtifactDetailView{
 		Summary: transport.MemoryArtifactSummaryView{
 			ArtifactID:            record.ArtifactID,
@@ -122,8 +135,57 @@ func (service *MemoryQueryService) GetMemoryArtifact(
 		SupersedesRevisionID: record.SupersedesRevisionID,
 		BindingState:         memoryBindingState(record.Binding),
 		ContentSHA256:        record.ContentSHA256,
+		GateRejections:       memoryGateRejectionViews(rejections),
 	}
 	return view, nil
+}
+
+// memoryGateRejectionViews turns the stored groups into what the inspector
+// shows, giving each reason a phrase a reader can act on.
+//
+// The phrase is written here rather than in the browser because the reason
+// vocabulary is a storage CHECK constraint and the meaning of each value is a
+// governance decision, not a presentation choice. A reason nobody has written
+// a phrase for still renders -- as its own raw value, which is honest -- rather
+// than being dropped or labelled "unknown".
+func memoryGateRejectionViews(groups []storage.MemoryGateRejectionGroup) []transport.MemoryGateRejection {
+	if len(groups) == 0 {
+		return nil
+	}
+	views := make([]transport.MemoryGateRejection, 0, len(groups))
+	for _, group := range groups {
+		views = append(views, transport.MemoryGateRejection{
+			ReasonKind:   string(group.ReasonKind),
+			Count:        group.Count,
+			LatestAt:     group.LatestAt,
+			LatestDetail: group.LatestDetailRedacted,
+			ReasonPhrase: memoryGateRejectionPhrase(group.ReasonKind),
+		})
+	}
+	return views
+}
+
+func memoryGateRejectionPhrase(reason storage.MemoryRetrievalDecisionReason) string {
+	switch reason {
+	case storage.RetrievalReasonProjectBoundaryMismatch:
+		return "the retrieval was scoped to a different project or repository"
+	case storage.RetrievalReasonToolchainMismatch:
+		return "the toolchain this memory is bound to is not the one the task uses"
+	case storage.RetrievalReasonDependencyMismatch:
+		return "a dependency this memory is bound to is not the one the task uses"
+	case storage.RetrievalReasonInvalidatedEvidence:
+		return "the evidence behind this memory was quarantined or invalidated"
+	case storage.RetrievalReasonAssuranceBelowRequirement:
+		return "the assurance this memory earned is below what the task required"
+	case storage.RetrievalReasonApplicabilityPredicateFailed:
+		return "a declared applicability predicate did not match the task"
+	case storage.RetrievalReasonMaturityNotAuthorityBearing:
+		return "this memory has never earned authority, or can no longer regain it"
+	case storage.RetrievalReasonAdmissibilityDomainNotCorrectness:
+		return "this memory informs spending or navigation and may not decide correctness"
+	default:
+		return string(reason)
+	}
 }
 
 // memoryBindingState says in one phrase how firmly this artifact is pinned to

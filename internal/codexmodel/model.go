@@ -210,23 +210,34 @@ func (model *Model) ObserveThink(
 		stdout.Bytes(), model.options.Model, model.options.Effort, usage,
 		readErr == nil && completed && runErr == nil)
 	if turnCtx.Err() != nil {
-		return agent.ModelTurn{}, fmt.Errorf("Codex model turn exceeded %s: %w",
+		return agent.ModelTurn{}, fmt.Errorf("codex model turn exceeded %s: %w",
 			model.options.Timeout, turnCtx.Err())
 	}
 	if readErr != nil || !completed {
 		if runErr != nil {
+			// An incomplete turn from a CLI that exited nonzero is the
+			// provider failing, not the model: a stream disconnect, a
+			// server-side "error occurred while processing your request", a
+			// killed subprocess. Typed as ErrTransport so the coordinator's
+			// infrastructure path (refund, circuit, rung step-down) rules on
+			// it — untyped, it fell to the unrecognized-loop-error path,
+			// which charged an attempt per disconnect and had a bounded
+			// tolerance; rung 144's window 12 burned attempts on exactly
+			// this while OpenAI's stream flapped.
 			if failure != "" {
 				return agent.ModelTurn{}, fmt.Errorf(
-					"Codex CLI ended before a completed structured turn: %w: %s",
-					runErr, failure)
+					"%w: Codex CLI ended before a completed structured turn: %v: %s",
+					providers.ErrTransport, runErr, failure)
 			}
 			return agent.ModelTurn{}, fmt.Errorf(
-				"Codex CLI ended before a completed structured turn: %w", runErr)
+				"%w: Codex CLI ended before a completed structured turn: %v",
+				providers.ErrTransport, runErr)
 		}
 		if readErr != nil {
 			return agent.ModelTurn{}, fmt.Errorf("read Codex structured reply: %w", readErr)
 		}
-		return agent.ModelTurn{}, errors.New("Codex CLI returned no completed turn event")
+		return agent.ModelTurn{}, fmt.Errorf(
+			"%w: Codex CLI returned no completed turn event", providers.ErrTransport)
 	}
 	turn, turnErr := model.turnFromReply(requestID, input, reply, usage, structured)
 	return model.withPromptProvenance(turn, prompt, schema, reply, stdout.Bytes(), "", "provider"), turnErr
@@ -285,7 +296,7 @@ func (model *Model) turnFromReply(
 ) (agent.ModelTurn, error) {
 	if structured {
 		if !json.Valid(reply) {
-			return agent.ModelTurn{}, errors.New("Codex structured reply is not valid JSON")
+			return agent.ModelTurn{}, errors.New("codex structured reply is not valid JSON")
 		}
 		return agent.ModelTurn{
 			ModelRequestID: requestID, Model: model.identity,
@@ -373,7 +384,7 @@ func (model *Model) decodeWorkingTurn(
 		stepID := planStepFor(input, proposed.Name, arguments, claimed)
 		if stepID == "" {
 			return agent.ModelTurn{}, fmt.Errorf(
-				"Codex proposed %q for path %q, but no open plan step accepts that tool",
+				"codex proposed %q for path %q, but no open plan step accepts that tool",
 				proposed.Name, pathArgumentOf(arguments))
 		}
 		if stepID != "" {

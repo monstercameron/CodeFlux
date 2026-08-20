@@ -81,5 +81,7 @@ func eligibleCandidate(t *testing.T, scope domain.MemoryProjectScope, task finge
 		SupportingEvidenceAssurance: []domain.AssuranceLevel{
 			domain.AssuranceLevelFullyEvaluated,
 		},
+		// MEM-030: a baseline candidate is one a correctness gate may read.
+		AdmissibilityDomain: domain.MemoryDomainCorrectness,
 	}
 }

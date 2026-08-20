@@ -125,3 +125,81 @@ func TestMemoryWorkspaceDoesNotOfferGovernanceItCannotPerform(t *testing.T) {
 		t.Errorf("memory markup does not say governance is unavailable: %s", markup)
 	}
 }
+
+// TestMemoryWorkspaceDetailSaysWhyRetrievalRefusedIt is MEM-039.
+//
+// "Nothing was eligible" and "five recipes exist and all failed the toolchain
+// gate" are different answers to a person asking why memory is not helping,
+// and until now the second one was recorded and never shown.
+func TestMemoryWorkspaceDetailSaysWhyRetrievalRefusedIt(t *testing.T) {
+	rows := memoryRows()
+	detail := shell.MemoryArtifactDetail{
+		Row: rows[0],
+		GateRejections: []shell.MemoryGateRejection{
+			{
+				ReasonKind:   "toolchain-mismatch",
+				ReasonPhrase: "the toolchain this memory is bound to is not the one the task uses",
+				Count:        5,
+				LatestAt:     time.Date(2026, 8, 18, 9, 30, 0, 0, time.UTC),
+				LatestDetail: "go 1.26.0 is not go 1.25.0",
+			},
+			{
+				ReasonKind:   "assurance-below-requirement",
+				ReasonPhrase: "the assurance this memory earned is below what the task required",
+				Count:        1,
+			},
+		},
+	}
+	markup := render(t, ui.CreateElement(shell.MemoryWorkspaceShell, shell.MemoryWorkspaceProps{
+		Tokens: tokens(t), State: shell.SurfaceReady, Rows: rows,
+		SelectedID: rows[0].ArtifactID, DetailState: shell.SurfaceReady, Detail: &detail,
+		OnSelect: func(string) {},
+	}))
+	for _, want := range []string{
+		"Why retrieval refused it",
+		"the toolchain this memory is bound to is not the one the task uses",
+		"Refused 5 times",
+		"2026-08-18 09:30Z",
+		"go 1.26.0 is not go 1.25.0",
+		"Refused once",
+	} {
+		if !strings.Contains(markup, want) {
+			t.Errorf("rejection markup missing %q: %s", want, markup)
+		}
+	}
+}
+
+// TestMemoryWorkspaceDetailOmitsTheRefusalSectionWhenNothingWasRefused: an
+// empty "why retrieval refused it" heading would answer a question nobody
+// asked and imply a problem that does not exist.
+func TestMemoryWorkspaceDetailOmitsTheRefusalSectionWhenNothingWasRefused(t *testing.T) {
+	rows := memoryRows()
+	detail := shell.MemoryArtifactDetail{Row: rows[0]}
+	markup := render(t, ui.CreateElement(shell.MemoryWorkspaceShell, shell.MemoryWorkspaceProps{
+		Tokens: tokens(t), State: shell.SurfaceReady, Rows: rows,
+		SelectedID: rows[0].ArtifactID, DetailState: shell.SurfaceReady, Detail: &detail,
+		OnSelect: func(string) {},
+	}))
+	if strings.Contains(markup, "Why retrieval refused it") {
+		t.Error("an artifact nothing has refused still carries a refusal section")
+	}
+}
+
+// TestMemoryWorkspaceDetailFallsBackToTheRawReason: a reason nobody has
+// written a phrase for renders as its own value, which is honest, rather than
+// as "unknown" or not at all.
+func TestMemoryWorkspaceDetailFallsBackToTheRawReason(t *testing.T) {
+	rows := memoryRows()
+	detail := shell.MemoryArtifactDetail{
+		Row:            rows[0],
+		GateRejections: []shell.MemoryGateRejection{{ReasonKind: "some-future-reason", Count: 2}},
+	}
+	markup := render(t, ui.CreateElement(shell.MemoryWorkspaceShell, shell.MemoryWorkspaceProps{
+		Tokens: tokens(t), State: shell.SurfaceReady, Rows: rows,
+		SelectedID: rows[0].ArtifactID, DetailState: shell.SurfaceReady, Detail: &detail,
+		OnSelect: func(string) {},
+	}))
+	if !strings.Contains(markup, "some-future-reason") {
+		t.Errorf("an unphrased reason vanished from the surface: %s", markup)
+	}
+}

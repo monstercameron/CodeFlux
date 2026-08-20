@@ -41,6 +41,8 @@ var preseededPreventiveLessons = []preseededPreventiveLesson{
 	{"multi-file-first-action", "For a planned multi-file program, act before narrating: make one valid tool call against an exact planned file path. Implement dependency source files before consumers and their tests, then validate the whole plan; do not spend an implementation turn restating the plan."},
 	{"command-error-exit", "At a command boundary, never discard an error returned by the program runner. Write a concise diagnostic to stderr and exit nonzero; keep successful stdout limited to the requested output, and test both the failure status and output channel."},
 	{"command-capability-injection", "For a command that reads input or writes output, make the testable runner accept explicit reader and writer capabilities; accept only capabilities the runner actually uses. Return failures to the thin main adapter, which alone binds os.Stdin, os.Stdout, and os.Stderr; do not pass a diagnostic writer that is merely reserved or validated but never used. Test with in-memory capabilities instead of mutating process-global streams, and compile each test file before stacking later edits."},
+	{"failing-dependency-injection", "Every error branch you write must be reachable by a test. If a branch tests an error produced by something the function CONSTRUCTS -- a server it started, a listener it opened, a client it built, a package call such as net.Listen -- no caller can make that call fail and the branch is dead weight no test can cover or mutate. Accept those as parameters on the testable runner, exactly as you already do for readers and writers, so a test can pass one that fails; let the thin main adapter construct the real ones. Never reach for `_ =` to make an unreachable branch go away: discarding the error is the anti-pattern this project already refuses, and it trades a coverage gap for a silently swallowed failure."},
+	{"repeat-safe-tests", "The suite is run more than once and must pass every time. Do not bind a fixed port, reuse a fixed temporary path, depend on another test having run first, or leave a server, listener, goroutine or file alive at the end of a test. Ask the operating system for port zero and read back the address, use t.TempDir, and close what you opened before the test returns. A suite that passes once and fails on the second run is a failing suite."},
 	{"protocol-preconditions", "For a method or callback implementing a library, framework, or interface protocol, preserve the protocol's caller-guaranteed preconditions instead of inventing behavior for impossible direct calls. Verify it through the protocol and boundary-valid cases; classify values the protocol forbids as programmer error unless the task explicitly widens the contract."},
 	{"import-shadowing", "Before adding or using an imported package, inspect parameters, receivers, and local variables for the same identifier. Rename the local capability or value instead of shadowing the package, then compile immediately after import edits before stacking further patches."},
 	{"semantic-equivalence-tests", "When results admit multiple equivalent representations, such as alpha-renamed binders, unordered collections, or generated identifiers, test the semantic equivalence relation or a deterministic canonical form instead of one arbitrary spelling or order. Validate the equivalence or canonicalization independently; never change correct behavior merely to satisfy a representation-specific expected string."},
@@ -871,6 +873,18 @@ var sharpLessons = map[string]string{
 		"and the repeated-element input, not only the ordinary one.",
 	"adversarial-review": "Never discard an error. A function that ignores " +
 		"what a call returns hides the failure it was meant to report.",
+	"adversarial": "Bound and validate every externally supplied input before " +
+		"acting on it: hostile input must produce an orderly refusal, never a " +
+		"panic, a hang, or a sensitive value in the output.",
+	"anti-patterns": "Do not swallow an error, shadow a name, keep " +
+		"package-level mutable state, or leave a type assertion unchecked; " +
+		"write the handling the pattern was hiding.",
+	"arithmetic-safety": "Guard every arithmetic step whose inputs can " +
+		"overflow, wrap, truncate, or divide by zero, and test the exact " +
+		"boundary value that would break it.",
+	"atom-documentation": "Give every verified atom its schema-v1 doc comment " +
+		"— purpose, inputs, outputs, and algorithm — in the same change as the " +
+		"atom, so a later run can find and reuse it instead of rebuilding it.",
 	"failure-handling": "Propagate every operation error to the command boundary, " +
 		"report it, exit nonzero, and test the failure path with an injected " +
 		"failing dependency.",

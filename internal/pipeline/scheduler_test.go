@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -396,22 +397,24 @@ func TestPIPE058a_MeasuredFrontierWidthAgainstTheRealTables(t *testing.T) {
 }
 
 // TestPIPE058a_TheVerifiedSuiteSubsetMeasuresNonFunctionalAlone covers
-// the second scheduling region examineStructure decides — the five stages
+// the second scheduling region examineStructure decides — the six stages
 // currently gated behind `if verified`. atom-mutation is exclusive-mutating;
-// fuzz, repetition, and optimization may then run together; non-functional
-// runs last so its wall clock is comparable with the quiet stored baseline.
+// fuzz, repetition, optimization, and complexity may then run together;
+// non-functional runs last — after complexity too, so the two timing
+// stages never share a wave — so its wall clock is comparable with the
+// quiet stored baseline.
 func TestPIPE058a_TheVerifiedSuiteSubsetMeasuresNonFunctionalAlone(t *testing.T) {
 	verifiedGated := []Number{
 		StageAtomFuzz, StageAtomMutation, StageRepetition, StageNonFunctional,
-		StageAtomOptimization,
+		StageAtomOptimization, StageAtomComplexity,
 	}
 	requirements := RestrictToStages(Requirements, verifiedGated)
 	classes := ResourceClassMap()
 	waves := PlanWaves(requirements, classes)
 
-	if len(waves) != 3 {
-		t.Fatalf("got %d waves, want 3 (mutation, concurrent checks, measurement): %v",
-			len(waves), waves)
+	if len(waves) != 4 {
+		t.Fatalf("got %d waves, want 4 (mutation, concurrent checks, complexity "+
+			"measurement, non-functional measurement): %v", len(waves), waves)
 	}
 	if len(waves[0]) != 1 || waves[0][0] != StageAtomMutation {
 		t.Fatalf("first wave = %v, want [atom-mutation] alone", waves[0])
@@ -425,8 +428,13 @@ func TestPIPE058a_TheVerifiedSuiteSubsetMeasuresNonFunctionalAlone(t *testing.T)
 	if fmt.Sprint(rest) != fmt.Sprint(want) {
 		t.Fatalf("second wave = %v, want %v", rest, want)
 	}
-	if len(waves[2]) != 1 || waves[2][0] != StageNonFunctional {
-		t.Fatalf("final wave = %v, want [non-functional] alone", waves[2])
+	// The two timing stages each measure alone: complexity after the
+	// optimization decision it measures, non-functional after complexity.
+	if len(waves[2]) != 1 || waves[2][0] != StageAtomComplexity {
+		t.Fatalf("third wave = %v, want [atom-complexity] alone", waves[2])
+	}
+	if len(waves[3]) != 1 || waves[3][0] != StageNonFunctional {
+		t.Fatalf("final wave = %v, want [non-functional] alone", waves[3])
 	}
 }
 
@@ -468,5 +476,79 @@ func TestScheduler_SkippedAndNotImplementedDoNotBlockDependents(t *testing.T) {
 				"not-implemented requirements must not block a dependent",
 				decision.State)
 		}
+	}
+}
+
+// TestScheduler_AnUndecidableRequirementBlocksInsteadOfVanishing proves a
+// stage whose Requires names something neither declared in the table nor
+// supplied as a prerequisite result is recorded StateBlocked with a detail
+// naming the undecidable requirement — and its own dependents are blocked
+// after it — rather than silently missing from the returned Decisions,
+// which is what a malformed table used to produce and what a ledger then
+// mislabels as not-implemented.
+func TestScheduler_AnUndecidableRequirementBlocksInsteadOfVanishing(t *testing.T) {
+	requirements := []Requirement{
+		{StageInstructions, nil},
+		// StageContracts is neither declared below nor supplied via
+		// PrerequisiteResults, so this edge can never be decided.
+		{StageClarification, []Number{StageContracts}},
+		{StageAtomicInstructions, []Number{StageClarification}},
+	}
+	classes := map[Number]ResourceClass{
+		StageInstructions:       ResourceClassPureAST,
+		StageClarification:      ResourceClassPureAST,
+		StageAtomicInstructions: ResourceClassPureAST,
+	}
+	run := func(_ context.Context, _ Number) (State, string, map[string]any) {
+		return StateSatisfied, "", nil
+	}
+	decisions := RunConcurrently(context.Background(), requirements, classes, run,
+		ScheduleOptions{})
+	if len(decisions) != len(requirements) {
+		t.Fatalf("got %d decisions for %d declared stages: a stage vanished",
+			len(decisions), len(requirements))
+	}
+	byStage := map[Number]Decision{}
+	for _, decision := range decisions {
+		byStage[decision.Stage] = decision
+	}
+	if got := byStage[StageInstructions].State; got != StateSatisfied {
+		t.Errorf("instructions = %v, want satisfied", got)
+	}
+	carrier := byStage[StageClarification]
+	if carrier.State != StateBlocked {
+		t.Fatalf("clarification = %v, want blocked", carrier.State)
+	}
+	if !strings.Contains(carrier.Detail, "contracts") ||
+		!strings.Contains(carrier.Detail, "never be decided") {
+		t.Errorf("blocked detail does not name the undecidable requirement: %q",
+			carrier.Detail)
+	}
+	if got := byStage[StageAtomicInstructions].State; got != StateBlocked {
+		t.Errorf("atomic-instructions = %v, want blocked: an undecidable "+
+			"requirement must propagate like any other blocked one", got)
+	}
+}
+
+// TestScheduler_APrerequisiteResultMakesAnExternalRequirementDecidable is the
+// counterpart: the same external edge is fine when PrerequisiteResults
+// supplies the decision for it, which is exactly the correction-frontier
+// case that produces unpruned edges in the first place.
+func TestScheduler_APrerequisiteResultMakesAnExternalRequirementDecidable(t *testing.T) {
+	requirements := []Requirement{
+		{StageClarification, []Number{StageContracts}},
+	}
+	classes := map[Number]ResourceClass{StageClarification: ResourceClassPureAST}
+	run := func(_ context.Context, _ Number) (State, string, map[string]any) {
+		return StateSatisfied, "", nil
+	}
+	decisions := RunConcurrently(context.Background(), requirements, classes, run,
+		ScheduleOptions{PrerequisiteResults: map[Number]Decision{
+			StageContracts: {State: StateSatisfied, Measured: true},
+		}})
+	if len(decisions) != 1 || decisions[0].Stage != StageClarification ||
+		decisions[0].State != StateSatisfied {
+		t.Fatalf("got %+v, want clarification satisfied via the supplied "+
+			"prerequisite result", decisions)
 	}
 }

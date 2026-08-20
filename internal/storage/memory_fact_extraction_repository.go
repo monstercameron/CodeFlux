@@ -547,6 +547,11 @@ func (repositories *Repositories) admitAttributableValidationCheckFact(
 		Content:           content,
 		DeterministicSeed: check.Intent.ID.String() + ":" + evidenceType,
 		SupportingEpisode: &episode.ID,
+		// MEM-050: this observation was made inside the task's worktree, on
+		// whatever branch that worktree is on. Empty when the task has no
+		// binding to read, which mints a project-wide fact -- the behaviour
+		// every extraction had before branch scoping existed.
+		BindingBranch: repositories.observationBranch(ctx, check.Intent.TaskID),
 		Evidence: &UpsertExtractedMemoryFactEvidence{
 			Source:          domain.EvidenceSourceKindAutomatedValidationRun,
 			TaskID:          check.Intent.TaskID,
@@ -637,6 +642,24 @@ func (repositories *Repositories) ExtractApprovedRepositoryInstruction(
 	return ExtractedMemoryFact{Content: content, Upsert: outcome}, nil
 }
 
+// observationBranch reads the branch a task's worktree is on (MEM-050).
+//
+// Empty on any failure or on a released binding. Empty means project-wide, so
+// the failure direction here admits a fact more widely than the branch that
+// produced it -- deliberately, because that is the behaviour every extraction
+// had before scoping existed, and narrowing a fact on the strength of a failed
+// read would hide memory for a reason nobody could see.
+func (repositories *Repositories) observationBranch(ctx context.Context, taskID domain.TaskID) string {
+	if taskID.IsZero() {
+		return ""
+	}
+	binding, err := repositories.GetWorktreeBinding(ctx, taskID)
+	if err != nil || binding.State != WorktreeBindingActive {
+		return ""
+	}
+	return binding.BranchName
+}
+
 func (repositories *Repositories) approvalIsGranted(ctx context.Context, approvalID domain.ApprovalID, taskID domain.TaskID) (bool, error) {
 	var count int
 	if err := repositories.database.sql.QueryRowContext(
@@ -680,17 +703,37 @@ type UpsertExtractedMemoryFact struct {
 	DeterministicSeed string
 	SupportingEpisode *domain.EpisodeID
 	Evidence          *UpsertExtractedMemoryFactEvidence
+	// BindingBranch names the branch this observation was made on (MEM-050).
+	// Empty means the observation describes the project as every run sees it --
+	// a scan of the canonical checkout, say -- and the fact it mints is visible
+	// project-wide.
+	//
+	// A branch observation is weaker than it looks: the commit it is bound to
+	// may never reach the default branch. So it mints a branch-scoped fact, and
+	// it is refused the power to invalidate a project-wide one (see
+	// UpsertExtractedMemoryFact's M21-048 arm).
+	BindingBranch string
 }
 
 // UpsertExtractedMemoryFactOutcome reports how one extracted observation
 // was reconciled against existing project memory.
 type UpsertExtractedMemoryFactOutcome struct {
-	ArtifactID                 domain.MemoryArtifactID
-	RevisionID                 domain.MemoryArtifactRevisionID
-	Created                    bool
-	Reconfirmed                bool
+	ArtifactID  domain.MemoryArtifactID
+	RevisionID  domain.MemoryArtifactRevisionID
+	Created     bool
+	Reconfirmed bool
+	// InvalidatedPriorArtifactID names a prior fact this extraction actually
+	// invalidated. It is nil when the prior fact was superseded but left
+	// standing, which is what a branch observation does to a project-wide fact
+	// (MEM-050) -- read SupersededPriorArtifactID for that.
 	InvalidatedPriorArtifactID *domain.MemoryArtifactID
-	Maturity                   domain.MaturityState
+	// SupersededPriorArtifactID names the prior fact this extraction replaced
+	// under the same identity, whether or not it was invalidated. Reported
+	// separately because "this claim has a predecessor" and "the predecessor is
+	// dead" became different facts once a branch could assert the first without
+	// the second.
+	SupersededPriorArtifactID *domain.MemoryArtifactID
+	Maturity                  domain.MaturityState
 }
 
 // UpsertExtractedMemoryFact reconciles one deterministically extracted fact
@@ -788,23 +831,58 @@ func (repositories *Repositories) UpsertExtractedMemoryFact(
 	case found && existing.Maturity.CanReachAuthority():
 		// M21-048: the live fact's content changed; invalidate it, then
 		// mint a fresh identity for the new content.
-		if _, err := repositories.TransitionMemoryArtifactMaturity(ctx, TransitionMemoryArtifactMaturity{
-			RevisionID: existing.RevisionID, From: existing.Maturity, To: domain.MaturityStateInvalidated,
-			ReasonKind: MemoryArtifactInvalidationReasonBindingChanged,
-			DetailRedacted: "a newly observed extraction for the same repository/kind identity slot carries " +
-				"different content; the prior fact no longer reflects the current build/test/convention state",
-			IdempotencyKey: "extract:" + input.DeterministicSeed + ":invalidate-prior:" + existing.RevisionID.String(),
-		}); err != nil {
-			return UpsertExtractedMemoryFactOutcome{}, err
+		//
+		// MEM-050 EXCEPTION: a branch observation cannot invalidate a
+		// project-wide fact. The branch may never merge, and destroying memory
+		// every other run is still correctly using -- on the strength of a
+		// world only this branch is in -- costs more than carrying two facts
+		// for the life of the branch. The branch-scoped successor still records
+		// the supersession edge, so the disagreement is visible; the retrieval
+		// predicate hides the superseded fact from this branch alone
+		// (MemoryArtifactSupersededOnBranch), and merging the branch widens the
+		// successor, at which point an ordinary extraction on the default
+		// branch invalidates the stale fact the ordinary way.
+		branchObservation := input.BindingBranch != ""
+		priorScope, _, scopeErr := repositories.GetMemoryArtifactBranchScope(ctx, existing.ArtifactID)
+		if scopeErr != nil {
+			return UpsertExtractedMemoryFactOutcome{}, scopeErr
+		}
+		refusedToInvalidate := branchObservation && priorScope == MemoryScopeDefault
+		if !refusedToInvalidate {
+			if _, err := repositories.TransitionMemoryArtifactMaturity(ctx, TransitionMemoryArtifactMaturity{
+				RevisionID: existing.RevisionID, From: existing.Maturity, To: domain.MaturityStateInvalidated,
+				ReasonKind: MemoryArtifactInvalidationReasonBindingChanged,
+				DetailRedacted: "a newly observed extraction for the same repository/kind identity slot carries " +
+					"different content; the prior fact no longer reflects the current build/test/convention state",
+				IdempotencyKey: "extract:" + input.DeterministicSeed + ":invalidate-prior:" + existing.RevisionID.String(),
+			}); err != nil {
+				return UpsertExtractedMemoryFactOutcome{}, err
+			}
 		}
 		invalidated := existing.ArtifactID
 		created, err := repositories.mintFreshExtractedMemoryArtifact(ctx, input, scopeRepositoryID)
 		if err != nil {
 			return UpsertExtractedMemoryFactOutcome{}, err
 		}
+		// MEM-045: record the supersession edge. Before this, the function
+		// returned InvalidatedPriorArtifactID to its caller and persisted
+		// nothing, so three things were lost: supersession history ("what did
+		// this fact used to say?"), the lineage graph's only naturally
+		// occurring writer, and any way for a later mint to know this identity
+		// had been tried before.
+		//
+		// derived_from rather than influenced_by: the successor is the same
+		// claim re-derived from newer evidence, which is a semantic dependency
+		// on what it replaces, not mere contextual exposure to it.
+		if err := repositories.RecordMemoryArtifactDerivedFrom(ctx, created.ArtifactID, invalidated); err != nil {
+			return UpsertExtractedMemoryFactOutcome{}, err
+		}
 		outcome = UpsertExtractedMemoryFactOutcome{
 			ArtifactID: created.ArtifactID, RevisionID: created.RevisionID, Created: true,
-			Maturity: created.Maturity, InvalidatedPriorArtifactID: &invalidated,
+			Maturity: created.Maturity, SupersededPriorArtifactID: &invalidated,
+		}
+		if !refusedToInvalidate {
+			outcome.InvalidatedPriorArtifactID = &invalidated
 		}
 
 	default:
@@ -827,7 +905,7 @@ func (repositories *Repositories) UpsertExtractedMemoryFact(
 
 	if input.Evidence != nil {
 		maturity, err := repositories.recordExtractedFactEvidenceAndPromote(
-			ctx, outcome.RevisionID, input.DeterministicSeed, *input.Evidence,
+			ctx, outcome.ArtifactID, outcome.RevisionID, input.DeterministicSeed, *input.Evidence, input.SupportingEpisode,
 		)
 		if err != nil {
 			return UpsertExtractedMemoryFactOutcome{}, err
@@ -861,6 +939,9 @@ func (repositories *Repositories) mintFreshExtractedMemoryArtifact(
 		ArtifactID: artifactID, RevisionID: revisionID, ProjectID: input.ProjectID,
 		ScopeRepositoryID: scopeRepositoryID, Content: input.Content,
 		IdempotencyKey: "extract:" + input.DeterministicSeed + ":create:" + artifactID.String(),
+		// MEM-050: scope is a creation-time property, because it widens on
+		// merge and never narrows.
+		BindingBranch: input.BindingBranch,
 	})
 }
 
@@ -874,9 +955,11 @@ func (repositories *Repositories) mintFreshExtractedMemoryArtifact(
 // on every UpsertExtractedMemoryFact branch, not only a freshly minted one.
 func (repositories *Repositories) recordExtractedFactEvidenceAndPromote(
 	ctx context.Context,
+	artifactID domain.MemoryArtifactID,
 	revisionID domain.MemoryArtifactRevisionID,
 	deterministicSeed string,
 	evidenceInput UpsertExtractedMemoryFactEvidence,
+	promotingEpisode *domain.EpisodeID,
 ) (domain.MaturityState, error) {
 	validationID, err := domain.NewValidationID()
 	if err != nil {
@@ -914,6 +997,26 @@ func (repositories *Repositories) recordExtractedFactEvidenceAndPromote(
 	}
 	if current.Maturity != domain.MaturityStateCandidate {
 		return current.Maturity, nil
+	}
+	// MEM-033: a run that was already shown this artifact -- or anything in its
+	// evidence family -- cannot be the run that promotes it. §31: "Descendants
+	// of a pattern do not independently confirm their ancestor." Without this,
+	// injecting a candidate, watching the run pass, and extracting that pass as
+	// corroborating evidence promotes the memory on the strength of a run it
+	// shaped.
+	//
+	// The check is skipped only when there is no promoting episode to judge:
+	// an extraction with no episode has no exposure relationship to assess, and
+	// refusing it would block the ordinary no-episode path rather than a
+	// contaminated one.
+	if promotingEpisode != nil {
+		independent, err := repositories.promotingEpisodeIsIndependent(ctx, artifactID, *promotingEpisode)
+		if err != nil {
+			return "", err
+		}
+		if !independent {
+			return current.Maturity, nil
+		}
 	}
 	transitioned, err := repositories.TransitionMemoryArtifactMaturity(ctx, TransitionMemoryArtifactMaturity{
 		RevisionID: revisionID, From: domain.MaturityStateCandidate, To: domain.MaturityStateValidated,
@@ -1040,13 +1143,23 @@ func (repositories *Repositories) GetMemoryArtifactFactObservationSummary(
 	if !found {
 		return MemoryArtifactFactObservationSummary{}, typedError(ErrNotFound, "get memory artifact fact observation summary", errors.New("memory artifact does not exist"))
 	}
-	lineage, err := repositories.GetMemoryArtifactLineage(ctx, artifactID)
-	if err != nil {
-		return MemoryArtifactFactObservationSummary{}, err
+	// MEM-033: counted here rather than from GetMemoryArtifactLineage, whose
+	// SupportingEpisodes now carries EXPOSURE. This summary is about
+	// observation, so it counts producing episodes; reading the lineage would
+	// silently report how often the artifact was shown to a run instead of how
+	// often a run established it.
+	var producedCount int
+	if err := repositories.database.sql.QueryRowContext(
+		ctx, `SELECT COUNT(*) FROM memory_artifact_supporting_episode WHERE artifact_id = ? AND relation = 'produced'`, artifactID,
+	).Scan(&producedCount); err != nil {
+		return MemoryArtifactFactObservationSummary{}, classify("count memory artifact producing episodes", err)
 	}
 	var lastConfirmedMicros sql.NullInt64
 	if err := repositories.database.sql.QueryRowContext(
-		ctx, `SELECT MAX(recorded_at_unix_micros) FROM memory_artifact_supporting_episode WHERE artifact_id = ?`, artifactID,
+		// MEM-033: PRODUCED only. "Last confirmed" means the last time an
+		// episode OBSERVED this fact. Being shown the fact confirms nothing,
+		// so an exposure row must not refresh the confirmation clock.
+		ctx, `SELECT MAX(recorded_at_unix_micros) FROM memory_artifact_supporting_episode WHERE artifact_id = ? AND relation = 'produced'`, artifactID,
 	).Scan(&lastConfirmedMicros); err != nil {
 		return MemoryArtifactFactObservationSummary{}, classify("get memory artifact last confirmed", err)
 	}
@@ -1059,6 +1172,56 @@ func (repositories *Repositories) GetMemoryArtifactFactObservationSummary(
 	return MemoryArtifactFactObservationSummary{
 		FirstObservedAt:        artifact.CreatedAt,
 		LastConfirmedAt:        lastConfirmed,
-		SupportingEpisodeCount: len(lineage.SupportingEpisodes),
+		SupportingEpisodeCount: producedCount,
 	}, nil
+}
+
+// promotingEpisodeIsIndependent reports whether episodeID may serve as the
+// independent confirmation that promotes artifactID (MEM-033).
+//
+// It defers entirely to domain.ConfirmsMemoryArtifactIndependently, which
+// walks the artifact's evidence family and refuses when the episode appears in
+// any member's exposure set. The lineage index is the project's, because a
+// narrower one would silently answer "independent" for an ancestor it simply
+// did not load -- exactly the failure the domain function's own
+// ErrMemoryArtifactExposureUnknown guard exists to prevent.
+//
+// An exposure the system never recorded is an exposure this cannot see, which
+// is why RecordMemoryArtifactEpisodeExposure has to be called at injection
+// time for this guard to have teeth.
+func (repositories *Repositories) promotingEpisodeIsIndependent(
+	ctx context.Context,
+	artifactID domain.MemoryArtifactID,
+	episodeID domain.EpisodeID,
+) (bool, error) {
+	projectID, found, err := repositories.GetMemoryArtifactProject(ctx, artifactID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, typedError(ErrNotFound, "promoting episode independence", errors.New("memory artifact does not exist"))
+	}
+	index, err := loadMemoryArtifactLineageIndex(ctx, repositories.database.sql, projectID)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := index[artifactID]; !ok {
+		// loadMemoryArtifactLineageIndex is built from the two EDGE tables, so
+		// an artifact with no derived_from and no influenced_by row is absent
+		// from it entirely. Absent is not the same as unexposed: the artifact
+		// can still have been injected into a run. Synthesize its entry from
+		// its own real exposure rather than assuming independence, which is
+		// exactly the "unknown read as none" failure the Known/UnknownReason
+		// pair exists to prevent.
+		episodes, err := listMemoryArtifactSupportingEpisodes(ctx, repositories.database.sql, artifactID)
+		if err != nil {
+			return false, err
+		}
+		index[artifactID] = domain.MemoryArtifactLineage{
+			ArtifactID:              artifactID,
+			SupportingEpisodes:      episodes,
+			SupportingEpisodesKnown: true,
+		}
+	}
+	return domain.ConfirmsMemoryArtifactIndependently(artifactID, index, []domain.EpisodeID{episodeID})
 }

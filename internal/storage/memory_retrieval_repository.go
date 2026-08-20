@@ -42,10 +42,22 @@ const (
 	RetrievalReasonInvalidatedEvidence          MemoryRetrievalDecisionReason = "invalidated-evidence"
 	RetrievalReasonAssuranceBelowRequirement    MemoryRetrievalDecisionReason = "assurance-below-requirement"
 	RetrievalReasonApplicabilityPredicateFailed MemoryRetrievalDecisionReason = "applicability-predicate-failed"
-	RetrievalReasonEligibleAndUsed              MemoryRetrievalDecisionReason = "eligible-and-used"
-	RetrievalReasonEligibleAndAdapted           MemoryRetrievalDecisionReason = "eligible-and-adapted"
-	RetrievalReasonEligibleAndRejectedByAgent   MemoryRetrievalDecisionReason = "eligible-and-rejected-by-agent"
-	RetrievalReasonNoEligibleItem               MemoryRetrievalDecisionReason = "no-eligible-item"
+	// RetrievalReasonMaturityNotAuthorityBearing (MEM-031) is the candidate
+	// whose maturity never earned authority, or can never regain it --
+	// distinct from invalidated-evidence, which names the two states that
+	// lost it. Admitted to the column's CHECK by migration 000056.
+	RetrievalReasonMaturityNotAuthorityBearing MemoryRetrievalDecisionReason = "maturity-not-authority-bearing"
+	// RetrievalReasonAdmissibilityDomainNotCorrectness (MEM-030) is the
+	// candidate whose admissibility domain is spend or navigation: routing
+	// evidence may inform what a run should cost and never whether a program is
+	// right. Nothing is wrong with such a memory and no curation would fix it,
+	// which is why it is not folded into any evidence- or maturity-shaped
+	// reason. Admitted to the column's CHECK by migration 000063.
+	RetrievalReasonAdmissibilityDomainNotCorrectness MemoryRetrievalDecisionReason = "admissibility-domain-not-correctness"
+	RetrievalReasonEligibleAndUsed                   MemoryRetrievalDecisionReason = "eligible-and-used"
+	RetrievalReasonEligibleAndAdapted                MemoryRetrievalDecisionReason = "eligible-and-adapted"
+	RetrievalReasonEligibleAndRejectedByAgent        MemoryRetrievalDecisionReason = "eligible-and-rejected-by-agent"
+	RetrievalReasonNoEligibleItem                    MemoryRetrievalDecisionReason = "no-eligible-item"
 )
 
 // CreateMemoryRetrievalQuery declares one executed retrieval query.

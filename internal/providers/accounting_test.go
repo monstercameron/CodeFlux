@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -272,5 +273,30 @@ func providerAccountingPriceSnapshot(
 		EffectiveAt: time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC),
 		CapturedAt:  time.Date(2026, time.July, 30, 0, 0, 0, 0, time.UTC),
 		Source:      "test fixture",
+	}
+}
+
+// TestProviderSpecificNullRoundTripIsEmpty pins the serialization identity:
+// a nil ProviderSpecific round-trips through JSON as the literal null, every
+// retained prompt-audit capture stores usage that way, and rejecting it
+// killed a live run the first time a replayed turn reached accounting.
+func TestProviderSpecificNullRoundTripIsEmpty(t *testing.T) {
+	categories, err := NormalizeProviderSpecificUsage([]byte("null"))
+	if err != nil || categories != nil {
+		t.Fatalf("JSON null = (%v, %v), want empty and accepted", categories, err)
+	}
+	serialized, err := json.Marshal(Usage{
+		Known: true, Source: UsageSourceProvider, InputTokens: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reloaded Usage
+	if err := json.Unmarshal(serialized, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateUsage(reloaded); err != nil {
+		t.Fatalf("a round-tripped usage with nil provider-specific was "+
+			"rejected: %v", err)
 	}
 }

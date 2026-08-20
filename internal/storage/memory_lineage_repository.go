@@ -74,27 +74,82 @@ func newMemoryArtifactLineageStub(id domain.MemoryArtifactID) domain.MemoryArtif
 // migrations/000027_chronological_episodes.sql's
 // memory_artifact_supporting_episode table and its project-boundary
 // trigger.
-func (repositories *Repositories) RecordMemoryArtifactSupportingEpisode(
+// MemoryArtifactEpisodeRelation says which of the two relations an episode
+// has to a memory artifact (MEM-033). They share a table and are emphatically
+// not the same fact:
+//
+//   - Produced: this episode OBSERVED the fact being extracted. It is
+//     provenance, and it is what discovery reads to answer "what did this
+//     episode establish?".
+//   - Exposed: this artifact was INJECTED into this episode's run. It is
+//     contamination, and it is what domain.ConfirmsMemoryArtifactIndependently
+//     reads to refuse a confirmation from a run that had already been told the
+//     answer.
+//
+// Conflating them makes the independence check unusable, because extraction
+// records the producing episode moments before promotion: every candidate
+// would look exposed to its own promoting episode and nothing could ever be
+// promoted. See migration 000057.
+type MemoryArtifactEpisodeRelation string
+
+const (
+	MemoryArtifactEpisodeProduced MemoryArtifactEpisodeRelation = "produced"
+	MemoryArtifactEpisodeExposed  MemoryArtifactEpisodeRelation = "exposed"
+)
+
+// IsValid reports whether the relation is one of the two declared values.
+func (value MemoryArtifactEpisodeRelation) IsValid() bool {
+	return value == MemoryArtifactEpisodeProduced || value == MemoryArtifactEpisodeExposed
+}
+
+func (repositories *Repositories) recordMemoryArtifactEpisode(
 	ctx context.Context,
 	artifactID domain.MemoryArtifactID,
 	episodeID domain.EpisodeID,
+	relation MemoryArtifactEpisodeRelation,
 ) error {
 	switch {
 	case artifactID.IsZero():
 		return errors.New("memory artifact ID must not be empty")
 	case episodeID.IsZero():
 		return errors.New("episode ID must not be empty")
+	case !relation.IsValid():
+		return errors.New("memory artifact episode relation must be produced or exposed")
 	}
 	_, micros := repositories.timestamp()
 	return repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
 		_, err := transaction.sql.ExecContext(
 			ctx,
-			`INSERT OR IGNORE INTO memory_artifact_supporting_episode (artifact_id, episode_id, recorded_at_unix_micros)
-			 VALUES (?, ?, ?)`,
-			artifactID, episodeID, micros,
+			`INSERT OR IGNORE INTO memory_artifact_supporting_episode (artifact_id, episode_id, relation, recorded_at_unix_micros)
+			 VALUES (?, ?, ?, ?)`,
+			artifactID, episodeID, string(relation), micros,
 		)
 		return repositoryWriteError("record memory artifact supporting episode", err)
 	})
+}
+
+// RecordMemoryArtifactSupportingEpisode records the PRODUCED relation: this
+// episode observed the fact being extracted.
+func (repositories *Repositories) RecordMemoryArtifactSupportingEpisode(
+	ctx context.Context,
+	artifactID domain.MemoryArtifactID,
+	episodeID domain.EpisodeID,
+) error {
+	return repositories.recordMemoryArtifactEpisode(ctx, artifactID, episodeID, MemoryArtifactEpisodeProduced)
+}
+
+// RecordMemoryArtifactEpisodeExposure records the EXPOSED relation: this
+// artifact was injected into this episode's run (MEM-033).
+//
+// It must be called at INJECTION time, not at extraction. An exposure the
+// system never recorded is an exposure ConfirmsMemoryArtifactIndependently
+// cannot see, and a contaminated confirmation it will therefore accept.
+func (repositories *Repositories) RecordMemoryArtifactEpisodeExposure(
+	ctx context.Context,
+	artifactID domain.MemoryArtifactID,
+	episodeID domain.EpisodeID,
+) error {
+	return repositories.recordMemoryArtifactEpisode(ctx, artifactID, episodeID, MemoryArtifactEpisodeExposed)
 }
 
 // RecordMemoryArtifactDerivedFrom declares one semantic-dependency lineage
@@ -200,7 +255,11 @@ func listMemoryArtifactSupportingEpisodes(
 ) ([]domain.EpisodeID, error) {
 	rows, err := queries.QueryContext(
 		ctx,
-		`SELECT episode_id FROM memory_artifact_supporting_episode WHERE artifact_id = ? ORDER BY episode_id`,
+		// MEM-033: EXPOSURE only. domain.MemoryArtifactLineage.SupportingEpisodes
+		// is documented as "every episode that exposed this artifact revision",
+		// and that is the relation independence turns on; a producing episode is
+		// provenance, not contamination.
+		`SELECT episode_id FROM memory_artifact_supporting_episode WHERE artifact_id = ? AND relation = 'exposed' ORDER BY episode_id`,
 		artifactID,
 	)
 	if err != nil {
@@ -333,7 +392,7 @@ func loadMemoryArtifactSupportingEpisodesForIDs(
 	rows, err := queries.QueryContext(
 		ctx,
 		`SELECT artifact_id, episode_id FROM memory_artifact_supporting_episode
-		 WHERE artifact_id IN (`+strings.Join(placeholders, ",")+`)
+		 WHERE relation = 'exposed' AND artifact_id IN (`+strings.Join(placeholders, ",")+`)
 		 ORDER BY artifact_id, episode_id`,
 		args...,
 	)
@@ -594,6 +653,22 @@ func populateMemoryArtifactLineageIndex(
 			entry.InfluencedBy = append(entry.InfluencedBy, ancestorID)
 		}
 		index[artifactID] = entry
+		// MEM-033: the ANCESTOR needs an entry too, even though it may have no
+		// outgoing edge of its own.
+		//
+		// domain.EvidenceFamily walks ancestors, and
+		// ConfirmsMemoryArtifactIndependently then SKIPS any family member the
+		// index does not contain. A leaf ancestor was therefore invisible: its
+		// exposure was never consulted, so a descendant confirmed its own
+		// ancestor's family and nothing noticed -- the exact §31 violation that
+		// function exists to prevent.
+		//
+		// Safe unconditionally: the project-boundary trigger on both edge tables
+		// guarantees an ancestor shares the child's project, so this cannot widen
+		// the index past the project it was asked for.
+		if _, known := index[ancestorID]; !known {
+			index[ancestorID] = newMemoryArtifactLineageStub(ancestorID)
+		}
 	}
 	return classify("load memory artifact lineage index", rows.Err())
 }

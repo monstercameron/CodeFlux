@@ -541,6 +541,10 @@ func StartApplication(
 	); agentErr != nil {
 		return nil, agentErr
 	} else if agent != nil {
+		// A resumed run never comes back through task preflight, so it has no
+		// eligible memory set and would see nothing. Giving it the retrieval
+		// service is what lets it run the pre-work gate for itself.
+		agent.WithRetrieval(retrievalService)
 		application.taskLifecycle.SetAgentExecution(agent)
 		// The settings surface hands a changed configuration to this engine, so
 		// a run started after the change does what the change said rather than

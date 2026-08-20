@@ -488,3 +488,34 @@ func TestDuplicateShapesCollapseToTheMostImportantClass(t *testing.T) {
 			kept[0].Why)
 	}
 }
+
+// TestAnEmptyCaseCorpusIsSatisfiedNotSkipped pins the vacuous verdict. The
+// evidence bundle fails closed on runtime skips of hard gates, so a program
+// whose functions genuinely offer nothing for case synthesis to vary — rung
+// 145's health/readiness server — was unpassable while this stage called its
+// examined-and-empty obligation set a skip.
+func TestAnEmptyCaseCorpusIsSatisfiedNotSkipped(t *testing.T) {
+	worktree := writeWorktree(t, map[string]string{
+		"cmd/thing/main.go": "package main\n\nfunc main() {}\n",
+	})
+	outcome := checkCaseCoverage(worktree)
+	if !outcome.Held || outcome.Skipped {
+		t.Errorf("an examined-and-empty case corpus was not vacuously "+
+			"satisfied: %+v", outcome)
+	}
+}
+
+// TestAnEmptyPropertyObligationSetIsSatisfiedNotSkipped is the property-stage
+// half of the same ruling checkCaseCoverage received: examined-and-empty is a
+// decided vacuous verdict, and a runtime skip on this hard gate failed rung
+// 145's evidence bundle closed.
+func TestAnEmptyPropertyObligationSetIsSatisfiedNotSkipped(t *testing.T) {
+	worktree := writeWorktree(t, map[string]string{
+		"cmd/thing/main.go": "package main\n\nfunc main() {}\n",
+	})
+	outcome := checkPropertyTests(worktree)
+	if !outcome.Held || outcome.Skipped {
+		t.Errorf("an examined-and-empty property obligation set was not "+
+			"vacuously satisfied: %+v", outcome)
+	}
+}

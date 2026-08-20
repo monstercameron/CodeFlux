@@ -33,6 +33,7 @@ func TestRunPreWorkGateRetrievedButRejectedNeverRecordsInfluence(t *testing.T) {
 
 	_, eligibleRevision := mustCreateRepositoryFactArtifact(t, repositories, projectID, repositoryID, "go test ./... (eligible)")
 	mustLinkAssuranceEvidence(t, repositories, projectID, repositoryID, eligibleRevision, domain.AssuranceLevelContractChecked)
+	mustPromoteToValidated(t, repositories, eligibleRevision)
 
 	_, rejectedRevision := mustCreateRepositoryFactArtifact(t, repositories, projectID, repositoryID, "go test ./... (insufficient evidence)")
 	// Deliberately no supporting evidence: achieved assurance defaults to

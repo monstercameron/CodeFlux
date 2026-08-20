@@ -59,6 +59,13 @@ const (
 	// cosine similarity. Per AGENTS.md, this channel alone never confers
 	// eligibility; see EligibilityCandidate and structural_test.go.
 	DiscoveryChannelVectorSimilarity DiscoveryChannel = "vector-similarity"
+	// DiscoveryChannelModelProposed: MEM-037. A model proposed this candidate
+	// from a closed set, which lands in the same typed slot as similarity and
+	// carries the same standing: it may DISCOVER a candidate and establishes
+	// nothing about compatibility, validity, assurance, or permission. Every
+	// proposed candidate runs the unchanged gate sequence, so the blast radius
+	// of the channel is "more candidates evaluated" and nothing else.
+	DiscoveryChannelModelProposed DiscoveryChannel = "model-proposed"
 )
 
 // IsValid reports whether the discovery channel is declared.
@@ -124,6 +131,21 @@ const (
 	// that distinguishes "was retrieved" from "influenced the outcome":
 	// eligibility alone never implies influence.
 	RejectionReasonEligibleAndRejectedByAgent RejectionReason = "eligible-and-rejected-by-agent"
+	// RejectionReasonMaturityNotAuthorityBearing: MEM-031. The candidate's
+	// maturity never earned authority (candidate) or can never regain it
+	// (retired). Deliberately distinct from invalidated-evidence, which
+	// names the two states that LOST authority: a reader of the ledger must
+	// be able to tell "this was quarantined for cause" from "this was never
+	// promoted", because they call for opposite next moves.
+	RejectionReasonMaturityNotAuthorityBearing RejectionReason = "maturity-not-authority-bearing"
+	// RejectionReasonAdmissibilityDomainNotCorrectness: MEM-030. The
+	// candidate's admissibility domain is spend or navigation, and this gate
+	// answers for correctness work only. Deliberately distinct from every
+	// evidence- and maturity-shaped reason: nothing is WRONG with the
+	// candidate, and no curation would fix it -- it is being read by the wrong
+	// consumer, and a reader who cannot tell that apart will try to repair a
+	// memory that is doing its job.
+	RejectionReasonAdmissibilityDomainNotCorrectness RejectionReason = "admissibility-domain-not-correctness"
 	// RejectionReasonNoEligibleItem: the retrieval query produced zero
 	// eligible candidates (mirrors storage's "no-eligible-item"; recording
 	// this fact is M21-076's concern, out of this package's scope, but the
@@ -141,6 +163,8 @@ func (value RejectionReason) IsRejection() bool {
 		RejectionReasonInvalidatedEvidence,
 		RejectionReasonAssuranceBelowRequirement,
 		RejectionReasonApplicabilityPredicateFailed,
+		RejectionReasonMaturityNotAuthorityBearing,
+		RejectionReasonAdmissibilityDomainNotCorrectness,
 		RejectionReasonNoEligibleItem:
 		return true
 	default:

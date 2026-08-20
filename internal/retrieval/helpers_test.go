@@ -121,6 +121,14 @@ func mustCreateRepositoryFactArtifact(
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// MEM-031: a fixture artifact must reach the maturity production gives it.
+	// Runtime-only is the weakest declared level and is what
+	// AchievedAssuranceFromEvidence already returns for zero evidence, so this
+	// makes the artifact promotable without changing any assurance outcome; a
+	// test wanting stronger assurance links more evidence on top, and the
+	// strongest non-invalidated level wins.
+	mustLinkAssuranceEvidence(t, repositories, projectID, repositoryID, revisionID, domain.AssuranceLevelRuntimeOnly)
+	mustPromoteToValidated(t, repositories, revisionID)
 	return artifactID, revisionID
 }
 
@@ -153,6 +161,14 @@ func mustCreateExecutionRecipeArtifact(
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// MEM-031: a fixture artifact must reach the maturity production gives it.
+	// Runtime-only is the weakest declared level and is what
+	// AchievedAssuranceFromEvidence already returns for zero evidence, so this
+	// makes the artifact promotable without changing any assurance outcome; a
+	// test wanting stronger assurance links more evidence on top, and the
+	// strongest non-invalidated level wins.
+	mustLinkAssuranceEvidence(t, repositories, projectID, repositoryID, revisionID, domain.AssuranceLevelRuntimeOnly)
+	mustPromoteToValidated(t, repositories, revisionID)
 	return artifactID, revisionID
 }
 
@@ -190,6 +206,14 @@ func mustCreateExecutableAtomReferenceArtifact(
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// MEM-031: a fixture artifact must reach the maturity production gives it.
+	// Runtime-only is the weakest declared level and is what
+	// AchievedAssuranceFromEvidence already returns for zero evidence, so this
+	// makes the artifact promotable without changing any assurance outcome; a
+	// test wanting stronger assurance links more evidence on top, and the
+	// strongest non-invalidated level wins.
+	mustLinkAssuranceEvidence(t, repositories, projectID, repositoryID, revisionID, domain.AssuranceLevelRuntimeOnly)
+	mustPromoteToValidated(t, repositories, revisionID)
 	return artifactID, revisionID
 }
 
@@ -428,6 +452,36 @@ func mustLinkAssuranceEvidence(
 	}
 	if err := repositories.RecordMemoryArtifactSupportingEvidence(ctx, revisionID, domain.SupportingEvidenceRecord{
 		Evidence: evidence.ID, Source: domain.EvidenceSourceKindAutomatedValidationRun, Strength: domain.EvidenceStrengthCorroborated,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustPromoteToValidated transitions one revision from candidate to validated,
+// the maturity a real extracted fact actually reaches.
+//
+// This exists because of MEM-031. Before the authority-bearing gate, every
+// fixture in this package left its artifacts at `candidate` and every
+// retrieval test still expected them to be eligible -- the tests were encoding
+// the defect. Production does not leave them there:
+// recordExtractedFactEvidenceAndPromote (internal/storage) records corroborated
+// evidence and transitions to validated in the same call.
+//
+// It takes no evidence arguments because mustLinkAssuranceEvidence has already
+// recorded a corroborated, non-self-report link. candidate -> validated is
+// authority-bearing, so TransitionMemoryArtifactMaturity derives its
+// authorityProof from that already-recorded evidence set; calling this without
+// linking evidence first fails the transition rather than silently promoting,
+// which is the behaviour we want a fixture to inherit.
+func mustPromoteToValidated(
+	t *testing.T,
+	repositories *storage.Repositories,
+	revisionID domain.MemoryArtifactRevisionID,
+) {
+	t.Helper()
+	if _, err := repositories.TransitionMemoryArtifactMaturity(context.Background(), storage.TransitionMemoryArtifactMaturity{
+		RevisionID: revisionID, From: domain.MaturityStateCandidate, To: domain.MaturityStateValidated,
+		IdempotencyKey: "promotion-fixture-validate-" + revisionID.String(),
 	}); err != nil {
 		t.Fatal(err)
 	}

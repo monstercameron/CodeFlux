@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -122,7 +127,8 @@ func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) sta
 	sort.Strings(requiredUndeclared)
 	sort.Strings(privateImplementationUndeclared)
 	sort.Strings(disagreements)
-	planningBinding, bindingProblems := planningDeclarationBinding(functions, plan)
+	planningBinding, bindingProblems := planningDeclarationBinding(
+		functions, typeBehaviorUnitBindings(worktree, files), plan)
 	evidence := map[string]any{
 		"contracts":                        contracts,
 		"implementation_agreement_checked": true,
@@ -171,7 +177,68 @@ func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) sta
 		declaredCount, len(contracts)), evidence)
 }
 
-func planningDeclarationBinding(functions []producedFunction, plan *planning.CompiledPlan) (string, []string) {
+// typeDeclarationBinding is one named-type declaration in a production file
+// carrying behavior-unit markers. Types are eligible owners for the same
+// reason atomdoc admits them for //codeflux:atom: a reviewed component like a
+// domain record IS a type, and demanding a function owner forced the model to
+// hang a domain identity on whichever function stood nearest — rung 144 saw
+// fifteen explicit instructions to do exactly that and, reasonably, declined.
+type typeDeclarationBinding struct {
+	File string
+	Name string
+	IDs  []string
+}
+
+// typeBehaviorUnitBindings collects behavior-unit markers from named-type
+// declarations in produced non-test files, reading the same doc-comment
+// groups atomdoc reads (TypeSpec doc first, the enclosing GenDecl's doc for
+// the ordinary single-spec `type X struct` shape).
+func typeBehaviorUnitBindings(worktree string, files []string) []typeDeclarationBinding {
+	var bindings []typeDeclarationBinding
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(
+			token.NewFileSet(), file,
+			mustReadProduced(worktree, file), parser.ParseComments)
+		if err != nil {
+			continue
+		}
+		for _, declaration := range parsed.Decls {
+			generic, isGeneric := declaration.(*ast.GenDecl)
+			if !isGeneric {
+				continue
+			}
+			for _, specification := range generic.Specs {
+				typeSpec, isType := specification.(*ast.TypeSpec)
+				if !isType {
+					continue
+				}
+				doc := typeSpec.Doc
+				if doc == nil && len(generic.Specs) == 1 {
+					doc = generic.Doc
+				}
+				if ids := planningBehaviorUnitMarkers(doc); len(ids) > 0 {
+					bindings = append(bindings, typeDeclarationBinding{
+						File: file, Name: typeSpec.Name.Name, IDs: ids,
+					})
+				}
+			}
+		}
+	}
+	return bindings
+}
+
+func mustReadProduced(worktree, file string) []byte {
+	body, err := os.ReadFile(filepath.Join(worktree, file))
+	if err != nil {
+		return nil
+	}
+	return body
+}
+
+func planningDeclarationBinding(functions []producedFunction, types []typeDeclarationBinding, plan *planning.CompiledPlan) (string, []string) {
 	if plan == nil {
 		return "unbound", nil
 	}
@@ -203,10 +270,27 @@ func planningDeclarationBinding(functions []producedFunction, plan *planning.Com
 			owners[id] = append(owners[id], function.File+":"+function.Name)
 		}
 	}
+	for _, named := range types {
+		for _, id := range named.IDs {
+			if !productionPaths[named.File] {
+				problems = append(problems, "ineligible owner "+named.File+":"+named.Name+" for "+id)
+				continue
+			}
+			if !expected[id] {
+				problems = append(problems, "unknown "+id+" on "+named.Name)
+				continue
+			}
+			owners[id] = append(owners[id], named.File+":"+named.Name)
+		}
+	}
 	for id := range expected {
 		switch len(owners[id]) {
 		case 0:
-			problems = append(problems, "missing "+id)
+			// The repair has to be in the message: a bare "missing" sent
+			// rung 144 back to re-verify markers that were already present.
+			problems = append(problems, "missing "+id+
+				" (place //codeflux:behavior-unit "+id+" in the doc comment of "+
+				"exactly one production function or named-type declaration)")
 		case 1:
 		default:
 			problems = append(problems, "duplicate "+id+" on "+strings.Join(owners[id], ","))

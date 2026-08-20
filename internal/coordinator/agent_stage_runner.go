@@ -2,10 +2,89 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/storage"
 )
+
+// reusableStageRunner consults the immutable stage-evaluation store before a
+// deterministic tree-local verifier runs, and records the verdicts it had to
+// compute, so a later pass over the exact same produced tree reuses the
+// answer instead of re-deriving it (R39-CACHE-002).
+//
+// Only satisfied and skipped verdicts are recorded or reused. A failed
+// verdict is what a repair round exists to change, and re-running it against
+// an unchanged tree is cheap next to the risk the cache carries in the other
+// direction: a transient infrastructure failure persisted under the reusable
+// identity would poison that identity forever (the store refuses body drift
+// as ErrConflict by design). Volatile stages never reach the store — their
+// descriptors say so, and the adapter passes them straight through.
+//
+// The identity deliberately reuses the correction path's manifest and body
+// conventions but carries an empty dependency-result set: inside one
+// scheduler wave the dependencies are being decided concurrently, so their
+// results cannot be part of the key. The two paths therefore keep separate,
+// internally consistent identities rather than aliasing each other.
+func (execution *AgentExecution) reusableStageRunner(
+	runID domain.RunID,
+	tree string,
+	manifest json.RawMessage,
+	run pipeline.Runner,
+) pipeline.Runner {
+	if execution == nil || execution.repositories == nil ||
+		runID.IsZero() || tree == "" || len(manifest) == 0 {
+		return run
+	}
+	return func(runCtx context.Context, stage pipeline.Number) (pipeline.State, string, map[string]any) {
+		descriptor, described := pipeline.DescriptorFor(stage)
+		if !described || descriptor.CachePolicy != pipeline.CacheDeterministicTreeLocal {
+			return run(runCtx, stage)
+		}
+		lookup := storage.RecordPipelineStageEvaluation{
+			RunID: runID, Stage: stage, ProducedTreeSHA256: tree,
+			VerifierID: descriptor.VerifierID, VerifierVersion: descriptor.VerifierVersion,
+			InputManifestJSON:     manifest,
+			DependencyResultsJSON: json.RawMessage(`[]`),
+		}
+		if cached, findErr := execution.repositories.FindPipelineStageEvaluation(runCtx, lookup); findErr == nil {
+			if body, decodeErr := decodeStageEvaluation(cached); decodeErr == nil &&
+				(body.State == pipeline.StateSatisfied || body.State == pipeline.StateSkipped) {
+				if body.Evidence == nil {
+					body.Evidence = map[string]any{}
+				}
+				body.Evidence["stage_evaluation_reused"] = cached.ID
+				return body.State, body.Detail, body.Evidence
+			}
+		}
+		state, detail, evidence := run(runCtx, stage)
+		class := repairFailureClass("")
+		switch state {
+		case pipeline.StateSatisfied:
+			class = repairFailureNone
+		case pipeline.StateSkipped:
+			class = repairFailureNotApplicable
+		}
+		if class != "" {
+			if evidence == nil {
+				evidence = map[string]any{}
+			}
+			if body, marshalErr := json.Marshal(stageEvaluationBody{
+				State: state, Detail: detail, Evidence: evidence, FailureClass: class,
+			}); marshalErr == nil {
+				record := lookup
+				record.BodyJSON = body
+				// Best effort: a conflict means an evidence detail drifted
+				// under the same identity, and the freshly computed verdict is
+				// simply used without being reused later.
+				_, _ = execution.repositories.RecordPipelineStageEvaluation(runCtx, record)
+			}
+		}
+		return state, detail, evidence
+	}
+}
 
 // examineStructureUnconditionalStages is decided regardless of whether the
 // module's suite passes, restricted against pipeline.Requirements to compute
@@ -144,6 +223,20 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 	// than a silently narrowed one.
 	attribution := execution.resolveAttribution(ctx, scope)
 
+	// The reuse identity for this pass (R39-CACHE-002): one tree digest, one
+	// manifest, shared by both scheduler waves below. A fixture without a
+	// bound plan simply runs uncached — reuse is an economy, never a gate.
+	reuseTree := producedTreeDigest(worktree)
+	var reuseManifest json.RawMessage
+	if plan, planErr := execution.repositories.GetCurrentPlanRevision(ctx, scope.taskID); planErr == nil {
+		if encoded, encodeErr := json.Marshal(correctionManifest(scope, plan)); encodeErr == nil {
+			reuseManifest = encoded
+		}
+	}
+	withReuse := func(run pipeline.Runner) pipeline.Runner {
+		return execution.reusableStageRunner(ledger.runID, reuseTree, reuseManifest, run)
+	}
+
 	// Shared across every check below that parses what producedGoFiles' own
 	// git-status view names, so checkAtoms, checkAtomTests, checkMolecules,
 	// and checkAtomDocumentation shell out to `git status` and parse the
@@ -243,7 +336,7 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 	}
 	for _, decision := range pipeline.RunConcurrently(
 		ctx, unconditionalRequirements,
-		pipeline.ResourceClassMap(), unconditionalRun, unconditionalOptions,
+		pipeline.ResourceClassMap(), withReuse(unconditionalRun), unconditionalOptions,
 	) {
 		ledger.recordDecision(ctx, decision)
 	}
@@ -330,7 +423,7 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 	}
 	for _, decision := range pipeline.RunConcurrently(
 		ctx, verifiedRequirements,
-		pipeline.ResourceClassMap(), verifiedGatedRun, verifiedOptions,
+		pipeline.ResourceClassMap(), withReuse(verifiedGatedRun), verifiedOptions,
 	) {
 		ledger.recordDecision(ctx, decision)
 	}

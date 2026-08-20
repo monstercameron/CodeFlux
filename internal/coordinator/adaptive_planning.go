@@ -294,31 +294,6 @@ type semanticRelationAnswer struct {
 	SourceIDs       []string `json:"source_ids"`
 	RelationIDs     []string `json:"relation_ids"`
 }
-type semanticEntityAnswer struct {
-	ID       string `json:"id"`
-	Meaning  string `json:"meaning"`
-	SourceID string `json:"source_id"`
-}
-type semanticTransitionAnswer struct {
-	ID            string   `json:"id"`
-	Reads         []string `json:"reads"`
-	Writes        []string `json:"writes"`
-	Precondition  string   `json:"precondition"`
-	Postcondition string   `json:"postcondition"`
-	SourceID      string   `json:"source_id"`
-}
-type semanticEffectAnswer struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	TargetID string `json:"target_id"`
-	SourceID string `json:"source_id"`
-}
-type semanticInvariantAnswer struct {
-	ID        string `json:"id"`
-	Statement string `json:"statement"`
-	SourceID  string `json:"source_id"`
-}
-
 type architecturePhaseAnswer struct {
 	Components []architectureComponentAnswer `json:"components"`
 }
@@ -387,7 +362,33 @@ func interfacePhaseSchema() *providers.StructuredOutputRequirement {
 }
 
 func interfacePhaseInstruction() string {
-	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+}
+
+// planningRungFloorForAttempt gives rejected planning retries the same
+// stall-then-escalate shape execution gates already have: attempts one and
+// two keep the profile's floor, and each further pair of rejections raises
+// it one rung, clamped to the configured planning ceiling.
+//
+// Rung 144's second run showed the gap this closes: five interface attempts,
+// three rejected identically, every one on the rung the profile chose first,
+// and then a durable pause — with a stronger configured rung never tried.
+// Retrying an unchanged frontier on an unchanged rung after two rejections
+// buys the same answer again; the diagnostic did not move the model, so the
+// floor has to.
+func planningRungFloorForAttempt(settings pipeline.Settings, profileFloor uint8, attempt uint32) uint8 {
+	if attempt <= 2 {
+		return profileFloor
+	}
+	floor := int(profileFloor) + int(attempt-1)/2
+	limit := len(settings.ModelLadder)
+	if ceiling := slices.Index(settings.ModelLadder, settings.PlanningRung); ceiling >= 0 && ceiling+1 < limit {
+		limit = ceiling + 1
+	}
+	if floor > limit {
+		floor = limit
+	}
+	return uint8(floor)
 }
 
 func adaptivePlanningRoute(settings pipeline.Settings, requirement string, floor uint8) (planningRoute, uint8, error) {
@@ -409,7 +410,7 @@ func adaptivePlanningRoute(settings pipeline.Settings, requirement string, floor
 	return route, uint8(wanted + 1), nil
 }
 
-func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.Context, scope agentScope, runID domain.RunID, _ []agentloop.RepositoryContextItem) (string, error) {
+func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.Context, scope agentScope, runID domain.RunID, prework []agentloop.RepositoryContextItem) (string, error) {
 	analysis, err := storage.AnalyzeTaskRequirement(scope.requirement)
 	if err != nil {
 		return "", err
@@ -425,9 +426,9 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 		if err == nil {
 			switch resume.NextPhase {
 			case planning.PhaseSemantics:
-				return execution.runAdaptivePlanningSemanticsPhase(ctx, scope, graphID, resume.Graph)
+				return execution.runAdaptivePlanningSemanticsPhase(ctx, scope, graphID, resume.Graph, prework)
 			case planning.PhaseArchitecture:
-				return execution.runAdaptivePlanningArchitecturePhase(ctx, scope, graphID, resume.Graph)
+				return execution.runAdaptivePlanningArchitecturePhase(ctx, scope, graphID, resume.Graph, prework)
 			case planning.PhaseBehavior:
 				return execution.runAdaptivePlanningBehaviorPhase(ctx, scope, graphID, resume.Graph)
 			case planning.PhaseVerification:
@@ -495,6 +496,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 				})
 				return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, recovery.Graph, interfaceRunOptions{
 					Attempt: recovery.Attempt, RejectedProjection: string(rejected),
+					Prework: prework,
 				})
 			}
 			if recovery.Turn.Phase == planning.PhaseArchitecture {
@@ -564,27 +566,19 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 	if !ok || phase != planning.PhaseInterface {
 		return "", fmt.Errorf("expected interface work, got %q", phase)
 	}
-	return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, frontier, interfaceRunOptions{Attempt: 1})
-}
-
-func interfaceRejectionDiagnostic(requirement string, frontier planning.Graph, reply string) (string, error) {
-	answer, decodeErr := decodeInterfacePhaseAnswer(reply)
-	if decodeErr != nil {
-		return "interface response rejected: " + decodeErr.Error(), nil
-	}
-	answer = normalizeInterfaceUncertainty(requirement, answer)
-	if evidenceErr := validateInterfaceEvidence(requirement, answer); evidenceErr != nil {
-		return "interface response rejected: " + evidenceErr.Error(), nil
-	}
-	if _, semanticErr := applyInterfacePhaseAnswer(frontier, answer); semanticErr != nil {
-		return "interface response rejected: " + semanticErr.Error(), nil
-	}
-	return "", errors.New("retained interface response is no longer rejected by the current policy")
+	return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, frontier, interfaceRunOptions{Attempt: 1, Prework: prework})
 }
 
 type interfaceRunOptions struct {
 	Attempt            uint32
 	RejectedProjection string
+	// Prework carries the run's memory preflight — verified reusable atoms
+	// and planning-surface preventive lessons assembled before the loop.
+	// Dropping it here was the flagship path defeating the project's own
+	// reuse bet: decomposition re-derived function boundaries the registry
+	// already held verified implementations for, and every adaptive run paid
+	// full build cost.
+	Prework []agentloop.RepositoryContextItem
 }
 
 func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, options interfaceRunOptions) (string, error) {
@@ -595,7 +589,8 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	if options.Attempt == 0 {
 		options.Attempt = 1
 	}
-	route, producerRank, err := adaptivePlanningRoute(execution.settings, scope.requirement, frontier.Profile.RouteRiskFloor)
+	route, producerRank, err := adaptivePlanningRoute(execution.settings, scope.requirement,
+		planningRungFloorForAttempt(execution.settings, frontier.Profile.RouteRiskFloor, options.Attempt))
 	if err != nil {
 		return "", err
 	}
@@ -611,6 +606,10 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		contextItems = append(contextItems, agentContextItem("planning/interface-rejected-attempt",
 			"The previous interface proposal was durably rejected. Correct the exact diagnosed defect while preserving every grounded part of the proposal. A green response must satisfy the same general schema and evidence rules. For a counted tuple whose evidence does not name semantic roles, use neutral ordinal input names (first/second value) and leave semantic interpretation unresolved; do not relabel physical slots as source/target.\n"+options.RejectedProjection))
 	}
+	// Prework rides behind the phase contract so the instruction stays the
+	// prompt's opening authority; the preflight informs the inventory, it
+	// does not govern it.
+	contextItems = append(contextItems, options.Prework...)
 	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: interfacePhaseSchema()}
 	preparer, ok := planner.(agentloop.ModelPromptPreparer)
 	if !ok {
@@ -692,8 +691,8 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	return fmt.Sprintf("Adaptive planning partial report: depth revision %d; interface revision %d; %d interface(s), %d unresolved field(s). Paused before program semantics for hostile review.", frontier.Revision, proposed.Revision, len(answer.Interfaces), countUnresolved(answer)), nil
 }
 
-func (execution *AgentExecution) runAdaptivePlanningSemanticsPhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph) (string, error) {
-	return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, frontier, semanticsRunOptions{Attempt: 1})
+func (execution *AgentExecution) runAdaptivePlanningSemanticsPhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, prework []agentloop.RepositoryContextItem) (string, error) {
+	return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, frontier, semanticsRunOptions{Attempt: 1, Prework: prework})
 }
 
 type semanticsRunOptions struct {
@@ -701,6 +700,13 @@ type semanticsRunOptions struct {
 	Attempt            uint32
 	ReviewProjection   string
 	RejectedProjection string
+	// Prework carries the run's memory preflight, for the same reason the
+	// interface phase carries it. Measured against a real run: memory reached
+	// exactly one of the three model-bearing planning phases, so semantics --
+	// which decides what the program MEANS, and is the phase whose rejections
+	// dominated rung 144's planning journal -- proposed relations with no view
+	// of what earlier runs had already established about this repository.
+	Prework []agentloop.RepositoryContextItem
 }
 
 func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, options semanticsRunOptions) (string, error) {
@@ -715,7 +721,8 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	if err != nil {
 		return "", err
 	}
-	route, rank, err := adaptivePlanningRoute(execution.settings, scope.requirement, frontier.Profile.RouteRiskFloor)
+	route, rank, err := adaptivePlanningRoute(execution.settings, scope.requirement,
+		planningRungFloorForAttempt(execution.settings, frontier.Profile.RouteRiskFloor, options.Attempt))
 	if err != nil {
 		return "", err
 	}
@@ -730,6 +737,9 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	if options.RejectedProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/semantics-rejected-attempt", "The previous typed semantics DAG was durably rejected. Correct the exact diagnosed role/dependency defect while preserving valid relations and authenticated source IDs.\n"+options.RejectedProjection))
 	}
+	// Behind the phase contract, so the instruction stays the prompt's opening
+	// authority and the preflight informs the proposal without governing it.
+	contextItems = append(contextItems, options.Prework...)
 	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: semanticsPhaseSchema()}
 	preparer, ok := planner.(agentloop.ModelPromptPreparer)
 	if !ok {
@@ -831,8 +841,8 @@ func (execution *AgentExecution) recoverAdaptivePlanningSemanticsResponse(ctx co
 	return fmt.Sprintf("semantics revision %d recovered from retained response; no provider call was made", proposed.Revision), nil
 }
 
-func (execution *AgentExecution) runAdaptivePlanningArchitecturePhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph) (string, error) {
-	return execution.runAdaptivePlanningArchitecturePhaseWith(ctx, scope, graphID, frontier, architectureRunOptions{Attempt: 1})
+func (execution *AgentExecution) runAdaptivePlanningArchitecturePhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, prework []agentloop.RepositoryContextItem) (string, error) {
+	return execution.runAdaptivePlanningArchitecturePhaseWith(ctx, scope, graphID, frontier, architectureRunOptions{Attempt: 1, Prework: prework})
 }
 
 func (execution *AgentExecution) runAdaptivePlanningBehaviorPhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph) (string, error) {
@@ -1355,6 +1365,11 @@ type architectureRunOptions struct {
 	Attempt            uint32
 	ReviewProjection   string
 	RejectedProjection string
+	// Prework carries the run's memory preflight. Architecture draws the
+	// boundaries a later decomposition is bound by, so a verified reusable atom
+	// the registry already holds is exactly the fact that should shape a
+	// boundary rather than be discovered after one is drawn across it.
+	Prework []agentloop.RepositoryContextItem
 }
 
 func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, options architectureRunOptions) (string, error) {
@@ -1367,7 +1382,8 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 	if err != nil {
 		return "", err
 	}
-	route, rank, err := adaptivePlanningRoute(execution.settings, scope.requirement, frontier.Profile.RouteRiskFloor)
+	route, rank, err := adaptivePlanningRoute(execution.settings, scope.requirement,
+		planningRungFloorForAttempt(execution.settings, frontier.Profile.RouteRiskFloor, options.Attempt))
 	if err != nil {
 		return "", err
 	}
@@ -1385,6 +1401,7 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 	if options.RejectedProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/rejected-architecture-attempt", options.RejectedProjection))
 	}
+	contextItems = append(contextItems, options.Prework...)
 	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: architecturePhaseSchema()}
 	preparer, ok := planner.(agentloop.ModelPromptPreparer)
 	if !ok {
@@ -1852,10 +1869,6 @@ func canonicalizeInterfaceUnresolved(values []interfaceUnresolvedAnswer) ([]inte
 	return result, true
 }
 
-func hasUnresolvedID(values []interfaceUnresolvedAnswer, id string) bool {
-	return slices.ContainsFunc(values, func(value interfaceUnresolvedAnswer) bool { return value.ID == id })
-}
-
 func decodeInterfacePhaseAnswer(raw string) (interfacePhaseAnswer, error) {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -2006,7 +2019,11 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			if input.Literal != "" && !slices.ContainsFunc(input.Evidence, func(fragment string) bool {
 				return interfaceLiteralGrounded(input.Literal, trimEvidenceQuotes(fragment))
 			}) {
-				return fmt.Errorf("input %q literal is not grounded by exact evidence", input.ID)
+				return fmt.Errorf(
+					"input %q literal is not grounded by exact evidence: cite a "+
+						"verbatim requirement fragment that contains the literal "+
+						"as a whole delimited token together with its surrounding "+
+						"words, not the bare literal alone", input.ID)
 			}
 		}
 		for _, output := range surface.Outputs {
@@ -2171,15 +2188,24 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			for _, record := range records {
 				owner := -1
 				for index, output := range stdout {
-					if acceptanceOutputRecordGrounded(record, output) {
+					if acceptanceOutputRecordDiscriminatelyGrounded(record, records, output) {
 						if owner >= 0 {
-							return errors.New("explicit logical output record has ambiguous output ownership")
+							return fmt.Errorf(
+								"acceptance record %q is claimed by both %q and %q; "+
+									"exactly one output's evidence may quote that "+
+									"record's line", record,
+								stdout[owner].ID, output.ID)
 						}
 						owner = index
 					}
 				}
 				if owner < 0 || owned[owner] > 0 {
-					return errors.New("explicit logical outputs were collapsed or are not separately evidence-bound")
+					return fmt.Errorf(
+						"acceptance record %q is not separately evidence-bound: "+
+							"quote exactly this record's own line in the one owning "+
+							"output's evidence — a fragment reproducing the whole "+
+							"expected block matches every record and grounds none",
+						record)
 				}
 				owned[owner]++
 			}
@@ -2322,10 +2348,17 @@ func acceptanceInputCompatible(example acceptanceExample, surface interfaceAnswe
 	return err == nil
 }
 
+// Compiled once. Recompiling inside the clause loop cost a parse per clause
+// per candidate string, which is what SA6000 is for.
+var (
+	stderrClauseSeparators = regexp.MustCompile(`[.!?\r\n]+`)
+	forbidsStderrClause    = regexp.MustCompile(`^(nothing (may|must) be written to standard error|write nothing to (standard error|stderr)|no output (on|to) (standard error|stderr)|(standard error|stderr) must be empty)$`)
+)
+
 func explicitlyForbidsStderr(value string) bool {
-	for _, clause := range regexp.MustCompile(`[.!?\r\n]+`).Split(strings.ToLower(value), -1) {
+	for _, clause := range stderrClauseSeparators.Split(strings.ToLower(value), -1) {
 		clause = strings.TrimSpace(clause)
-		if matched, _ := regexp.MatchString(`^(nothing (may|must) be written to standard error|write nothing to (standard error|stderr)|no output (on|to) (standard error|stderr)|(standard error|stderr) must be empty)$`, clause); matched {
+		if forbidsStderrClause.MatchString(clause) {
 			return true
 		}
 	}
@@ -2887,6 +2920,32 @@ func acceptanceOutputRecordValue(record string, output interfaceOutputAnswer, re
 func acceptanceOutputRecordGrounded(record string, output interfaceOutputAnswer) bool {
 	return slices.ContainsFunc(output.Evidence, func(fragment string) bool {
 		return evidenceContainsExactRecordLine(fragment, record)
+	})
+}
+
+// acceptanceOutputRecordDiscriminatelyGrounded accepts only a fragment that
+// matches this record and no other: a fragment reproducing the whole expected
+// block matches every record, and a claim on everything is a claim on nothing.
+//
+// Rung 144's second run stalled through eight interface attempts — three on
+// the top configured rung — because every output quoted the full acceptance
+// block, the undiscriminating match made every record read as owned by five
+// outputs at once, and the diagnostic named the symptom without the repair.
+// Discriminating grounding turns that shape into the unowned-record error
+// instead, whose message says exactly what to quote.
+func acceptanceOutputRecordDiscriminatelyGrounded(
+	record string, records []string, output interfaceOutputAnswer,
+) bool {
+	return slices.ContainsFunc(output.Evidence, func(fragment string) bool {
+		if !evidenceContainsExactRecordLine(fragment, record) {
+			return false
+		}
+		for _, other := range records {
+			if other != record && evidenceContainsExactRecordLine(fragment, other) {
+				return false
+			}
+		}
+		return true
 	})
 }
 

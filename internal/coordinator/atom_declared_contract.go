@@ -54,12 +54,14 @@ func declaredContracts(
 		}
 		candidates, locateErr := atomdoc.LocateAtomDeclarationCandidates(fileSet, tree)
 		if locateErr != nil {
-			// A directive present but not attached to a supported
-			// declaration is an authoring error, not a fact about any one
-			// atom's contract, and it names no identifier to record a
-			// Document against. It is left for the doc-authoring checks this
-			// ticket does not own; here it is simply not a contract.
-			continue
+			// A detached directive is an authoring error about itself. The
+			// correctly attached candidates in the same file still carry
+			// their contracts — dropping them here made the gate demand
+			// schemas that already existed — and the failure message names
+			// the actual repair: reattach or remove the floating marker.
+			invalid = append(invalid, file+": "+locateErr.Error()+
+				" (reattach the floating "+atomdoc.AtomDirectiveMarker+
+				" marker to its declaration's doc comment, or remove it)")
 		}
 		for _, candidate := range candidates {
 			parsed, parseCommentErr := atomdoc.ParseAtomDocumentationComment(candidate)

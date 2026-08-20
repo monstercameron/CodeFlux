@@ -1,0 +1,120 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+// THROWAWAY generator. Writes a human-readable memory report.
+func TestWriteMemoryReport(t *testing.T) {
+	path := strings.TrimSpace(os.Getenv("REPORT_DB"))
+	out := strings.TrimSpace(os.Getenv("REPORT_OUT"))
+	if path == "" || out == "" {
+		t.Skip("set REPORT_DB and REPORT_OUT")
+	}
+	handle, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	ctx := t.Context()
+	var b strings.Builder
+
+	b.WriteString("# CodeFlux memory report\n\n")
+	b.WriteString("Generated from `" + path + "`.\n\n")
+
+	b.WriteString("## Is memory being used?\n\n")
+	b.WriteString("| signal | count | what a non-zero means |\n|---|---|---|\n")
+	for _, q := range [][3]string{
+		{"episodes", `SELECT count(*) FROM episodes`, "runs that opened a memory episode"},
+		{"memory artifacts", `SELECT count(*) FROM memory_artifacts`, "facts the system holds"},
+		{"— authority-bearing", `SELECT count(*) FROM memory_artifacts WHERE kind != 'observation-hypothesis'`, "facts retrieval is allowed to use"},
+		{"validated revisions", `SELECT count(*) FROM memory_artifact_revisions WHERE maturity='validated'`, "facts that earned authority"},
+		{"retrieval queries", `SELECT count(*) FROM memory_retrieval_queries`, "times the pre-work gate ran"},
+		{"retrieval candidates", `SELECT count(*) FROM memory_retrieval_candidates`, "facts discovery found"},
+		{"retrieval decisions", `SELECT count(*) FROM memory_retrieval_decisions`, "facts the gate ruled on"},
+		{"retrieval fallbacks", `SELECT count(*) FROM memory_retrieval_fallbacks`, "times retrieval found nothing"},
+		{"injection exposures", `SELECT count(*) FROM memory_injection_exposure_events`, "facts actually shown to a model"},
+		{"episode exposures", `SELECT count(*) FROM memory_artifact_supporting_episode`, "facts an episode was shown"},
+		{"influence events", `SELECT count(*) FROM episode_memory_influence_events`, "facts a run acted on"},
+		{"descent events", `SELECT count(*) FROM memory_descent_events`, "times a run asked for more detail"},
+		{"contradictions", `SELECT count(*) FROM memory_contradictions`, "facts under dispute"},
+		{"promotion attempts", `SELECT count(*) FROM memory_hypothesis_promotion_attempts`, "times the ladder ran"},
+	} {
+		var count int
+		if err := handle.QueryRowContext(ctx, q[1]).Scan(&count); err != nil {
+			fmt.Fprintf(&b, "| %s | (table absent) | %s |\n", q[0], q[2])
+			continue
+		}
+		fmt.Fprintf(&b, "| %s | **%d** | %s |\n", q[0], count, q[2])
+	}
+
+	b.WriteString("\n## By kind and maturity\n\n| kind | maturity | count |\n|---|---|---|\n")
+	rows, err := handle.QueryContext(ctx,
+		`SELECT kind, maturity, count(*) FROM memory_artifact_revisions
+		 GROUP BY kind, maturity ORDER BY kind, maturity`)
+	if err == nil {
+		for rows.Next() {
+			var kind, maturity string
+			var count int
+			_ = rows.Scan(&kind, &maturity, &count)
+			fmt.Fprintf(&b, "| %s | %s | %d |\n", kind, maturity, count)
+		}
+		rows.Close()
+	}
+
+	b.WriteString("\n## Every fact\n\n")
+	facts, err := handle.QueryContext(ctx,
+		`SELECT kind, maturity, content_json FROM memory_artifact_revisions
+		 ORDER BY kind DESC, created_at_unix_micros`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct{ kind, maturity, text string }
+	var all []row
+	for facts.Next() {
+		var kind, maturity, raw string
+		_ = facts.Scan(&kind, &maturity, &raw)
+		all = append(all, row{kind, maturity, renderFact(kind, raw)})
+	}
+	facts.Close()
+	sort.SliceStable(all, func(i, j int) bool { return all[i].kind > all[j].kind })
+	for index, entry := range all {
+		fmt.Fprintf(&b, "%d. **%s** · `%s`\n\n    %s\n\n",
+			index+1, entry.kind, entry.maturity, entry.text)
+	}
+
+	if err := os.WriteFile(out, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("wrote %s (%d bytes)", out, b.Len())
+}
+
+func renderFact(kind, raw string) string {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return "(undecodable)"
+	}
+	switch kind {
+	case "reviewed-command":
+		inner, _ := payload["reviewed_command"].(map[string]any)
+		argv, _ := inner["argv"].([]any)
+		parts := make([]string, 0, len(argv))
+		for _, a := range argv {
+			parts = append(parts, fmt.Sprint(a))
+		}
+		return fmt.Sprintf("purpose `%v` — `$ %s`", inner["purpose"], strings.Join(parts, " "))
+	case "observation-hypothesis":
+		inner, _ := payload["observation_hypothesis"].(map[string]any)
+		return fmt.Sprint(inner["statement"])
+	default:
+		return raw
+	}
+}

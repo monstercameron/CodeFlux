@@ -159,6 +159,9 @@ const (
 	MsgMemoryKindExecutionRecipe               MessageID = "memory-inspector.kind.execution-recipe"
 	MsgMemoryKindExecutableAtomReference       MessageID = "memory-inspector.kind.executable-atom-reference"
 	MsgMemoryKindObservationHypothesis         MessageID = "memory-inspector.kind.observation-hypothesis"
+	MsgMemoryKindMechanicalRule                MessageID = "memory-inspector.kind.mechanical-rule"
+	MsgMemoryKindRoutingEvidence               MessageID = "memory-inspector.kind.routing-evidence"
+	MsgMemoryKindAdvisoryPattern               MessageID = "memory-inspector.kind.advisory-pattern"
 	MsgMemoryMaturityCandidate                 MessageID = "memory-inspector.maturity.candidate"
 	MsgMemoryMaturityValidated                 MessageID = "memory-inspector.maturity.validated"
 	MsgMemoryMaturityPreferredForExperiment    MessageID = "memory-inspector.maturity.preferred-for-experiment"
@@ -431,6 +434,9 @@ var englishEntries = []Entry{
 	{ID: MsgMemoryKindExecutionRecipe, Text: "Execution recipe"},
 	{ID: MsgMemoryKindExecutableAtomReference, Text: "Executable atom reference"},
 	{ID: MsgMemoryKindObservationHypothesis, Text: "Observation or hypothesis"},
+	{ID: MsgMemoryKindMechanicalRule, Text: "Mechanical rule"},
+	{ID: MsgMemoryKindRoutingEvidence, Text: "Routing evidence"},
+	{ID: MsgMemoryKindAdvisoryPattern, Text: "Advisory pattern"},
 	{ID: MsgMemoryMaturityCandidate, Text: "Candidate"},
 	{ID: MsgMemoryMaturityValidated, Text: "Validated"},
 	{ID: MsgMemoryMaturityPreferredForExperiment, Text: "Preferred for experiment"},

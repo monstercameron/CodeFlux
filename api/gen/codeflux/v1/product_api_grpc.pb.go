@@ -2417,8 +2417,13 @@ var PipelineStageService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	MemoryService_ListMemoryArtifacts_FullMethodName = "/codeflux.v1.MemoryService/ListMemoryArtifacts"
-	MemoryService_GetMemoryArtifact_FullMethodName   = "/codeflux.v1.MemoryService/GetMemoryArtifact"
+	MemoryService_ListMemoryArtifacts_FullMethodName           = "/codeflux.v1.MemoryService/ListMemoryArtifacts"
+	MemoryService_GetMemoryArtifact_FullMethodName             = "/codeflux.v1.MemoryService/GetMemoryArtifact"
+	MemoryService_QuarantineMemoryArtifact_FullMethodName      = "/codeflux.v1.MemoryService/QuarantineMemoryArtifact"
+	MemoryService_RetireMemoryArtifact_FullMethodName          = "/codeflux.v1.MemoryService/RetireMemoryArtifact"
+	MemoryService_CorrectMemoryArtifact_FullMethodName         = "/codeflux.v1.MemoryService/CorrectMemoryArtifact"
+	MemoryService_PreviewMemoryArtifactDeletion_FullMethodName = "/codeflux.v1.MemoryService/PreviewMemoryArtifactDeletion"
+	MemoryService_DeleteMemoryArtifact_FullMethodName          = "/codeflux.v1.MemoryService/DeleteMemoryArtifact"
 )
 
 // MemoryServiceClient is the client API for MemoryService service.
@@ -2434,6 +2439,20 @@ const (
 type MemoryServiceClient interface {
 	ListMemoryArtifacts(ctx context.Context, in *ListMemoryArtifactsRequest, opts ...grpc.CallOption) (*ListMemoryArtifactsResponse, error)
 	GetMemoryArtifact(ctx context.Context, in *GetMemoryArtifactRequest, opts ...grpc.CallOption) (*GetMemoryArtifactResponse, error)
+	// Curation (MEM-035). Auto-promotion mints a synthetic validation and moves
+	// candidate to validated in one call, so a wrong fact promotes itself; these
+	// five are how a person overrules it. Every one carries an approval identity
+	// naming the PERSON -- a model overruling extraction is just extraction with
+	// extra steps -- and every one writes an audit row.
+	//
+	// Reads stay read-only. These are writes, and they are separated from the
+	// read RPCs above so a caller granted read access is not thereby granted the
+	// ability to delete a project's memory.
+	QuarantineMemoryArtifact(ctx context.Context, in *QuarantineMemoryArtifactRequest, opts ...grpc.CallOption) (*QuarantineMemoryArtifactResponse, error)
+	RetireMemoryArtifact(ctx context.Context, in *RetireMemoryArtifactRequest, opts ...grpc.CallOption) (*RetireMemoryArtifactResponse, error)
+	CorrectMemoryArtifact(ctx context.Context, in *CorrectMemoryArtifactRequest, opts ...grpc.CallOption) (*CorrectMemoryArtifactResponse, error)
+	PreviewMemoryArtifactDeletion(ctx context.Context, in *PreviewMemoryArtifactDeletionRequest, opts ...grpc.CallOption) (*PreviewMemoryArtifactDeletionResponse, error)
+	DeleteMemoryArtifact(ctx context.Context, in *DeleteMemoryArtifactRequest, opts ...grpc.CallOption) (*DeleteMemoryArtifactResponse, error)
 }
 
 type memoryServiceClient struct {
@@ -2464,6 +2483,56 @@ func (c *memoryServiceClient) GetMemoryArtifact(ctx context.Context, in *GetMemo
 	return out, nil
 }
 
+func (c *memoryServiceClient) QuarantineMemoryArtifact(ctx context.Context, in *QuarantineMemoryArtifactRequest, opts ...grpc.CallOption) (*QuarantineMemoryArtifactResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QuarantineMemoryArtifactResponse)
+	err := c.cc.Invoke(ctx, MemoryService_QuarantineMemoryArtifact_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *memoryServiceClient) RetireMemoryArtifact(ctx context.Context, in *RetireMemoryArtifactRequest, opts ...grpc.CallOption) (*RetireMemoryArtifactResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetireMemoryArtifactResponse)
+	err := c.cc.Invoke(ctx, MemoryService_RetireMemoryArtifact_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *memoryServiceClient) CorrectMemoryArtifact(ctx context.Context, in *CorrectMemoryArtifactRequest, opts ...grpc.CallOption) (*CorrectMemoryArtifactResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CorrectMemoryArtifactResponse)
+	err := c.cc.Invoke(ctx, MemoryService_CorrectMemoryArtifact_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *memoryServiceClient) PreviewMemoryArtifactDeletion(ctx context.Context, in *PreviewMemoryArtifactDeletionRequest, opts ...grpc.CallOption) (*PreviewMemoryArtifactDeletionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PreviewMemoryArtifactDeletionResponse)
+	err := c.cc.Invoke(ctx, MemoryService_PreviewMemoryArtifactDeletion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *memoryServiceClient) DeleteMemoryArtifact(ctx context.Context, in *DeleteMemoryArtifactRequest, opts ...grpc.CallOption) (*DeleteMemoryArtifactResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteMemoryArtifactResponse)
+	err := c.cc.Invoke(ctx, MemoryService_DeleteMemoryArtifact_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MemoryServiceServer is the server API for MemoryService service.
 // All implementations must embed UnimplementedMemoryServiceServer
 // for forward compatibility.
@@ -2477,6 +2546,20 @@ func (c *memoryServiceClient) GetMemoryArtifact(ctx context.Context, in *GetMemo
 type MemoryServiceServer interface {
 	ListMemoryArtifacts(context.Context, *ListMemoryArtifactsRequest) (*ListMemoryArtifactsResponse, error)
 	GetMemoryArtifact(context.Context, *GetMemoryArtifactRequest) (*GetMemoryArtifactResponse, error)
+	// Curation (MEM-035). Auto-promotion mints a synthetic validation and moves
+	// candidate to validated in one call, so a wrong fact promotes itself; these
+	// five are how a person overrules it. Every one carries an approval identity
+	// naming the PERSON -- a model overruling extraction is just extraction with
+	// extra steps -- and every one writes an audit row.
+	//
+	// Reads stay read-only. These are writes, and they are separated from the
+	// read RPCs above so a caller granted read access is not thereby granted the
+	// ability to delete a project's memory.
+	QuarantineMemoryArtifact(context.Context, *QuarantineMemoryArtifactRequest) (*QuarantineMemoryArtifactResponse, error)
+	RetireMemoryArtifact(context.Context, *RetireMemoryArtifactRequest) (*RetireMemoryArtifactResponse, error)
+	CorrectMemoryArtifact(context.Context, *CorrectMemoryArtifactRequest) (*CorrectMemoryArtifactResponse, error)
+	PreviewMemoryArtifactDeletion(context.Context, *PreviewMemoryArtifactDeletionRequest) (*PreviewMemoryArtifactDeletionResponse, error)
+	DeleteMemoryArtifact(context.Context, *DeleteMemoryArtifactRequest) (*DeleteMemoryArtifactResponse, error)
 	mustEmbedUnimplementedMemoryServiceServer()
 }
 
@@ -2492,6 +2575,21 @@ func (UnimplementedMemoryServiceServer) ListMemoryArtifacts(context.Context, *Li
 }
 func (UnimplementedMemoryServiceServer) GetMemoryArtifact(context.Context, *GetMemoryArtifactRequest) (*GetMemoryArtifactResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMemoryArtifact not implemented")
+}
+func (UnimplementedMemoryServiceServer) QuarantineMemoryArtifact(context.Context, *QuarantineMemoryArtifactRequest) (*QuarantineMemoryArtifactResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method QuarantineMemoryArtifact not implemented")
+}
+func (UnimplementedMemoryServiceServer) RetireMemoryArtifact(context.Context, *RetireMemoryArtifactRequest) (*RetireMemoryArtifactResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetireMemoryArtifact not implemented")
+}
+func (UnimplementedMemoryServiceServer) CorrectMemoryArtifact(context.Context, *CorrectMemoryArtifactRequest) (*CorrectMemoryArtifactResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CorrectMemoryArtifact not implemented")
+}
+func (UnimplementedMemoryServiceServer) PreviewMemoryArtifactDeletion(context.Context, *PreviewMemoryArtifactDeletionRequest) (*PreviewMemoryArtifactDeletionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewMemoryArtifactDeletion not implemented")
+}
+func (UnimplementedMemoryServiceServer) DeleteMemoryArtifact(context.Context, *DeleteMemoryArtifactRequest) (*DeleteMemoryArtifactResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteMemoryArtifact not implemented")
 }
 func (UnimplementedMemoryServiceServer) mustEmbedUnimplementedMemoryServiceServer() {}
 func (UnimplementedMemoryServiceServer) testEmbeddedByValue()                       {}
@@ -2550,6 +2648,96 @@ func _MemoryService_GetMemoryArtifact_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MemoryService_QuarantineMemoryArtifact_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QuarantineMemoryArtifactRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).QuarantineMemoryArtifact(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_QuarantineMemoryArtifact_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).QuarantineMemoryArtifact(ctx, req.(*QuarantineMemoryArtifactRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MemoryService_RetireMemoryArtifact_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetireMemoryArtifactRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).RetireMemoryArtifact(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_RetireMemoryArtifact_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).RetireMemoryArtifact(ctx, req.(*RetireMemoryArtifactRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MemoryService_CorrectMemoryArtifact_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CorrectMemoryArtifactRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).CorrectMemoryArtifact(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_CorrectMemoryArtifact_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).CorrectMemoryArtifact(ctx, req.(*CorrectMemoryArtifactRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MemoryService_PreviewMemoryArtifactDeletion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewMemoryArtifactDeletionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).PreviewMemoryArtifactDeletion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_PreviewMemoryArtifactDeletion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).PreviewMemoryArtifactDeletion(ctx, req.(*PreviewMemoryArtifactDeletionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MemoryService_DeleteMemoryArtifact_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteMemoryArtifactRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MemoryServiceServer).DeleteMemoryArtifact(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MemoryService_DeleteMemoryArtifact_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MemoryServiceServer).DeleteMemoryArtifact(ctx, req.(*DeleteMemoryArtifactRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MemoryService_ServiceDesc is the grpc.ServiceDesc for MemoryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2564,6 +2752,26 @@ var MemoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMemoryArtifact",
 			Handler:    _MemoryService_GetMemoryArtifact_Handler,
+		},
+		{
+			MethodName: "QuarantineMemoryArtifact",
+			Handler:    _MemoryService_QuarantineMemoryArtifact_Handler,
+		},
+		{
+			MethodName: "RetireMemoryArtifact",
+			Handler:    _MemoryService_RetireMemoryArtifact_Handler,
+		},
+		{
+			MethodName: "CorrectMemoryArtifact",
+			Handler:    _MemoryService_CorrectMemoryArtifact_Handler,
+		},
+		{
+			MethodName: "PreviewMemoryArtifactDeletion",
+			Handler:    _MemoryService_PreviewMemoryArtifactDeletion_Handler,
+		},
+		{
+			MethodName: "DeleteMemoryArtifact",
+			Handler:    _MemoryService_DeleteMemoryArtifact_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

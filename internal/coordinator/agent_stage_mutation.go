@@ -117,10 +117,20 @@ func discoverASTMutationCandidates(
 		return nil
 	}
 	fileSet := token.NewFileSet()
-	parsed, err := parser.ParseFile(fileSet, file, source, 0)
+	parsed, err := parser.ParseFile(fileSet, file, source, parser.ParseComments)
 	if err != nil {
 		return nil
 	}
+	// The same claim the coverage gate already honors. A branch under a
+	// reasoned codeflux:unreachable directive is one no test can drive, and a
+	// mutant whose only behavioral divergence lives inside that branch cannot
+	// be killed by any test either — rung 145 planted three mutants in the
+	// condition of an exempted shutdown-error branch and demanded tests for a
+	// state the run had already claimed, with a reviewable reason, cannot
+	// occur. One gate honoring the claim and another punishing it is the
+	// contradiction; the claim stays reviewer-visible either way.
+	exempted := map[string]map[int]bool{}
+	markUnreachableDirectives(exempted, file, fileSet, parsed)
 	var candidates []astMutationCandidate
 	for _, declaration := range parsed.Decls {
 		function, ok := declaration.(*ast.FuncDecl)
@@ -141,6 +151,15 @@ func discoverASTMutationCandidates(
 			if !attribution.TouchesLine(file, position.Line) {
 				return true
 			}
+			equivalentReason := equivalentBoundaryMutation(function.Body, binary)
+			if equivalentReason == "" && exempted[file][position.Line] {
+				// `exempted` now holds only PROVEN claims -- markUnreachable
+				// Directives refuses the rest -- so this says the language
+				// establishes the branch cannot run, not that the model said so.
+				equivalentReason = "the expression sits inside a branch the " +
+					"language itself makes unreachable, so no test can drive " +
+					"the operand state that distinguishes the mutant"
+			}
 			candidates = append(candidates, astMutationCandidate{
 				File: file, Function: function.Name.Name,
 				Line: position.Line, Offset: position.Offset,
@@ -148,7 +167,7 @@ func discoverASTMutationCandidates(
 				Original: sourceLineAt(source, position.Offset),
 				Mutated: mutatedSourceLineAt(
 					source, position.Offset, binary.Op.String(), rule.To.String()),
-				EquivalentReason: equivalentBoundaryMutation(function.Body, binary),
+				EquivalentReason: equivalentReason,
 			})
 			return true
 		})
@@ -609,6 +628,7 @@ func (execution *AgentExecution) checkMutations(
 
 	applied, caught, discardedUncompilable, evaluated := 0, 0, 0, 0
 	var survivors []string
+	var survivorSites []string
 	for _, candidate := range sample {
 		evaluated++
 		path := filepath.Join(worktree, candidate.File)
@@ -638,6 +658,8 @@ func (execution *AgentExecution) checkMutations(
 		if execution.suiteRejectsWithin(ctx, worktree, suiteBudget) {
 			caught++
 		} else {
+			survivorSites = append(survivorSites,
+				fmt.Sprintf("%s:%d", candidate.File, candidate.Line))
 			survivors = append(survivors, fmt.Sprintf(
 				"%s:%d in %s: %s; original `%s`; mutant `%s`",
 				candidate.File, candidate.Line, candidate.Function, candidate.Why,
@@ -700,6 +722,7 @@ func (execution *AgentExecution) checkMutations(
 	}
 	score := float64(caught) / float64(applied) * 100
 	evidenceBase["score_percent"] = score
+	evidenceBase["survivor_sites"] = survivorSites
 	evidenceBase["survivors"] = survivors
 	evidenceBase["behaviorally_distinct_survivors"] = survivors
 	evidenceBase["survivor_policy"] = "mechanically equivalent candidates leave the denominator; remaining viable survivors are behavioral obligations"
@@ -709,10 +732,21 @@ func (execution *AgentExecution) checkMutations(
 	// behavior obligation and must be killed or separately classified before
 	// the implementation is ready for review.
 	if score < threshold || len(survivors) > 0 {
-		return broke(fmt.Sprintf(
+		detail := fmt.Sprintf(
 			"the tests caught %d of %d deliberate defects (%.0f%%; threshold %.0f%%); "+
 				"%d behaviorally distinct candidate(s) remain unresolved: %s",
-			caught, applied, score, threshold, len(survivors), strings.Join(survivors, "; ")), evidenceBase)
+			caught, applied, score, threshold, len(survivors), strings.Join(survivors, "; "))
+		// A MUTANT IN AN UNDRIVABLE BRANCH CANNOT BE KILLED, and telling a run
+		// to write a test for one is the same impossible ask the coverage gate
+		// used to make. Rung 145 met it four runs running: the survivors sit in
+		// `server.Shutdown`'s error branch, and `server` is constructed inside
+		// the function, so no test can make it fail. Naming the structural
+		// block turns "kill this mutant" into "inject the capability first".
+		if advice := uncoverableCapabilityAdvice(worktree, survivorSites); advice != "" {
+			detail += ". " + advice
+			evidenceBase["uncoverable_capability_advice"] = advice
+		}
+		return broke(detail, evidenceBase)
 	}
 	return held(fmt.Sprintf(
 		"the tests caught %d of %d viable deliberate defects (%.0f%%), meeting "+

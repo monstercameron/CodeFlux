@@ -54,6 +54,12 @@ type EligibilityCandidate struct {
 	// value read off documentation.
 	Maturity                    domain.MaturityState
 	SupportingEvidenceAssurance []domain.AssuranceLevel
+
+	// AdmissibilityDomain is what this candidate's evidence can decide,
+	// checked by EvaluateCorrectnessAdmissibility (MEM-030). It is read from
+	// the artifact's stored grain, never inferred here: the column is the
+	// authority, and MemoryGrainForKind is only the default it was born with.
+	AdmissibilityDomain domain.MemoryAdmissibilityDomain
 }
 
 // NamedGateOutcome pairs one gate's name with its GateOutcome, for the full
@@ -78,7 +84,8 @@ type EligibilityDecision struct {
 
 // EvaluateEligibility runs every required gate against candidate, in the
 // fixed order M21-136 declares -- project, compatibility (toolchain then
-// dependency), applicability, evidence, assurance -- and returns the
+// dependency), applicability, evidence, assurance -- followed by MEM-031's
+// authority-bearing gate, and returns the
 // aggregate decision (M21-136: "Require project, compatibility,
 // applicability, evidence, and assurance gates to run AFTER candidate
 // discovery. Discovery and eligibility are different phases and must not be
@@ -146,7 +153,21 @@ func EvaluateEligibility(candidate EligibilityCandidate, boundary domain.MemoryQ
 	}
 	assurance = record("assurance-below-requirement", assurance)
 
-	for _, outcome := range []GateOutcome{project, toolchain, dependency, applicability, evidence, assurance} {
+	authority, err := EvaluateAuthorityBearing(candidate.Maturity)
+	if err != nil {
+		return EligibilityDecision{}, err
+	}
+	authority = record("authority-bearing", authority)
+
+	admissibility, err := EvaluateCorrectnessAdmissibility(candidate.AdmissibilityDomain)
+	if err != nil {
+		return EligibilityDecision{}, err
+	}
+	admissibility = record("correctness-admissibility", admissibility)
+
+	for _, outcome := range []GateOutcome{
+		project, toolchain, dependency, applicability, evidence, assurance, authority, admissibility,
+	} {
 		if !outcome.Eligible {
 			return EligibilityDecision{Eligible: false, Reason: outcome.Reason, Detail: outcome.Detail, GateResults: trace}, nil
 		}

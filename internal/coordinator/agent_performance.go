@@ -204,7 +204,22 @@ type performanceBenchmarkRequirement struct {
 	Sizes    []int
 }
 
-var benchmarkLine = regexp.MustCompile(`(?m)^Benchmark([^/\s]+)/([^\s]+)\s+\d+\s+([0-9.]+)\s+ns/op\s+([0-9.]+)\s+B/op`)
+// benchmarkLine reads one Go sub-benchmark result line.
+//
+// THE THROUGHPUT COLUMN IS OPTIONAL AND IT IS WHY THIS EXISTS. A benchmark that
+// calls b.SetBytes makes Go print an extra "161.24 MB/s" column between ns/op
+// and B/op:
+//
+//	BenchmarkWrite/1-18   10000999   6.202 ns/op   161.24 MB/s   3 B/op   0 allocs/op
+//
+// The original pattern required B/op to follow ns/op immediately, so every line
+// from such a benchmark failed to parse and the stage reported "no empirical
+// samples were parsed; complexity remains unmeasured" -- with the benchmarks
+// present, correct, and passing. Measured on rung 144, where that verdict
+// blocked non-functional, human-acceptance, and deliver, and left the task
+// paused after 65 attempts having produced a program that compiled, tested
+// green, and matched its acceptance example.
+var benchmarkLine = regexp.MustCompile(`(?m)^Benchmark([^/\s]+)/([^\s]+)\s+\d+\s+([0-9.]+)\s+ns/op\s+(?:[0-9.]+\s+\S+/s\s+)?([0-9.]+)\s+B/op`)
 
 func parsePerformanceBenchmarks(output, packageName string) []benchmarkSample {
 	var samples []benchmarkSample

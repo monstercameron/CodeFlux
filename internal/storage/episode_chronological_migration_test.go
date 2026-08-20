@@ -131,7 +131,13 @@ func TestChronologicalEpisodesBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	artifact := createMemoryArtifactFixture(t, repositories, projectID, repositoryID, 5210)
+	// MEM-033: record BOTH relations, so backup/restore is proven to round-trip
+	// the relation column rather than only the pair. Restoring one relation as
+	// the other would be invisible to a test that wrote just one.
 	if err := repositories.RecordMemoryArtifactSupportingEpisode(ctx, artifact, episode.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repositories.RecordMemoryArtifactEpisodeExposure(ctx, artifact, episode.ID); err != nil {
 		t.Fatal(err)
 	}
 	firstOverlay, err := repositories.RecordEpisodeInvalidationOverlay(ctx, RecordEpisodeInvalidationOverlay{
@@ -189,7 +195,16 @@ func TestChronologicalEpisodesBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The lineage read is exposure-only (MEM-033).
 	if !restoredLineage.SupportingEpisodesKnown || len(restoredLineage.SupportingEpisodes) != 1 || restoredLineage.SupportingEpisodes[0] != episode.ID {
-		t.Fatalf("restored supporting episodes = %#v", restoredLineage)
+		t.Fatalf("restored exposure = %#v", restoredLineage)
+	}
+	// And the produced relation survived too, read through its own path.
+	restoredProduced, err := repositories.ListMemoryArtifactsSupportedByEpisode(ctx, episode.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restoredProduced) != 1 || restoredProduced[0] != artifact {
+		t.Fatalf("restored provenance = %v, want exactly the produced artifact", restoredProduced)
 	}
 }

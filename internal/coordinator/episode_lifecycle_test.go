@@ -608,17 +608,23 @@ func TestMEM008_ExtractDeterministicFactsAtEpisodeCloseExtractsRepositoryConvent
 	}
 }
 
-// TestMEM006_ExtractDeterministicFactsAtEpisodeCloseRefusesAnUnacceptedEpisode
-// is the discriminating half of the Accepted-only gate: the SAME
-// attributable, passing CheckBuild check as the positive test above, but
-// the episode closes Rejected. The storage-layer extractor itself does not
-// filter by outcome (only by domain.EpisodeStatusClosed -- proven by
-// TestExtractAttributableBuildCommandsFromEpisodeExtractsPassingCheckBuildOnly
-// in internal/storage, which closes its fixture Accepted only incidentally),
-// so this failing without the coordinator-level Outcome check, and passing
-// with it, is what proves the guard in ExtractDeterministicFactsAtEpisode
-// Close -- not the extractor -- is what refuses a rejected episode's work.
-func TestMEM006_ExtractDeterministicFactsAtEpisodeCloseRefusesAnUnacceptedEpisode(t *testing.T) {
+// TestMEM006_ARejectedEpisodeStillTeachesWhatItsValidationRunObserved is the
+// discriminating half of the acceptance split: the SAME attributable, passing
+// CheckBuild check as the positive test above, with the episode closing
+// Rejected.
+//
+// THIS TEST ASSERTED THE OPPOSITE UNTIL 2026-08-19, and the rule it encoded is
+// what left the memory subsystem unable to close its loop even once. Gating
+// build and test commands on acceptance conflates two questions: whether the
+// WORK was good, which needs a person, and what command builds this
+// repository, which is answered by running it. The command here comes from a
+// PASSED validation run bound to the exact revision it ran against; a later
+// gate holding the feature back says nothing about it.
+//
+// Conventions are the control in the other direction, and they stay gated:
+// a convention is a claim about how the repository SHOULD be written, and the
+// accepted work is its only evidence.
+func TestMEM006_ARejectedEpisodeStillTeachesWhatItsValidationRunObserved(t *testing.T) {
 	ctx := context.Background()
 	execution, scope, taskID, path := mustOpenRunEpisodeFixture(t)
 	hash := strings.Repeat("c", 64)
@@ -652,11 +658,24 @@ func TestMEM006_ExtractDeterministicFactsAtEpisodeCloseRefusesAnUnacceptedEpisod
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(summary.BuildCommands) != 0 || len(summary.TestCommands) != 0 || len(summary.RepositoryConventions) != 0 {
-		t.Fatalf("summary = %#v, want a no-op: the episode was Rejected, not Accepted", summary)
+	if len(summary.BuildCommands) != 1 {
+		t.Fatalf("build commands = %#v, want the one the passing validation run "+
+			"observed; a rejected feature does not unlearn how the repository builds",
+			summary.BuildCommands)
 	}
-	if summary.Duration != 0 {
-		t.Fatalf("duration = %s, want zero: no extractor ran, so no cost was spent", summary.Duration)
+	// And the minted fact is authority-bearing, which is the whole point: an
+	// observation-hypothesis here would be undiscoverable and the loop would
+	// still not close.
+	if kind := summary.BuildCommands[0].Content.Kind; kind != domain.MemoryArtifactKindReviewedCommand {
+		t.Fatalf("minted kind = %q, want reviewed-command", kind)
+	}
+	if maturity := summary.BuildCommands[0].Upsert.Maturity; maturity != domain.MaturityStateValidated {
+		t.Fatalf("maturity = %q, want validated: a passing validation run is the evidence", maturity)
+	}
+	if len(summary.RepositoryConventions) != 0 {
+		t.Fatalf("repository conventions = %#v, want none: a convention is a judgement "+
+			"about how the repository should be written, and only accepted work is evidence for it",
+			summary.RepositoryConventions)
 	}
 }
 

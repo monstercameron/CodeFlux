@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -182,8 +183,22 @@ func (service *TaskPreflightService) ForecastTask(
 	// read back the same fingerprint retrieval already indexed the task
 	// under, rather than recomputing (and likely mismatching) one from
 	// whatever a run happens to still have access to.
+	//
+	// The VALUE is stored beside the hash, not just the hash. The gate below
+	// runs once, here, at task start -- and a run that RESUMES an already
+	// compiled graph re-enters this task without coming back through preflight,
+	// so it never runs the gate again. Measured across eight live rung-144
+	// runs: `memory_retrieval_queries` stayed at 1, so memory could mint
+	// validated, discoverable facts that no later attempt could ever see.
+	// Keeping the fingerprint is what lets a resumed run re-run the gate with
+	// the same one rather than a recomputed near-miss.
+	fingerprintValue, err := json.Marshal(exact)
+	if err != nil {
+		return ForecastedTask{}, err
+	}
 	if _, err := service.store.RecordTaskExactFingerprintBinding(ctx, storage.RecordTaskExactFingerprintBinding{
 		TaskID: input.TaskID, FingerprintSchemaVersion: exact.SchemaVersion, FingerprintHash: fingerprintHash,
+		FingerprintJSON: string(fingerprintValue),
 	}); err != nil {
 		return ForecastedTask{}, err
 	}

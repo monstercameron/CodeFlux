@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -10,13 +12,38 @@ func TestRepairSlicePrioritizesCompatibleSemanticDebt(t *testing.T) {
 		"atom-case-synthesis", "atom-complexity", "path-coverage",
 		"failure-handling", "adversarial",
 	}
-	indices := selectCompatibleRepairParts(categories)
+	indices := selectCompatibleRepairParts(categories, nil)
 	var selected []string
 	for _, index := range indices {
 		selected = append(selected, categories[index])
 	}
 	if strings.Join(selected, ",") != "failure-handling,adversarial" {
 		t.Fatalf("repair slice = %v, want compatible semantic debt first", selected)
+	}
+}
+
+// TestRepairSliceRotatesInsteadOfStarvingLaterBandCategories pins the
+// fairness rule: within the winning band, the categories presented the
+// fewest times go first. Fixed order alone let two regenerating categories
+// monopolize every round while a third — known since attempt one — was
+// re-collected and never once shown to the model, so its round-gated
+// backstops never engaged and the run exhausted its ceiling on it.
+func TestRepairSliceRotatesInsteadOfStarvingLaterBandCategories(t *testing.T) {
+	categories := []string{"contracts", "failure-handling", "arithmetic-safety"}
+	presented := map[string]int{"contracts": 2, "failure-handling": 2}
+	indices := selectCompatibleRepairParts(categories, presented)
+	var selected []string
+	for _, index := range indices {
+		selected = append(selected, categories[index])
+	}
+	if len(selected) != 2 || selected[1] != "arithmetic-safety" {
+		t.Fatalf("repair slice = %v, want the never-presented category included", selected)
+	}
+	// Ties keep the band's declared order.
+	untouched := selectCompatibleRepairParts(categories, map[string]int{})
+	if len(untouched) != 2 || categories[untouched[0]] != "contracts" ||
+		categories[untouched[1]] != "failure-handling" {
+		t.Fatalf("tied rotation = %v, want declared order preserved", untouched)
 	}
 }
 
@@ -240,5 +267,77 @@ func TestRejectedSemanticRefinementKeepsTheSurvivingGateAndRoutingReason(t *test
 		if !strings.Contains(got.instruction, wanted) {
 			t.Fatalf("instruction omitted %q: %s", wanted, got.instruction)
 		}
+	}
+}
+
+// TestCoverageDebtIdentitySurvivesInsertionsAbove pins the content-based
+// identity: an uncovered line keeps its debt identity when a doc comment is
+// inserted above it. Keyed on file:line, the shifted set read as "did not
+// shrink", the monotonicity rule discarded the compliant refinement, and
+// rung 144's demanded doc blocks were silently reverted for seven windows.
+func TestCoverageDebtIdentitySurvivesInsertionsAbove(t *testing.T) {
+	before := t.TempDir()
+	after := t.TempDir()
+	source := "package main\n\nfunc a() int {\n\treturn 1\n}\n\nfunc b() int {\n\treturn 2\n}\n"
+	shifted := "package main\n\n// a returns one.\n//codeflux:atom\n// Codeflux atom documentation (schema v1):\n//   Purpose:\n//     One.\nfunc a() int {\n\treturn 1\n}\n\nfunc b() int {\n\treturn 2\n}\n"
+	if err := os.WriteFile(filepath.Join(before, "main.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(after, "main.go"), []byte(shifted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The same uncovered statement — b's return — sits at line 8 before the
+	// insertion and line 13 after it.
+	first := coverageDebtFingerprint(coverageDebtIdentity(before, []string{"main.go:8"}))
+	second := coverageDebtFingerprint(coverageDebtIdentity(after, []string{"main.go:13"}))
+	if first == "" || first != second {
+		t.Fatalf("identity changed across an insertion above the line:\n%q\n%q",
+			first, second)
+	}
+	// A genuinely different uncovered line is a different identity.
+	other := coverageDebtFingerprint(coverageDebtIdentity(before, []string{"main.go:4"}))
+	if other == first {
+		t.Fatal("distinct uncovered lines collapsed to one identity")
+	}
+	// Unparseable locations keep their raw identity rather than vanishing.
+	raw := coverageDebtIdentity(before, []string{"not-a-location"})
+	if len(raw) != 1 || raw[0] != "not-a-location" {
+		t.Fatalf("raw fallback = %v", raw)
+	}
+}
+
+// TestSemanticFrontierAllowsSanctionedCategoryGrowth pins the count rule to
+// the per-category judgment: when every new category passes its
+// evidence-strengthening escape (here, categories made newly examinable by a
+// closed ancestor), a raw count comparison must not re-brand the sanctioned
+// growth as regression. Rung 144's model closed contracts by writing all
+// three demanded doc blocks plus the fuzz target; "blocking categories grew
+// from 1 to 3" discarded the lot and the run rewrote the same compliance
+// forever.
+func TestSemanticFrontierAllowsSanctionedCategoryGrowth(t *testing.T) {
+	previous := outstanding{
+		instruction:           "declare the three contracts",
+		blockingCategories:    1,
+		blockingCategoryNames: []string{"contracts"},
+		blockingCategoryDebt:  map[string]int{"contracts": 3},
+	}
+	// Contracts closed; the newly documented and fuzzed work surfaced two
+	// downstream categories that depend on contracts per the pipeline edges.
+	candidate := outstanding{
+		instruction:           "repair the surfaced findings",
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"anti-patterns", "atom-mutation"},
+	}
+	if reasons := semanticFrontierRegression(previous, candidate); len(reasons) != 0 {
+		t.Fatalf("sanctioned category growth was rejected: %v", reasons)
+	}
+	// Growth through a genuinely disallowed category still fires both rules.
+	rogue := outstanding{
+		instruction:           "unrelated regressions",
+		blockingCategories:    2,
+		blockingCategoryNames: []string{"contracts", "integration-tests"},
+	}
+	if reasons := semanticFrontierRegression(previous, rogue); len(reasons) == 0 {
+		t.Fatal("disallowed category growth was accepted")
 	}
 }

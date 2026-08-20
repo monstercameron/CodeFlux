@@ -45,8 +45,15 @@ func checkPropertyTests(worktree string) stageOutcome {
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
 	}
 	if !anyAtomTakesVariableData(produced) {
-		return skipped("the run produced no atom whose inputs could be " +
-			"varied, so there is no property over an input set to state")
+		// The same vacuous verdict as the empty case corpus: every produced
+		// function was read and none takes variable data, so the property
+		// obligation set is examined and empty. A skip here failed the
+		// evidence bundle closed on rung 145 (hard gates fail closed on
+		// runtime skips), exactly as atom-example-tests did.
+		return held("every property obligation is discharged: the produced "+
+			"functions were read and none takes variable data over which a "+
+			"property could be stated",
+			map[string]any{"functions_examined": len(produced)})
 	}
 	files, err := producedGoFiles(worktree)
 	if err != nil {

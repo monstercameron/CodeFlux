@@ -94,6 +94,24 @@ func TestMemoryServiceReadsOneProjectsMemoryOverGRPC(t *testing.T) {
 	if detail.GetLineage() == nil || detail.GetContentSha256() == "" {
 		t.Fatalf("detail = %#v", detail)
 	}
+	// MEM-039: the reasons the gate refused this artifact travel with the read
+	// that opens it. A separate round trip would mean a reader draws a
+	// conclusion before they arrive.
+	rejections := detail.GetGateRejections()
+	if len(rejections) != 1 {
+		t.Fatalf("gate rejections = %#v, want the one grouped reason", rejections)
+	}
+	if rejections[0].GetReasonKind() != string(storage.RetrievalReasonToolchainMismatch) ||
+		rejections[0].GetCount() != 2 {
+		t.Fatalf("gate rejection = %#v, want two toolchain refusals grouped into one row", rejections[0])
+	}
+	if !strings.Contains(rejections[0].GetReasonPhrase(), "toolchain") {
+		t.Fatalf("reason phrase = %q, want the coordinator's phrase rather than a raw enum value",
+			rejections[0].GetReasonPhrase())
+	}
+	if rejections[0].GetLatestDetail().GetValue() != "go 1.26.0 is not go 1.25.0" {
+		t.Fatalf("latest detail = %q", rejections[0].GetLatestDetail().GetValue())
+	}
 
 	if _, err := client.GetMemoryArtifact(ctx, &codefluxv1.GetMemoryArtifactRequest{
 		ProjectId:  projectIdentity(fixture.otherProjectID),
@@ -181,8 +199,50 @@ func createMemoryGRPCFixture(t *testing.T) memoryGRPCFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// MEM-039: two refusals for the same reason, so the detail read has
+	// something to group. Written through the real repositories, because the
+	// reason vocabulary is a closed CHECK and a hand-written row would not
+	// prove the value survives it.
+	seedMemoryGateRefusals(t, repositories, projectID, revisionID)
 	return memoryGRPCFixture{
 		repositories: repositories, token: strings.Repeat("m", 48),
 		projectID: projectID, otherProjectID: otherProjectID, artifactID: artifactID,
+	}
+}
+
+// seedMemoryGateRefusals records two toolchain refusals of one revision, each
+// in its own retrieval query -- which is what production does: one query per
+// pre-work pass.
+func seedMemoryGateRefusals(
+	t *testing.T,
+	repositories *storage.Repositories,
+	projectID domain.ProjectID,
+	revisionID domain.MemoryArtifactRevisionID,
+) {
+	t.Helper()
+	details := []string{"go 1.25.0 is not go 1.24.0", "go 1.26.0 is not go 1.25.0"}
+	for index, detail := range details {
+		suffix := strings.Repeat("x", index+1)
+		if err := repositories.CreateMemoryRetrievalQuery(t.Context(), storage.CreateMemoryRetrievalQuery{
+			ID: "memory-grpc-query-" + suffix, ProjectID: projectID, FingerprintSchemaVersion: 1,
+			QueryKind: storage.RetrievalQueryExactIdentity,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := repositories.CreateMemoryRetrievalCandidate(t.Context(), storage.CreateMemoryRetrievalCandidate{
+			ID: "memory-grpc-candidate-" + suffix, QueryID: "memory-grpc-query-" + suffix,
+			RevisionID: revisionID, Rank: 1,
+			Channels: []storage.MemoryRetrievalCandidateSource{storage.RetrievalCandidateExactMatch},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reason := detail
+		if err := repositories.CreateMemoryRetrievalDecision(t.Context(), storage.CreateMemoryRetrievalDecision{
+			ID: "memory-grpc-decision-" + suffix, CandidateID: "memory-grpc-candidate-" + suffix,
+			Decision: "rejected", ReasonKind: storage.RetrievalReasonToolchainMismatch,
+			ReasonDetailRedacted: &reason,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

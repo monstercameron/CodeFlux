@@ -180,7 +180,7 @@ func (repositories *Repositories) RecoverRejectedPlanningBoundary(ctx context.Co
 		if err != nil {
 			return typedError(ErrConflict, "recover rejected planning boundary", err)
 		}
-		if rejectedCount >= 5 || planningBodySHA(providerPrompt) != providerSHA || planningBodySHA(replayPrompt) != replaySHA || planningBodySHA(schemaBody) != schemaSHA || planningBodySHA(replyBody) != replySHA || planningBodySHA(eventBody) != eventSHA {
+		if rejectedCount >= planningRejectedRetryBudget || planningBodySHA(providerPrompt) != providerSHA || planningBodySHA(replayPrompt) != replaySHA || planningBodySHA(schemaBody) != schemaSHA || planningBodySHA(replyBody) != replySHA || planningBodySHA(eventBody) != eventSHA {
 			return typedError(ErrConflict, "recover rejected planning boundary", errors.New("rejected turn evidence is corrupt or retry budget is exhausted"))
 		}
 		runResult, err := transaction.sql.ExecContext(ctx, `UPDATE runs SET state='paused',updated_at_unix_micros=?,revision=revision+1 WHERE id=? AND task_id=? AND state='recovery-required' AND revision=?`, micros, input.RunID, input.TaskID, input.ExpectedRunRevision)

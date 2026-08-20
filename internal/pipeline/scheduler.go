@@ -138,12 +138,14 @@ type ScheduleOptions struct {
 // run alone and the rest wait for the wave after (PIPE-059).
 //
 // requirements must not point at a stage requirements itself does not
-// declare — RestrictToStages guarantees this for its own output, and a
-// caller building a table by hand must too, because a Requires entry naming
-// an unknown stage can never be decided and would stall the schedule
-// forever; RunConcurrently reports that case as every remaining stage
-// permanently pending rather than looping, by returning once no further
-// stage can become ready or blocked.
+// declare and PrerequisiteResults does not supply — RestrictToStages
+// guarantees this for its own output, and a caller building a table by hand
+// must too, because a Requires entry naming an unknown stage can never be
+// decided. RunConcurrently refuses to stall on that case: the stage is
+// recorded StateBlocked with a detail naming the undecidable requirement,
+// and that Blocked state propagates to its dependents like any other
+// (PIPE-063), so a malformed table shows up in the ledger instead of as a
+// stage that silently vanished from the results.
 func RunConcurrently(
 	ctx context.Context,
 	requirements []Requirement,
@@ -168,21 +170,28 @@ func RunConcurrently(
 		decision.Stage = stage
 		decisions[stage] = decision
 	}
+	// A dependency is decidable when this call itself will decide it or a
+	// prerequisite result already has. A Requires entry naming anything else
+	// can never be satisfied, and the stage carrying it is blocked up front
+	// rather than left to vanish from the results.
+	decidable := make(map[Number]bool, len(requirements)+len(decisions))
+	for stage := range declared {
+		decidable[stage] = true
+	}
+	for stage := range decisions {
+		decidable[stage] = true
+	}
 	running := make(map[Number]bool, len(requirements))
 	completed := make(chan Decision, len(requirements))
 	for len(pending) > 0 || len(running) > 0 {
-		ready, blocked := nextRoundStages(pending, requiresOf, decisions)
+		ready, blocked := nextRoundStages(pending, requiresOf, decisions, decidable)
 		if len(ready) == 0 && len(blocked) == 0 && len(running) == 0 {
-			// Nothing left can become ready or blocked: either every stage
-			// requirements declared has already run, or the table names a
-			// dependency it never declares itself, which this function
-			// cannot repair — ValidateRequirementsTable exists to catch that
-			// before a table ever reaches here.
+			// Every stage requirements declared has been decided.
 			break
 		}
 
 		for _, stage := range blocked {
-			detail := blockedDetail(stage, requiresOf[stage], decisions)
+			detail := blockedDetail(stage, requiresOf[stage], decisions, decidable)
 			decisions[stage] = Decision{
 				Stage: stage, State: StateBlocked, Detail: detail,
 				Evidence: map[string]any{}, Measured: false,
@@ -259,14 +268,16 @@ func RunConcurrently(
 }
 
 // nextRoundStages splits every still-pending stage into the ones ready to
-// run now and the ones a failed or blocked requirement rules out, leaving
-// every other pending stage — one still waiting on a requirement that has
-// not been decided yet — in neither list, to be reconsidered on a later
-// round.
+// run now and the ones an unmet requirement rules out — one that failed,
+// was itself blocked, or names a stage nothing in this call can ever
+// decide — leaving every other pending stage, one still waiting on a
+// requirement that has not been decided yet, in neither list, to be
+// reconsidered on a later round.
 func nextRoundStages(
 	pending map[Number]bool,
 	requiresOf map[Number][]Number,
 	decisions map[Number]Decision,
+	decidable map[Number]bool,
 ) (ready, blocked []Number) {
 	for stage := range pending {
 		satisfied := true
@@ -274,6 +285,10 @@ func nextRoundStages(
 		for _, dependency := range requiresOf[stage] {
 			decision, decided := decisions[dependency]
 			if !decided {
+				if !decidable[dependency] {
+					unmet = true
+					break
+				}
 				satisfied = false
 				break
 			}
@@ -302,10 +317,22 @@ func blockedDetail(
 	stage Number,
 	requires []Number,
 	decisions map[Number]Decision,
+	decidable map[Number]bool,
 ) string {
 	for _, dependency := range requires {
 		decision, decided := decisions[dependency]
 		if !decided {
+			if !decidable[dependency] {
+				name := fmt.Sprintf("stage %d", dependency)
+				if described, found := StageByNumber(dependency); found {
+					name = fmt.Sprintf("%d (%s)", dependency, described.Name)
+				}
+				return fmt.Sprintf(
+					"blocked: this stage requires %s, which this table neither "+
+						"declares nor supplies a prerequisite result for, so it "+
+						"can never be decided; the requirement table is malformed",
+					name)
+			}
 			continue
 		}
 		if decision.State != StateFailed && decision.State != StateBlocked {

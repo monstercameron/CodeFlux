@@ -175,6 +175,63 @@ func TestFinalisingANonTerminalRunEndsTheTaskAndRunTogether(t *testing.T) {
 	}
 }
 
+// TestAResumedRunCanBeGivenASecondEnding pins the idempotency-key scope of
+// run endings. A resumed run ends once per window; when the key named only the
+// task, the second window's ending collided with the first window's event
+// ("idempotency key belongs to a different transition") and the run stayed
+// running forever with no worker attached — rung 144 window 14 wedged this way.
+func TestAResumedRunCanBeGivenASecondEnding(t *testing.T) {
+	execution, scope, taskID, path := mustOpenRunEpisodeFixture(t)
+	mustSetTaskState(t, path, taskID, domain.TaskStateRunning)
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCreateRunRow(t, path, taskID, runID)
+
+	raw, err := sql.Open(
+		"sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.ExecContext(t.Context(),
+		`UPDATE runs SET state = 'running' WHERE id = ?`, runID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	first := execution.finaliseNonTerminalRun(
+		context.Background(), scope, taskID, runID, true, false,
+		"window budget exhausted",
+	)
+	if !first.Terminal || first.TaskState != domain.TaskStatePaused {
+		t.Fatalf("first finalization = %#v, want terminal paused", first)
+	}
+
+	// A resume puts task and run back to running; the ending transition
+	// itself already bumped their revisions past the first window's read.
+	if _, err := raw.ExecContext(t.Context(),
+		`UPDATE tasks SET state = 'running' WHERE id = ?`, taskID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(t.Context(),
+		`UPDATE runs SET state = 'running' WHERE id = ?`, runID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	second := execution.finaliseNonTerminalRun(
+		context.Background(), scope, taskID, runID, true, false,
+		"window budget exhausted again",
+	)
+	if !second.Terminal || second.TaskState != domain.TaskStatePaused {
+		t.Fatalf("second finalization = %#v, want terminal paused", second)
+	}
+}
+
 // TestTheTerminalRecordNamesTheStateAndTheReason keeps the message and the
 // durable state describing one thing. A terminal message without a terminal
 // database state is not terminal.

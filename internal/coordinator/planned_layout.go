@@ -101,13 +101,15 @@ func modulePathOf(worktree string) string {
 }
 
 func goFileIsPackageScaffold(path string) bool {
-	tree, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly)
-	if err != nil {
+	// PackageClauseOnly deliberately leaves Decls empty for every file, so its
+	// tree is discarded: it is a cheap proof that the package clause parses and
+	// nothing more. The full parse below is what Decls is read from.
+	if _, err := parser.ParseFile(
+		token.NewFileSet(), path, nil, parser.PackageClauseOnly,
+	); err != nil {
 		return false
 	}
-	// PackageClauseOnly deliberately leaves Decls empty for every file. Parse
-	// the full file after cheaply proving it has a valid package clause.
-	tree, err = parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	tree, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	return err == nil && len(tree.Decls) == 0
 }
 

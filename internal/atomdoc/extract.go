@@ -68,7 +68,13 @@ func LocateAtomDeclarationCandidates(fset *token.FileSet, file *ast.File) ([]Sou
 	}
 	for _, group := range file.Comments {
 		if hasAtomDirective(group) && !consumed[group] {
-			return nil, fmt.Errorf("%w: %s:%s directive is not attached to a func or named-type declaration",
+			// The attached candidates ride along with the error: a floating
+			// directive is an authoring defect about ITSELF, not about the
+			// correctly attached declarations beside it. Returning nil here
+			// made one detached marker silently void every valid contract in
+			// its file, and the contracts gate then demanded schemas that
+			// already existed.
+			return candidates, fmt.Errorf("%w: %s:%s directive is not attached to a func or named-type declaration",
 				ErrInvalidAtomDocumentation, fset.Position(group.Pos()), AtomDirectiveMarker)
 		}
 	}

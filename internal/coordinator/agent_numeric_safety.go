@@ -125,7 +125,13 @@ func uncheckedIntegerAccumulations(worktree string) ([]arithmeticHazard, error) 
 						unsafeShape = true
 					}
 				}
-				if unsafeShape {
+				// Suppressed by the same explicit-bounds evidence as the plain
+				// binary rule above. Reported unconditionally, this shape was
+				// unsatisfiable: the instruction says "check bounds before
+				// arithmetic occurs", a model that added exactly that guard
+				// around its `m[k] += x.Field` was re-flagged at the same line
+				// every round, and the debt could never shrink.
+				if unsafeShape && !hasBounds {
 					hazards = append(hazards, arithmeticHazard{
 						File: file, Line: fileSet.Position(assignment.Pos()).Line,
 						Function: function.Name.Name,

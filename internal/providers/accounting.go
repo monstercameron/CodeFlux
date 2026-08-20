@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -275,6 +276,15 @@ func NormalizeProviderSpecificUsage(
 	raw json.RawMessage,
 ) (map[string]int64, error) {
 	if len(raw) == 0 {
+		return nil, nil
+	}
+	// The JSON literal null means exactly what an absent field means: no
+	// provider-specific categories. A nil RawMessage round-trips through
+	// serialization as the four bytes "null" — every retained prompt-audit
+	// capture stores usage this way — and rejecting it killed a live run the
+	// first time a replayed turn's usage reached this validator (rung 144,
+	// window 6, ErrAccountingUnknown fifteen minutes in).
+	if string(bytes.TrimSpace(raw)) == "null" {
 		return nil, nil
 	}
 	var categories map[string]int64

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"codeflux.dev/codeflux/internal/redact"
 )
@@ -288,15 +289,105 @@ func goSourceIsWellFormed(path, content string) error {
 				"complete text, starting at \"package\", with nothing around "+
 				"it", traceableOpening(opening))
 	}
-	if _, err := parser.ParseFile(
+	parsed, err := parser.ParseFile(
 		token.NewFileSet(), path, content, parser.SkipObjectResolution,
-	); err != nil {
+	)
+	if err != nil {
 		return fmt.Errorf(
 			"this is a .go file and the content does not parse as Go: %s. "+
 				"Write the file's source exactly, with no surrounding prose, "+
 				"markdown fence, diff marker or heading", err)
 	}
+	// A Test, Benchmark, or Fuzz function in a file the test runner will
+	// never read is refused here rather than written and discovered later.
+	//
+	// Ladder rung 144 on 2026-08-14: asked for measured benchmark growth,
+	// the model appended three Benchmark functions to main.go. The build
+	// failed on the missing testing import — and had the import been added,
+	// it would have compiled, shipped dead test code in the program, and the
+	// benchmarks would silently never have run. That is the one shape that
+	// parses cleanly, sometimes compiles, and is still always a mistake, so
+	// it is the file guard's business after all: the refusal names the
+	// declaration and the file it belongs in, in the same round.
+	if !strings.HasSuffix(slashed, "_test.go") {
+		if name, kind := firstTestRunnerDeclaration(parsed); name != "" {
+			return fmt.Errorf(
+				"this file is not a _test.go file and it declares %s, a %s "+
+					"the Go test runner collects. In a non-test file it either "+
+					"breaks the build on the testing import or compiles into "+
+					"dead code the runner never executes. Put Test, Benchmark, "+
+					"and Fuzz functions in %s beside the code they exercise, "+
+					"and keep this file to the program itself",
+				name, kind, suggestedTestFileName(path))
+		}
+	}
 	return nil
+}
+
+// firstTestRunnerDeclaration finds a top-level function of exactly the shape
+// `go test` collects: TestXxx(*testing.T), BenchmarkXxx(*testing.B), or
+// FuzzXxx(*testing.F), no receiver, no results, and a name whose rune after
+// the prefix is not lowercase — the runner's own rule. Helpers that merely
+// take a *testing.T under some other name are deliberately not matched:
+// packages exporting test fixtures declare those legitimately.
+func firstTestRunnerDeclaration(file *ast.File) (name, kind string) {
+	shapes := []struct {
+		prefix, param, kind string
+	}{
+		{"Test", "T", "test function"},
+		{"Benchmark", "B", "benchmark"},
+		{"Fuzz", "F", "fuzz target"},
+	}
+	for _, declaration := range file.Decls {
+		function, isFunction := declaration.(*ast.FuncDecl)
+		if !isFunction || function.Recv != nil || function.Name == nil {
+			continue
+		}
+		if function.Type.Results != nil && len(function.Type.Results.List) > 0 {
+			continue
+		}
+		if function.Type.Params == nil || len(function.Type.Params.List) != 1 ||
+			len(function.Type.Params.List[0].Names) > 1 {
+			continue
+		}
+		pointer, isPointer := function.Type.Params.List[0].Type.(*ast.StarExpr)
+		if !isPointer {
+			continue
+		}
+		selector, isSelector := pointer.X.(*ast.SelectorExpr)
+		if !isSelector {
+			continue
+		}
+		base, isIdentifier := selector.X.(*ast.Ident)
+		if !isIdentifier || base.Name != "testing" {
+			continue
+		}
+		identifier := function.Name.Name
+		for _, shape := range shapes {
+			if selector.Sel == nil || selector.Sel.Name != shape.param {
+				continue
+			}
+			rest, matched := strings.CutPrefix(identifier, shape.prefix)
+			if !matched {
+				continue
+			}
+			if rest != "" {
+				first := []rune(rest)[0]
+				if unicode.IsLower(first) {
+					continue
+				}
+			}
+			return identifier, shape.kind
+		}
+	}
+	return "", ""
+}
+
+// suggestedTestFileName is where the refused declaration belongs: the same
+// file's name with _test before the extension.
+func suggestedTestFileName(path string) string {
+	base := filepath.Base(path)
+	return strings.TrimSuffix(base, ".go") + "_test.go"
 }
 
 // firstMeaningfulSourceLine is the first line that is neither blank nor a

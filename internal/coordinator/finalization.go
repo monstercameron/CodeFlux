@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -117,8 +118,14 @@ func (execution *AgentExecution) finaliseNonTerminalRun(
 		ExpectedTaskRevision: task.Revision,
 		FromTaskState:        task.State,
 		ToTaskState:          ending,
+		// Keyed to this ending occurrence, not the task alone. A resumed run
+		// ends once per window at a distinct task revision; a task-only key
+		// makes every ending after the first collide with the first window's
+		// event and leaves the run unendable ("idempotency key belongs to a
+		// different transition").
 		IdempotencyKey: agentExecutionKey(
-			"agent-run-not-completed-", taskID.String()),
+			"agent-run-not-completed-", taskID.String(), runID.String(),
+			strconv.FormatUint(task.Revision, 10)),
 	})
 	if err != nil {
 		execution.say(ctx, scope, events.KindMessageFinal,
@@ -180,8 +187,11 @@ func (execution *AgentExecution) ensureTerminal(
 		ExpectedTaskRevision: task.Revision,
 		FromTaskState:        task.State,
 		ToTaskState:          domain.TaskStateRecoveryRequired,
+		// Same occurrence scoping as finaliseNonTerminalRun: a task-only key
+		// collides with the previous window's ending event on a resumed run.
 		IdempotencyKey: agentExecutionKey(
-			"agent-run-left-active-", taskID.String()),
+			"agent-run-left-active-", taskID.String(), runID.String(),
+			strconv.FormatUint(task.Revision, 10)),
 	})
 	execution.say(ctx, scope, events.KindMessageFinal,
 		"This run returned without recording an ending, which is a defect in "+

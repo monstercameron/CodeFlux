@@ -1989,7 +1989,78 @@ func InterfaceLiteralGrounded(literal, evidence string) bool {
 		return false
 	}
 	trimmed := strings.TrimSpace(evidence)
-	return interfaceLiteralGroundedClosed(literal, trimmed) || interfaceLiteralGroundedUniqueSubspan(literal, trimmed)
+	return interfaceLiteralGroundedClosed(literal, trimmed) ||
+		interfaceLiteralGroundedUniqueSubspan(literal, trimmed) ||
+		interfaceLiteralGroundedDelimitedToken(literal, trimmed)
+}
+
+// interfaceLiteralGroundedDelimitedToken accepts a containing fragment in
+// which the literal itself appears exactly once as a whole delimited token.
+//
+// The closed-clause grammar requires evidence shaped "the literal is X", and
+// the coordinator separately requires every evidence fragment to be a
+// verbatim quote of the requirement. A requirement that introduces a literal
+// in ordinary prose — "serving /healthz, which answers 200 and ok" — contains
+// no sentence of the closed shape, so the two rules together made any input
+// carrying such a literal impossible to ground: rung 145 spent its whole
+// interface retry budget on eight identical rejections of "/healthz".
+//
+// Authority stays narrow: the occurrence must be a whole token (no
+// alphanumeric or token-class neighbor, so "/healthz" never grounds from
+// "/healthz2" or "x/healthz"), it must be unique within the fragment, a
+// negation immediately before it withdraws authority, and one-character
+// literals stay with the counted-punctuation grammar.
+func interfaceLiteralGroundedDelimitedToken(literal, evidence string) bool {
+	if len(literal) < 2 {
+		return false
+	}
+	// Punctuation-run literals ("---") stay with the counted-punctuation
+	// grammar: incidental punctuation in prose must not manufacture
+	// authority. This route is for named things — paths, flags, words.
+	if !strings.ContainsFunc(literal, func(r rune) bool {
+		return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') ||
+			('0' <= r && r <= '9')
+	}) {
+		return false
+	}
+	// A fragment that is nothing but the literal authenticates nothing: any
+	// verbatim occurrence, however negated its sentence, could be excerpted
+	// bare. Surrounding context is what the negation guard below reads.
+	if strings.EqualFold(strings.TrimSpace(evidence), literal) {
+		return false
+	}
+	isTokenCharacter := func(r byte) bool {
+		return r == '_' || r == '-' || r == '.' || r == '/' ||
+			('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') ||
+			('0' <= r && r <= '9')
+	}
+	lowerEvidence := strings.ToLower(evidence)
+	lowerLiteral := strings.ToLower(literal)
+	occurrences := 0
+	for from := 0; ; {
+		index := strings.Index(lowerEvidence[from:], lowerLiteral)
+		if index < 0 {
+			break
+		}
+		index += from
+		from = index + 1
+		if index > 0 && isTokenCharacter(evidence[index-1]) {
+			continue
+		}
+		if end := index + len(literal); end < len(evidence) && isTokenCharacter(evidence[end]) {
+			continue
+		}
+		// The whole preceding context is scanned, not a fixed window: the
+		// negating word may sit several tokens before the literal ("must not
+		// serve /healthz"), and evidence fragments are single short quotes.
+		prefix := lowerEvidence[:index]
+		if strings.Contains(prefix, "not ") || strings.Contains(prefix, "no ") ||
+			strings.Contains(prefix, "never ") || strings.Contains(prefix, "without ") {
+			continue
+		}
+		occurrences++
+	}
+	return occurrences == 1
 }
 
 func interfaceLiteralGroundedClosed(literal, trimmed string) bool {

@@ -1,6 +1,9 @@
 package coordinator
 
 import (
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,7 +17,7 @@ import (
 // lines again. Ladder rung 7 on 2026-08-03 was asked three times for lines
 // whose branch carried exactly that comment, and spent eight attempts and ten
 // minutes on it.
-func TestADeclaredUnreachableBranchIsNotAskedForAgain(t *testing.T) {
+func TestADeclaredUnreachableBranchStillOwesItsObligation(t *testing.T) {
 	worktree, base := newAttributionFixture(t, map[string]string{
 		"main.go":      "package main\n\nfunc main() {}\n",
 		"main_test.go": "package main\n",
@@ -42,10 +45,32 @@ func TestADeclaredUnreachableBranchIsNotAskedForAgain(t *testing.T) {
 	if !attribution.Established {
 		t.Fatal("attribution was not established")
 	}
-	outcome := checkFunctionCoverage(t.Context(), worktree, attribution)
-	if !outcome.Held && !outcome.Skipped {
-		t.Fatalf("a branch the run declared unreachable, with its reason, was "+
-			"asked for again: %s", outcome.Detail)
+	// THIS ASSERTED THE OPPOSITE UNTIL THE UNREACHABLE-PROOF CHANGE, and the
+	// rule it encoded is the one the P0 forbids: "total cannot fail for a slice
+	// of ints" is a hypothesis the model wrote about its own code, and it was
+	// enough to delete a coverage obligation. It is kept for a reviewer to
+	// disagree with; it no longer exempts anything.
+	//
+	// What the claim would need is the language establishing the branch cannot
+	// run. Nothing here does -- `total` returns an error type, and that the
+	// current body never populates it is a fact about today's implementation,
+	// not about what a test could drive.
+	fileSet := token.NewFileSet()
+	tree, parseErr := parser.ParseFile(fileSet,
+		filepath.Join(worktree, "main.go"), nil, parser.ParseComments)
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	claims := collectUnreachableClaims("main.go", fileSet, tree)
+	if len(claims) != 1 {
+		t.Fatalf("claims = %#v, want the one directive", claims)
+	}
+	if claims[0].Proven() {
+		t.Fatalf("an asserted claim exempted a coverage obligation with proof %q",
+			claims[0].Proof)
+	}
+	if claims[0].Reason == "" {
+		t.Fatal("the reason was dropped, so a reviewer cannot disagree with it")
 	}
 }
 

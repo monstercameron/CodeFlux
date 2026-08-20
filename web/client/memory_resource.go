@@ -97,6 +97,18 @@ func decodeMemoryArtifactDetail(response *codefluxv1.GetMemoryArtifactResponse) 
 	detail.DerivedFrom = memoryIdentityValues(lineage.GetDerivedFrom())
 	detail.InfluencedBy = memoryIdentityValues(lineage.GetInfluencedBy())
 	detail.SupportingEpisodes = memoryIdentityValues(lineage.GetSupportingEpisodes())
+	// MEM-039: why the gate refused this, already grouped and phrased by the
+	// coordinator. The browser orders nothing and interprets nothing -- the
+	// reason vocabulary is a governance decision, not a presentation one.
+	for _, rejection := range response.GetGateRejections() {
+		detail.GateRejections = append(detail.GateRejections, shell.MemoryGateRejection{
+			ReasonKind:   rejection.GetReasonKind(),
+			ReasonPhrase: rejection.GetReasonPhrase(),
+			Count:        int(rejection.GetCount()),
+			LatestAt:     rejection.GetLatestAt().AsTime(),
+			LatestDetail: rejection.GetLatestDetail().GetValue(),
+		})
+	}
 	return detail, nil
 }
 

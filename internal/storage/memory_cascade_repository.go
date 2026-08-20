@@ -82,6 +82,34 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 	input CascadeMemoryArtifactInvalidation,
 	bound int,
 ) (MemoryArtifactCascadeOutcome, error) {
+	var outcome MemoryArtifactCascadeOutcome
+	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		cascaded, err := repositories.cascadeMemoryArtifactInvalidationWithin(ctx, transaction, input, bound)
+		if err != nil {
+			return err
+		}
+		outcome = cascaded
+		return nil
+	})
+	if err != nil {
+		return MemoryArtifactCascadeOutcome{}, err
+	}
+	return outcome, nil
+}
+
+// cascadeMemoryArtifactInvalidationWithin is the cascade INSIDE a caller's
+// transaction (MEM-057).
+//
+// Every quarantine the walk performs commits with every other one or none does.
+// The alternative -- one transaction per descendant, which is what this was --
+// leaves a partial cascade on any mid-walk failure, and a partial cascade is
+// authority-bearing descendants of a refuted claim still standing.
+func (repositories *Repositories) cascadeMemoryArtifactInvalidationWithin(
+	ctx context.Context,
+	transaction *Transaction,
+	input CascadeMemoryArtifactInvalidation,
+	bound int,
+) (MemoryArtifactCascadeOutcome, error) {
 	if input.ProjectID.IsZero() {
 		return MemoryArtifactCascadeOutcome{}, errors.New("project ID must not be empty")
 	}
@@ -106,14 +134,14 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 	}
 
 	descendants, err := loadMemoryArtifactDerivedFromDescendants(
-		ctx, repositories.database.sql, input.OriginArtifactID, bound,
+		ctx, transaction.sql, input.OriginArtifactID, bound,
 	)
 	if err != nil {
 		return MemoryArtifactCascadeOutcome{}, err
 	}
 
 	outcome := MemoryArtifactCascadeOutcome{}
-	outcome.ActiveArtifactCount, err = countActiveMemoryArtifacts(ctx, repositories.database.sql, input.ProjectID)
+	outcome.ActiveArtifactCount, err = countActiveMemoryArtifacts(ctx, transaction.sql, input.ProjectID)
 	if err != nil {
 		return MemoryArtifactCascadeOutcome{}, err
 	}
@@ -127,7 +155,7 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 		}
 		affected = append(affected, descendant)
 
-		deleted, err := repositories.MemoryArtifactIsDeleted(ctx, descendant)
+		deleted, err := memoryArtifactIsDeletedWithin(ctx, transaction.sql, descendant)
 		if err != nil {
 			return MemoryArtifactCascadeOutcome{}, err
 		}
@@ -135,7 +163,7 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 			continue
 		}
 
-		revision, err := repositories.GetLatestMemoryArtifactRevision(ctx, descendant)
+		revision, err := latestMemoryArtifactRevisionWithin(ctx, transaction.sql, descendant)
 		if err != nil {
 			return MemoryArtifactCascadeOutcome{}, err
 		}
@@ -147,6 +175,30 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 			continue
 		}
 
+		// MEM-049: derived_from is a LIFETIME UNION, not a live dependency set.
+		//
+		// The edge table is insert-only (migrations/000025:371-382) and keyed
+		// artifact-to-artifact, so an artifact's edges accumulate every ancestor
+		// any revision of it ever cited. Revision 1 citing {A, B} and revision 2
+		// citing {A, C} leaves derived_from = {A, B, C} permanently, and
+		// quarantining this descendant when B fails would be a false positive
+		// propagating transitively.
+		//
+		// So the edge decides EXPOSURE and the current citations decide
+		// DEPENDENCY, which is precisely §31's existing distinction: "Direct
+		// semantic dependents are quarantined automatically. Contextually
+		// influenced descendants are flagged, excluded from independent
+		// confirmation, and required to verify their own claims, but are not
+		// automatically invalidated."
+		dependsNow, err := repositories.currentRevisionStillCitesWithin(ctx, transaction.sql, revision.RevisionID, input.OriginArtifactID)
+		if err != nil {
+			return MemoryArtifactCascadeOutcome{}, err
+		}
+		if !dependsNow {
+			outcome.FlaggedInfluenced = append(outcome.FlaggedInfluenced, descendant)
+			continue
+		}
+
 		detail := input.DetailRedacted
 		if detail == "" {
 			detail = fmt.Sprintf(
@@ -154,7 +206,7 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 				input.OriginArtifactID,
 			)
 		}
-		if _, err := repositories.TransitionMemoryArtifactMaturity(ctx, TransitionMemoryArtifactMaturity{
+		if _, err := repositories.transitionMemoryArtifactMaturityWithin(ctx, transaction, TransitionMemoryArtifactMaturity{
 			RevisionID:     revision.RevisionID,
 			From:           revision.Maturity,
 			To:             domain.MaturityStateQuarantined,
@@ -168,11 +220,28 @@ func (repositories *Repositories) cascadeMemoryArtifactInvalidationBounded(
 		outcome.QuarantinedArtifacts = append(outcome.QuarantinedArtifacts, descendant)
 	}
 
-	outcome.FlaggedInfluenced, err = listMemoryArtifactInfluencedDependents(
-		ctx, repositories.database.sql, affected,
+	// APPENDED, not assigned. The loop above may already have flagged
+	// descendants whose current revision no longer cites the origin (MEM-049),
+	// and overwriting the slice here would silently discard exactly the
+	// distinction that pass exists to draw.
+	influenced, err := listMemoryArtifactInfluencedDependents(
+		ctx, transaction.sql, affected,
 	)
 	if err != nil {
 		return MemoryArtifactCascadeOutcome{}, err
+	}
+	// Deduplicated: an artifact can reach the origin through a stale
+	// derived_from edge AND an influenced_by edge, and reporting it twice would
+	// make the flagged count wrong for anything that reads it.
+	alreadyFlagged := make(map[domain.MemoryArtifactID]bool, len(outcome.FlaggedInfluenced))
+	for _, id := range outcome.FlaggedInfluenced {
+		alreadyFlagged[id] = true
+	}
+	for _, id := range influenced {
+		if !alreadyFlagged[id] {
+			outcome.FlaggedInfluenced = append(outcome.FlaggedInfluenced, id)
+			alreadyFlagged[id] = true
+		}
 	}
 
 	outcome.RequiresAssuranceOwnerReview = cascadeExceedsReviewThreshold(
@@ -311,4 +380,65 @@ func listMemoryArtifactInfluencedDependents(
 		}
 	}
 	return flagged, nil
+}
+
+// currentRevisionStillCitesWithin is the same read against a caller's
+// transaction, so the cascade's decisions and its writes see one snapshot.
+func (repositories *Repositories) currentRevisionStillCitesWithin(
+	ctx context.Context,
+	queries queryRower,
+	revisionID domain.MemoryArtifactRevisionID,
+	ancestorID domain.MemoryArtifactID,
+) (bool, error) {
+	var total, matching int
+	if err := queries.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN cited_artifact_id = ? THEN 1 ELSE 0 END), 0)
+		 FROM memory_artifact_statement_citations WHERE revision_id = ?`,
+		ancestorID, revisionID,
+	).Scan(&total, &matching); err != nil {
+		return false, classify("check current citation dependency", err)
+	}
+	if total == 0 {
+		return true, nil
+	}
+	return matching > 0, nil
+}
+
+// memoryArtifactIsDeletedWithin and latestMemoryArtifactRevisionWithin are the
+// transaction-scoped forms of the two reads the cascade walk performs.
+//
+// Inside the transaction rather than through the repository methods, because a
+// cascade that DECIDES from one snapshot and WRITES into another can quarantine
+// an artifact a concurrent curator just deleted -- and the decision would look
+// correct in the log.
+func memoryArtifactIsDeletedWithin(
+	ctx context.Context,
+	queries queryRower,
+	artifactID domain.MemoryArtifactID,
+) (bool, error) {
+	var deletedAt *int64
+	if err := queries.QueryRowContext(
+		ctx,
+		`SELECT deleted_at_unix_micros FROM memory_artifacts WHERE id = ?`,
+		artifactID,
+	).Scan(&deletedAt); err != nil {
+		return false, classify("check memory artifact deletion", err)
+	}
+	return deletedAt != nil, nil
+}
+
+func latestMemoryArtifactRevisionWithin(
+	ctx context.Context,
+	queries queryRower,
+	artifactID domain.MemoryArtifactID,
+) (MemoryArtifactRevisionRecord, error) {
+	return scanMemoryArtifactRevision(
+		queries.QueryRowContext(
+			ctx,
+			memoryArtifactRevisionSelect+` WHERE artifact_id = ? ORDER BY revision_number DESC LIMIT 1`,
+			artifactID,
+		),
+		"scan latest memory artifact revision",
+	)
 }

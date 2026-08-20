@@ -126,6 +126,83 @@ func EvaluateInvalidatedEvidence(maturity domain.MaturityState, supportingEviden
 }
 
 // -----------------------------------------------------------------------
+// MEM-031: reject when the maturity never earned authority
+// -----------------------------------------------------------------------
+
+// EvaluateAuthorityBearing rejects a candidate whose maturity does not let it
+// influence future work (MEM-031).
+//
+// EvaluateInvalidatedEvidence above rejects the two states that LOST
+// authority -- quarantined and invalidated. It says nothing about the states
+// that never HELD it, and those are different facts:
+//
+//   - candidate is a minted artifact whose evidence has not yet earned a
+//     grant through domain.AuthorizeMemoryArtifactMaturityGrant. It may
+//     become authority-bearing later; today it is not.
+//   - retired is terminal. domain.MaturityState.CanReachAuthority reports
+//     false for it and always will, yet nothing on the retrieval path
+//     consulted that before this gate existed, so a retired artifact was
+//     injectable.
+//
+// The predicate is domain.MaturityState.IsAuthorityBearing rather than a
+// list repeated here, so the retrieval path and the maturity machine can
+// never drift about which states carry authority: the same method that
+// gates a transition INTO an authority-bearing state now gates reading one
+// back out.
+//
+// maturity must be a declared domain.MaturityState; an invalid value is a
+// caller precondition failure, returned as an error rather than a decision.
+func EvaluateAuthorityBearing(maturity domain.MaturityState) (GateOutcome, error) {
+	if !maturity.IsValid() {
+		return GateOutcome{}, fieldError("retrievalgate.authority_bearing.maturity", "is not a declared maturity state")
+	}
+	if !maturity.IsAuthorityBearing() {
+		return rejected(RejectionReasonMaturityNotAuthorityBearing,
+			"candidate memory-artifact revision maturity "+string(maturity)+" does not bear authority"), nil
+	}
+	return eligible(), nil
+}
+
+// -----------------------------------------------------------------------
+// MEM-030: reject what cannot decide correctness
+// -----------------------------------------------------------------------
+
+// EvaluateCorrectnessAdmissibility rejects a candidate whose admissibility
+// domain is not correctness (MEM-030).
+//
+// Routing evidence is admissible for spending decisions -- which rung to start
+// on, what a task shape has historically cost -- and inadmissible as evidence
+// a program is right. So is navigation: every derived projection is a signpost
+// to evidence, never a stronger version of it.
+//
+// This gate is the general rule MEM-027 applies to the ladder specifically, and
+// it is here rather than at each callsite for the same reason similarity is
+// refused structurally: a per-callsite rule is one a future callsite forgets.
+// This function is only ever reached by EvaluateEligibility, which exists to
+// decide what a run writing code may rely on; the spend consumer reads routing
+// evidence through its own path and never through this one.
+//
+// A rejection here is not a defect report. Nothing is wrong with a spend-domain
+// artifact refused by a correctness gate, and no curation would improve it.
+//
+// admissibilityDomain must be a declared domain; an invalid value is a caller
+// precondition failure, returned as an error rather than a decision, because
+// defaulting an unrecognised domain either way would silently pick a side of
+// exactly the rule this gate exists to enforce.
+func EvaluateCorrectnessAdmissibility(admissibilityDomain domain.MemoryAdmissibilityDomain) (GateOutcome, error) {
+	if !admissibilityDomain.IsValid() {
+		return GateOutcome{}, fieldError(
+			"retrievalgate.correctness_admissibility.domain", "is not a declared admissibility domain")
+	}
+	if !admissibilityDomain.MayInformCorrectness() {
+		return rejected(RejectionReasonAdmissibilityDomainNotCorrectness,
+			"candidate memory-artifact admissibility domain "+string(admissibilityDomain)+
+				" may not inform a correctness decision"), nil
+	}
+	return eligible(), nil
+}
+
+// -----------------------------------------------------------------------
 // M21-071: reject when assurance is below the current task requirement
 // -----------------------------------------------------------------------
 

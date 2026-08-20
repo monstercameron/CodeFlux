@@ -14,6 +14,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -26,11 +27,23 @@ type TaskExactFingerprintBinding struct {
 	FingerprintSchemaVersion uint32
 	FingerprintHash          string
 	RecordedAt               time.Time
+	// FingerprintJSON is the full exact fingerprint the hash was taken over,
+	// empty for a binding recorded before the value was kept.
+	//
+	// Stored rather than recomputed because a RESUMED run needs to run the
+	// retrieval pre-work gate with the SAME fingerprint the original run used:
+	// re-deriving it would duplicate task preflight's derivation, and a
+	// fingerprint that came out even slightly different would silently change
+	// what is eligible for a run already in flight.
+	FingerprintJSON string
 }
 
 // RecordTaskExactFingerprintBinding declares one input record for
 // (*Repositories).RecordTaskExactFingerprintBinding.
 type RecordTaskExactFingerprintBinding struct {
+	// FingerprintJSON is the full exact fingerprint, optional so existing
+	// callers that only know the hash keep working.
+	FingerprintJSON          string
 	TaskID                   domain.TaskID
 	FingerprintSchemaVersion uint32
 	FingerprintHash          string
@@ -77,14 +90,17 @@ func (repositories *Repositories) RecordTaskExactFingerprintBinding(
 		if _, err := transaction.sql.ExecContext(
 			ctx,
 			`INSERT INTO task_exact_fingerprint_bindings (
-				task_id, fingerprint_schema_version, fingerprint_hash, recorded_at_unix_micros
-			) VALUES (?, ?, ?, ?)`,
+				task_id, fingerprint_schema_version, fingerprint_hash,
+				recorded_at_unix_micros, fingerprint_json
+			) VALUES (?, ?, ?, ?, ?)`,
 			input.TaskID, input.FingerprintSchemaVersion, input.FingerprintHash, micros,
+			nullableFingerprintJSON(input.FingerprintJSON),
 		); err != nil {
 			return repositoryWriteError("record task exact fingerprint binding", err)
 		}
 		binding = TaskExactFingerprintBinding{
-			TaskID: input.TaskID, FingerprintSchemaVersion: input.FingerprintSchemaVersion,
+			FingerprintJSON: input.FingerprintJSON,
+			TaskID:          input.TaskID, FingerprintSchemaVersion: input.FingerprintSchemaVersion,
 			FingerprintHash: input.FingerprintHash, RecordedAt: now,
 		}
 		return nil
@@ -124,13 +140,16 @@ func findTaskExactFingerprintBinding(
 		binding                  TaskExactFingerprintBinding
 		fingerprintSchemaVersion int64
 		recordedMicros           int64
+		fingerprintJSON          sql.NullString
 	)
 	err := queries.QueryRowContext(
 		ctx,
-		`SELECT task_id, fingerprint_schema_version, fingerprint_hash, recorded_at_unix_micros
+		`SELECT task_id, fingerprint_schema_version, fingerprint_hash,
+		        recorded_at_unix_micros, fingerprint_json
 		 FROM task_exact_fingerprint_bindings WHERE task_id = ?`,
 		taskID,
-	).Scan(&binding.TaskID, &fingerprintSchemaVersion, &binding.FingerprintHash, &recordedMicros)
+	).Scan(&binding.TaskID, &fingerprintSchemaVersion, &binding.FingerprintHash,
+		&recordedMicros, &fingerprintJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TaskExactFingerprintBinding{}, false, nil
 	}
@@ -139,5 +158,17 @@ func findTaskExactFingerprintBinding(
 	}
 	binding.FingerprintSchemaVersion = uint32(fingerprintSchemaVersion)
 	binding.RecordedAt = repositoryTime(recordedMicros)
+	binding.FingerprintJSON = fingerprintJSON.String
 	return binding, true, nil
+}
+
+// nullableFingerprintJSON keeps "not recorded" distinguishable from "recorded
+// as empty". A binding written before the value was kept must read back as
+// absent, so a resumed run refuses the gate rather than running it against an
+// empty fingerprint.
+func nullableFingerprintJSON(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
 }

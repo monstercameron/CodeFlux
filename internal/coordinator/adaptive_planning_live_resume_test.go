@@ -243,7 +243,21 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 		if leaseErr != nil {
 			t.Fatal(leaseErr)
 		}
-		runCtx, cancelRun := context.WithCancel(ctx)
+		// The compiled coding run gets its own deadline rather than the
+		// 5-minute inspection budget. attemptStartReserve holds back a full
+		// model-loop plus finalisation (4 minutes), so under the shared
+		// 5-minute ctx exactly one attempt could ever start: rung 144's
+		// compile failure ended the run not because repair was impossible but
+		// because the reserve refused attempt two with the deadline this
+		// harness had set.
+		//
+		// Ninety minutes, not thirty: five windows in a row lost verified
+		// late-attempt work to the deadline's checkpoint restore — the model
+		// wrote the demanded artifacts in the window's tail, the deadline cut
+		// the attempt before its validation could capture, and the next
+		// window started from the wiped tree. A window long enough for the
+		// whole repair arc removes the race instead of re-running it.
+		runCtx, cancelRun := context.WithTimeout(t.Context(), 90*time.Minute)
 		defer cancelRun()
 		heartbeatCtx, stopHeartbeat := context.WithCancel(runCtx)
 		type heartbeatResult struct {
@@ -429,7 +443,7 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 		found := false
 		for _, row := range reviews.Rows {
 			if row.Fields["frontier_revision"] == strconv.FormatUint(frontier, 10) && row.Fields["phase_turn_id"] == accepted["id"] {
-				reviewID, reviewStatus, found = row.Fields["id"], row.Fields["status"], true
+				reviewID, found = row.Fields["id"], true
 			}
 		}
 		if !found {

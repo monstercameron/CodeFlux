@@ -399,3 +399,82 @@ func TestEvaluateApplicabilityPredicate_MalformedKindIsError(t *testing.T) {
 		t.Fatalf("want ErrInvalidRetrievalGateInput for an undeclared predicate kind, got %v", err)
 	}
 }
+
+// -----------------------------------------------------------------------
+// MEM-030: routing evidence may not decide correctness
+// -----------------------------------------------------------------------
+
+// TestEvaluateCorrectnessAdmissibility_RefusesSpendAndNavigation is the rule.
+//
+// Routing evidence is admissible for spending decisions and inadmissible as
+// evidence a program is right; a derived projection is a signpost to evidence,
+// never a stronger version of it.
+func TestEvaluateCorrectnessAdmissibility_RefusesSpendAndNavigation(t *testing.T) {
+	for _, refused := range []domain.MemoryAdmissibilityDomain{
+		domain.MemoryDomainSpend, domain.MemoryDomainNavigation,
+	} {
+		outcome, err := EvaluateCorrectnessAdmissibility(refused)
+		if err != nil {
+			t.Fatalf("EvaluateCorrectnessAdmissibility(%q): unexpected error %v", refused, err)
+		}
+		if outcome.Eligible {
+			t.Fatalf("%q reached a correctness gate", refused)
+		}
+		if outcome.Reason != RejectionReasonAdmissibilityDomainNotCorrectness {
+			t.Fatalf("%q rejected as %q, want the domain reason: a reader must not read this as a defect",
+				refused, outcome.Reason)
+		}
+	}
+	outcome, err := EvaluateCorrectnessAdmissibility(domain.MemoryDomainCorrectness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Eligible {
+		t.Fatal("a correctness-domain candidate was refused by the correctness gate")
+	}
+}
+
+// TestEvaluateCorrectnessAdmissibility_RefusesAnUndeclaredDomain: defaulting an
+// unrecognised domain either way would silently pick a side of exactly the rule
+// this gate exists to enforce.
+func TestEvaluateCorrectnessAdmissibility_RefusesAnUndeclaredDomain(t *testing.T) {
+	if _, err := EvaluateCorrectnessAdmissibility("spending"); err == nil {
+		t.Fatal("an undeclared admissibility domain was answered rather than refused")
+	}
+	if _, err := EvaluateCorrectnessAdmissibility(""); err == nil {
+		t.Fatal("an empty admissibility domain was answered rather than refused")
+	}
+}
+
+// TestEvaluateEligibility_RefusesASpendDomainCandidate wires the gate into the
+// sequence: the rule is only worth having where eligibility is actually decided.
+func TestEvaluateEligibility_RefusesASpendDomainCandidate(t *testing.T) {
+	project, repository := mustProjectID(t), mustRepositoryID(t)
+	task := sampleFingerprint(t, project, repository)
+	boundary := domain.MemoryQueryProjectBoundary{Project: project}
+	scope := domain.MemoryProjectScope{Project: project, Repository: repository}
+
+	candidate := eligibleCandidate(t, scope, task)
+	candidate.AdmissibilityDomain = domain.MemoryDomainSpend
+
+	decision, err := EvaluateEligibility(candidate, boundary, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Eligible {
+		t.Fatal("routing evidence passed the pre-work eligibility gate")
+	}
+	if decision.Reason != RejectionReasonAdmissibilityDomainNotCorrectness {
+		t.Fatalf("reason = %q, want %q", decision.Reason, RejectionReasonAdmissibilityDomainNotCorrectness)
+	}
+	var recorded bool
+	for _, gate := range decision.GateResults {
+		if gate.Gate == "correctness-admissibility" {
+			recorded = true
+		}
+	}
+	if !recorded {
+		t.Fatalf("gate results = %#v, want the admissibility gate recorded in the audit trail",
+			decision.GateResults)
+	}
+}

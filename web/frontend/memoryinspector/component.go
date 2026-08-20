@@ -72,6 +72,12 @@ func designKindForArtifactKind(kind domain.MemoryArtifactKind) design.Kind {
 		return design.KindEvidence
 	case domain.MemoryArtifactKindObservationHypothesis:
 		return design.KindForecast
+	case domain.MemoryArtifactKindMechanicalRule:
+		return design.KindValidation
+	case domain.MemoryArtifactKindRoutingEvidence:
+		return design.KindPlan
+	case domain.MemoryArtifactKindAdvisoryPattern:
+		return design.KindForecast
 	default:
 		return design.KindMemory
 	}
@@ -95,6 +101,12 @@ func kindMessageID(kind domain.MemoryArtifactKind) frontendi18n.MessageID {
 		return frontendi18n.MsgMemoryKindExecutableAtomReference
 	case domain.MemoryArtifactKindObservationHypothesis:
 		return frontendi18n.MsgMemoryKindObservationHypothesis
+	case domain.MemoryArtifactKindMechanicalRule:
+		return frontendi18n.MsgMemoryKindMechanicalRule
+	case domain.MemoryArtifactKindRoutingEvidence:
+		return frontendi18n.MsgMemoryKindRoutingEvidence
+	case domain.MemoryArtifactKindAdvisoryPattern:
+		return frontendi18n.MsgMemoryKindAdvisoryPattern
 	default:
 		return frontendi18n.MsgCommonUnknown
 	}
@@ -159,16 +171,9 @@ func correctionFieldMessageID(kind domain.MemoryArtifactKind) frontendi18n.Messa
 // List section (M21-090, M21-091)
 // -----------------------------------------------------------------------
 
-var allMemoryArtifactKinds = []domain.MemoryArtifactKind{
-	domain.MemoryArtifactKindRepositoryFact,
-	domain.MemoryArtifactKindReviewedCommand,
-	domain.MemoryArtifactKindFileToTestMapping,
-	domain.MemoryArtifactKindRepositoryConvention,
-	domain.MemoryArtifactKindAcceptedRegressionCase,
-	domain.MemoryArtifactKindExecutionRecipe,
-	domain.MemoryArtifactKindExecutableAtomReference,
-	domain.MemoryArtifactKindObservationHypothesis,
-}
+// allMemoryArtifactKinds is the filter picker's list, taken from domain rather
+// than restated here so a new kind cannot be storable and unfilterable.
+var allMemoryArtifactKinds = domain.AllMemoryArtifactKinds()
 
 func listSection(props Props, translator frontendi18n.Translator) ui.Node {
 	tokens := props.Mode.Tokens()

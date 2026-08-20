@@ -493,6 +493,7 @@ func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Contex
 		turn.AcceptedRevision = uint64(*acceptedRevision)
 	}
 	var state PlanningRecoveryState
+	attempt := uint32(1)
 	switch turn.State {
 	case "accepted":
 		var reviews int
@@ -510,22 +511,26 @@ func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Contex
 		if err := repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns WHERE graph_id=? AND predecessor_revision=? AND phase=? AND state='rejected'`, graphID, current, turn.Phase).Scan(&attempts); err != nil {
 			return RecoverablePlanningTurn{}, err
 		}
-		if attempts >= 5 {
+		if attempts >= planningRejectedRetryBudget {
 			return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: rejected retry budget exhausted: %w", ErrConflict)
 		}
 		state = PlanningRecoveryRejectedRetry
+		// The same count the budget was checked against, not a second query:
+		// a concurrent rejected-turn insert between two reads let the
+		// returned Attempt exceed the budget this function just validated.
+		attempt = attempts + 1
 	default:
 		return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: unsupported state %q: %w", turn.State, ErrConflict)
 	}
-	return RecoverablePlanningTurn{State: state, Graph: graph, Turn: turn, Attempt: func() uint32 {
-		if state == PlanningRecoveryRejectedRetry {
-			var n uint32
-			_ = repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns WHERE graph_id=? AND predecessor_revision=? AND phase=? AND state='rejected'`, graphID, current, turn.Phase).Scan(&n)
-			return n + 1
-		}
-		return 1
-	}()}, nil
+	return RecoverablePlanningTurn{State: state, Graph: graph, Turn: turn, Attempt: attempt}, nil
 }
+
+// planningRejectedRetryBudget bounds retries of a rejected planning turn at
+// one frontier. Eight, not five: planningRungFloorForAttempt raises the
+// routing floor one rung per pair of rejections from the third attempt on,
+// and the budget has to leave room to actually reach the configured ceiling
+// before the run is durably paused for operator direction.
+const planningRejectedRetryBudget = 8
 
 // LoadBlockedPlanningRepair returns only a sealed, complete hostile finding
 // set. An unsealed review is indistinguishable from a reviewer still writing
@@ -580,7 +585,7 @@ func (repositories *Repositories) LoadBlockedPlanningRepair(ctx context.Context,
 		graphID, current, phaseText, reviewID).Scan(&rejected); err != nil {
 		return BlockedPlanningRepair{}, err
 	}
-	if rejected >= 5 {
+	if rejected >= planningRejectedRetryBudget {
 		return BlockedPlanningRepair{}, fmt.Errorf("load blocked planning repair: rejected retry budget exhausted: %w", ErrConflict)
 	}
 	return BlockedPlanningRepair{Graph: graph, ReviewID: reviewID, Phase: planning.PhaseKind(phaseText), Subject: subject, Report: report, Findings: findings, Attempt: rejected + 1}, nil

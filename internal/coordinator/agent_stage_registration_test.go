@@ -740,3 +740,84 @@ func GenuinelyNovelWork(amount int, currency string) (bool, error) {
 
 // containsSubstring is declared in pipe042_skip_audit_test.go and reused
 // here rather than redeclared.
+
+// TestPIPE052_APerAtomVerifiedMatchSurvivesAnUnrelatedFailure sharpens the
+// downgrade boundary: the same StageAtomVerification row that says the
+// aggregate did not hold also names, in proven_by, which atoms' own tests
+// passed this attempt. A contract-hash match whose function is among them
+// keeps its reuse decision — rebuilding a verified match because an
+// unrelated function failed drops reuse exactly when the run is already
+// struggling.
+func TestPIPE052_APerAtomVerifiedMatchSurvivesAnUnrelatedFailure(t *testing.T) {
+	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
+
+	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
+	worktree := recallWorktree(t, semanticRecallSource("AuthorizeAndHoldFunds"))
+
+	// The aggregate failed, but AuthorizeAndHoldFunds' own tests passed and
+	// the stage's evidence says so.
+	if _, err := execution.repositories.RecordPipelineStageResult(context.Background(),
+		storage.RecordPipelineStage{
+			TaskID: scope.taskID, Attempt: 1, Stage: pipeline.StageAtomVerification,
+			State:          pipeline.StateFailed,
+			DetailRedacted: "an unrelated atom's test failed this attempt",
+			Evidence: map[string]any{
+				"proven_by": map[string]any{"AuthorizeAndHoldFunds": []string{"TestAuthorizeAndHoldFunds"}},
+			},
+		}); err != nil {
+		t.Fatalf("seed a failing atom-verification row with per-atom evidence: %v", err)
+	}
+
+	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
+	if !outcome.Held {
+		t.Fatalf("recall did not hold: %s", outcome.Detail)
+	}
+	decisions, ok := outcome.Evidence["decisions"].(map[string]recallDecision)
+	if !ok {
+		t.Fatalf("evidence carries no decision map: %v", outcome.Evidence)
+	}
+	if decisions["AuthorizeAndHoldFunds"].Decision != "reuse" {
+		t.Fatalf("a per-atom verified match was downgraded for an unrelated "+
+			"failure: %+v", decisions["AuthorizeAndHoldFunds"])
+	}
+}
+
+// TestRegistrationIsWithheldWhenTheMutationScoreFailed pins the registry's
+// evidence floor: passing tests are only registry-grade while the mutation
+// score shows they can detect a planted defect. A failed StageAtomMutation
+// row for the same attempt must withhold registration even though
+// StageAtomVerification held.
+func TestRegistrationIsWithheldWhenTheMutationScoreFailed(t *testing.T) {
+	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
+
+	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
+	worktree := recallWorktree(t, semanticRecallSource("AuthorizeAndHoldFunds"))
+
+	if _, err := execution.repositories.RecordPipelineStageResult(context.Background(),
+		storage.RecordPipelineStage{
+			TaskID: scope.taskID, Attempt: 1, Stage: pipeline.StageAtomVerification,
+			State: pipeline.StateSatisfied, DetailRedacted: "every atom test passed this attempt",
+		}); err != nil {
+		t.Fatalf("seed a satisfied atom-verification row: %v", err)
+	}
+	if _, err := execution.repositories.RecordPipelineStageResult(context.Background(),
+		storage.RecordPipelineStage{
+			TaskID: scope.taskID, Attempt: 1, Stage: pipeline.StageAtomMutation,
+			State:          pipeline.StateFailed,
+			DetailRedacted: "planted defects survived the suite this attempt",
+		}); err != nil {
+		t.Fatalf("seed a failing atom-mutation row: %v", err)
+	}
+
+	outcome, registration := execution.recallKnownAtoms(context.Background(), scope, worktree)
+	if !outcome.Held {
+		t.Fatalf("recall did not hold: %s", outcome.Detail)
+	}
+	if registration.atom.Held || !containsSubstring(registration.atom.Detail, "mutation score") {
+		t.Fatalf("registration was not withheld on a failed mutation score: %+v",
+			registration.atom)
+	}
+	if failed, _ := outcome.Evidence["mutation_gate_failed"].(bool); !failed {
+		t.Fatal("expected mutation_gate_failed to be true for a seeded failing row")
+	}
+}

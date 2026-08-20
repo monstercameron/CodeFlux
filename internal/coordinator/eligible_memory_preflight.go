@@ -12,6 +12,7 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/retrievalgate"
 	"codeflux.dev/codeflux/internal/storage"
+	"codeflux.dev/codeflux/internal/transport"
 )
 
 const (
@@ -27,6 +28,17 @@ type eligibleMemoryPreflight struct {
 	considered int
 	presented  []eligibleMemoryItem
 	refused    int
+	// stopReason names which bound ended presentation, or is empty when every
+	// admissible candidate was shown (MEM-038). Recorded rather than inferred:
+	// a reader cannot otherwise tell a list that is all of the answer from one
+	// that is as much of it as fitted, and those justify different next moves.
+	stopReason string
+	// exposureFailures counts presented items whose MEM-033 exposure row could
+	// not be written. Counted rather than swallowed: the run proceeds, because
+	// memory must never fail a task that would otherwise succeed, but an
+	// unrecorded exposure silently weakens a later independence check and a
+	// reader has to be able to see that it happened.
+	exposureFailures int
 }
 
 type eligibleMemoryItem struct {
@@ -36,8 +48,21 @@ type eligibleMemoryItem struct {
 	content     string
 }
 
+// loadEligibleMemoryPreflight reads the durable eligible set and shapes what
+// this run is shown.
+//
+// episode is required for MEM-033: every artifact this function actually
+// PRESENTS is recorded as exposed to that episode, at injection time. A run
+// that was shown an artifact can never afterwards serve as its independent
+// confirmation (§31), and an exposure the system never recorded is one
+// domain.ConfirmsMemoryArtifactIndependently cannot see -- so recording it
+// later, at extraction, would be recording it too late to matter.
+//
+// Exposure is recorded for PRESENTED items only, never for merely considered
+// ones. A candidate that lost to the budget was never in the run's context and
+// contaminated nothing.
 func (execution *AgentExecution) loadEligibleMemoryPreflight(
-	ctx context.Context, taskID domain.TaskID,
+	ctx context.Context, taskID domain.TaskID, episode storage.Episode,
 ) eligibleMemoryPreflight {
 	var flight eligibleMemoryPreflight
 	if execution == nil || execution.repositories == nil || taskID.IsZero() {
@@ -48,28 +73,55 @@ func (execution *AgentExecution) loadEligibleMemoryPreflight(
 		return flight
 	}
 	flight.considered = len(eligible)
-	seen := map[string]bool{}
+
+	// MEM-038: rank BEFORE truncating. Taking the query's order and stopping at
+	// the first bound showed the run whichever items the database returned
+	// first, which correlates with insertion order rather than usefulness.
+	ranked, admissible := execution.rankEligibleMemory(ctx, eligible, execution.runBranch(ctx, taskID))
+	flight.refused += len(eligible) - admissible
+	sortRankedMemoryCandidates(ranked)
+	ranked, cappedByKind := applyMemoryDiversityCap(ranked)
+	flight.refused += cappedByKind
+	if cappedByKind > 0 {
+		flight.stopReason = diversityCapReason
+	}
+
 	usedBytes := 0
-	for _, candidate := range eligible {
-		if seen[candidate.RevisionID.String()] {
+	for _, entry := range ranked {
+		candidate, revision := entry.candidate, entry.revision
+		// MEM-040 / MEM-017: rendered, not marshalled. A JSON object reads as
+		// data to transform; an imperative sentence reads as something to do.
+		// An empty lead means the fields do not describe an actionable claim,
+		// which is a malformed memory rather than one to show anyway.
+		rendered := transport.RenderMemoryItem(
+			entry.candidate.CandidateID, entry.confirmations, revision.Kind, revision.Content)
+		if rendered.Lead == "" {
 			flight.refused++
 			continue
 		}
-		revision, err := execution.repositories.GetMemoryArtifactRevision(
-			ctx, candidate.RevisionID)
-		if err != nil || revision.Kind == domain.MemoryArtifactKindObservationHypothesis {
+		encoded := []byte(rendered.String())
+		if len(flight.presented) >= maximumEligibleMemoryItems {
 			flight.refused++
+			flight.stopReason = "item-bound"
 			continue
 		}
-		encoded, err := json.Marshal(revision.Content)
-		if err != nil || len(encoded) == 0 ||
-			len(flight.presented) >= maximumEligibleMemoryItems ||
-			usedBytes+len(encoded) > maximumEligibleMemoryContextBytes {
+		if usedBytes+len(encoded) > maximumEligibleMemoryContextBytes {
 			flight.refused++
+			flight.stopReason = "character-bound"
 			continue
 		}
-		seen[candidate.RevisionID.String()] = true
 		usedBytes += len(encoded)
+		// MEM-033: written before the item reaches a prompt, and best-effort --
+		// a failure to record exposure must not fail the run, but it is the
+		// conservative direction: an unrecorded exposure would let a
+		// contaminated confirmation through later.
+		if !episode.ID.IsZero() {
+			if err := execution.repositories.RecordMemoryArtifactEpisodeExposure(
+				ctx, revision.ArtifactID, episode.ID,
+			); err != nil {
+				flight.exposureFailures++
+			}
+		}
 		flight.presented = append(flight.presented, eligibleMemoryItem{
 			candidateID: candidate.CandidateID,
 			revisionID:  candidate.RevisionID.String(),
@@ -77,7 +129,86 @@ func (execution *AgentExecution) loadEligibleMemoryPreflight(
 			content:     string(encoded),
 		})
 	}
+	execution.recordMemoryInjectionExposure(ctx, episode, flight.presented, &flight)
 	return flight
+}
+
+// recordMemoryInjectionExposure writes the MEM-060 exposure rows for one
+// presented set.
+//
+// SEPARATE FROM THE MEM-033 ROW WRITTEN INSIDE THE LOOP, and both are needed.
+// MEM-033 records that an artifact was shown in an episode, which is what the
+// independence check reads. This records the TREATMENT: the surface it reached,
+// the level and polarity it was shown at, the digest of the WHOLE set it was
+// shown with, and the projection version. MEM-066's clean/exposed pairs key on
+// the set digest -- two runs shown the same items received the same treatment
+// and one shown a superset did not -- so without these rows an experiment can
+// never establish that its two arms differed, and every pair voids as
+// `artifact-set-differed`.
+//
+// After the presentation loop rather than inside it, because the digest covers
+// the whole set and is not known until the last item is admitted -- and still
+// before the model call, because the items only reach a prompt once this
+// returns. Best-effort, for the same reason MEM-033 is: memory must never fail
+// a task that would otherwise succeed.
+func (execution *AgentExecution) recordMemoryInjectionExposure(
+	ctx context.Context,
+	episode storage.Episode,
+	presented []eligibleMemoryItem,
+	flight *eligibleMemoryPreflight,
+) {
+	if episode.ID.IsZero() || len(presented) == 0 {
+		return
+	}
+	revisionIDs := make([]string, 0, len(presented))
+	for _, item := range presented {
+		revisionIDs = append(revisionIDs, item.revisionID)
+	}
+	digest := storage.MemoryArtifactSetDigest(revisionIDs)
+	attempt := int(episode.Attempt)
+	if attempt < 1 {
+		attempt = 1
+	}
+	for _, item := range presented {
+		revisionID, err := domain.ParseMemoryArtifactRevisionID(item.revisionID)
+		if err != nil {
+			flight.exposureFailures++
+			continue
+		}
+		grain := storage.MemoryGrainForKind(item.kind)
+		if err := execution.repositories.RecordMemoryInjectionExposure(
+			ctx, storage.RecordMemoryInjectionExposure{
+				EpisodeID:         episode.ID,
+				AttemptNumber:     attempt,
+				Surface:           memoryInjectionSurfaceEligiblePreflight,
+				RevisionID:        revisionID,
+				Level:             grain.Level,
+				Polarity:          grain.Polarity,
+				ArtifactSetSHA256: digest,
+				ProjectionVersion: storage.MemoryProjectionVersion,
+			},
+		); err != nil {
+			flight.exposureFailures++
+		}
+	}
+}
+
+// memoryInjectionSurfaceEligiblePreflight names where these items reached the
+// run. One surface per injection point, so an exposure can be attributed to the
+// path that produced it rather than to "memory" in general.
+const memoryInjectionSurfaceEligiblePreflight = "eligible-memory-preflight"
+
+// runBranch reads the branch this run's worktree is on (MEM-050).
+//
+// Empty on any failure, which the visibility predicate reads as "unknown
+// branch" and answers with default-scoped memory only. A run whose branch
+// cannot be established is not entitled to another branch's facts.
+func (execution *AgentExecution) runBranch(ctx context.Context, taskID domain.TaskID) string {
+	binding, err := execution.repositories.GetWorktreeBinding(ctx, taskID)
+	if err != nil {
+		return ""
+	}
+	return binding.BranchName
 }
 
 func (flight eligibleMemoryPreflight) contextItems() []agentloop.RepositoryContextItem {
@@ -186,8 +317,38 @@ func (execution *AgentExecution) recordReportedInfluence(
 			continue
 		}
 		recorded++
+		// MEM-041: a rejection is the moment to ask whether the rejections
+		// agree. Evaluated per rejected item rather than once at the end
+		// because the artifact identity is what the check is about, and this
+		// loop is where it is in hand.
+		if action == retrievalgate.AgentInfluenceActionRejected {
+			execution.reviewRejectionPattern(ctx, item.revisionID)
+		}
 	}
 	return recorded, refused
+}
+
+// reviewRejectionPattern asks whether this artifact's rejections have started
+// to agree with each other, and opens a question if they have (MEM-041).
+//
+// Resolving the revision to its artifact here rather than carrying the artifact
+// through the preflight: a re-worded fact is the same claim, so the pattern is
+// a property of the artifact, and a run rejecting revision 2 for the reason it
+// rejected revision 1 is one complaint twice.
+func (execution *AgentExecution) reviewRejectionPattern(ctx context.Context, revisionID string) {
+	parsed, err := domain.ParseMemoryArtifactRevisionID(revisionID)
+	if err != nil {
+		return
+	}
+	revision, err := execution.repositories.GetMemoryArtifactRevision(ctx, parsed)
+	if err != nil {
+		return
+	}
+	projectID, found, err := execution.repositories.GetMemoryArtifactProject(ctx, revision.ArtifactID)
+	if err != nil || !found {
+		return
+	}
+	execution.openRejectionPatternContradiction(ctx, projectID, revision.ArtifactID)
 }
 
 func (flight eligibleMemoryPreflight) evidence() map[string]any {
@@ -200,6 +361,14 @@ func (flight eligibleMemoryPreflight) evidence() map[string]any {
 			"disposition":  "retrieved-only",
 		})
 	}
+	if flight.exposureFailures > 0 {
+		return map[string]any{
+			"considered":        flight.considered,
+			"presented":         presented,
+			"refused":           flight.refused,
+			"exposure_failures": flight.exposureFailures,
+		}
+	}
 	return map[string]any{
 		"eligible_considered": flight.considered,
 		"eligible_presented":  len(flight.presented),
@@ -209,6 +378,13 @@ func (flight eligibleMemoryPreflight) evidence() map[string]any {
 }
 
 func (flight eligibleMemoryPreflight) summary() string {
-	return fmt.Sprintf("%d eligible candidate(s), %d presented, %d refused",
+	base := fmt.Sprintf("%d eligible candidate(s), %d presented, %d refused",
 		flight.considered, len(flight.presented), flight.refused)
+	if flight.exposureFailures > 0 {
+		// Surfaced rather than counted quietly: an unrecorded exposure is a
+		// weakened independence check later, and a reader cannot infer it from
+		// the presented count.
+		base += fmt.Sprintf(", %d exposure row(s) unrecorded", flight.exposureFailures)
+	}
+	return base
 }

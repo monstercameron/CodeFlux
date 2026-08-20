@@ -687,6 +687,18 @@ func CorrectableFieldName(kind domain.MemoryArtifactKind) (string, error) {
 		return "canonical_name", nil
 	case domain.MemoryArtifactKindObservationHypothesis:
 		return "statement", nil
+	case domain.MemoryArtifactKindMechanicalRule,
+		domain.MemoryArtifactKindAdvisoryPattern:
+		// The human rendering is correctable; the PREDICATE and the gate are
+		// not. Letting a person retype a predicate through a text box would
+		// let a rule that replayed clean start checking something else while
+		// keeping the replay counters that justified enforcing it.
+		return "statement_redacted", nil
+	case domain.MemoryArtifactKindRoutingEvidence:
+		// Nothing is correctable. Every field is an OBSERVATION -- what was
+		// tried and what happened -- and a measurement a person can retype is
+		// not a measurement.
+		return "", fmt.Errorf("%w: %q", ErrUnsupportedCorrectionKind, kind)
 	default:
 		return "", fmt.Errorf("%w: %q", ErrUnsupportedCorrectionKind, kind)
 	}
@@ -747,6 +759,14 @@ func CorrectableFieldValue(content domain.MemoryArtifactContent) (string, error)
 		if content.ObservationHypothesis != nil {
 			return content.ObservationHypothesis.Statement, nil
 		}
+	case domain.MemoryArtifactKindMechanicalRule:
+		if content.MechanicalRule != nil {
+			return content.MechanicalRule.StatementRedacted, nil
+		}
+	case domain.MemoryArtifactKindAdvisoryPattern:
+		if content.AdvisoryPattern != nil {
+			return content.AdvisoryPattern.StatementRedacted, nil
+		}
 	}
 	return "", fmt.Errorf("%w: %q", ErrUnsupportedCorrectionKind, content.Kind)
 }
@@ -805,6 +825,18 @@ func ApplyCorrectableField(content domain.MemoryArtifactContent, newValue string
 			payload := *content.ObservationHypothesis
 			payload.Statement = trimmed
 			return domain.NewObservationHypothesisMemoryContent(payload)
+		}
+	case domain.MemoryArtifactKindMechanicalRule:
+		if content.MechanicalRule != nil {
+			payload := *content.MechanicalRule
+			payload.StatementRedacted = trimmed
+			return domain.NewMechanicalRuleMemoryContent(payload)
+		}
+	case domain.MemoryArtifactKindAdvisoryPattern:
+		if content.AdvisoryPattern != nil {
+			payload := *content.AdvisoryPattern
+			payload.StatementRedacted = trimmed
+			return domain.NewAdvisoryPatternMemoryContent(payload)
 		}
 	}
 	return domain.MemoryArtifactContent{}, fmt.Errorf("%w: %q", ErrUnsupportedCorrectionKind, content.Kind)

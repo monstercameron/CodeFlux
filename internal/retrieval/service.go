@@ -19,6 +19,13 @@ import (
 // bounded result the frontend can render"). Candidates beyond this bound
 // are still discovered, evaluated, and logged (Considered still counts
 // them); they are simply not surfaced for presentation.
+//
+// MEM-043: this is a RESULT bound, not a prompt bound, and the two were once
+// mistaken for the same thing. Injection never reads this result -- it reads
+// the durable candidate set back from storage at run time, long after this
+// function returned -- so no prompt has ever been bounded by this constant.
+// What a run is shown is bounded by coordinator.memoryContextBudgetBytes,
+// which is one budget across all three injection lanes.
 const MaximumPresentedItems = 20
 
 // store is the narrow slice of *storage.Repositories this package needs,
@@ -41,6 +48,12 @@ type store interface {
 	ListMemoryArtifactSupportingEvidence(context.Context, domain.MemoryArtifactRevisionID) ([]storage.MemoryArtifactSupportingEvidence, error)
 	GetEvidenceAssuranceLevel(context.Context, domain.EvidenceID) (domain.AssuranceLevel, error)
 	ListMemoryArtifactApplicabilityPredicates(context.Context, domain.MemoryArtifactRevisionID) ([]storage.MemoryArtifactApplicabilityPredicate, error)
+
+	// GetMemoryArtifactGrain reads the admissibility domain MEM-030's gate
+	// applies. Read rather than derived from the kind: the stored column is
+	// the authority, and MemoryGrainForKind is only the default an artifact
+	// was born with.
+	GetMemoryArtifactGrain(context.Context, domain.MemoryArtifactID) (storage.MemoryArtifactGrain, bool, error)
 
 	// ListAtomNamesByProject and ListActiveAtomNameAliasesByProject back
 	// discoverByAtomName (atom_name_discovery.go, M21-167): searching every
@@ -452,6 +465,14 @@ func (service *Service) discoverCandidates(
 			if err != nil {
 				return nil, nil, err
 			}
+			// MEM-G12: the exact-identity channel discovers through episodes
+			// rather than through the structured-field query, so it needs the
+			// same predicate applied here or the strongest discovery signal
+			// would be the one route a never-promoted or retired artifact
+			// could still take into a candidate set.
+			if !revision.Maturity.DiscoverableForRetrieval() {
+				continue
+			}
 			add(revision, storage.RetrievalCandidateExactMatch, "")
 		}
 	}
@@ -468,6 +489,29 @@ func (service *Service) discoverCandidates(
 	if _, err := service.discoverByKind(ctx, input, domain.MemoryArtifactKindFileToTestMapping, add); err != nil {
 		return nil, nil, err
 	}
+	// EVERY REMAINING AUTHORITY-BEARING KIND. Measured against a real ladder
+	// database: discovery covered five kinds, and `repository-convention`,
+	// `accepted-regression-case` and `mechanical-rule` were not among them --
+	// so a run that minted one could never retrieve it, and the mint was work
+	// nothing could ever use. Whether any of them may be USED is decided by the
+	// gates below, never by whether discovery bothered to look.
+	//
+	// `observation-hypothesis` is deliberately still absent, and that is not an
+	// oversight of the same kind: §31 admits unproven findings for offline
+	// research and says they are "not shown to working agents". A hypothesis
+	// becomes retrievable by being PROMOTED into one of the kinds above, which
+	// is what the §4.5 ladder is for -- discovering it directly would inject
+	// exactly the unsupported material the tier exists to hold back.
+	for _, kind := range []domain.MemoryArtifactKind{
+		domain.MemoryArtifactKindRepositoryConvention,
+		domain.MemoryArtifactKindAcceptedRegressionCase,
+		domain.MemoryArtifactKindMechanicalRule,
+	} {
+		if _, err := service.discoverByKind(ctx, input, kind, add); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	// M21-067: exact reusable atoms or recipes. Applicability is enforced
 	// uniformly by EvaluateEligibility's shared applicability gate below,
 	// never by a similarity threshold.
@@ -587,6 +631,20 @@ func (service *Service) buildEligibilityCandidate(
 		predicates = append(predicates, predicate)
 	}
 
+	// MEM-030. An artifact with no grain row cannot happen -- the columns are
+	// NOT NULL with defaults and every artifact was backfilled by migration
+	// 000060 -- so a missing one means the artifact itself is gone, and
+	// answering "correctness" for a row nobody can read would admit exactly
+	// what this gate refuses.
+	grain, found, err := service.store.GetMemoryArtifactGrain(ctx, revision.ArtifactID)
+	if err != nil {
+		return retrievalgate.EligibilityCandidate{}, err
+	}
+	if !found {
+		return retrievalgate.EligibilityCandidate{}, errors.New(
+			"memory artifact grain is missing for a discovered revision")
+	}
+
 	return retrievalgate.EligibilityCandidate{
 		RevisionID: revision.RevisionID,
 		Scope:      domain.MemoryProjectScope{Project: projectID, Repository: scopeRepository},
@@ -605,6 +663,7 @@ func (service *Service) buildEligibilityCandidate(
 		Applicability:               predicates,
 		Maturity:                    revision.Maturity,
 		SupportingEvidenceAssurance: assuranceLevels,
+		AdmissibilityDomain:         grain.Domain,
 	}, nil
 }
 

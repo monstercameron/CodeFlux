@@ -178,3 +178,20 @@ func TestEveryBoundedSettingCanTakeItsDefault(t *testing.T) {
 		t.Errorf("a described bound excludes the default: %v", err)
 	}
 }
+
+// TestAnEmptyPlanningRungIsRefusedByBothValidators pins the two validators
+// to the same answer about the zero value. Validate's choice check has
+// always refused an empty planning rung; validateEscalation used to carry a
+// dead branch tolerating it, so the two disagreed about whether "" was
+// acceptable and whichever one a future caller reached decided the outcome.
+func TestAnEmptyPlanningRungIsRefusedByBothValidators(t *testing.T) {
+	settings := DefaultSettings()
+	settings.PlanningRung = ""
+	if err := settings.Validate(); err == nil {
+		t.Error("Validate accepted an empty planning rung")
+	}
+	if err := validateEscalation(settings); err == nil {
+		t.Error("validateEscalation accepted an empty planning rung: planning " +
+			"routing indexes the ladder with this value")
+	}
+}

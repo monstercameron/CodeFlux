@@ -1093,7 +1093,7 @@ func attachPlannerFileGuidance(
 ) []agentloop.PlanStep {
 	statements := make(map[string]string, len(behaviours))
 	for _, behaviour := range behaviours {
-		authority := behaviour.Statement
+		var authority string
 		if behaviour.Kind == "requested" {
 			authority = "exact requested contract: " + behaviour.RequirementEvidence
 		} else {

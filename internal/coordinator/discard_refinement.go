@@ -93,8 +93,21 @@ func resumeAfterRejectedRefinement(
 	return best.convergenceGate(),
 		"The last refinement was rejected because it introduced this regression:\n\n" +
 			strings.TrimSpace(regression) + restoreNote +
-			"\n\nThe regression is gone with that discarded candidate. The actual " +
-			"frontier is still:\n\n" + best.instruction,
+			// THE REGRESSION IS NEGATIVE EVIDENCE, NOT HISTORY. This used to say
+			// "the regression is gone with that discarded candidate", which is
+			// true of the TREE and false of what was learned: the approach that
+			// produced it is known to break this suite, and telling the model the
+			// problem vanished invites the same approach again.
+			//
+			// Measured on rung 145: attempts 11-14 cycled on the same two
+			// surviving mutants, attempt 13 was rolled back for a regression, and
+			// attempt 14 re-issued the identical frontier. The rollback restored
+			// the tree and discarded the one thing the failed attempt
+			// established.
+			"\n\nThat code is gone, so do not repair the regression itself. What " +
+			"it established is NOT gone: the approach you just took to this " +
+			"frontier breaks the suite. Do not repeat it — take a different " +
+			"route to the same obligation, which is still:\n\n" + best.instruction,
 		"it introduced a regression while addressing " + best.convergenceGate() +
 			"; the verified checkpoint was restored and that frontier remains"
 }

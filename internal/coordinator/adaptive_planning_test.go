@@ -3,7 +3,6 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -825,7 +824,7 @@ func TestInterfaceEvidenceRejectsCollapsedFixedOnePerLineOutputs(t *testing.T) {
 		Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified",
 		Evidence: []string{"Print 'delivered' and its count, 'accepted' and its count, and finally the distinct count, one per line."},
 	}}}}}
-	if err := validateInterfaceEvidence(requirement, answer); err == nil || !strings.Contains(err.Error(), "collapsed") {
+	if err := validateInterfaceEvidence(requirement, answer); err == nil || !strings.Contains(err.Error(), "not separately evidence-bound") {
 		t.Fatalf("fixed aggregate output validation = %v, want collapsed-output rejection", err)
 	}
 	plainDocument := strings.ReplaceAll(requirement, "one per line", "as a report")
@@ -922,8 +921,30 @@ func TestLogicalOutputInventoryReportsOwnershipAfterInputOnlyCLISelection(t *tes
 		{ID: "out-total", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "total line", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"expected:\na 1\nb 2\n3"}},
 	}}}}
 	err := validateInterfaceEvidence(requirement, answer)
-	if err == nil || !strings.Contains(err.Error(), "ambiguous output ownership") {
-		t.Fatalf("masked output ambiguity = %v, want exact ownership diagnostic", err)
+	// A whole-block quote matches every record and discriminates none, so the
+	// diagnostic is the actionable unowned-record repair, not a claim of
+	// ambiguity between outputs that never individually bound anything.
+	if err == nil || !strings.Contains(err.Error(), "not separately evidence-bound") ||
+		!strings.Contains(err.Error(), "quote exactly this record's own line") {
+		t.Fatalf("masked output ambiguity = %v, want the actionable "+
+			"unowned-record diagnostic", err)
+	}
+
+	// Per-record quotes converge: each output binds exactly its own line.
+	for index, fragment := range []string{"a 1", "b 2", "3"} {
+		answer.Interfaces[0].Outputs[index].Evidence = []string{fragment}
+	}
+	if err := validateInterfaceEvidence(requirement, answer); err != nil {
+		t.Fatalf("separately bound records were refused: %v", err)
+	}
+
+	// Two outputs each discriminately quoting the same record is the real
+	// ambiguity, and the diagnostic names both claimants.
+	answer.Interfaces[0].Outputs[1].Evidence = []string{"a 1"}
+	err = validateInterfaceEvidence(requirement, answer)
+	if err == nil || !strings.Contains(err.Error(), "claimed by both") ||
+		!strings.Contains(err.Error(), "out-a") || !strings.Contains(err.Error(), "out-b") {
+		t.Fatalf("true ambiguity = %v, want both claimants named", err)
 	}
 }
 
@@ -1711,5 +1732,52 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	if model.round != 3 || engine.rows("planning_phase_turns") != 3 || engine.rows("planning_graphs") != 1 || engine.rows("agent_plan_revisions") != 0 || !strings.Contains(resumedReport, "semantics revision") {
 		t.Fatalf("reviewed resume model=%d turns=%d graphs=%d plans=%d report=%q", model.round, engine.rows("planning_phase_turns"), engine.rows("planning_graphs"), engine.rows("agent_plan_revisions"), resumedReport)
 	}
-	_ = fmt.Sprintf("%s", created.TaskID)
+}
+
+// TestPlanningRungFloorRisesWithRejectedAttempts pins the stall-then-escalate
+// shape for rejected planning retries: attempts one and two keep the
+// profile's floor, each further pair raises it one rung, and the configured
+// planning ceiling caps the climb. Rung 144's second run spent five
+// interface attempts — three rejected identically — on the rung the profile
+// chose first, with the stronger configured rung never tried.
+func TestPlanningRungFloorRisesWithRejectedAttempts(t *testing.T) {
+	settings := pipeline.DefaultSettings()
+	ladder := len(settings.ModelLadder)
+	if ladder < 2 {
+		t.Fatalf("the default ladder holds %d rung(s); this test needs 2+", ladder)
+	}
+	for _, testCase := range []struct {
+		attempt uint32
+		floor   uint8
+		want    uint8
+	}{
+		{0, 1, 1},
+		{1, 1, 1},
+		{2, 1, 1},
+		{3, 1, 2},
+		{4, 1, 2},
+		{5, 1, 3},
+		{7, 1, 4},
+	} {
+		got := planningRungFloorForAttempt(settings, testCase.floor, testCase.attempt)
+		want := testCase.want
+		// The configured ceiling caps the climb whatever the attempt count.
+		ceiling := slices.Index(settings.ModelLadder, settings.PlanningRung)
+		limit := ladder
+		if ceiling >= 0 && ceiling+1 < limit {
+			limit = ceiling + 1
+		}
+		if int(want) > limit {
+			want = uint8(limit)
+		}
+		if got != want {
+			t.Errorf("attempt %d with profile floor %d: floor = %d, want %d",
+				testCase.attempt, testCase.floor, got, want)
+		}
+	}
+	// A profile floor already at the ceiling never climbs past it.
+	top := planningRungFloorForAttempt(settings, uint8(ladder), 9)
+	if int(top) > ladder {
+		t.Errorf("floor climbed past the ladder: %d of %d rungs", top, ladder)
+	}
 }

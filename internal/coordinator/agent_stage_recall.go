@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"codeflux.dev/codeflux/internal/atomdoc"
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/retrieval/recallkey"
 	"codeflux.dev/codeflux/internal/storage"
@@ -212,8 +213,8 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	// match is downgraded to a written justification, so a run whose own
 	// tests did not pass cannot vouch, by a coincidental hash agreement,
 	// that its own atom demonstrated anything.
-	verificationChecked, verificationHeld, verifiedAtoms := reVerificationHeldThisAttempt(ctx, execution, scope)
-	decisions = admitReuseDecisions(decisions, verificationChecked, verificationHeld)
+	verificationChecked, verificationHeld, verifiedAtoms, mutationFailed := reVerificationHeldThisAttempt(ctx, execution, scope)
+	decisions = admitReuseDecisions(decisions, verificationChecked, verificationHeld, verifiedAtoms)
 
 	// PIPE-048/PIPE-049: this run's own produced work is registered now that
 	// it has been examined by every earlier stage, so a later run's recall
@@ -239,7 +240,9 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	// refusing on that would stop registration in every context except a full
 	// run — including the fixtures that prove registration works at all.
 	var atomRecords, moleculeRecords []registrationRecord
-	if verificationChecked && !verificationHeld {
+	registrationWithheld := true
+	switch {
+	case verificationChecked && !verificationHeld:
 		registration = registrationOutcomes{
 			atom: skipped("this run's atom verification did not hold, so its " +
 				"atoms are not admitted: a registry row asserts that a later " +
@@ -248,7 +251,22 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 				"its molecules are not admitted"),
 		}
 		tracef("memory", "registration withheld — atom verification did not hold")
-	} else {
+	case mutationFailed:
+		// Passing tests are only registry-grade evidence while the mutation
+		// score shows they can detect a planted defect. A failed mutation
+		// stage means the suite executed the code without being able to
+		// notice it was wrong, and a registry row written on that evidence
+		// propagates the weakness into every later run that reuses it.
+		registration = registrationOutcomes{
+			atom: skipped("this run's mutation score did not hold, so its " +
+				"atoms are not admitted: tests that cannot detect a planted " +
+				"defect cannot vouch for reuse"),
+			molecule: skipped("this run's mutation score did not hold, so " +
+				"its molecules are not admitted"),
+		}
+		tracef("memory", "registration withheld — mutation score did not hold")
+	default:
+		registrationWithheld = false
 		atomRecords, moleculeRecords = execution.registerAndRecordProducedDeclarations(
 			ctx, scope, worktree, wanted, registry, verifiedAtoms)
 	}
@@ -258,7 +276,7 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	// disagreement: atom-registration and molecule-registration both read
 	// "no part of this build performs this stage" in the same run in which
 	// registerAndRecordProducedDeclarations had just been called.
-	if !verificationChecked || verificationHeld {
+	if !registrationWithheld {
 		registration = registrationOutcomes{
 			atom:     registrationStageOutcome("atom", atomRecords),
 			molecule: registrationStageOutcome("molecule", moleculeRecords),
@@ -276,6 +294,7 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 		"reuse_regret_count":                   len(regrets),
 		"reverification_checked":               verificationChecked,
 		"reverification_held":                  verificationHeld,
+		"mutation_gate_failed":                 mutationFailed,
 		"atoms_registered":                     countRegistered(atomRecords),
 		"molecules_registered":                 countRegistered(moleculeRecords),
 		"candidate_preparation_elapsed_micros": prepared.elapsed.Microseconds(),
@@ -576,19 +595,26 @@ func reusedFunctionNames(decisions map[string]recallDecision) []string {
 // write — the same fail-open posture this file already takes for every
 // other storage read that recall's own binding guarantee does not depend
 // on.
+// mutationFailed reports whether this attempt's StageAtomMutation row is
+// recorded failed. Skipped and not-implemented do not refuse: a run with
+// nothing worth mutating has not shown its tests are weak, it has shown
+// there was nothing to plant a defect in. Only a recorded failure — the
+// mutation score proved the tests cannot detect a planted defect — makes
+// the run's verification evidence too weak for the registry to trust.
 func reVerificationHeldThisAttempt(
 	ctx context.Context, execution *AgentExecution, scope agentScope,
-) (checked bool, held bool, verifiedAtoms map[string]bool) {
+) (checked bool, held bool, verifiedAtoms map[string]bool, mutationFailed bool) {
 	if execution == nil || execution.repositories == nil || scope.taskID.IsZero() {
-		return false, false, nil
+		return false, false, nil, false
 	}
 	attempt := currentAttemptBestEffort(ctx, execution.repositories, scope.taskID)
 	records, err := execution.repositories.ListPipelineStages(ctx, scope.taskID, attempt)
 	if err != nil {
-		return false, false, nil
+		return false, false, nil, false
 	}
 	for _, record := range records {
-		if record.Stage == pipeline.StageAtomVerification {
+		switch record.Stage {
+		case pipeline.StageAtomVerification:
 			verified := map[string]bool{}
 			var evidence struct {
 				Verified map[string]any `json:"proven_by"`
@@ -598,10 +624,12 @@ func reVerificationHeldThisAttempt(
 					verified[name] = true
 				}
 			}
-			return true, record.State == pipeline.StateSatisfied, verified
+			checked, held, verifiedAtoms = true, record.State == pipeline.StateSatisfied, verified
+		case pipeline.StageAtomMutation:
+			mutationFailed = record.State == pipeline.StateFailed
 		}
 	}
-	return false, false, nil
+	return checked, held, verifiedAtoms, mutationFailed
 }
 
 // admitReuseDecisions applies PIPE-052's re-verification boundary on top of
@@ -611,26 +639,32 @@ func reVerificationHeldThisAttempt(
 // contract-hash match is only left standing once this run's own
 // case-synthesis-derived verification (StageAtomVerification) is confirmed
 // to have held for this attempt. When it is confirmed NOT to have held,
-// every reuse decision is downgraded to a written justification: a run
-// whose own tests did not pass cannot vouch, from a coincidental hash
-// agreement alone, that the atom sharing that contract ever demonstrated
-// the behaviour the hash claims — which is exactly the "reuse cannot import
-// the earlier run's blind spots" PIPE-052 asks for. When re-verification
-// could not be checked at all (verificationChecked is false), every
-// decision is returned unchanged: PIPE-050/PIPE-051's existing binding
-// guarantee must not regress because this addition's own read found
-// nothing to say either way.
+// the downgrade is per atom, not wholesale: the same stage row that says
+// the aggregate did not hold also names, in proven_by, exactly which atoms'
+// own tests did pass this attempt, and a match whose function is among them
+// keeps its reuse decision — the vouching PIPE-052 asks for was performed
+// for that atom, and rebuilding four verified matches because a fifth
+// unrelated function failed drops reuse precisely when the run is already
+// struggling. A matched function absent from proven_by is downgraded to a
+// written justification: a run whose own tests for that atom did not pass
+// cannot vouch, from a coincidental hash agreement alone, that the atom
+// sharing the contract ever demonstrated the behaviour the hash claims.
+// When re-verification could not be checked at all (verificationChecked is
+// false), every decision is returned unchanged: PIPE-050/PIPE-051's
+// existing binding guarantee must not regress because this addition's own
+// read found nothing to say either way.
 func admitReuseDecisions(
 	decisions map[string]recallDecision,
 	verificationChecked bool,
 	verificationHeld bool,
+	verifiedAtoms map[string]bool,
 ) map[string]recallDecision {
 	if !verificationChecked || verificationHeld {
 		return decisions
 	}
 	admitted := make(map[string]recallDecision, len(decisions))
 	for name, decision := range decisions {
-		if decision.Decision != "reuse" {
+		if decision.Decision != "reuse" || verifiedAtoms[name] {
 			admitted[name] = decision
 			continue
 		}
@@ -638,10 +672,10 @@ func admitReuseDecisions(
 			Decision: "write",
 			Justification: fmt.Sprintf(
 				"the contract hash matched %s (artifact %s), but this run's "+
-					"own atom-verification did not hold this attempt, so the "+
-					"match is not admitted (PIPE-052): reuse must not import an "+
-					"earlier run's blind spots through a contract this run has "+
-					"not itself shown passes",
+					"own atom-verification did not hold for this atom this "+
+					"attempt, so the match is not admitted (PIPE-052): reuse "+
+					"must not import an earlier run's blind spots through a "+
+					"contract this run has not itself shown passes",
 				decision.MatchedFunction, decision.MatchedArtifact),
 		}
 	}
@@ -721,4 +755,61 @@ func refusalSummary(reasons map[string]string) string {
 		parts = append(parts, name+": "+reasons[name])
 	}
 	return strings.Join(parts, "; ")
+}
+
+// recordReuseRegrets durably records this run's reuse-regret distribution
+// (MEM-036).
+//
+// It reads the classifications back out of the stage evidence the recall stage
+// just built rather than taking them as a parameter, so the twenty existing
+// call sites of recallKnownAtoms keep their signatures and the recording
+// happens at the one place that actually has a RunID in scope.
+//
+// Best-effort by design: a failure to record a measurement must never fail a
+// run that otherwise succeeded. The count that could not be written is lost,
+// which is the conservative direction -- an under-reported regret understates
+// the case for widening discovery rather than manufacturing one.
+func (execution *AgentExecution) recordReuseRegrets(
+	ctx context.Context,
+	scope agentScope,
+	runID domain.RunID,
+	evidence map[string]any,
+) {
+	if execution == nil || execution.repositories == nil || runID.IsZero() {
+		return
+	}
+	regrets := reuseRegretsFromEvidence(evidence)
+	if len(regrets) == 0 {
+		return
+	}
+	_ = execution.repositories.RecordReuseRegrets(ctx, storage.RecordReuseRegrets{
+		ProjectID: scope.projectID, TaskID: scope.taskID, RunID: runID, Regrets: regrets,
+	})
+}
+
+// reuseRegretsFromEvidence converts the recall stage's evidence blob into the
+// typed classifications storage records (MEM-036).
+//
+// Split out from the write so the mapping is testable without a full run
+// fixture, and so the one judgement it makes is visible: an unrecognised
+// classification is DROPPED, never coerced into one of the two declared values.
+// Coercing would put a guess into the measurement whose entire purpose is
+// choosing between two different pieces of work.
+func reuseRegretsFromEvidence(evidence map[string]any) map[string]storage.ReuseRegretClassification {
+	raw, ok := evidence["reuse_regrets"].(map[string]string)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	regrets := make(map[string]storage.ReuseRegretClassification, len(raw))
+	for name, classification := range raw {
+		value := storage.ReuseRegretClassification(classification)
+		if name == "" || !value.IsValid() {
+			continue
+		}
+		regrets[name] = value
+	}
+	if len(regrets) == 0 {
+		return nil
+	}
+	return regrets
 }

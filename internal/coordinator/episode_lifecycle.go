@@ -78,6 +78,26 @@ func (execution *AgentExecution) openRunEpisode(
 	if existing, getErr := execution.repositories.GetEpisodeByTaskAttempt(ctx, taskID, attempt); getErr == nil {
 		return existing
 	}
+	// A RESUMED RUN LANDS HERE EVERY TIME, and returning zero is what silently
+	// disconnected the whole episode ledger from it.
+	//
+	// `episodes.task_id` is UNIQUE -- one episode per task, by design -- so a
+	// run that resumes an existing task can never open a second one. The
+	// by-attempt lookup above cannot rescue it either: the task's episode
+	// carries the attempt number the ORIGINAL run opened it under, and a
+	// resumed run is on a later attempt, so it never matches.
+	//
+	// Measured on rung 144: 63 attempts, 0 rows in episode_attempt_transitions,
+	// and an episode dated four days earlier sitting closed. Every transition
+	// write returned early on `episode.ID.IsZero()`, so nothing could see that
+	// three identical failure families had repeated, and memory had no episode
+	// to attach a single fact to.
+	//
+	// The task's own episode is the right one to attach to -- it is the episode
+	// for this task, which is exactly what the schema says there is.
+	if existing, getErr := execution.repositories.GetEpisodeByTask(ctx, taskID); getErr == nil {
+		return existing
+	}
 	return storage.Episode{}
 }
 
@@ -113,6 +133,11 @@ func (execution *AgentExecution) openRunEpisode(
 // wrong-but-present outcome would be worse than an episode this build
 // never got back to close, because it would look authoritative while
 // describing a run that may still be waiting on review.
+//
+// Closing the episode is not the whole job: this also extracts the
+// deterministic facts the attempt established, because a run that never
+// reached review is still a run whose build and test commands were observed
+// passing. See the call site below for why that was missing.
 func (execution *AgentExecution) closeRunEpisode(
 	ctx context.Context,
 	episode storage.Episode,
@@ -128,9 +153,31 @@ func (execution *AgentExecution) closeRunEpisode(
 	if task.State == domain.TaskStateAwaitingReview {
 		return
 	}
-	_, _ = execution.repositories.CloseEpisode(ctx, storage.CloseEpisode{
+	closed, closeErr := execution.repositories.CloseEpisode(ctx, storage.CloseEpisode{
 		EpisodeID: episode.ID, EndingRevision: scope.revision, Outcome: domain.EpisodeOutcomeAbandoned,
 	})
+	if closeErr != nil {
+		return
+	}
+	// EXTRACTION RUNS HERE TOO, and its absence is where the memory loop was
+	// actually severed.
+	//
+	// ExtractDeterministicFactsAtEpisodeClose was called from exactly one site:
+	// finalizeReviewDecisionWithStorageErrors, which runs when a PERSON records
+	// a terminal review decision. Every run that ended without reaching review
+	// -- which, measured on rung 144, is every ladder run there has ever been --
+	// closed its episode Abandoned right here and taught nothing at all, because
+	// nothing called the extractor.
+	//
+	// That was invisible while extraction was gated on acceptance: an abandoned
+	// episode would have extracted nothing anyway, so the missing call and the
+	// refusing gate looked like the same decision. They are not. A run that
+	// failed a gate still ran build and test commands that PASSED, and those are
+	// facts about the repository regardless of what happened to the feature.
+	//
+	// Best-effort, like the close above: a failure to learn from a dead run must
+	// not be able to make the run's own ending look like it did not happen.
+	_, _ = ExtractDeterministicFactsAtEpisodeClose(ctx, execution.repositories, closed)
 }
 
 // closeReviewDecisionEpisode closes the run episode a human's terminal
@@ -335,26 +382,25 @@ func boundedAttemptTransitionFailure(value string) string {
 // someone else's problem later.
 //
 // ExtractDeterministicFactsAtEpisodeClose is written against the CONCRETE
-// *storage.Repositories, deliberately, rather than a narrow interface: its
-// intended call site is the review-acceptance decision
-// (review_mutations.go's finalizeReviewDecisionWithStorageErrors, which
-// calls closeReviewDecisionEpisode above), but that file is out of this
-// change's ownership and its ReviewMutationService.repositories field is
-// typed as the narrow reviewMutationRepositories interface -- which does
-// not, and structurally cannot without editing that file, expose the
-// Extract*FromEpisode methods this function needs. Widening
-// episodeReviewCloser to demand them would stop review_mutations.go's
-// existing closeReviewDecisionEpisode(ctx, service.repositories, ...) call
-// from compiling, since Go requires the STATIC interface type passed at a
-// call site to already declare every method the target parameter type
-// requires -- true even though the underlying *storage.Repositories value
-// satisfies them today. So this function is built, tested end to end
-// against a real SQLite fixture, and left uncalled by production rather
-// than forcing a change into a file another lane owns; see this package's
-// handoff notes for the exact one-method-per-extractor addition
-// review_mutations.go's reviewMutationRepositories interface needs, plus
-// the one call this function needs added after that file's existing
-// closeReviewDecisionEpisode call, to complete the wiring.
+// *storage.Repositories, deliberately, rather than a narrow interface: it
+// needs more of the repository surface than review_mutations.go's
+// reviewMutationRepositories interface declares, and widening that interface
+// would break every test fixture implementing it for reasons unrelated to
+// extraction.
+//
+// That was solved by carrying the same value twice rather than by widening:
+// ReviewMutationService holds `repositories` (the narrow interface, which
+// closeReviewDecisionEpisode takes) alongside `store` (the concrete
+// *storage.Repositories, which this function takes). See
+// review_mutations.go:17-29 for the field pair and its rationale, and
+// review_mutations.go:237 for the live call, placed immediately after
+// closeReviewDecisionEpisode so extraction reads an episode whose outcome is
+// already known.
+//
+// This function is therefore CALLED BY PRODUCTION (MEM-034). An earlier
+// revision of this comment described it as deliberately uncalled and
+// described the interface as an unresolved obstacle; both statements outlived
+// the wiring that removed them.
 type DeterministicExtractionSummary struct {
 	// BuildCommands, TestCommands, and RepositoryConventions are exactly
 	// what internal/storage's ExtractAttributableBuildCommandsFromEpisode,
@@ -365,6 +411,19 @@ type DeterministicExtractionSummary struct {
 	BuildCommands         []storage.ExtractedMemoryFact
 	TestCommands          []storage.ExtractedMemoryFact
 	RepositoryConventions []storage.ExtractedMemoryFact
+	// ObservedCommands is what ExtractPassedValidationCommandsFromEpisode
+	// returned: reviewed commands read from `plan_validation_operations`, the
+	// validation ledger the coding pipeline actually writes. Separate from
+	// BuildCommands/TestCommands so a reader can tell which ledger a fact came
+	// from -- and, while the intent ledger has no writer, so that "the pipeline
+	// taught us something" is distinguishable from "the intent ledger was
+	// filled in at last".
+	ObservedCommands []storage.ExtractedMemoryFact
+	// GateFailures is what MEM-053 captures: observation-hypotheses minted
+	// from the gates that failed, whatever the episode's outcome turned out to
+	// be. Every other field here is empty for a non-accepted episode; this one
+	// is the reason such an episode is no longer a total loss.
+	GateFailures []storage.ExtractedMemoryFact
 	// Duration is MEM-011a's measurement: wall-clock time this call spent
 	// inside the three extractors, so a caller assembling the run's cost
 	// summary has a real number for "extraction" rather than an
@@ -379,13 +438,24 @@ type DeterministicExtractionSummary struct {
 // wall-clock cost of doing so.
 //
 // It is a deliberate no-op -- zero calls into any extractor, zero cost
-// charged -- for a nil repositories handle, a zero episode ID, an episode
-// that is not domain.EpisodeStatusClosed, or one whose Outcome is not
-// domain.EpisodeOutcomeAccepted. Per §31's own words, a rejected or
-// abandoned episode has established nothing worth minting a workspace fact
-// from, and quarantine being terminal (a wrong fact can only be retired,
-// never corrected) makes "extract nothing" the correct default whenever
-// the acceptance signal is absent or ambiguous, not merely the cheap one.
+// charged -- for a nil repositories handle, a zero episode ID, or an episode
+// that is not domain.EpisodeStatusClosed.
+//
+// ACCEPTANCE GATES CONVENTIONS, NOT COMMANDS, and that split replaced an
+// earlier blanket rule that gated everything on domain.EpisodeOutcomeAccepted.
+// The old rule read §31 as "a rejected or abandoned episode has established
+// nothing worth minting", which is true of a judgement about the work and
+// false of an observation about the repository: a build command admitted only
+// from a PASSED validation run, bound to the exact revision it ran against, is
+// established by having been run. Gating it on acceptance is what left every
+// ladder run unable to teach the next one anything retrievable -- measured on
+// rung 144, which compiled, tested green, matched its acceptance example, and
+// still minted no authority-bearing fact because a later gate held it back.
+//
+// Quarantine being terminal (a wrong fact can only be retired, never
+// corrected) still makes "extract nothing" the right default wherever the
+// evidence is ambiguous -- which is why conventions, whose evidence IS the
+// accepted work, stay behind the gate.
 //
 // MEM-007 (file-to-test mapping) and MEM-009 (approved repository
 // instructions) are deliberately NOT called here. MEM-007's
@@ -416,13 +486,45 @@ func ExtractDeterministicFactsAtEpisodeClose(
 	if episode.Status != domain.EpisodeStatusClosed {
 		return summary, nil
 	}
-	if episode.Outcome == nil || *episode.Outcome != domain.EpisodeOutcomeAccepted {
-		return summary, nil
-	}
-
 	started := time.Now()
 	defer func() { summary.Duration = time.Since(started) }()
 
+	// MEM-053: what the gates observed does not depend on what a person later
+	// decided about the run as a whole. This runs for EVERY closed episode,
+	// before the acceptance gate below, because three of EpisodeOutcome's four
+	// values used to teach nothing at all.
+	//
+	// It mints observation-hypotheses only -- navigation domain, candidate
+	// maturity, evidence strength none. A non-accepted episode establishes no
+	// positive ABOUT THE WORK, which is the part of the old rule that was
+	// right; what it can still establish is what a passing validation run
+	// observed, which is handled below.
+	failureFacts, err := repositories.ExtractGateFailureHypothesesFromEpisode(ctx, episode.ID)
+	if err != nil {
+		return summary, err
+	}
+	summary.GateFailures = failureFacts
+
+	// A COMMAND THAT RAN AND PASSED IS NOT A CLAIM ABOUT THE WORK, and this is
+	// where the old rule conflated two different questions:
+	//
+	//   "was this work good?"                  -- needs a person, and that is
+	//                                             what acceptance answers
+	//   "what command builds this repository?" -- answered by RUNNING it
+	//
+	// listAttributableValidationChecks admits a command only from a validation
+	// run whose state is PASSED, bound to the exact worktree revision it ran
+	// against, with the argv preserved byte-for-byte as executed. Nothing in
+	// that chain consults anybody's opinion of the feature. Gating it on
+	// acceptance meant a run that compiled, tested green, and matched its
+	// acceptance example still taught nothing when a later gate held it back.
+	//
+	// MEASURED CONSEQUENCE, which is why this changed: rung 144 ended paused
+	// with `deliver` blocked behind human acceptance, so its episode was never
+	// accepted, so no authority-bearing fact was ever minted, so retrieval
+	// found zero candidates. Every ladder run has ended that way. The memory
+	// subsystem could not close its loop even once -- not because retrieval was
+	// broken, but because the only kinds retrieval can use were never written.
 	buildFacts, err := repositories.ExtractAttributableBuildCommandsFromEpisode(ctx, episode.ID)
 	if err != nil {
 		return summary, err
@@ -434,6 +536,32 @@ func ExtractDeterministicFactsAtEpisodeClose(
 		return summary, err
 	}
 	summary.TestCommands = testFacts
+
+	// AND THE LEDGER THE PIPELINE ACTUALLY WRITES. The two extractors above read
+	// `validation_run_intents`/`validation_run_results` through an
+	// `episode_fact_references` row, and nothing in the running system writes
+	// any of the three -- measured across three live rung-144 runs, all zero.
+	// The coding pipeline records its work in `plan_validation_operations`
+	// instead. Both describe the same event; this reads the one that exists.
+	//
+	// Additive rather than a replacement: the intent ledger is what a sealed
+	// evidence report reads, so when something starts writing it those facts
+	// should still be extracted. The deterministic seeds differ, so a command
+	// recorded in both ledgers reconfirms one fact rather than minting two.
+	observedFacts, err := repositories.ExtractPassedValidationCommandsFromEpisode(ctx, episode.ID)
+	if err != nil {
+		return summary, err
+	}
+	summary.ObservedCommands = observedFacts
+
+	// REPOSITORY CONVENTIONS STAY BEHIND ACCEPTANCE, and the asymmetry is the
+	// point rather than an inconsistency. A convention is a claim about how
+	// this repository SHOULD be written -- a judgement, which the accepted work
+	// is the evidence for. A passing validation run cannot establish it, so
+	// nothing below the acceptance gate may mint one.
+	if episode.Outcome == nil || *episode.Outcome != domain.EpisodeOutcomeAccepted {
+		return summary, nil
+	}
 
 	conventionFacts, err := repositories.ExtractAttributableRepositoryConventionsFromEpisode(ctx, episode.ID)
 	if err != nil {

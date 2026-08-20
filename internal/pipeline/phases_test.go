@@ -84,3 +84,33 @@ func TestStagesOutsideTheFlowAreUnattributedRatherThanDefaulted(t *testing.T) {
 		t.Error("a phase name that is not in the flow validated")
 	}
 }
+
+// TestAppendedRegistrationStagesAreAttributedToTheirOwnPhases proves the two
+// registry-writing stages appended past StageDeliver are filed under the
+// movements whose work they record, not under delivery where their numbers
+// happen to sit. Before appendedStagePhases, both fell to the numeric
+// delivery bound and per-phase spend summaries billed delivery for atom and
+// molecule work.
+func TestAppendedRegistrationStagesAreAttributedToTheirOwnPhases(t *testing.T) {
+	for _, expectation := range []struct {
+		stage Number
+		phase Phase
+	}{
+		{StageAtomRegistration, PhaseAtoms},
+		{StageMoleculeRegistration, PhaseMolecules},
+		// The oracle and the skip audit were accepted into delivery when they
+		// were appended; moving them is PIPE-045's renumbering to decide.
+		{StageAcceptanceOracle, PhaseDelivery},
+		{StageSkipAudit, PhaseDelivery},
+	} {
+		phase, found := PhaseOf(expectation.stage)
+		if !found {
+			t.Errorf("stage %d belongs to no phase", expectation.stage)
+			continue
+		}
+		if phase != expectation.phase {
+			t.Errorf("stage %d attributed to %q, want %q",
+				expectation.stage, phase, expectation.phase)
+		}
+	}
+}

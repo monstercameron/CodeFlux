@@ -351,6 +351,10 @@ var Requirements = []Requirement{
 		StageAtomFuzz,
 		StageRepetition,
 		StageAtomOptimization,
+		// Complexity measures multi-size time and allocation growth — a
+		// benchmark like this one. Omitting it here let the two timing
+		// stages share a wave, where each corrupts the other's numbers.
+		StageAtomComplexity,
 	}},
 
 	// Phase G — delivery.

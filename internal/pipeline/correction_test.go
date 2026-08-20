@@ -46,10 +46,17 @@ func TestCorrectionSchedulerRequiresAuthenticatedExternalPrerequisite(t *testing
 		calls++
 		return StateSatisfied, "held", nil
 	}
-	if got := RunConcurrently(context.Background(), table, nil, runner, ScheduleOptions{}); len(got) != 0 || calls != 0 {
+	// Without the authenticated prerequisite the stage must not run, and the
+	// refusal must be visible: a blocked decision naming the undecidable
+	// requirement, not a stage silently absent from the results.
+	got := RunConcurrently(context.Background(), table, nil, runner, ScheduleOptions{})
+	if calls != 0 {
 		t.Fatalf("missing prerequisite ran stage: decisions=%v calls=%d", got, calls)
 	}
-	got := RunConcurrently(context.Background(), table, nil, runner, ScheduleOptions{
+	if len(got) != 1 || got[0].Stage != 2 || got[0].State != StateBlocked {
+		t.Fatalf("missing prerequisite decisions=%v, want stage 2 blocked", got)
+	}
+	got = RunConcurrently(context.Background(), table, nil, runner, ScheduleOptions{
 		PrerequisiteResults: map[Number]Decision{1: {State: StateSatisfied}},
 	})
 	if len(got) != 1 || got[0].Stage != 2 || calls != 1 {

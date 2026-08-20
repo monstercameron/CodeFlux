@@ -363,16 +363,32 @@ func planningBehaviorUnitMarkers(doc *ast.CommentGroup) []string {
 	if doc == nil {
 		return nil
 	}
+	// Read the raw comment list, never doc.Text(): CommentGroup.Text strips
+	// directive-style lines ("//word:..."), and "//codeflux:behavior-unit"
+	// is exactly that shape — the same shape the repair instruction tells
+	// the model to write. Parsed through Text, every correctly placed marker
+	// read as missing, the contracts gate failed a candidate that had bound
+	// all three identities, and fourteen hard gates blocked behind it
+	// (rung 144, run 3, attempt 19).
+	// Both the directive spelling ("//codeflux:...") and the spaced comment
+	// spelling ("// codeflux:...") bind: the first is what the instruction
+	// shows and Text() would eat, the second is what a doc-comment formatter
+	// or a model writing ordinary comments produces.
 	const marker = "codeflux:behavior-unit "
 	var ids []string
-	for _, line := range strings.Split(doc.Text(), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, marker) {
-			continue
-		}
-		id := strings.TrimSpace(strings.TrimPrefix(line, marker))
-		if id != "" {
-			ids = append(ids, id)
+	for _, comment := range doc.List {
+		for _, line := range strings.Split(comment.Text, "\n") {
+			line = strings.TrimSpace(line)
+			line = strings.TrimPrefix(line, "//")
+			line = strings.TrimSuffix(strings.TrimPrefix(line, "/*"), "*/")
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, marker) {
+				continue
+			}
+			id := strings.TrimSpace(strings.TrimPrefix(line, marker))
+			if id != "" {
+				ids = append(ids, id)
+			}
 		}
 	}
 	sort.Strings(ids)
@@ -1585,7 +1601,14 @@ func checkAtomTests(worktree string, cache *producedFunctionCache) stageOutcome 
 		}
 	}
 	if len(boundaryAtoms) == 0 {
-		return skipped("the run produced no boundary atom that owes a direct test")
+		// Same ruling as the empty case corpus: the atom partition was
+		// computed and no atom owes a direct test, which is an examined,
+		// vacuously satisfied obligation — not a gate nobody ran. A skip here
+		// failed rung 145's evidence bundle closed for having a program whose
+		// atoms are all exempt from direct-test ownership.
+		return held("every direct-test obligation is discharged: the atom "+
+			"partition was computed and no boundary atom owes its own test",
+			map[string]any{"atoms": len(atoms), "boundary_atoms": 0})
 	}
 	sort.Strings(untested)
 	evidence := map[string]any{

@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -143,7 +145,7 @@ func TestReviewedBehaviorUnitBindingRejectsMissingDuplicateAndUnknown(t *testing
 	plan := &planning.CompiledPlan{Units: []planning.ExecutionUnit{{Path: "main.go", Role: planning.FileProductionSource}}, Implementation: planning.ImplementationContext{
 		BehaviorUnits: []planning.BehaviorUnit{{ID: "unit-a"}, {ID: "unit-b"}},
 	}}
-	state, problems := planningDeclarationBinding(functions, plan)
+	state, problems := planningDeclarationBinding(functions, nil, plan)
 	if state != "invalid-reviewed-behavior-unit-declaration-binding/v1" {
 		t.Fatalf("state = %q", state)
 	}
@@ -167,7 +169,7 @@ func TestReviewedBehaviorUnitBindingRejectsTestAndUnownedFileMarkers(t *testing.
 		{Name: "TestRun", File: "main_test.go", IsTest: true, PlanningBehaviorUnitIDs: []string{"unit-run"}},
 		{Name: "helper", File: "extra.go", PlanningBehaviorUnitIDs: []string{"unit-run"}},
 	} {
-		state, problems := planningDeclarationBinding([]producedFunction{fixture}, plan)
+		state, problems := planningDeclarationBinding([]producedFunction{fixture}, nil, plan)
 		if state != "invalid-reviewed-behavior-unit-declaration-binding/v1" ||
 			!strings.Contains(strings.Join(problems, "\n"), "ineligible owner") {
 			t.Fatalf("fixture %+v accepted: state=%s problems=%v", fixture, state, problems)
@@ -175,9 +177,61 @@ func TestReviewedBehaviorUnitBindingRejectsTestAndUnownedFileMarkers(t *testing.
 	}
 	state, problems := planningDeclarationBinding([]producedFunction{{
 		Name: "run", File: "main.go", PlanningBehaviorUnitIDs: []string{"unit-run"},
-	}}, plan)
+	}}, nil, plan)
 	if state != "reviewed-behavior-unit-production-declaration-binding/v1" || len(problems) != 0 {
 		t.Fatalf("exact production owner rejected: state=%s problems=%v", state, problems)
+	}
+}
+
+// TestReviewedBehaviorUnitBindingAcceptsNamedTypeOwners pins type
+// declarations as eligible owners. A reviewed component like a domain record
+// IS a type; demanding a function owner forced rung 144's model to decline
+// fifteen explicit instructions to hang a domain identity on the nearest
+// function, and the run burned a window on a binding that was semantically
+// right and mechanically invisible.
+func TestReviewedBehaviorUnitBindingAcceptsNamedTypeOwners(t *testing.T) {
+	plan := &planning.CompiledPlan{
+		Units: []planning.ExecutionUnit{{Path: "main.go", Role: planning.FileProductionSource}},
+		Implementation: planning.ImplementationContext{BehaviorUnits: []planning.BehaviorUnit{
+			{ID: "unit-domain"}, {ID: "unit-output"},
+		}},
+	}
+	state, problems := planningDeclarationBinding(
+		[]producedFunction{{Name: "run", File: "main.go", PlanningBehaviorUnitIDs: []string{"unit-output"}}},
+		[]typeDeclarationBinding{{File: "main.go", Name: "Event", IDs: []string{"unit-domain"}}},
+		plan)
+	if state != "reviewed-behavior-unit-production-declaration-binding/v1" || len(problems) != 0 {
+		t.Fatalf("type-owned binding rejected: state=%s problems=%v", state, problems)
+	}
+	// A type in a non-production file is as ineligible as a function there.
+	state, problems = planningDeclarationBinding(nil,
+		[]typeDeclarationBinding{{File: "extra.go", Name: "Event", IDs: []string{"unit-domain"}}},
+		plan)
+	if state != "invalid-reviewed-behavior-unit-declaration-binding/v1" ||
+		!strings.Contains(strings.Join(problems, "\n"), "ineligible owner") {
+		t.Fatalf("non-production type owner accepted: state=%s problems=%v", state, problems)
+	}
+}
+
+// TestTypeBehaviorUnitBindingsReadsRealSource proves the worktree scan finds
+// a marker on the ordinary single-spec `type X struct` shape, where the doc
+// group hangs on the GenDecl, and ignores test files.
+func TestTypeBehaviorUnitBindingsReadsRealSource(t *testing.T) {
+	worktree := t.TempDir()
+	source := "package main\n\n" +
+		"//codeflux:behavior-unit unit-domain\n" +
+		"// Event identifies a delivered event.\n" +
+		"type Event struct{}\n"
+	if err := os.WriteFile(filepath.Join(worktree, "main.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "main_test.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bindings := typeBehaviorUnitBindings(worktree, []string{"main.go", "main_test.go"})
+	if len(bindings) != 1 || bindings[0].Name != "Event" ||
+		len(bindings[0].IDs) != 1 || bindings[0].IDs[0] != "unit-domain" {
+		t.Fatalf("bindings = %+v, want Event bound to unit-domain from main.go only", bindings)
 	}
 }
 

@@ -729,10 +729,14 @@ func TestSupportingEpisodeLandmineRefusesContaminatedIndependentConfirmation(t *
 	// The ancestor was exposed to `episode`; the descendant inherited that
 	// same exposure (it was derived from the ancestor while that episode was
 	// active).
-	if err := repositories.RecordMemoryArtifactSupportingEpisode(ctx, ancestor, episode.ID); err != nil {
+	// MEM-033: this test is about CONTAMINATION, so the relation it needs is
+	// exposure -- the episode was shown these artifacts. Recording production
+	// here would assert the opposite fact and independence would (correctly)
+	// still hold.
+	if err := repositories.RecordMemoryArtifactEpisodeExposure(ctx, ancestor, episode.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := repositories.RecordMemoryArtifactSupportingEpisode(ctx, descendant, episode.ID); err != nil {
+	if err := repositories.RecordMemoryArtifactEpisodeExposure(ctx, descendant, episode.ID); err != nil {
 		t.Fatal(err)
 	}
 

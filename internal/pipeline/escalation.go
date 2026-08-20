@@ -109,10 +109,12 @@ func validateEscalation(settings Settings) error {
 			return fmt.Errorf("a rung needing approval is wrong: %w", err)
 		}
 	}
-	if settings.PlanningRung != "" {
-		if _, err := ParseRung(settings.PlanningRung); err != nil {
-			return fmt.Errorf("the planning rung is wrong: %w", err)
-		}
+	// The planning rung is required: Validate's choice check already refuses
+	// an empty one, planning routing indexes the ladder with it, and defaults
+	// always populate it. Tolerating "" here would make this validator
+	// disagree with the settings check about the zero value.
+	if _, err := ParseRung(settings.PlanningRung); err != nil {
+		return fmt.Errorf("the planning rung is wrong: %w", err)
 	}
 	for stage, named := range settings.StageModels {
 		if !ModelBearing(stage) {

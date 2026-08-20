@@ -1901,6 +1901,18 @@ func stepTransitionAllowed(from, to StepState) bool {
 	case StepImplemented:
 		return to == StepValidated ||
 			to == StepFailed
+	case StepValidated:
+		// A validated step accepts another call — StepMayAcceptAnotherCall
+		// says so, and refinement rewriting a validated file is the ordinary
+		// case — so the successful edit must also be recordable. The durable
+		// side (validPlanStepTransition) already permits this downgrade; the
+		// missing case here made every repair edit to a validated file
+		// succeed at the executor and then fail attribution with "plan-step
+		// transition is invalid", refusing the attempt. Rung 144's plan
+		// validated its two steps early, after which whole windows of repair
+		// patches died at exactly this line.
+		return to == StepImplemented ||
+			to == StepFailed
 	default:
 		return false
 	}

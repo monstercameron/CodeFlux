@@ -278,13 +278,23 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 	for _, category := range previous.blockingCategoryNames {
 		priorCategories[category] = true
 	}
+	disallowedNew := 0
 	for _, category := range candidate.blockingCategoryNames {
 		if !priorCategories[category] &&
 			!evidenceStrengtheningTransition(previous, candidate, category) {
+			disallowedNew++
 			reasons = append(reasons, "new obligation category "+category)
 		}
 	}
-	if candidate.blockingCategories > previous.blockingCategories {
+	// The count rule fires only when the per-category rule found genuinely
+	// disallowed novelty. Category count can only grow through new names,
+	// and every new name is judged above with its strengthening escapes; a
+	// raw count comparison on top of that re-branded sanctioned growth as
+	// regression — rung 144's model closed contracts by writing all three
+	// demanded doc blocks plus the fuzz target, the newly examinable work
+	// surfaced two downstream categories, "grew from 1 to 3" discarded the
+	// lot, and the run rewrote the same compliance forever.
+	if candidate.blockingCategories > previous.blockingCategories && disallowedNew > 0 {
 		reasons = append(reasons, fmt.Sprintf(
 			"blocking categories grew from %d to %d",
 			previous.blockingCategories, candidate.blockingCategories))
@@ -717,6 +727,11 @@ func (execution *AgentExecution) outstandingWork(
 	// target. fuzzRepairRounds independently counts reproducible findings.
 	fuzzTargetRounds int,
 	fuzzRepairRounds int,
+	// repairPresentations counts, per category, how many rounds have actually
+	// shown it to the model, so band selection can rotate instead of starving
+	// everything past the first two in declared order. Nil reads as
+	// never-presented for every category.
+	repairPresentations map[string]int,
 	// testsPassed is whether the run's own suite is actually known to have
 	// passed. Three instruction builders used to assert that it had, whether or
 	// not anything established it — see validationPreamble.
@@ -1012,11 +1027,15 @@ func (execution *AgentExecution) outstandingWork(
 	// the model repaired code first and only learned in a later attempt which
 	// changed branches needed tests. Named uncovered lines are compatible with
 	// those asks and let one edit repair behavior and its evidence together.
-	uncovered := uncoveredChangedLines(ctx, scope.worktree, attribution)
-	work.coverageFingerprint = coverageDebtFingerprint(uncovered)
+	uncovered, coverageHeld := uncoveredChangedLines(ctx, scope.worktree, attribution)
+	// Identity is the line's content, not its number, so an insertion above
+	// an uncovered line — a demanded doc comment most of all — does not
+	// change what the debt IS and cannot read as a regression.
+	coverageIdentities := coverageDebtIdentity(scope.worktree, uncovered)
+	work.coverageFingerprint = coverageDebtFingerprint(coverageIdentities)
 	if len(uncovered) > 0 {
 		if coverageRefinementAvailableForDebt(
-			coverageRounds, coverageFingerprint, uncovered,
+			coverageRounds, coverageFingerprint, coverageIdentities,
 		) {
 			work.gate = "path-coverage"
 			work.because = "some of what it wrote is executed by nothing"
@@ -1027,7 +1046,10 @@ func (execution *AgentExecution) outstandingWork(
 			categoryNames = append(categoryNames, "path-coverage")
 			categoryDebt["path-coverage"] = len(uncovered)
 		}
-	} else {
+	} else if coverageHeld {
+		// Asserted only when the gate held. A failed gate with nothing
+		// itemized used to land here and tell every attempt the invariant
+		// was already true.
 		satisfied = append(satisfied,
 			"Every line this run wrote is executed by a test.")
 	}
@@ -1247,7 +1269,7 @@ func (execution *AgentExecution) outstandingWork(
 	if len(parts) == 0 {
 		return work
 	}
-	selected := selectCompatibleRepairParts(partCategories)
+	selected := selectCompatibleRepairParts(partCategories, repairPresentations)
 	selectedParts := make([]string, 0, len(selected))
 	work.presentedCategoryNames = make([]string, 0, len(selected))
 	for _, index := range selected {
@@ -1285,7 +1307,15 @@ const maximumCompatibleRepairCategories = 2
 // then behavioral evidence, coverage, performance, and enrichment. One
 // compatibility band per attempt keeps benchmark construction from competing
 // with failure semantics or hostile-input behavior.
-func selectCompatibleRepairParts(categories []string) []int {
+//
+// Within the winning band, the categories presented the fewest times so far
+// go first, ties broken by list order. Fixed order alone starved everything
+// past the first two: eight categories share band zero, and a run whose
+// first two kept regenerating fresh instances re-selected them every round —
+// a later category was re-collected, never once presented, and its
+// round-gated backstops never engaged, so the run exhausted its ceiling on a
+// defect it had known about since attempt one.
+func selectCompatibleRepairParts(categories []string, presented map[string]int) []int {
 	if len(categories) == 0 {
 		return nil
 	}
@@ -1293,17 +1323,23 @@ func selectCompatibleRepairParts(categories []string) []int {
 	for _, category := range categories[1:] {
 		bestBand = min(bestBand, repairCategoryBand(category))
 	}
-	selected := make([]int, 0, maximumCompatibleRepairCategories)
+	band := make([]int, 0, len(categories))
 	for index, category := range categories {
-		if repairCategoryBand(category) != bestBand {
-			continue
-		}
-		selected = append(selected, index)
-		if len(selected) == maximumCompatibleRepairCategories {
-			break
+		if repairCategoryBand(category) == bestBand {
+			band = append(band, index)
 		}
 	}
-	return selected
+	sort.SliceStable(band, func(first, second int) bool {
+		return presented[categories[band[first]]] < presented[categories[band[second]]]
+	})
+	if len(band) > maximumCompatibleRepairCategories {
+		band = band[:maximumCompatibleRepairCategories]
+	}
+	// Presentation order in the instruction stays the band's declared order,
+	// whatever the rotation picked: the reader sees priorities, not fairness
+	// bookkeeping.
+	sort.Ints(band)
+	return band
 }
 
 func repairCategoryBand(category string) int {
@@ -1326,7 +1362,19 @@ func repairCategoryBand(category string) int {
 func antiPatternRepairInstruction(outcome stageOutcome, testsPassed bool) string {
 	return validationPreamble(testsPassed) + " " + outcome.Detail +
 		". Repair each exact attributed location without suppressing the check or " +
-		"dropping already-satisfied behavior, tests, contracts, or error propagation."
+		"dropping already-satisfied behavior, tests, contracts, or error propagation." +
+		"\n\nChoose the repair per discarded value, cheapest sound form first — a " +
+		"repair that adds error branches no test executes will be rejected as a " +
+		"coverage regression, so prefer forms that add no new lines: (1) when the " +
+		"failure is one the caller cannot act on — a best-effort write to an " +
+		"http.ResponseWriter whose peer may be gone — call the function as a bare " +
+		"statement with no assignment at all; that is deliberate, idiomatic, and " +
+		"repairs the discard without a new branch. (2) When the write itself is " +
+		"forbidden by the requirement (output to a stream the task says must stay " +
+		"empty), delete the write instead of handling its error. (3) Only when the " +
+		"error genuinely changes behavior, handle it — and add the test that " +
+		"executes the new branch in this same attempt, because an unexecuted " +
+		"branch is a rejection."
 }
 
 // documentationRefinementAvailable keeps registry enrichment bounded to one
@@ -1363,6 +1411,59 @@ func coverageRefinementAvailableForDebt(
 	}
 	return current != previousFingerprint ||
 		coverageRefinementAvailable(false, coverageRounds)
+}
+
+// coverageDebtIdentity resolves each uncovered file:line location to the
+// line's own source text, so a debt entry's identity survives insertions
+// above it.
+//
+// Keyed on file:line alone, adding the doc comments the contracts gate
+// itself demanded shifted every uncovered location below them; the shifted
+// set read as "changed-line coverage debt did not shrink as a set", the
+// monotonicity rule classified the compliant refinement as a regression,
+// and discardRefinement silently reverted it — rung 144's doc blocks died
+// to that line arithmetic across seven paid windows. A location that cannot
+// be parsed or read keeps its raw form rather than being dropped.
+func coverageDebtIdentity(worktree string, uncovered []string) []string {
+	identities := make([]string, 0, len(uncovered))
+	lineCache := map[string][]string{}
+	for _, location := range uncovered {
+		identities = append(identities,
+			resolveCoverageIdentity(worktree, lineCache, location))
+	}
+	return identities
+}
+
+func resolveCoverageIdentity(
+	worktree string, lineCache map[string][]string, location string,
+) string {
+	file, remainder, found := strings.Cut(location, ":")
+	if !found {
+		return location
+	}
+	lineText, _, _ := strings.Cut(remainder, ":")
+	lineNumber, err := strconv.Atoi(strings.TrimSpace(lineText))
+	if err != nil || lineNumber < 1 {
+		return location
+	}
+	lines, cached := lineCache[file]
+	if !cached {
+		body, readErr := os.ReadFile(filepath.Join(worktree, filepath.FromSlash(file)))
+		if readErr != nil {
+			lineCache[file] = nil
+			return location
+		}
+		lines = strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
+		lineCache[file] = lines
+	}
+	if lines == nil || lineNumber > len(lines) {
+		return location
+	}
+	content := strings.TrimSpace(lines[lineNumber-1])
+	if content == "" {
+		return location
+	}
+	return file + "\x01" + content
 }
 
 // coverageDebtFingerprint normalizes uncovered locations as a set so command
@@ -1440,22 +1541,37 @@ func wasOrWere(count int) string {
 // so the refinement loop and the terminal ledger cannot disagree about what is
 // covered — which is the failure mode that put this check after the loop in the
 // first place.
+// uncoveredChangedLines reports the coverage gate's itemized debt and,
+// separately, whether the gate actually held. The two used to be conflated:
+// a nil debt list read as "covered", so a whole-module fallback (attribution
+// unestablished, evidence under never_executed instead of
+// uncovered_changed_lines) or a failed coverage suite run raised no ask,
+// asserted "every line is executed" as an invariant every attempt, and then
+// failed the terminal StagePathCoverage gate on functions the run was never
+// once told about.
 func uncoveredChangedLines(
 	ctx context.Context, worktree string, attribution changeAttribution,
-) []string {
+) (uncovered []string, held bool) {
 	outcome := checkFunctionCoverage(ctx, worktree, attribution)
-	if outcome.Held || outcome.Skipped || outcome.Evidence == nil {
-		return nil
+	if outcome.Held || outcome.Skipped {
+		return nil, true
 	}
-	raw, present := outcome.Evidence["uncovered_changed_lines"]
-	if !present {
-		return nil
+	if outcome.Evidence != nil {
+		if raw, present := outcome.Evidence["uncovered_changed_lines"]; present {
+			if lines, ok := raw.([]string); ok && len(lines) > 0 {
+				return lines, false
+			}
+		}
+		if raw, present := outcome.Evidence["never_executed"]; present {
+			if names, ok := raw.([]string); ok && len(names) > 0 {
+				return names, false
+			}
+		}
 	}
-	lines, ok := raw.([]string)
-	if !ok {
-		return nil
-	}
-	return lines
+	// Failed with nothing itemized — the coverage suite run itself broke.
+	// There is no line to name, but the gate did not hold and the caller
+	// must not say it did.
+	return nil, false
 }
 
 // uncoveredLineInstruction asks for a test that reaches each line.
@@ -1466,7 +1582,21 @@ func uncoveredChangedLines(
 func uncoveredLineInstruction(uncovered []string) string {
 	return fmt.Sprintf(
 		"These lines were written by this run and are executed by no test: "+
-			"%s.\n\nFor each line, first decide whether its behavior is required "+
+			"%s.\n\nMost such lines are error branches, and error branches are "+
+			"closed one of exactly two ways — decide per line, do not refactor "+
+			"around them. (1) Make the failure happen in a test: pass a closed "+
+			"or half-closed net.Pipe end so reads, writes, encodes, and decodes "+
+			"fail; pass a writer whose Write returns an error; call the "+
+			"function with the invalid argument its guard checks; for an "+
+			"*http.Client parameter, pass a Client whose Transport is a fake "+
+			"RoundTripper returning a response built to fail. Any fake reader "+
+			"must terminate its stream — return io.EOF at the end of its "+
+			"content — or io.ReadAll on it spins forever and the whole suite "+
+			"times out, which rejects the attempt. (2) When the "+
+			"failure genuinely cannot be produced — net.Listen on loopback "+
+			"port 0, an OS fault no test can inject — use the unreachable "+
+			"marker described below rather than spending another attempt "+
+			"trying.\n\nFor each line, first decide whether its behavior is required "+
 			"by the request, a declared contract, or a real caller. Preserve and "+
 			"test required behavior, making an error happen when the error is part "+
 			"of that behavior. Remove or simplify accidental branches and helpers "+
@@ -1639,18 +1769,13 @@ func boundariesWithoutFuzzTargets(worktree string) []string {
 	if err != nil {
 		return nil
 	}
-	targets := 0
-	for _, file := range files {
-		if !strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		body, readErr := os.ReadFile(filepath.Join(worktree, file))
-		if readErr != nil {
-			continue
-		}
-		targets += strings.Count(string(body), "func Fuzz")
-	}
-	if targets > 0 {
+	// The same AST detection the hard gate uses, never a textual count. The
+	// text `func Fuzz` in a comment, a helper name, or a wrong-signature
+	// draft used to satisfy this pre-check while fuzzTargetsInFiles still
+	// found nothing: the creation ask went permanently silent and the gate
+	// failed only at the terminal ledger, with no corrective instruction —
+	// the exact suppressed-ask shape that cost rung 144 a paid window.
+	if len(fuzzTargetsInFiles(worktree, files)) > 0 {
 		return nil
 	}
 	boundaries, err := decodingBoundaries(worktree)
@@ -1669,8 +1794,13 @@ func fuzzTargetInstruction(boundaries []string, testsPassed bool) string {
 		instruction.WriteString("  " + boundary + "\n")
 	}
 	instruction.WriteString(
-		"\nWrite a Go fuzz target for each — func FuzzXxx(f *testing.F), with " +
-			"f.Add for a seed or two and f.Fuzz for the body. Assert that it " +
+		"\nWrite a Go fuzz target — func FuzzXxx(f *testing.F), with " +
+			"f.Add for a seed or two and f.Fuzz for the body. Put it in a " +
+			"_test.go file (the file tool refuses Fuzz-shaped functions in " +
+			"production files), in the same package as the boundary it " +
+			"exercises, since an unexported boundary is only callable there. " +
+			"One valid target satisfies this gate; cover further boundaries " +
+			"when a target for each is cheap. Assert that it " +
 			"does not panic and that whatever it returns is self-consistent; a " +
 			"decoder is allowed to refuse input, so a returned error is a pass, " +
 			"not a failure. When the boundary compiles or parses one language and " +

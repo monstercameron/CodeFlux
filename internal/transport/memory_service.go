@@ -79,6 +79,20 @@ type MemoryArtifactDetailView struct {
 	SupersedesRevisionID *domain.MemoryArtifactRevisionID
 	BindingState         string
 	ContentSHA256        string
+	// GateRejections is why the retrieval gate has refused this artifact,
+	// grouped by reason (MEM-039). Nil means never refused, which is a
+	// different fact from never retrieved.
+	GateRejections []MemoryGateRejection
+}
+
+// MemoryGateRejection is one reason the retrieval gate refused an artifact,
+// and how often.
+type MemoryGateRejection struct {
+	ReasonKind   string
+	Count        int
+	LatestAt     time.Time
+	LatestDetail string
+	ReasonPhrase string
 }
 
 // MemoryQueryApplication is the coordinator-side read the service depends on.
@@ -96,6 +110,10 @@ type MemoryQueryApplication interface {
 type MemoryService struct {
 	codefluxv1.UnimplementedMemoryServiceServer
 	application MemoryQueryApplication
+	// curation is the write half (MEM-035), attached separately by
+	// WithCuration. Nil means this deployment exposes memory read-only, which
+	// is a supported configuration rather than a missing dependency.
+	curation MemoryCurationApplication
 }
 
 // NewMemoryService binds the service to a coordinator read.
@@ -175,9 +193,20 @@ func (service *MemoryService) GetMemoryArtifact(
 	if err != nil {
 		return nil, err
 	}
+	rejections := make([]*codefluxv1.MemoryGateRejectionView, 0, len(view.GateRejections))
+	for _, rejection := range view.GateRejections {
+		rejections = append(rejections, &codefluxv1.MemoryGateRejectionView{
+			ReasonKind:   rejection.ReasonKind,
+			Count:        uint32(rejection.Count),
+			LatestAt:     timestamppb.New(rejection.LatestAt),
+			LatestDetail: redactedGraphText(rejection.LatestDetail),
+			ReasonPhrase: rejection.ReasonPhrase,
+		})
+	}
 	response := &codefluxv1.GetMemoryArtifactResponse{
 		Summary: summary, Fields: fields, Lineage: lineage,
 		BindingState: view.BindingState, ContentSha256: view.ContentSHA256,
+		GateRejections: rejections,
 	}
 	if view.SupersedesRevisionID != nil {
 		response.SupersedesRevisionId, err = MemoryArtifactRevisionIDToProto(*view.SupersedesRevisionID)
@@ -304,6 +333,17 @@ func SummarizeMemoryArtifactContent(content domain.MemoryArtifactContent) string
 		return firstNonEmptyMemoryText(content.AtomReference.CanonicalName, "Executable atom reference")
 	case content.ObservationHypothesis != nil:
 		return firstNonEmptyMemoryText(content.ObservationHypothesis.Statement, "Observation")
+	case content.MechanicalRule != nil:
+		return firstNonEmptyMemoryText(content.MechanicalRule.StatementRedacted, "Mechanical rule")
+	case content.RoutingEvidence != nil:
+		// The summary names the RUNG and the key, because a routing
+		// observation nobody can attribute to a partition of the task space
+		// is a number with no subject.
+		return fmt.Sprintf("%s reached %s for %s",
+			content.RoutingEvidence.ReachedBy, content.RoutingEvidence.RungObserved,
+			content.RoutingEvidence.RoutingKey)
+	case content.AdvisoryPattern != nil:
+		return firstNonEmptyMemoryText(content.AdvisoryPattern.StatementRedacted, "Advisory pattern")
 	default:
 		return "Memory artifact"
 	}
@@ -312,7 +352,7 @@ func SummarizeMemoryArtifactContent(content domain.MemoryArtifactContent) string
 // DescribeMemoryArtifactContent flattens one artifact's typed payload into
 // labelled lines.
 //
-// Flattening here rather than in the browser keeps the eight content shapes in
+// Flattening here rather than in the browser keeps the eleven content shapes in
 // one place: the interface renders label/value pairs and never has to know
 // which fields a reviewed command carries versus a regression case. Labels are
 // written for a reader, not derived from field names.
@@ -379,6 +419,43 @@ func DescribeMemoryArtifactContent(content domain.MemoryArtifactContent) []Memor
 		return appendMemoryFields(nil,
 			"Observation", value.Statement,
 			"Evidence strength", string(value.Strength),
+			"Repository", value.Repository.String(),
+		)
+	case content.MechanicalRule != nil:
+		value := content.MechanicalRule
+		// The replay counters are shown BESIDE the mode, never separately:
+		// the mode is only meaningful to a reader who can see what earned
+		// it, and "enforce" on its own reads as a decision somebody made.
+		return appendMemoryFields(nil,
+			"Rule", value.StatementRedacted,
+			"Predicate kind", value.PredicateKind,
+			"Mode", string(value.Mode),
+			"Replayed against", fmt.Sprintf("%d accepted revisions", value.ReplayAcceptedRevisions),
+			"False positives", fmt.Sprintf("%d", value.FalsePositiveCount),
+			"Repository", value.Repository.String(),
+		)
+	case content.RoutingEvidence != nil:
+		value := content.RoutingEvidence
+		accepted := "no"
+		if value.Accepted {
+			accepted = "yes"
+		}
+		return appendMemoryFields(nil,
+			"Routing key", value.RoutingKey,
+			"Projection version", value.ProjectionVersion,
+			"Rung observed", value.RungObserved,
+			"Reached by", string(value.ReachedBy),
+			"Attempts", fmt.Sprintf("%d", value.Attempts),
+			"Accepted", accepted,
+			"Repository", value.Repository.String(),
+		)
+	case content.AdvisoryPattern != nil:
+		value := content.AdvisoryPattern
+		return appendMemoryFields(nil,
+			"Pattern", value.StatementRedacted,
+			"Indexed gate", value.IndexedGate,
+			"Promoted via", string(value.PromotedVia),
+			"Promoted from", value.OriginHypothesis.String(),
 			"Repository", value.Repository.String(),
 		)
 	default:

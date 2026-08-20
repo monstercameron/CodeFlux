@@ -512,22 +512,6 @@ func nonFunctionalLimit(baseline time.Duration) time.Duration {
 	return scaled
 }
 
-// checkNonFunctional measures the suite and compares it with the repository's
-// recorded baseline.
-//
-// It compared against a fixed sixty-second budget. A fixed number measures the
-// machine rather than the change: on a fast host every program passes however
-// much slower it just became, and on a slow one a correct program fails for
-// being run somewhere modest.
-func checkNonFunctional(
-	ctx context.Context,
-	worktree string,
-	scope nonFunctionalScope,
-) stageOutcome {
-	return checkNonFunctionalWithRunner(
-		ctx, worktree, scope, directVerificationStageRunner)
-}
-
 func checkNonFunctionalWithRunner(
 	ctx context.Context,
 	worktree string,

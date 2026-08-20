@@ -407,3 +407,42 @@ func TestNextRequiredWorkBlocksOnScreeningAndReturnsExpansionSubject(t *testing.
 		t.Fatalf("expansion work = %q %q", phase, subject)
 	}
 }
+
+// TestALiteralIntroducedInProseIsGroundable pins the delimited-token grounding
+// route. The closed-clause grammar requires evidence shaped "the literal is X"
+// while the coordinator requires evidence to be a verbatim requirement quote;
+// a requirement that introduces a literal in ordinary prose satisfies both
+// only through this route. Rung 145 spent its whole interface retry budget on
+// eight identical rejections of "/healthz" before it existed.
+func TestALiteralIntroducedInProseIsGroundable(t *testing.T) {
+	if !InterfaceLiteralGrounded("/healthz",
+		"serving /healthz, which answers 200 and ok") {
+		t.Error("a prose fragment containing the literal as a whole token did not ground it")
+	}
+	if !InterfaceLiteralGrounded("/readyz",
+		"then /readyz while the dependency is still down") {
+		t.Error("a second prose literal did not ground")
+	}
+	if InterfaceLiteralGrounded("/healthz", "/healthz") {
+		t.Error("the bare literal with no context grounded itself")
+	}
+	if InterfaceLiteralGrounded("/healthz", "must not serve /healthz today") {
+		t.Error("a negated occurrence granted authority")
+	}
+	if InterfaceLiteralGrounded("/healthz", "serving /healthz2 instead") {
+		t.Error("a longer token grounded its prefix")
+	}
+	if InterfaceLiteralGrounded("/healthz", "pre/healthz suffixed") {
+		t.Error("an embedded occurrence grounded")
+	}
+	if InterfaceLiteralGrounded("/healthz",
+		"serving /healthz then /healthz again") {
+		t.Error("an ambiguous double occurrence grounded")
+	}
+	if InterfaceLiteralGrounded("-", "a line holding a - character") {
+		t.Error("a one-character literal bypassed the counted-punctuation grammar")
+	}
+	if !InterfaceLiteralGrounded("/healthz", `the literal is "/healthz"`) {
+		t.Error("the closed-clause route regressed")
+	}
+}

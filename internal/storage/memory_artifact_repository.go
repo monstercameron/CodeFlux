@@ -68,6 +68,15 @@ type CreateMemoryArtifact struct {
 	ScopeRepositoryID *domain.RepositoryID
 	Content           domain.MemoryArtifactContent
 	IdempotencyKey    string
+	// BindingBranch scopes the artifact to the branch that produced it
+	// (MEM-050). Empty means default scope: visible to every run in the
+	// project.
+	//
+	// Set at CREATION rather than by a later update, because scope widens on
+	// merge and never narrows -- an artifact born default-scoped could never
+	// afterwards be confined to a branch, which is the right rule and the wrong
+	// starting point for a fact extracted on one.
+	BindingBranch string
 }
 
 // CreateMemoryArtifactCorrection declares one new revision that supersedes
@@ -141,11 +150,40 @@ func (repositories *Repositories) CreateMemoryArtifact(
 				return typedError(ErrConflict, "create memory artifact", errors.New("artifact identity retried with different project or kind"))
 			}
 		} else {
+			grain := MemoryGrainForKind(input.Content.Kind)
+			if err := grain.Validate(); err != nil {
+				return err
+			}
+			branchScope := MemoryScopeDefault
+			if input.BindingBranch != "" {
+				branchScope = MemoryScopeBranch
+			}
+			// MEM-058: the collision key is computed at mint, from the content,
+			// so detection is one indexed lookup rather than a scan. An empty
+			// key means this kind has no subject two memories could contest.
+			collisionKey := CollisionKeyFor(input.Content)
+			collisionKeyVersion := CollisionKeyVersion
+			if collisionKey == "" {
+				collisionKeyVersion = 0
+			}
 			if _, err := transaction.sql.ExecContext(
 				ctx,
-				`INSERT INTO memory_artifacts (id, kind, project_id, created_at_unix_micros)
-				 VALUES (?, ?, ?, ?)`,
+				// MEM-044: the grain is written with the identity, derived from
+				// kind by the one mapping migration 000060, the renderer, and
+				// this call all share. Writing it here rather than defaulting
+				// means a new artifact carries its real polarity and domain
+				// from the moment it exists, instead of the fail-safe
+				// least-claiming defaults the column falls back to.
+				`INSERT INTO memory_artifacts
+				 (id, kind, project_id, created_at_unix_micros,
+				  level, polarity, admissibility_domain, admitted_under,
+				  binding_scope, binding_branch,
+				  collision_key, collision_key_version)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				input.ArtifactID, input.Content.Kind, input.ProjectID, micros,
+				grain.Level, string(grain.Polarity), string(grain.Domain), string(grain.AdmittedUnder),
+				string(branchScope), nullableBranch(input.BindingBranch),
+				collisionKey, collisionKeyVersion,
 			); err != nil {
 				return repositoryWriteError("create memory artifact identity", err)
 			}
@@ -244,6 +282,7 @@ func (repositories *Repositories) CreateMemoryArtifactCorrection(
 			Kind: revised.Content.Kind, ScopeRepositoryID: prior.ScopeRepositoryID,
 			ContentRepositoryID: contentRepositoryID, ContentJSON: contentJSON, ContentSHA256: contentSHA256,
 			Binding: binding, SupersedesRevisionID: &prior.RevisionID, CreatedFromCorrection: true,
+			Origin:         MemoryRevisionFromUserCorrection,
 			IdempotencyKey: input.IdempotencyKey, CreatedAtMicros: micros,
 		}); err != nil {
 			return err
@@ -436,6 +475,19 @@ func memoryArtifactContentBinding(content domain.MemoryArtifactContent) (domain.
 		return content.AtomReference.Repository, &content.AtomReference.Binding, nil
 	case domain.MemoryArtifactKindObservationHypothesis:
 		return content.ObservationHypothesis.Repository, nil, nil
+	case domain.MemoryArtifactKindMechanicalRule:
+		// Bound, and it is the only one of the three that is: a mechanical rule
+		// replays against accepted revisions and carries the count, so a
+		// revision is exactly what it is anchored to.
+		return content.MechanicalRule.Repository, &content.MechanicalRule.Binding, nil
+	case domain.MemoryArtifactKindRoutingEvidence:
+		// Unbound: a cost observation about a routing key is not a claim about
+		// any revision of the code.
+		return content.RoutingEvidence.Repository, nil, nil
+	case domain.MemoryArtifactKindAdvisoryPattern:
+		// Unbound: a pattern is indexed against a GATE, and it is promoted from
+		// a hypothesis that never had a binding to inherit.
+		return content.AdvisoryPattern.Repository, nil, nil
 	default:
 		return domain.RepositoryID{}, nil, fmt.Errorf("memory artifact content kind %q is not declared", content.Kind)
 	}
@@ -462,8 +514,12 @@ type memoryArtifactRevisionInsert struct {
 	Binding               *domain.RevisionBinding
 	SupersedesRevisionID  *domain.MemoryArtifactRevisionID
 	CreatedFromCorrection bool
-	IdempotencyKey        string
-	CreatedAtMicros       int64
+	// Origin says WHAT produced this revision, which created_from_correction
+	// cannot: that boolean is tied by CHECK to supersedes_revision_id, so it
+	// really means "not revision 1" (MEM-060). Empty takes `extraction`.
+	Origin          MemoryRevisionOrigin
+	IdempotencyKey  string
+	CreatedAtMicros int64
 }
 
 func insertMemoryArtifactRevision(ctx context.Context, transaction *Transaction, input memoryArtifactRevisionInsert) error {
@@ -487,13 +543,13 @@ func insertMemoryArtifactRevision(ctx context.Context, transaction *Transaction,
 			binding_known, binding_exact_revision, binding_valid_from_revision,
 			binding_valid_until_revision, binding_unknown_reason,
 			supersedes_revision_id, created_from_correction, idempotency_key,
-			created_at_unix_micros
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			created_at_unix_micros, revision_origin
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		input.RevisionID, input.ArtifactID, input.RevisionNumber, input.Kind,
 		nullableRepositoryID(input.ScopeRepositoryID), input.ContentRepositoryID,
 		input.ContentJSON, input.ContentSHA256, bindingKnown, exact, validFrom, validUntil, unknownReason,
 		nullableRevisionID(input.SupersedesRevisionID), input.CreatedFromCorrection,
-		input.IdempotencyKey, input.CreatedAtMicros,
+		input.IdempotencyKey, input.CreatedAtMicros, string(input.Origin.OrDefault()),
 	)
 	return repositoryWriteError("insert memory artifact revision", err)
 }

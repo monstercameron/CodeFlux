@@ -99,7 +99,10 @@ func TestGateEvidenceG01_NoInfluenceWithoutFourChecks(t *testing.T) {
 		_, revisionID := mustCreateRepositoryFactArtifact(t, repositories, projectID, repositoryID, "go vet ./... (validity case)")
 		mustLinkAssuranceEvidence(t, repositories, projectID, repositoryID, revisionID, domain.AssuranceLevelContractChecked)
 		if _, err := repositories.TransitionMemoryArtifactMaturity(ctx, storage.TransitionMemoryArtifactMaturity{
-			RevisionID: revisionID, From: domain.MaturityStateCandidate, To: domain.MaturityStateInvalidated,
+			// MEM-031: the fixture now reaches `validated`, the maturity production
+			// gives an extracted fact, so invalidating from there is also the
+			// realistic case -- a fact that HELD authority and lost it.
+			RevisionID: revisionID, From: domain.MaturityStateValidated, To: domain.MaturityStateInvalidated,
 			ReasonKind:     storage.MemoryArtifactInvalidationReasonOther,
 			DetailRedacted: "gate-evidence test: force this revision invalid to prove the validity check alone blocks eligibility",
 			IdempotencyKey: "g01-validity-invalidate-" + revisionID.String(),

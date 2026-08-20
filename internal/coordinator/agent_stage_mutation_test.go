@@ -566,3 +566,52 @@ func Power(base int, exponent int) int {
 	}
 	t.Fatalf("division-based final guard was not discovered: %+v", candidates)
 }
+
+// TestAMutantInsideAnExemptedBranchLeavesTheDenominator pins the two gates to
+// one claim. The coverage gate honors a reasoned codeflux:unreachable
+// directive; the mutation stage planted mutants in the condition of exactly
+// such a branch — rung 145's shutdown-error propagation — and demanded tests
+// for the operand state the directive says cannot occur. A candidate under
+// the directive now carries an equivalence reason and leaves the denominator
+// the same way mechanically proven equivalents do.
+func TestAMutantInsideAnExemptedBranchLeavesTheDenominator(t *testing.T) {
+	worktree, base := newAttributionFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/attribution\n\ngo 1.26.0\n",
+	})
+	source := "package lib\n\n" +
+		"func Finish(primary error, cleanup func() error) error {\n" +
+		"\tcleanupErr := cleanup()\n" +
+		"\t//codeflux:unreachable cleanup on a healthy fixture cannot fail through this function's public inputs.\n" +
+		"\tif primary == nil && cleanupErr != nil {\n" +
+		"\t\treturn cleanupErr\n" +
+		"\t}\n" +
+		"\treturn primary\n" +
+		"}\n\n" +
+		"func Compare(a, b int) bool {\n" +
+		"\treturn a == b\n" +
+		"}\n"
+	writeAttributionFile(t, worktree, "lib.go", source, true)
+	attribution := deriveChangeAttribution(t.Context(), worktree, base)
+	if !attribution.Established {
+		t.Fatal("attribution was not established")
+	}
+
+	candidates := discoverASTMutationCandidates(worktree, "lib.go", attribution)
+	exempt, live := 0, 0
+	for _, candidate := range candidates {
+		if strings.Contains(candidate.EquivalentReason, "codeflux:unreachable") {
+			exempt++
+			continue
+		}
+		if candidate.EquivalentReason == "" {
+			live++
+		}
+	}
+	if exempt < 2 {
+		t.Errorf("the exempted branch condition yielded %d exempt candidate(s), "+
+			"want its == and && operators both exempted: %+v", exempt, candidates)
+	}
+	if live == 0 {
+		t.Error("the unexempted comparison produced no live candidate")
+	}
+}

@@ -312,6 +312,50 @@ func findSwallowedErrors(
 	tree *ast.File,
 	at func(ast.Node) findingLocation,
 ) []antiPattern {
+	// The bare-return rule needs the enclosing function's shape: inside a
+	// zero-result function — an accept-loop goroutine most of all — `return`
+	// is the only exit and the error cannot be propagated, so demanding it
+	// be returned asked the impossible. Rung 144's model was re-flagged on
+	// the canonical listener-shutdown idiom (`if acceptErr != nil { return }`
+	// in a `go func()`), could neither return the error nor print it (the
+	// requirement forbade stderr), and burned rounds on an unfixable finding.
+	type functionRange struct {
+		start, end token.Pos
+		void       bool
+	}
+	var functionRanges []functionRange
+	ast.Inspect(tree, func(node ast.Node) bool {
+		var functionType *ast.FuncType
+		switch typed := node.(type) {
+		case *ast.FuncDecl:
+			functionType = typed.Type
+		case *ast.FuncLit:
+			functionType = typed.Type
+		default:
+			return true
+		}
+		functionRanges = append(functionRanges, functionRange{
+			start: node.Pos(), end: node.End(),
+			void: functionType.Results == nil ||
+				len(functionType.Results.List) == 0,
+		})
+		return true
+	})
+	// Only the innermost enclosing function decides: a void closure inside
+	// an error-returning function still cannot return past its own boundary.
+	insideVoidFunction := func(position token.Pos) bool {
+		found := false
+		var innermost functionRange
+		for _, candidate := range functionRanges {
+			if position < candidate.start || position > candidate.end {
+				continue
+			}
+			if !found || candidate.end-candidate.start < innermost.end-innermost.start {
+				found, innermost = true, candidate
+			}
+		}
+		return found && innermost.void
+	}
 	var found []antiPattern
 	ast.Inspect(tree, func(node ast.Node) bool {
 		if branch, isBranch := node.(*ast.IfStmt); isBranch &&
@@ -325,7 +369,7 @@ func findSwallowedErrors(
 					Why: "the failure is detected and then discarded, which is " +
 						"worse than not checking: the code looks careful",
 				})
-			case isBareReturn(branch.Body.List):
+			case isBareReturn(branch.Body.List) && !insideVoidFunction(branch.Pos()):
 				location := at(branch)
 				found = append(found, antiPattern{
 					Where: location.Where, File: location.File, Line: location.Line,
@@ -773,8 +817,15 @@ func checkAntiPatterns(worktree string, attribution changeAttribution) stageOutc
 	describe := func(patterns []antiPattern) []string {
 		listed := make([]string, 0, len(patterns))
 		for _, pattern := range patterns {
-			listed = append(listed,
-				fmt.Sprintf("%s: %s", pattern.Where, pattern.What))
+			// Why rides along: it is the finder's own authored repair, and
+			// dropping it handed the model the symptom while the accepted
+			// alternative — already computed — was thrown away, costing
+			// rounds spent rediscovering it.
+			described := fmt.Sprintf("%s: %s", pattern.Where, pattern.What)
+			if pattern.Why != "" {
+				described += " — " + pattern.Why
+			}
+			listed = append(listed, described)
 		}
 		return listed
 	}

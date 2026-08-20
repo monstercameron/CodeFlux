@@ -323,6 +323,36 @@ func (state MaturityState) IsAuthorityBearing() bool {
 	}
 }
 
+// DiscoverableForRetrieval reports whether a retrieval pass should discover an
+// artifact in this state at all (MEM-G12).
+//
+// Two states are filtered at the source rather than rejected by a gate:
+//
+//   - candidate never earned authority. It may earn it later; today it cannot
+//     influence anything, and discovering it makes every downstream count --
+//     considered, the presentation caps, the ledger -- describe work that could
+//     never have gone anywhere.
+//   - retired is terminal and will never bear authority again.
+//
+// Quarantined and invalidated are deliberately still discoverable even though
+// neither bears authority. Those two LOST authority for cause, and the recorded
+// rejection explaining that is worth its row: "this was quarantined" is a fact
+// about a specific failure a reader needs at retrieval time, whereas "this was
+// never promoted" is a fact about the artifact, readable from the store at any
+// time and no more true during one retrieval than another.
+//
+// An undeclared state is not discoverable, matching every other fail-safe
+// default here: the least-claiming answer for a value nothing recognises.
+func (state MaturityState) DiscoverableForRetrieval() bool {
+	switch state {
+	case MaturityStateValidated, MaturityStatePreferredForExperiment,
+		MaturityStateQuarantined, MaturityStateInvalidated:
+		return true
+	default:
+		return false
+	}
+}
+
 // CanReachAuthority reports whether the declared transition table still
 // contains a path from this state directly into an authority-bearing state.
 // It is derived from maturityTransitions rather than hard-coded so that any
@@ -550,23 +580,44 @@ const (
 	MemoryArtifactKindExecutionRecipe         MemoryArtifactKind = "execution-recipe"
 	MemoryArtifactKindExecutableAtomReference MemoryArtifactKind = "executable-atom-reference"
 	MemoryArtifactKindObservationHypothesis   MemoryArtifactKind = "observation-hypothesis"
+	// The three MEM-051 tiers. Payloads in memory_new_kinds.go.
+	MemoryArtifactKindMechanicalRule  MemoryArtifactKind = "mechanical-rule"
+	MemoryArtifactKindRoutingEvidence MemoryArtifactKind = "routing-evidence"
+	MemoryArtifactKindAdvisoryPattern MemoryArtifactKind = "advisory-pattern"
 )
 
-// IsValid reports whether the artifact kind is declared.
-func (value MemoryArtifactKind) IsValid() bool {
-	switch value {
-	case MemoryArtifactKindRepositoryFact,
+// AllMemoryArtifactKinds is every declared kind, in schema order.
+//
+// ONE LIST, because MEM-051 is the ticket that discovered what happens without
+// one: a kind is a closed CHECK in two tables, an exhaustive switch in seven
+// places, an interface picker and an i18n entry, and a kind added to some of
+// them is a kind that stores but cannot be read, or reads as "Unknown". Every
+// site that enumerates kinds walks this, so a twelfth kind is a compile error
+// or a test failure rather than a gap somebody finds later.
+func AllMemoryArtifactKinds() []MemoryArtifactKind {
+	return []MemoryArtifactKind{
+		MemoryArtifactKindRepositoryFact,
 		MemoryArtifactKindReviewedCommand,
 		MemoryArtifactKindFileToTestMapping,
 		MemoryArtifactKindRepositoryConvention,
 		MemoryArtifactKindAcceptedRegressionCase,
 		MemoryArtifactKindExecutionRecipe,
 		MemoryArtifactKindExecutableAtomReference,
-		MemoryArtifactKindObservationHypothesis:
-		return true
-	default:
-		return false
+		MemoryArtifactKindObservationHypothesis,
+		MemoryArtifactKindMechanicalRule,
+		MemoryArtifactKindRoutingEvidence,
+		MemoryArtifactKindAdvisoryPattern,
 	}
+}
+
+// IsValid reports whether the artifact kind is declared.
+func (value MemoryArtifactKind) IsValid() bool {
+	for _, declared := range AllMemoryArtifactKinds() {
+		if value == declared {
+			return true
+		}
+	}
+	return false
 }
 
 // RepositoryFactCategory classifies a factual repository fact (M21-002).
@@ -885,7 +936,7 @@ func (value ObservationHypothesisContent) Validate() error {
 	}
 }
 
-// MemoryArtifactContent is a closed tagged union over the eight artifact
+// MemoryArtifactContent is a closed tagged union over the eleven artifact
 // kinds. Exactly one payload field is populated, matching Kind; use one of
 // the New*MemoryContent constructors to build a consistent value.
 type MemoryArtifactContent struct {
@@ -898,6 +949,9 @@ type MemoryArtifactContent struct {
 	ExecutionRecipe        *ExecutionRecipeContent         `json:"execution_recipe,omitempty"`
 	AtomReference          *ExecutableAtomReferenceContent `json:"atom_reference,omitempty"`
 	ObservationHypothesis  *ObservationHypothesisContent   `json:"observation_hypothesis,omitempty"`
+	MechanicalRule         *MechanicalRuleContent          `json:"mechanical_rule,omitempty"`
+	RoutingEvidence        *RoutingEvidenceContent         `json:"routing_evidence,omitempty"`
+	AdvisoryPattern        *AdvisoryPatternContent         `json:"advisory_pattern,omitempty"`
 }
 
 // Validate checks that Kind is declared, that exactly the matching payload
@@ -926,6 +980,15 @@ func (value MemoryArtifactContent) Validate() error {
 		populated++
 	}
 	if value.ObservationHypothesis != nil {
+		populated++
+	}
+	if value.MechanicalRule != nil {
+		populated++
+	}
+	if value.RoutingEvidence != nil {
+		populated++
+	}
+	if value.AdvisoryPattern != nil {
 		populated++
 	}
 	if populated != 1 {
@@ -972,6 +1035,21 @@ func (value MemoryArtifactContent) Validate() error {
 			return valueError("memory.content.kind", "observation-hypothesis kind requires the observation_hypothesis payload")
 		}
 		return value.ObservationHypothesis.Validate()
+	case MemoryArtifactKindMechanicalRule:
+		if value.MechanicalRule == nil {
+			return valueError("memory.content.kind", "mechanical-rule kind requires the mechanical_rule payload")
+		}
+		return value.MechanicalRule.Validate()
+	case MemoryArtifactKindRoutingEvidence:
+		if value.RoutingEvidence == nil {
+			return valueError("memory.content.kind", "routing-evidence kind requires the routing_evidence payload")
+		}
+		return value.RoutingEvidence.Validate()
+	case MemoryArtifactKindAdvisoryPattern:
+		if value.AdvisoryPattern == nil {
+			return valueError("memory.content.kind", "advisory-pattern kind requires the advisory_pattern payload")
+		}
+		return value.AdvisoryPattern.Validate()
 	default:
 		return valueError("memory.content.kind", "is not declared")
 	}
@@ -1635,6 +1713,35 @@ func NormalizedMemoryFactIdentity(content MemoryArtifactContent) (string, error)
 	case MemoryArtifactKindObservationHypothesis:
 		observation := content.ObservationHypothesis
 		return joinMemoryFactIdentityFields(string(content.Kind), observation.Repository.String(), normalizeMemoryFactText(observation.Statement)), nil
+	case MemoryArtifactKindMechanicalRule:
+		// The PREDICATE is the identity, not the prose beside it: two rules
+		// checking the same thing with different wording are one rule, and
+		// keying on the statement would let a reworded duplicate sit beside
+		// the original and fail work twice for one claim.
+		rule := content.MechanicalRule
+		return joinMemoryFactIdentityFields(
+			string(content.Kind), rule.Repository.String(), rule.PredicateKind,
+			normalizeMemoryFactText(rule.PredicateJSON),
+		), nil
+	case MemoryArtifactKindRoutingEvidence:
+		// The projection version is part of the identity because MEM-023
+		// refuses cross-version reads: the same key under two versions
+		// describes two different partitions of the task space, so merging
+		// them into one identity would average incomparable observations.
+		routing := content.RoutingEvidence
+		return joinMemoryFactIdentityFields(
+			string(content.Kind), routing.Repository.String(),
+			routing.ProjectionVersion, routing.RoutingKey, routing.RungObserved,
+		), nil
+	case MemoryArtifactKindAdvisoryPattern:
+		// Keyed by gate AND statement: the same advice about two different
+		// gates is two patterns, because each reaches an agent only through
+		// its own gate's send-back.
+		pattern := content.AdvisoryPattern
+		return joinMemoryFactIdentityFields(
+			string(content.Kind), pattern.Repository.String(), pattern.IndexedGate,
+			normalizeMemoryFactText(pattern.StatementRedacted),
+		), nil
 	default:
 		return "", fmt.Errorf("%w: %q", ErrMemoryFactIdentityUnsupportedKind, content.Kind)
 	}
@@ -1661,4 +1768,42 @@ func joinMemoryFactIdentityFields(fields ...string) string {
 		fmt.Fprintf(&builder, "%d:%s", len(field), field)
 	}
 	return builder.String()
+}
+
+// MemoryAdmissibilityDomain says which decisions a memory may inform.
+//
+// This is the structural form of MEM-030's rule that routing evidence is
+// "admissible for spending decisions and inadmissible as evidence a program is
+// right". Making it a per-callsite rule guarantees a future callsite forgets
+// it; making it a property of the artifact does not.
+type MemoryAdmissibilityDomain string
+
+const (
+	// MemoryDomainCorrectness may inform gates, contracts, and acceptance.
+	MemoryDomainCorrectness MemoryAdmissibilityDomain = "correctness"
+	// MemoryDomainSpend may inform rung selection, budget, and profile
+	// recommendation, and may never inform a correctness gate.
+	MemoryDomainSpend MemoryAdmissibilityDomain = "spend"
+	// MemoryDomainNavigation may inform what to look at next, and nothing else.
+	// Every derived projection is navigation: a summary is a signpost to
+	// evidence, never a stronger version of it.
+	MemoryDomainNavigation MemoryAdmissibilityDomain = "navigation"
+)
+
+// IsValid reports whether the domain is declared.
+func (value MemoryAdmissibilityDomain) IsValid() bool {
+	switch value {
+	case MemoryDomainCorrectness, MemoryDomainSpend, MemoryDomainNavigation:
+		return true
+	default:
+		return false
+	}
+}
+
+// MayInformCorrectness reports whether this domain can reach a gate.
+//
+// The one predicate every correctness-consuming callsite should ask, rather
+// than comparing against a literal and getting it subtly wrong somewhere.
+func (value MemoryAdmissibilityDomain) MayInformCorrectness() bool {
+	return value == MemoryDomainCorrectness
 }

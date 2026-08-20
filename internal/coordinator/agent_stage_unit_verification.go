@@ -323,11 +323,26 @@ func checkFunctionCoverage(
 	percent := float64(result.CoveredLines) / float64(result.CoverableLines) * 100
 	evidence["changed_line_coverage_percent"] = percent
 	if len(result.Uncovered) > 0 {
-		return broke(fmt.Sprintf(
+		detail := fmt.Sprintf(
 			"%d of %d changed line(s) this run wrote are never executed by any "+
 				"test (%.1f%% covered): %s",
 			len(result.Uncovered), result.CoverableLines, percent,
-			strings.Join(result.Uncovered, ", ")), evidence)
+			strings.Join(result.Uncovered, ", "))
+		// WHY IT IS UNCOVERED, when the reason is structural. An uncovered
+		// branch guarded by a value the function constructs itself cannot be
+		// driven by any test, so "write a test" is an impossible ask and a run
+		// told only that will spend its attempts failing at it. Rung 145 did
+		// exactly that: eleven attempts down to six uncovered lines, then five
+		// more attempts stuck there, because the lines were behind
+		// `server.Shutdown` and `server` is built inside the function.
+		//
+		// Appended rather than substituted: the uncovered lines are still the
+		// finding, and this says what to change so they can be covered.
+		if advice := uncoverableCapabilityAdvice(worktree, result.Uncovered); advice != "" {
+			detail += ". " + advice
+			evidence["uncoverable_capability_advice"] = advice
+		}
+		return broke(detail, evidence)
 	}
 	return held(fmt.Sprintf(
 		"100%% of the %d changed line(s) classified as coverable execute in a "+
@@ -742,6 +757,14 @@ func markUnreachableDirectives(
 				continue
 			}
 			commentLine := fileSet.Position(comment.Pos()).Line
+			// PROOF, NOT ASSERTION. The reason stays reviewer-visible, but it
+			// no longer exempts anything on its own: an unreachable claim the
+			// language itself does not establish leaves the obligation in
+			// place. See unreachable_proof.go for what counts and why the set
+			// is deliberately narrow.
+			if proveUnreachableStatementNear(fileSet, tree, commentLine) == "" {
+				continue
+			}
 			markStatementAt(unreachable, file, fileSet, tree, commentLine)
 		}
 	}

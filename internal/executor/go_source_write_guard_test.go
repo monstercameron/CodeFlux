@@ -107,3 +107,66 @@ func TestTheGuardOnlyAppliesToGoFilesOutsideTestdata(t *testing.T) {
 		})
 	}
 }
+
+// TestATestRunnerDeclarationOutsideATestFileIsRefused pins the guard ladder
+// rung 144 needed: asked for benchmark evidence, the model appended Benchmark
+// functions to main.go. That content parses (and with the import, compiles),
+// so nothing refused it until the assembly gate, one whole attempt later —
+// and the run had no attempt left.
+func TestATestRunnerDeclarationOutsideATestFileIsRefused(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		content string
+	}{
+		{"a benchmark in main.go", "package main\n\nimport \"testing\"\n\n" +
+			"func main() {}\n\nfunc BenchmarkStore(b *testing.B) {}\n"},
+		{"a test function without the import", "package main\n\nfunc main() {}\n\n" +
+			"func TestStore(t *testing.T) {}\n"},
+		{"a fuzz target", "package main\n\nimport \"testing\"\n\n" +
+			"func main() {}\n\nfunc FuzzParse(f *testing.F) {}\n"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "main.go")
+			_, err := writeWorktreeFile(target, testCase.content)
+			if err == nil {
+				t.Fatal("a test-runner declaration in a non-test file must be " +
+					"refused at the write, not discovered at the assembly gate " +
+					"one attempt later")
+			}
+			message := err.Error()
+			if !strings.Contains(message, "not a _test.go file") ||
+				!strings.Contains(message, "main_test.go") {
+				t.Errorf("the refusal should name the declaration and the file "+
+					"it belongs in, got %q", message)
+			}
+		})
+	}
+}
+
+// TestTestShapedHelpersAndTestFilesAreStillAccepted is the control: the guard
+// matches exactly the shapes `go test` collects, nothing looser.
+func TestTestShapedHelpersAndTestFilesAreStillAccepted(t *testing.T) {
+	for _, testCase := range []struct {
+		name, file, content string
+	}{
+		{"a real test in a _test.go file", "main_test.go",
+			"package main\n\nimport \"testing\"\n\nfunc TestStore(t *testing.T) {}\n"},
+		{"an exported fixture helper taking *testing.T", "harness.go",
+			"package harness\n\nimport \"testing\"\n\n" +
+				"func StartFixture(t *testing.T) {}\n"},
+		{"a lowercase-continuation name the runner ignores", "main.go",
+			"package main\n\nimport \"testing\"\n\nfunc main() {}\n\n" +
+				"func Testify(t *testing.T) {}\n"},
+		{"a function with a result the runner ignores", "main.go",
+			"package main\n\nimport \"testing\"\n\nfunc main() {}\n\n" +
+				"func TestPlan(t *testing.T) error { return nil }\n"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), testCase.file)
+			if _, err := writeWorktreeFile(target, testCase.content); err != nil {
+				t.Fatalf("this is outside the guard's business and must be "+
+					"written: %v", err)
+			}
+		})
+	}
+}

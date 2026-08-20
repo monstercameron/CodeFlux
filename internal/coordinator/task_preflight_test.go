@@ -288,6 +288,13 @@ func TestForecastTaskConsultsMemoryBeforePlanningWhenFingerprintMatchesPriorWork
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// MEM-031: "prior accepted work" means an artifact production actually
+	// promoted. CreateMemoryArtifact alone leaves it at candidate, which the
+	// authority-bearing gate now refuses -- correctly, because a candidate has
+	// not earned the right to influence anything. The observation-hypothesis
+	// below is deliberately NOT promoted: the test wants it excluded, and this
+	// gate is one more reason it is.
+	mustPromoteFixtureArtifactToValidated(t, retrievalRepositories, taskID, revisionID)
 
 	store := &taskPreflightStoreFixture{budget: storage.BudgetSnapshot{BudgetID: budgetID, TaskID: taskID}}
 	service, err := NewTaskPreflightService(store, retrievalService)
@@ -370,7 +377,10 @@ func TestForecastTaskConsultsMemoryBeforePlanningWhenFingerprintMatchesPriorWork
 	// and in another process. The run reads the still-undecided eligible set
 	// back from durable storage and exposes the typed content before planning.
 	execution := AgentExecution{repositories: retrievalRepositories}
-	memory := execution.loadEligibleMemoryPreflight(t.Context(), taskID)
+	// MEM-033: a zero episode means "no episode to attribute exposure to", and
+	// the preflight must still present normally. Exposure recording is
+	// exercised against a real episode in the storage-layer tests.
+	memory := execution.loadEligibleMemoryPreflight(t.Context(), taskID, storage.Episode{})
 	if memory.considered != 2 || len(memory.presented) != 1 || memory.refused != 1 {
 		t.Fatalf("durable eligible memory preflight = %#v", memory)
 	}
@@ -655,4 +665,58 @@ func (fixture *taskPreflightStoreFixture) GetTaskByRequestMessage(
 ) (storage.Task, bool, error) {
 	fixture.calls = append(fixture.calls, "GetTaskByRequestMessage")
 	return storage.Task{}, false, nil
+}
+
+// mustPromoteFixtureArtifactToValidated moves a fixture memory artifact from
+// candidate to validated the way production does (MEM-031).
+//
+// candidate -> validated is authority-bearing, so the transition derives an
+// authorityProof from the ALREADY-RECORDED evidence set. The evidence is
+// therefore real rather than stubbed, and deliberately not agent-self-report:
+// SupportingEvidenceRecord.Validate pins self-report to EvidenceStrengthNone,
+// so a self-reported link could never satisfy the grant however it was labelled.
+func mustPromoteFixtureArtifactToValidated(
+	t *testing.T,
+	repositories *storage.Repositories,
+	taskID domain.TaskID,
+	revisionID domain.MemoryArtifactRevisionID,
+) {
+	t.Helper()
+	ctx := t.Context()
+	validationID, err := domain.NewValidationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repositories.CreateValidation(ctx, storage.CreateValidation{
+		ID: validationID, TaskID: taskID,
+		State: domain.ValidationStatePassed, Severity: domain.ValidationSeverityAdvisory,
+		ProfileName: "forecast-fixture-promotion",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	evidenceID, err := domain.NewEvidenceID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repositories.CreateEvidence(ctx, storage.CreateEvidence{
+		ID: evidenceID, ValidationID: validationID, TaskID: taskID,
+		AssuranceLevel: domain.AssuranceLevelRuntimeOnly,
+		EvidenceType:   "forecast-fixture-promotion",
+		ContentHash:    strings.Repeat("a", 64),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repositories.RecordMemoryArtifactSupportingEvidence(ctx, revisionID, domain.SupportingEvidenceRecord{
+		Evidence: evidenceID,
+		Source:   domain.EvidenceSourceKindAutomatedValidationRun,
+		Strength: domain.EvidenceStrengthCorroborated,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repositories.TransitionMemoryArtifactMaturity(ctx, storage.TransitionMemoryArtifactMaturity{
+		RevisionID: revisionID, From: domain.MaturityStateCandidate, To: domain.MaturityStateValidated,
+		IdempotencyKey: "forecast-fixture-validate-" + revisionID.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -53,8 +53,18 @@ type MemoryDetailField struct {
 	Value string
 }
 
+// MemoryGateRejection is one reason the retrieval gate has refused this
+// artifact, and how often (MEM-039).
+type MemoryGateRejection struct {
+	ReasonKind   string
+	ReasonPhrase string
+	Count        int
+	LatestAt     time.Time
+	LatestDetail string
+}
+
 // MemoryArtifactDetail is everything the inspector shows about one artifact:
-// what it says, and where it came from.
+// what it says, where it came from, and why it keeps being refused.
 type MemoryArtifactDetail struct {
 	Row                             MemoryArtifactRow
 	Fields                          []MemoryDetailField
@@ -69,6 +79,10 @@ type MemoryArtifactDetail struct {
 	SupersedesRevisionID            string
 	BindingState                    string
 	ContentDigest                   string
+	// GateRejections is why the retrieval gate refused this artifact, grouped
+	// by reason. Empty means it has never been refused, which is a different
+	// fact from never having been retrieved, and the section says which.
+	GateRejections []MemoryGateRejection
 }
 
 // MemoryWorkspaceProps drives the project-memory surface.
@@ -524,6 +538,14 @@ func memoryDetailContent(props MemoryWorkspaceProps, mode primitives.Mode) []ui.
 		children = append(children, memoryDetailSection("Content", primitives.IconTranscript, rows, tokens))
 	}
 	children = append(children, memoryDetailSection("Provenance", primitives.IconTree, memoryProvenanceFields(detail), tokens))
+	// MEM-039: "nothing was eligible" and "five recipes exist and all failed
+	// the toolchain gate" are different answers to a person asking why memory
+	// is not helping, and until now the second one was recorded and never
+	// shown.
+	if len(detail.GateRejections) > 0 {
+		children = append(children, memoryDetailSection(
+			"Why retrieval refused it", primitives.IconWarning, memoryGateRejectionFields(detail), tokens))
+	}
 	children = append(children, memoryDetailSection("Identity", primitives.IconProof, memoryIdentityFields(detail), tokens))
 	children = append(children, html.P(html.Props{
 		Class: memoryProseClass(tokens),
@@ -570,6 +592,39 @@ func memoryProvenanceFields(detail MemoryArtifactDetail) []MemoryDetailField {
 		fields = append(fields, MemoryDetailField{Label: "Revision binding", Value: binding})
 	}
 	return fields
+}
+
+// memoryGateRejectionFields renders one line per reason, most frequent first,
+// as storage grouped them.
+//
+// The count and the date are both shown because they answer different
+// questions: how systematic the refusal is, and whether it is still happening.
+// A reason that stopped after a toolchain upgrade and one that fired this
+// morning need different responses, and a count alone cannot tell them apart.
+func memoryGateRejectionFields(detail MemoryArtifactDetail) []MemoryDetailField {
+	fields := make([]MemoryDetailField, 0, len(detail.GateRejections))
+	for _, rejection := range detail.GateRejections {
+		label := rejection.ReasonPhrase
+		if strings.TrimSpace(label) == "" {
+			label = rejection.ReasonKind
+		}
+		value := memoryRefusalCount(rejection.Count)
+		if !rejection.LatestAt.IsZero() {
+			value += ", most recently " + rejection.LatestAt.UTC().Format("2006-01-02 15:04Z")
+		}
+		if detailText := strings.TrimSpace(rejection.LatestDetail); detailText != "" {
+			value += "\n" + detailText
+		}
+		fields = append(fields, MemoryDetailField{Label: label, Value: value})
+	}
+	return fields
+}
+
+func memoryRefusalCount(count int) string {
+	if count == 1 {
+		return "Refused once"
+	}
+	return "Refused " + strconv.Itoa(count) + " times"
 }
 
 func memoryUnknownText(headline, reason string) string {

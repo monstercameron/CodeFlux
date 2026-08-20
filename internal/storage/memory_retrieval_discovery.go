@@ -72,6 +72,17 @@ func (repositories *Repositories) ListMemoryArtifactRevisionsByRepositoryAndKind
 		if err != nil {
 			return nil, err
 		}
+		// MEM-G12: a never-promoted or retired artifact is not discovered at
+		// all. domain.MaturityState.DiscoverableForRetrieval carries the rule
+		// and the reason quarantined and invalidated are NOT filtered here.
+		//
+		// Filtered in Go rather than in the SQL predicate deliberately: that
+		// method is the one place the answer lives, and repeating the state
+		// list in a WHERE clause is how the retrieval path and the maturity
+		// machine start to disagree.
+		if !record.Maturity.DiscoverableForRetrieval() {
+			continue
+		}
 		records = append(records, record)
 	}
 	return records, classify("list memory artifact revisions by repository and kind", rows.Err())
@@ -164,8 +175,11 @@ func (repositories *Repositories) ListMemoryArtifactsSupportedByEpisode(
 	}
 	rows, err := repositories.database.sql.QueryContext(
 		ctx,
+		// MEM-033: PRODUCED only. This answers "what did this episode
+		// establish?", which is provenance. An artifact this episode was merely
+		// shown established nothing and must not be discovered as though it had.
 		`SELECT artifact_id FROM memory_artifact_supporting_episode
-		 WHERE episode_id = ? ORDER BY recorded_at_unix_micros`,
+		 WHERE episode_id = ? AND relation = 'produced' ORDER BY recorded_at_unix_micros`,
 		episodeID,
 	)
 	if err != nil {

@@ -29,7 +29,7 @@ func TestEvaluateEligibility_AcceptsLegitimateCandidate(t *testing.T) {
 	}
 	// M21-072: every gate that ran is preserved for audit, not only the
 	// deciding one.
-	wantGates := []string{"project-boundary", "toolchain-compatibility", "dependency-compatibility", "invalidated-evidence", "assurance-below-requirement"}
+	wantGates := []string{"project-boundary", "toolchain-compatibility", "dependency-compatibility", "invalidated-evidence", "assurance-below-requirement", "authority-bearing", "correctness-admissibility"}
 	if len(decision.GateResults) != len(wantGates) {
 		t.Fatalf("GateResults has %d entries, want %d: %+v", len(decision.GateResults), len(wantGates), decision.GateResults)
 	}

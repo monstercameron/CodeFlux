@@ -82,20 +82,6 @@ func needsVerification(function producedFunction) bool {
 	return needsOwnTest(function)
 }
 
-// needsDeclaredSemanticContract bounds the expensive behavioral-type schema to
-// declarations a later caller can address. Observable exported and command
-// boundaries owe an independent declaration. Private leaves may opt in by
-// carrying authored atom documentation, but the pipeline does not proactively
-// demand nineteen prose fields for code another package cannot name. Private
-// machinery remains visible in observed facts, coverage, mutation, fuzz, and
-// composition evidence.
-func needsDeclaredSemanticContract(function producedFunction) bool {
-	if isTestScaffolding(function) || function.Name == "main" || function.Name == "init" {
-		return false
-	}
-	return needsOwnTest(function)
-}
-
 // builtBinaryName is what a produced command must be written to on this
 // platform in order to be runnable.
 //

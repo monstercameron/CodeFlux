@@ -105,10 +105,37 @@ func (repositories *Repositories) TransitionMemoryArtifactMaturity(
 			return MemoryArtifactMaturityTransitionRecord{}, err
 		}
 	}
+	var record MemoryArtifactMaturityTransitionRecord
+	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		transitioned, err := repositories.transitionMemoryArtifactMaturityWithin(ctx, transaction, input)
+		if err != nil {
+			return err
+		}
+		record = transitioned
+		return nil
+	})
+	if err != nil {
+		return MemoryArtifactMaturityTransitionRecord{}, err
+	}
+	return record, nil
+}
+
+// transitionMemoryArtifactMaturityWithin is the transition INSIDE a caller's
+// transaction (MEM-057).
+//
+// Extracted so quarantine-and-cascade can be one transaction. A half-cascade
+// leaves authority-bearing descendants of a refuted claim standing, which is
+// the exact state the cascade exists to prevent, and safe ORDERING is not
+// atomicity: it narrows the window rather than closing it.
+func (repositories *Repositories) transitionMemoryArtifactMaturityWithin(
+	ctx context.Context,
+	transaction *Transaction,
+	input TransitionMemoryArtifactMaturity,
+) (MemoryArtifactMaturityTransitionRecord, error) {
 	id := memoryMaturityTransitionID(input.RevisionID, input.IdempotencyKey)
 	_, micros := repositories.timestamp()
 	var record MemoryArtifactMaturityTransitionRecord
-	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+	err := func() error {
 		if existing, found, err := findMemoryMaturityTransitionByIdempotency(ctx, transaction.sql, input.RevisionID, input.IdempotencyKey); err != nil {
 			return err
 		} else if found {
@@ -199,7 +226,7 @@ func (repositories *Repositories) TransitionMemoryArtifactMaturity(
 			CounterexampleEvidenceID: input.CounterexampleEvidenceID, TransitionedAtMicros: micros,
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return MemoryArtifactMaturityTransitionRecord{}, err
 	}

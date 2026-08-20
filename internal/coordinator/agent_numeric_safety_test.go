@@ -172,3 +172,105 @@ func operations() any {
 		t.Fatalf("sign-partitioned multiply guard was rejected: %+v", hazards)
 	}
 }
+
+// TestBoundedCompoundAccumulationIsNotReflagged pins the satisfiability fix:
+// a function that checks explicit integer bounds before its compound
+// accumulation — exactly what arithmeticSafetyInstruction demands — must not
+// have the same `m[k] += x.Field` line re-flagged every round. Unsuppressed,
+// this debt could never shrink and a compliant candidate burned its ceiling.
+func TestBoundedCompoundAccumulationIsNotReflagged(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/numericbounded\n\ngo 1.26.0\n",
+		"main.go": `package main
+import (
+	"errors"
+	"math"
+)
+type entry struct { Name string; Amount int }
+func summarize(entries []entry) (map[string]int, error) {
+	totals := make(map[string]int)
+	for _, item := range entries {
+		if item.Amount > 0 && totals[item.Name] > math.MaxInt-item.Amount {
+			return nil, errors.New("total overflows")
+		}
+		if item.Amount < 0 && totals[item.Name] < math.MinInt-item.Amount {
+			return nil, errors.New("total underflows")
+		}
+		totals[item.Name] += item.Amount
+	}
+	return totals, nil
+}
+`,
+	})
+	hazards, err := uncheckedIntegerAccumulations(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hazards) != 0 {
+		t.Fatalf("bounds-checked compound accumulation was re-flagged: %+v", hazards)
+	}
+}
+
+// TestAcceptLoopShutdownIsNotASwallowedError pins the void-function carve-out
+// in the swallowed-error finder: inside a zero-result function — the
+// accept-loop goroutine idiom above all — a bare return on error is the only
+// possible exit, not a swallow; the same shape in an error-returning
+// function is still a finding.
+func TestAcceptLoopShutdownIsNotASwallowedError(t *testing.T) {
+	worktree := testedNamesFixture(t, map[string]string{
+		"go.mod": "module codeflux.test/acceptloop\n\ngo 1.26.0\n",
+		"main.go": `package main
+
+import "net"
+
+func startReceiver() (net.Listener, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn
+		}
+	}()
+	return listener, nil
+}
+
+func swallow() (int, error) {
+	_, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+func realSwallow() error {
+	_, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil
+	}
+	return nil
+}
+
+func main() {}
+`,
+	})
+	files, err := producedGoFiles(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := findAntiPatternsInFiles(worktree, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range found {
+		if pattern.Line >= 10 && pattern.Line <= 17 &&
+			pattern.What == "an error is noticed and the function returns without it" {
+			t.Fatalf("the accept-loop shutdown idiom was flagged: %+v", pattern)
+		}
+	}
+}

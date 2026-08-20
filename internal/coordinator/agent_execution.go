@@ -22,6 +22,7 @@ import (
 	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/redact"
+	"codeflux.dev/codeflux/internal/retrieval"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/workspace"
 )
@@ -46,6 +47,10 @@ type AgentExecution struct {
 	// never going to need.
 	escalate func(name string) (agentloop.FixedModel, error)
 	redactor *redact.Pipeline
+	// retrieval lets a RESUMED run consult memory for itself. Nil when the
+	// coordinator was built without one, in which case a resumed run sees no
+	// memory -- exactly the behaviour that existed before.
+	retrieval *retrieval.Service
 	// settings are every choice the flow leaves to the person running it.
 	// They were constants scattered through this package, each a reasonable
 	// default and none of them visible; gathering them into one declared value
@@ -299,13 +304,26 @@ func (execution *AgentExecution) Run(
 	// it. Advisory observations are deliberately absent here; docs/plan.md §31
 	// admits those only after their indexed gate has failed.
 	preflight := execution.runMemoryPreflight(ctx, scope)
-	verifiedMemory := execution.loadEligibleMemoryPreflight(ctx, taskID)
+	// A resumed run never came through task preflight, so it has no eligible
+	// set and would see no memory at all. Run the gate for it first.
+	execution.ensureEligibleMemoryForResumedRun(ctx, scope, taskID, episode.Attempt)
+	verifiedMemory := execution.loadEligibleMemoryPreflight(ctx, taskID, episode)
 	execution.ensurePreseededLessons(ctx, scope)
 	preventiveLessons := execution.loadPreventiveLessons(ctx, scope)
 	execution.recordPreventiveLessonExposure(ctx, episode, preventiveLessons)
 	execution.say(ctx, scope, events.KindMessageFinal,
 		"Memory preflight: "+preflight.summary()+"; "+verifiedMemory.summary()+
 			"; "+preventiveLessons.summary()+".")
+	// MEM-062: an open contradiction is by construction a question the system
+	// cannot answer alone, which is the definition of work for a person. Said
+	// only when there is something to say -- a line that appears every run
+	// stops carrying information, and the moment it matters it gets skipped
+	// along with all the empty ones.
+	if backlog := ReadMemoryCurationBacklog(
+		ctx, execution.repositories, episode.ProjectID, episode.ID,
+	); !backlog.Empty() {
+		execution.say(ctx, scope, events.KindMessageFinal, backlog.Line())
+	}
 	// Historical source is immutable for this run and independent of what the
 	// model will write. Prepare final exact-contract binding concurrently with
 	// planning and model work, while keeping its snapshot fixed before writes.
@@ -315,9 +333,20 @@ func (execution *AgentExecution) Run(
 	// rung the settings name for it and no other. It does not climb: there is
 	// nothing to climb from, and a decomposition that misses a behaviour is
 	// paid for on every rung, on every attempt, by work that cannot recover it.
-	preworkContext := append(preflight.contextItems(), verifiedMemory.contextItems()...)
-	preworkContext = append(preworkContext, preventiveLessons.contextItemsForSurface(
-		memorySurfacePlanning, scope.requirement)...)
+	// MEM-043: one budget over all three lanes. Each lane bounded only itself
+	// before this, so the window a run actually received was whatever the three
+	// private caps happened to sum to, and no lane could tell that another had
+	// already spent it.
+	planningMemory := assembleMemoryContext(
+		memoryContextLane{name: "reusable-atoms", items: preflight.contextItems()},
+		memoryContextLane{name: "verified-project-memory", items: verifiedMemory.contextItems()},
+		memoryContextLane{name: "preventive-lessons", items: preventiveLessons.contextItemsForSurface(
+			memorySurfacePlanning, scope.requirement)},
+	)
+	preworkContext := planningMemory.items
+	if planningMemory.stopReason != "" {
+		execution.say(ctx, scope, events.KindMessageFinal, planningMemory.summary()+".")
+	}
 	var compiledImplementation *storage.CompiledPlanningImplementation
 	if adaptivePlanningEnabled {
 		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
@@ -399,7 +428,11 @@ func (execution *AgentExecution) Run(
 			"prework_reuse":              preflight.evidence(),
 			"verified_memory":            verifiedMemory.evidence(),
 			"preventive_lessons":         preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
-			"llm_memory_surface_policy":  llmMemoryPolicyEvidence(),
+			// MEM-043: what the three lanes jointly spent, and which lane lost
+			// if any did. Each lane's own evidence reports what it selected;
+			// only this reports what the window could actually carry.
+			"memory_context":            planningMemory.evidence(),
+			"llm_memory_surface_policy": llmMemoryPolicyEvidence(),
 		})
 
 	// The diagram is built from the same facts the run produces, as it produces
@@ -649,6 +682,10 @@ func (execution *AgentExecution) Run(
 	// spending the former is what makes the latter possible.
 	fuzzTargetRounds := 0
 	fuzzRepairRounds := 0
+	// How many rounds have actually shown each repair category to the model,
+	// so band selection rotates instead of starving everything past the first
+	// two in declared order.
+	repairPresentations := map[string]int{}
 	// The circuit breaker's state: how many identical infrastructure failures
 	// have happened in a row, against what, and whether it has opened.
 	// carriedAdvisories are the criticisms this run will finish with rather
@@ -663,7 +700,7 @@ func (execution *AgentExecution) Run(
 	unjustifiedDirectionRetries := 0
 	// The machinery's own allowance, separate from the work's and never
 	// refunded, and the ruling that ends the run when it is spent.
-	infrastructure := newInfrastructureBudget(time.Now())
+	infrastructure := newInfrastructureBudget()
 	var providerCircuit circuitDecision
 	// unfinished is what the run still owed when it ran out of attempts, so
 	// the completion message can say so instead of claiming to be done.
@@ -938,6 +975,21 @@ func (execution *AgentExecution) Run(
 				return
 			}
 			loop = rebuilt
+			if decision.Escalated != "" {
+				// A genuinely stronger model gets its asks back. The round
+				// backstops exist because "a model told three times what a
+				// property test is will not write one on the fourth telling" —
+				// a rationale about one model's ceiling, not about the run.
+				// Left unreset, a category whose backstop the cheap model
+				// exhausted went permanently silent while its gate stayed hard
+				// at finalization: the run escalated, spent the stronger
+				// model's whole budget on other debt, and failed on work the
+				// stronger model was never once asked to do.
+				caseRounds, documentationRounds, propertyRounds = 0, 0, 0
+				coverageRounds, adversarialRounds, mutationRounds = 0, 0, 0
+				fuzzTargetRounds, fuzzRepairRounds = 0, 0
+				repairPresentations = map[string]int{}
+			}
 			execution.say(ctx, scope, events.KindMessageFinal, decision.Why)
 		case decision.Decompose:
 			// The same request, cut finer. What the next attempt is shown is
@@ -1097,16 +1149,26 @@ func (execution *AgentExecution) Run(
 		// front of the run before it plans rather than reported to it after it
 		// has finished. Gathered once above; shaped here into the decision the
 		// run has to make about each item.
-		context = append(context, preflight.contextItems()...)
-		context = append(context, verifiedMemory.contextItems()...)
 		memorySurface := memorySurfaceImplementation
 		memoryFocus := scope.requirement
 		if failure != "" {
 			memorySurface = memorySurfaceRepair
 			memoryFocus = sentBackBecause + "\n" + failure
 		}
-		context = append(context, preventiveLessons.contextItemsForSurface(
-			memorySurface, memoryFocus)...)
+		// MEM-043: the same one budget as planning, decided again here because
+		// the lessons lane selects different statements for a repair surface
+		// than it did for planning -- so the window this attempt spends is not
+		// the window the planning context spent.
+		attemptMemory := assembleMemoryContext(
+			memoryContextLane{name: "reusable-atoms", items: preflight.contextItems()},
+			memoryContextLane{name: "verified-project-memory", items: verifiedMemory.contextItems()},
+			memoryContextLane{name: "preventive-lessons", items: preventiveLessons.contextItemsForSurface(
+				memorySurface, memoryFocus)},
+		)
+		context = append(context, attemptMemory.items...)
+		if attemptMemory.stopReason != "" {
+			execution.say(ctx, scope, events.KindMessageFinal, attemptMemory.summary()+".")
+		}
 		// The files this attempt is going to change, in full, with the revision
 		// a patch is written against — and the tests beside them, which are
 		// what must still pass afterwards.
@@ -1184,8 +1246,9 @@ func (execution *AgentExecution) Run(
 			// the result rather than letting it read as progress.
 			ApprovedTools: agentApprovedTools(
 				narrator.lastTestFingerprint == "" ||
-					narrator.lastTestFingerprint !=
-						producedTreeDigest(scope.worktree) ||
+					// attemptTreeBefore is this same tree, digested once above:
+					// nothing has written between the two reads.
+					narrator.lastTestFingerprint != attemptTreeBefore ||
 					anyStepWritesAFile(steps),
 				time.Duration(execution.settings.SuiteBudgetSeconds)*time.Second),
 			Limits: agentLoopLimits(maximumCost),
@@ -1295,11 +1358,36 @@ func (execution *AgentExecution) Run(
 			return runErr
 		}
 		outcome = attemptOutcome
+		// The provider answered, so the machinery's allowance renews. The
+		// no-refill rule exists to guarantee termination against a DEAD
+		// provider, and a dead provider never reaches this line; holding the
+		// spent allowance across a successful turn made one flap early in a
+		// window and one flap late kill the whole window between them —
+		// rung 145 window 2 died at attempt 3 with the provider answering in
+		// between. Consecutive counts identical failures in a row, and a
+		// success is exactly what breaks the row.
+		infrastructure.AttemptsRemaining = 1
+		infrastructure.Deadline = time.Time{}
+		infrastructure.Consecutive = 0
+		// One digest of the post-loop tree, shared by the three unchanged-tree
+		// checks below: nothing writes to the worktree between them, and each
+		// walk reads every produced byte.
+		attemptTreeAfter := producedTreeDigest(scope.worktree)
 		if retryUnchangedDirectionAttempt(
 			attemptOutcome, attemptTreeBefore,
-			producedTreeDigest(scope.worktree), steps,
+			attemptTreeAfter, steps,
 		) && unjustifiedDirectionRetries < maximumUnjustifiedDirectionRetries {
 			unjustifiedDirectionRetries++
+			// An attempt that made no tool call and changed nothing is the
+			// same economics as a provider that would not answer: the run
+			// learned nothing, produced nothing, and the worktree is exactly
+			// as it was. Charging it a work attempt let narrate-only rounds
+			// torch half a window's budget — rung 144's windows lost six of
+			// twelve attempts this way. refund() is already bounded, so a
+			// model that never acts still ends the run.
+			if attemptOutcome.ToolCalls == 0 {
+				progress.refund()
+			}
 			sendBack("implementation",
 				"the task was already checked for material ambiguity and has open write steps. No repository change was made, so do not ask for direction yet. Use one of the offered write tools on the first open implementation step; ask only after a concrete repository fact makes the requested outcome impossible or materially ambiguous.",
 				"it requested direction before attempting an unambiguous open step")
@@ -1310,7 +1398,7 @@ func (execution *AgentExecution) Run(
 		}
 		if retryUnchangedLimitedAttempt(
 			attemptOutcome, attemptTreeBefore,
-			producedTreeDigest(scope.worktree), steps,
+			attemptTreeAfter, steps,
 		) {
 			gate, instruction, because := unchangedAttemptSendBack(
 				activeRepairGate, activeRepairInstruction, activeRepairBecause,
@@ -1332,7 +1420,14 @@ func (execution *AgentExecution) Run(
 			structuredRepairFacts["attempt_execution_reason"] = attemptOutcome.Reason
 			structuredRepairFacts["attempt_model_rounds"] = attemptOutcome.Rounds
 			structuredRepairFacts["attempt_tool_calls"] = attemptOutcome.ToolCalls
-			pendingCorrectionTree = producedTreeDigest(scope.worktree)
+			pendingCorrectionTree = attemptTreeAfter
+			// Same economics as the direction-request branch above: no tool
+			// call and no tree change means nothing was spent on the work,
+			// and the bounded refund keeps narrate-only rounds from
+			// consuming the window's whole attempt budget.
+			if attemptOutcome.ToolCalls == 0 {
+				progress.refund()
+			}
 			sendBack(gate, instruction, because)
 			// sendBack stores the full next-attempt prompt. Preserve the clean
 			// frontier separately so another rejected attempt does not recursively
@@ -1354,8 +1449,14 @@ func (execution *AgentExecution) Run(
 		// whoever tried to build it. The compiler's own output is what the
 		// next attempt is shown, because it names the file, the line, and the
 		// mistake better than any summary of it could.
-		assemblyStarted = ledger.clock()
 		assembled = execution.assemble(ctx, scope.worktree)
+		if assembled == nil {
+			// The one command this pipeline genuinely executes, observed
+			// succeeding. Recorded here because nothing else records it: the
+			// validation ledger memory reads carries outcomes without commands.
+			execution.recordObservedCommand(ctx, scope, episode,
+				domain.CommandPurposeBuild, []string{"go", "build", "./..."})
+		}
 		if assembled != nil {
 			regression := "the code does not compile:\n" + assembled.Error()
 			gate, instruction, because := resumeAfterRejectedRefinement(
@@ -1400,6 +1501,13 @@ func (execution *AgentExecution) Run(
 		// this passes none of the other checks are measuring the program that
 		// will exist.
 		testsHeld, testFailure := revalidateAfterWrite(ctx, scope.worktree)
+		if testsHeld {
+			// The suite really ran here and passed, which is the same kind of
+			// observation as the build above.
+			execution.recordObservedCommand(ctx, scope, episode,
+				domain.CommandPurposeTest,
+				[]string{"go", "test", suiteTimeout, "-count=1", "./..."})
+		}
 		if !testsHeld {
 			regression := "the tests do not pass:\n\n" + testFailure
 			gate, instruction, because := resumeAfterRejectedRefinement(
@@ -1473,7 +1581,8 @@ func (execution *AgentExecution) Run(
 			candidateOutstanding = execution.outstandingWork(
 				ctx, scope, caseRounds, documentationRounds, coverageRounds,
 				coverageFingerprint, propertyRounds, adversarialRounds,
-				mutationRounds, fuzzTargetRounds, fuzzRepairRounds, true)
+				mutationRounds, fuzzTargetRounds, fuzzRepairRounds,
+				repairPresentations, true)
 			frontierRegression = semanticFrontierRegression(
 				bestOutstanding, candidateOutstanding)
 		}
@@ -1527,7 +1636,8 @@ func (execution *AgentExecution) Run(
 			outstanding = execution.outstandingWork(
 				ctx, scope, caseRounds, documentationRounds, coverageRounds,
 				coverageFingerprint, propertyRounds, adversarialRounds,
-				mutationRounds, fuzzTargetRounds, fuzzRepairRounds, true)
+				mutationRounds, fuzzTargetRounds, fuzzRepairRounds,
+				repairPresentations, true)
 		}
 		if len(frontierRegression) == 0 {
 			bestOutstanding = outstanding
@@ -1573,6 +1683,9 @@ func (execution *AgentExecution) Run(
 				(outstanding.presented("atom-fuzz-repair") ||
 					outstanding.presented("atom-fuzz-oracle")) {
 				fuzzRepairRounds++
+			}
+			for _, name := range outstanding.presentedCategoryNames {
+				repairPresentations[name]++
 			}
 			convergenceAsked = outstanding.convergenceReason()
 			structuredRepairFacts = outstanding.progressFacts()
@@ -1744,8 +1857,14 @@ func (execution *AgentExecution) Run(
 				narrator.filesChangedSinceValidation = false
 				narrator.lastTestFingerprint = ""
 				narrator.lastFailure = ""
-				assemblyStarted = ledger.clock()
 				assembled = execution.assemble(ctx, scope.worktree)
+				if assembled == nil {
+					// The one command this pipeline genuinely executes, observed
+					// succeeding. Recorded here because nothing else records it: the
+					// validation ledger memory reads carries outcomes without commands.
+					execution.recordObservedCommand(ctx, scope, episode,
+						domain.CommandPurposeBuild, []string{"go", "build", "./..."})
+				}
 				execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 					"The last attempts left the work failing, so it was put back "+
 						"to revision %s, which %s.",
@@ -1775,8 +1894,14 @@ func (execution *AgentExecution) Run(
 		if enriched := execution.enrichVerifiedWork(
 			ctx, scope, checkpoint,
 		); enriched > 0 {
-			assemblyStarted = ledger.clock()
 			assembled = execution.assemble(ctx, scope.worktree)
+			if assembled == nil {
+				// The one command this pipeline genuinely executes, observed
+				// succeeding. Recorded here because nothing else records it: the
+				// validation ledger memory reads carries outcomes without commands.
+				execution.recordObservedCommand(ctx, scope, episode,
+					domain.CommandPurposeBuild, []string{"go", "build", "./..."})
+			}
 		}
 	}
 
@@ -1843,6 +1968,11 @@ func (execution *AgentExecution) Run(
 	validationHeld, validationReason := false, "the module does not build"
 	if compiles {
 		validationHeld, validationReason = revalidateAfterWrite(ctx, scope.worktree)
+		if validationHeld {
+			execution.recordObservedCommand(ctx, scope, episode,
+				domain.CommandPurposeTest,
+				[]string{"go", "test", suiteTimeout, "-count=1", "./..."})
+		}
 	}
 	// A restore is a write, and the verdict has to describe the tree that
 	// exists.
@@ -1930,6 +2060,11 @@ func (execution *AgentExecution) Run(
 		recalled.Evidence["prework_reuse"] = preflight.evidence()
 		recalled.Evidence["verified_memory"] = verifiedMemory.evidence()
 		recalled.Evidence["preventive_lessons"] = preventiveLessons.evidence()
+		// MEM-036: the regret distribution is the direct empirical answer to
+		// LAD-002 -- recall-miss says the search surface is the defect,
+		// registry-gap says capture is -- and until now it lived only in this
+		// per-run evidence blob, where no reader could aggregate it.
+		execution.recordReuseRegrets(ctx, scope, runID, recalled.Evidence)
 		ledger.decide(ctx, pipeline.StageRecall, recalled)
 		// Recorded through the ledger like every other stage. These two used to
 		// write their own rows directly and the ledger separately declared them
@@ -1989,8 +2124,18 @@ func (execution *AgentExecution) Run(
 	// accepts it, and that is not a judgement this run is entitled to make.
 	switch {
 	case clean && verified:
+		// The budget snapshot is read here rather than threaded from earlier so
+		// the decision uses SETTLED spend: a reservation is what a run was
+		// allowed, and what it actually cost is only known once its attempts
+		// have settled.
+		spend := deliverySpendAuthority{AccountingUnknown: true}
+		if snapshot, snapshotErr := execution.repositories.GetBudgetSnapshot(
+			ctx, scope.taskID,
+		); snapshotErr == nil {
+			spend = spendAuthorityFromSnapshot(snapshot)
+		}
 		acceptance, delivery := reviewableWorkDeliveryDecision(
-			compiledImplementation != nil,
+			compiledImplementation != nil, spend,
 		)
 		ledger.record(ctx, pipeline.StageHumanAcceptance, acceptance.State,
 			acceptance.Detail, nil)
@@ -2147,7 +2292,10 @@ func executionStepsFromCompiledPlan(plan planning.CompiledPlan) []agentloop.Plan
 	sort.Strings(behaviorIDs)
 	bindingInstruction := ""
 	if len(behaviorIDs) > 0 {
-		bindingInstruction = "; across production declarations bind each reviewed behavior unit exactly once with //codeflux:behavior-unit <id>: " + strings.Join(behaviorIDs, ", ")
+		// The eligible declaration kinds are stated because the binder
+		// enforces them: rung 144 spent a window on markers whose placement
+		// the instruction had never constrained.
+		bindingInstruction = "; bind each reviewed behavior unit exactly once by placing //codeflux:behavior-unit <id> in the doc comment of one production function or named-type declaration: " + strings.Join(behaviorIDs, ", ")
 	}
 	for index, unit := range plan.Units {
 		summary := fmt.Sprintf("Implement %s under reviewed adaptive plan %s revision %d", unit.Path, plan.GraphID, plan.GraphRevision)
@@ -2520,17 +2668,6 @@ func newDefaultAgentModelWithAudit(
 	audit *codexmodel.PromptAudit,
 ) (agentloop.FixedModel, error) {
 	return newDefaultAgentModelWithTimeoutAndAudit(key, named, style, 0, audit)
-}
-
-// newDefaultAgentModelWithTimeout builds the same model with a caller-owned
-// request bound. Zero deliberately retains openaimodel's production default.
-func newDefaultAgentModelWithTimeout(
-	key string,
-	named string,
-	style string,
-	timeout time.Duration,
-) (agentloop.FixedModel, error) {
-	return newDefaultAgentModelWithTimeoutAndAudit(key, named, style, timeout, nil)
 }
 
 func newDefaultAgentModelWithTimeoutAndAudit(

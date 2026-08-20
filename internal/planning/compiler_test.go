@@ -60,15 +60,6 @@ func compilablePlanningGraph() Graph {
 	return graph
 }
 
-func compilableUnit() ExecutionUnit {
-	return ExecutionUnit{
-		ID: "unit-1", NodeID: "n-exec", Order: 1, Path: "cmd/ok/main.go",
-		Role: FileProductionSource, ObligationIDs: []string{"o-intent", "o-interface"},
-		VerificationIDs: []string{"n-verify"}, Tools: []string{"write-file", "test"},
-		RouteFloor: "sol-low",
-	}
-}
-
 func compileOptions() CompileOptions {
 	return CompileOptions{RepositoryRevision: "repo-abc", MinimumRouteFloor: "sol-low",
 		AvailableTools: []string{"write-file", "test"},

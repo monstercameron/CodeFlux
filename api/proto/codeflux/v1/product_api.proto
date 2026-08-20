@@ -923,6 +923,99 @@ message ListPipelineStagesResponse {
 service MemoryService {
   rpc ListMemoryArtifacts(ListMemoryArtifactsRequest) returns (ListMemoryArtifactsResponse);
   rpc GetMemoryArtifact(GetMemoryArtifactRequest) returns (GetMemoryArtifactResponse);
+
+  // Curation (MEM-035). Auto-promotion mints a synthetic validation and moves
+  // candidate to validated in one call, so a wrong fact promotes itself; these
+  // five are how a person overrules it. Every one carries an approval identity
+  // naming the PERSON -- a model overruling extraction is just extraction with
+  // extra steps -- and every one writes an audit row.
+  //
+  // Reads stay read-only. These are writes, and they are separated from the
+  // read RPCs above so a caller granted read access is not thereby granted the
+  // ability to delete a project's memory.
+  rpc QuarantineMemoryArtifact(QuarantineMemoryArtifactRequest) returns (QuarantineMemoryArtifactResponse);
+  rpc RetireMemoryArtifact(RetireMemoryArtifactRequest) returns (RetireMemoryArtifactResponse);
+  rpc CorrectMemoryArtifact(CorrectMemoryArtifactRequest) returns (CorrectMemoryArtifactResponse);
+  rpc PreviewMemoryArtifactDeletion(PreviewMemoryArtifactDeletionRequest) returns (PreviewMemoryArtifactDeletionResponse);
+  rpc DeleteMemoryArtifact(DeleteMemoryArtifactRequest) returns (DeleteMemoryArtifactResponse);
+}
+
+// MemoryCurationAuthority is what every curation carries.
+//
+// approval_id names the person. idempotency_key makes a retried click one
+// curation rather than two, which matters most for delete.
+message MemoryCurationAuthority {
+  StableIdentity project_id = 1;
+  StableIdentity artifact_id = 2;
+  string approval_id = 3;
+  RedactedText reason = 4;
+  string idempotency_key = 5;
+}
+
+message QuarantineMemoryArtifactRequest {
+  MemoryCurationAuthority authority = 1;
+}
+
+message RetireMemoryArtifactRequest {
+  MemoryCurationAuthority authority = 1;
+}
+
+message CorrectMemoryArtifactRequest {
+  MemoryCurationAuthority authority = 1;
+  // corrected_fields carries the same labelled lines GetMemoryArtifact returns,
+  // edited. The coordinator rebuilds the typed content from them: a client
+  // cannot send a content payload, because a client that could would be able to
+  // change an artifact's KIND, which a correction may never do.
+  repeated MemoryArtifactField corrected_fields = 2;
+}
+
+message PreviewMemoryArtifactDeletionRequest {
+  StableIdentity project_id = 1;
+  StableIdentity artifact_id = 2;
+}
+
+// PreviewMemoryArtifactDeletionResponse shows what a delete would remove, and
+// the digest the delete must then be authorised against.
+message PreviewMemoryArtifactDeletionResponse {
+  repeated StableIdentity cascading_deletions = 1;
+  // contextually_influenced artifacts are SHOWN and not deleted: they saw the
+  // target rather than depending on it, and deleting them would remove work
+  // that merely read something.
+  repeated StableIdentity contextually_influenced = 2;
+  // cascade_set_sha256 is what DeleteMemoryArtifact must echo. If the graph
+  // moves between preview and delete, the echo no longer matches and the
+  // delete is refused -- the approval described a set that no longer exists.
+  string cascade_set_sha256 = 3;
+}
+
+message DeleteMemoryArtifactRequest {
+  MemoryCurationAuthority authority = 1;
+  string approved_cascade_set_sha256 = 2;
+}
+
+// One response per RPC. They carry the same two fields today, and buf's rule is
+// still right: a shared response type makes every one of these RPCs unable to
+// grow a field the others should not have, and a caller cannot tell from the
+// type which operation produced it.
+message QuarantineMemoryArtifactResponse {
+  // revision_id is the revision the quarantine produced.
+  StableIdentity revision_id = 1;
+}
+
+message RetireMemoryArtifactResponse {
+  // revision_id is the revision the retirement produced.
+  StableIdentity revision_id = 1;
+}
+
+message CorrectMemoryArtifactResponse {
+  // revision_id is the revision the correction produced.
+  StableIdentity revision_id = 1;
+}
+
+message DeleteMemoryArtifactResponse {
+  // deleted names every artifact the delete removed, so a caller sees the
+  // cascade it authorised actually happen. A delete produces no revision.
+  repeated StableIdentity deleted = 1;
 }
 
 message ListMemoryArtifactsRequest {
@@ -978,6 +1071,27 @@ message MemoryArtifactField {
   RedactedText value = 2;
 }
 
+// MemoryGateRejectionView is one reason the retrieval gate has refused this
+// artifact, and how often (MEM-039).
+//
+// Grouped by reason rather than listed per decision: the question a reader has
+// is "why does this never get used", and forty rows saying the same thing
+// answer it worse than one row saying it forty times. latest_at is carried
+// because a reason that stopped occurring after a toolchain upgrade and one
+// that fired this morning call for different responses.
+message MemoryGateRejectionView {
+  string reason_kind = 1;
+  uint32 count = 2;
+  google.protobuf.Timestamp latest_at = 3;
+  RedactedText latest_detail = 4;
+  // reason_phrase says what the reason MEANS, written by the coordinator
+  // rather than the browser: the vocabulary is a storage CHECK constraint and
+  // the meaning of each value is a governance decision, not a presentation
+  // choice. A value nobody has phrased yet arrives as its own raw reason_kind,
+  // which is honest, rather than as "unknown".
+  string reason_phrase = 5;
+}
+
 message GetMemoryArtifactResponse {
   MemoryArtifactSummary summary = 1;
   repeated MemoryArtifactField fields = 2;
@@ -985,6 +1099,11 @@ message GetMemoryArtifactResponse {
   StableIdentity supersedes_revision_id = 4;
   string binding_state = 5;
   string content_sha256 = 6;
+  // gate_rejections is why the retrieval gate refused this artifact, grouped
+  // by reason (MEM-039). Empty means it has never been refused -- which is a
+  // different fact from never having been retrieved at all, and the summary's
+  // own fields are where that second question is answered.
+  repeated MemoryGateRejectionView gate_rejections = 7;
 }
 
 service SettingsService {

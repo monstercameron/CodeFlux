@@ -401,7 +401,18 @@ func checkCaseCoverage(worktree string) stageOutcome {
 	}
 	corpus := synthesiseCases(functions)
 	if len(corpus) == 0 {
-		return skipped("the run produced no atom whose inputs could be varied")
+		// A decided verdict, not an unexamined gate: every produced function
+		// was read and case synthesis found nothing to owe. Recording this as
+		// a skip made the evidence bundle fail the run closed ("hard gate
+		// blocked or not implemented") on rung 145, whose program genuinely
+		// has no case-varied atom — an examined-and-empty obligation set is
+		// satisfied vacuously, and the evidence says how it was established.
+		return held("every case obligation is discharged: the produced "+
+			"functions were read and none has inputs case synthesis can vary",
+			map[string]any{
+				"functions_examined": len(functions),
+				"cases_synthesised":  0,
+			})
 	}
 	naming, err := testsNaming(worktree)
 	if err != nil {
@@ -1152,7 +1163,17 @@ func untriedCaseInstruction(owed map[string][]atomCase, testsPassed bool) string
 	instruction.WriteString(
 		validationPreamble(testsPassed) + "these inputs are never " +
 			"tried. Each one is derived from the function's own signature, so " +
-			"every one of them is a value a caller can pass today.\n\n")
+			"every one of them is a value a caller can pass today.\n\n" +
+			// The load-bearing precondition, stated because the checker
+			// enforces it: a case counts as tried only inside a Test-prefixed
+			// function that calls the named function DIRECTLY. Compliant
+			// tables driven through a dispatch helper satisfied every shape
+			// and still counted for nothing, with the model unable to see
+			// what property of its tests was being rejected.
+			"A case only counts when a Test-prefixed function calls the " +
+			"named function directly (not through a helper, dispatcher, or " +
+			"fuzz target) and exercises the input's shape — the same type, " +
+			"cardinality, and repetition, with your own values.\n\n")
 	for _, name := range names {
 		instruction.WriteString(name)
 		instruction.WriteString(":\n")

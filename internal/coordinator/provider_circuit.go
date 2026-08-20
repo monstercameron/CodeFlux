@@ -67,11 +67,15 @@ type infrastructureBudget struct {
 // network retries with its own backoff; this is the layer above it, and its
 // only job is to notice that the layer below has given up. A generous outer
 // allowance duplicates work already done and delays the answer.
-func newInfrastructureBudget(now time.Time) *infrastructureBudget {
-	return &infrastructureBudget{
-		AttemptsRemaining: 1,
-		Deadline:          now.Add(25 * time.Second),
-	}
+//
+// The deadline is anchored to the first failure, not to this call. The budget
+// is created once at the top of the coding loop, and an eagerly-set deadline
+// means "trouble must occur within the run's first 25 seconds": rung 144
+// window 15 lost its only provider hiccup minutes into the run and was ended
+// on "the time allowed for provider trouble is spent" at attempt 1, having
+// been granted no time at all.
+func newInfrastructureBudget() *infrastructureBudget {
+	return &infrastructureBudget{AttemptsRemaining: 1}
 }
 
 // decideCircuit rules on one provider failure.
@@ -130,6 +134,9 @@ func decideCircuit(
 	// A raw transport error may be one closed socket. One outer retry, charged
 	// to an allowance that never refills.
 	default:
+		if budget.Deadline.IsZero() {
+			budget.Deadline = now.Add(25 * time.Second)
+		}
 		budget.AttemptsRemaining--
 		budget.Consecutive++
 		retryAfter := time.Duration(0)
