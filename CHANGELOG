@@ -50,6 +50,39 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260820-001
+Commit: pending
+Date: 2026-08-20
+Type: Phase-planning cascade: in-run hostile review, interface repair, and
+  planning-diagnostic corrections
+Request-or-TODO: User instruction to fix the revised P0/P1/P2 list, run the
+  cascading planner on rung 151, and keep ascending the rungs
+Outcome: Gives the phase cascade an independent hostile review that runs inside
+  the run, an interface blocked-repair path that satisfies the graph transition
+  rules, and eleven planning validators that state the rule they enforce rather
+  than only the observation that violated it. Two structured-output caps that
+  were smaller than the problem they bounded were raised, and two harness
+  timeouts that measured a configuration nobody ships were corrected.
+Affected-behavior: RecordSealedPlanningPhaseReview has a production caller for
+  the first time, so a cascade run no longer pauses for a clearance nothing can
+  produce. Planning rejections now name the required relation kinds, the legal
+  role compositions, every missing source rather than the first, the divergence
+  point of a non-verbatim quote, and the located cause of an invalid interface
+  specification. Evidence fragments may reach 1000 characters and a semantics
+  response may carry 128 relations. The ladder uses the product request timeout
+  and a wait budget derived from the outer test deadline.
+Compatibility-or-migration: No schema migration. The cascading planner remains
+  opt-in behind CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT; it was briefly made the
+  default in this session and reverted, see the development log.
+Verification: Focused planning and coordinator tests pass, including new suites
+  for the interface correction, the requirement-bearing node, the review verdict
+  logic, the single-line framing property, the quote-divergence diagnostic, and
+  the relation-kind advice. go build and go vet are clean. The full coordinator
+  suite was diffed against HEAD earlier in the session at 19 failures before and
+  19 after, all pre-existing. Rung 151 was NOT completed and rung 145 was NOT
+  re-verified after the default was reverted.
+Dev-Log: DL-20260820-001
+
 Change-ID: CL-20260813-002
 Commit: pending
 Date: 2026-08-13

@@ -43,14 +43,26 @@ func (execution *AgentExecution) planFromRequirement(
 ) ([]agentloop.PlanStep, string, planningRoute) {
 	parsed := agentPlanSteps(worktree, requirement)
 	route := choosePlanningRoute(execution.settings, requirement)
+	route.Profile = selectedPlanningProfile()
+	// THE DELIBERATE PATH, TAKEN FIRST. A project configured to plan
+	// deterministically must not reach a provider at all -- reaching one and
+	// discarding the answer would spend the money the profile exists to save,
+	// and reaching one and using it would ignore the configuration.
+	if route.Profile == planningProfileDeterministic {
+		return parsed, "parsed from the request, which is how this project is " +
+			"configured to plan", deterministicPlanningOutcome(
+			route, planningFallbackChosen, "")
+	}
 	if execution.escalate == nil || route.Rung == "" {
 		return parsed, "parsed from the request, because no planning model is " +
-			"configured", acceptDeterministicPlanningFallback(route)
+			"configured", deterministicPlanningOutcome(route,
+			planningFallbackUnconfigured, "no planning model is configured for this project")
 	}
 	planner, err := execution.escalate(route.Rung)
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
-			"could not be built: " + err.Error(), acceptDeterministicPlanningFallback(route)
+			"could not be built: " + err.Error(), deterministicPlanningOutcome(route,
+			planningFallbackUnavailable, "the planning model could not be built: "+err.Error())
 	}
 	contextItems := []agentloop.RepositoryContextItem{
 		agentContextItem("planning-request", planningInstruction()),
@@ -65,7 +77,8 @@ func (execution *AgentExecution) planFromRequirement(
 	})
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
-			"did not answer: " + err.Error(), acceptDeterministicPlanningFallback(route)
+			"did not answer: " + err.Error(), deterministicPlanningOutcome(route,
+			planningFallbackUnavailable, "the planning model did not answer: "+err.Error())
 	}
 	route.PromptProvenance = turn.PromptProvenance
 	route.PlanningUsage = turn.Usage
@@ -76,15 +89,21 @@ func (execution *AgentExecution) planFromRequirement(
 	behaviours := plannerBehaviourStatements(plannedBehaviours)
 	if !structured {
 		return parsed, "parsed from the request, because the planning model did " +
-			"not return the required structured decomposition", acceptDeterministicPlanningFallback(route)
+			"not return the required structured decomposition", deterministicPlanningOutcome(
+			route, planningFallbackUnusable,
+			"the planning model did not return the required structured decomposition")
 	}
 	if len(behaviours) == 0 {
 		return parsed, "parsed from the request, because the planning model " +
-			"named no distinct behaviours", acceptDeterministicPlanningFallback(route)
+			"named no distinct behaviours", deterministicPlanningOutcome(
+			route, planningFallbackUnusable,
+			"the planning model named no distinct behaviours")
 	}
 	if structured && !planningAnswerGrounded(requirement, plannedBehaviours, acceptance, plannedFiles) {
 		return parsed, "parsed from the request, because the planning model's " +
-			"schema-valid answer did not preserve the task contracts", acceptDeterministicPlanningFallback(route)
+			"schema-valid answer did not preserve the task contracts", deterministicPlanningOutcome(
+			route, planningFallbackUnusable,
+			"the planning model's schema-valid answer did not preserve the task contracts")
 	}
 	if structured {
 		route.SemanticCompleteness = "unknown-not-measured"
@@ -113,19 +132,6 @@ func (execution *AgentExecution) planFromRequirement(
 			counted(len(behaviours), "behaviour") + " named" + layout, route
 }
 
-func acceptDeterministicPlanningFallback(route planningRoute) planningRoute {
-	// The provider contributed no authority on this path. The existing bounded
-	// request parser is nevertheless a valid executable decomposition, exactly
-	// as planFromRequirement's contract promises. Treating provider rejection
-	// as rejection of that independent fallback stranded tasks before any code
-	// could be written and contradicted the fail-soft design.
-	route.Accepted = true
-	route.StructuralGrounding = "deterministic-request-parser"
-	route.SemanticCompleteness = "unknown-not-measured"
-	route.TaskIntentConsistency = "unknown-not-measured"
-	return route
-}
-
 const planningRoutingPolicyVersion = "planning-cost-risk-v1"
 
 type planningRoute struct {
@@ -140,6 +146,18 @@ type planningRoute struct {
 	PromptProvenance      agentloop.ModelPromptProvenance
 	PlanningUsage         providers.Usage
 	Accepted              bool
+	// Profile is how this run intended to plan, read before anything is
+	// attempted. Without it, a deterministic plan is unattributable: the same
+	// three fields describe a project that plans cheaply on purpose and a
+	// project whose planner is down. See planning_profile.go.
+	Profile planningProfile
+	// FallbackKind is why a deterministic plan is in use, and is never empty
+	// when one is. "chosen" is a value rather than an absence precisely so the
+	// two cases cannot be told apart by a missing field.
+	FallbackKind planningFallbackKind
+	// FallbackCause is the specific failure, in the words the failing path
+	// used, so a degradation names which of the six causes it hit.
+	FallbackCause string
 }
 
 // choosePlanningRoute spends planning capability in proportion to observable

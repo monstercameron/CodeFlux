@@ -297,6 +297,29 @@ func checkFunctionCoverage(
 		return broke("the coverage profile could not be read: "+err.Error(), nil)
 	}
 	blocks := parseCoverageProfile(string(content))
+
+	// A DISPROVED CLAIM FAILS BEFORE ANYTHING IS MEASURED. The marker asserts
+	// no test executes the code it describes; the profile just recorded a test
+	// executing it. That is not a coverage shortfall to be scored -- it is a
+	// false statement in the run's own source, and measuring around it would
+	// let the run keep the sentence and pass. See unreachable_contradiction.go
+	// for the run that wrote both the marker and the test that refutes it.
+	changedFiles := make([]string, 0, len(attribution.Ranges))
+	for file := range attribution.Ranges {
+		changedFiles = append(changedFiles, file)
+	}
+	sort.Strings(changedFiles)
+	if refuted := refutedUnreachableClaims(worktree, changedFiles, blocks); len(refuted) > 0 {
+		rendered := make([]string, 0, len(refuted))
+		for _, claim := range refuted {
+			rendered = append(rendered, claim.Detail())
+		}
+		return broke(describeRefutedUnreachableClaims(refuted), map[string]any{
+			"refuted_unreachable_claims": rendered,
+			"attribution_established":    true,
+		})
+	}
+
 	unreachable := linesNoTestCanExecute(worktree, attribution)
 	result := coverageOverChangedLines(blocks, attribution, unreachable)
 	evidence := map[string]any{

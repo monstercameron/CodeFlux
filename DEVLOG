@@ -25,6 +25,21 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260820-001
+Date: 2026-08-20
+Status: Partial. Cascade hardened and reverted to opt-in; no rung passed.
+Change-ID: CL-20260820-001
+Commit: pending
+Request-or-TODO: Revised P0/P1/P2 list, then run rung 151 with the cascading planner set as default, then keep ascending the rungs with each generation under 20 minutes
+Goal: Make the phase cascade able to carry a real multi-package rung, and ascend the ladder
+Assumptions: Rung 151 is the first rung of the 151-200 band and that band had never been exercised, so its failures are latent defects rather than model capability limits
+Decisions: Implement the hostile planning review inside the run rather than as an out-of-band step, because RecordSealedPlanningPhaseReview had zero production callers and the cascade paused forever without one; keep the bool the authority for interface-specification validity and let a second function only explain a failure it already reported; treat consumption as the discharge in an interface correction, since validatePhaseConservation requires the refused obligation to be consumed while graph.go forbids consuming an inactive one; revert the cascade default to opt-in because a default is a claim the path works
+Files-or-schemas: internal/coordinator adaptive_planning.go, adaptive_planning_review.go, agent_execution.go, engine_produces_program_test.go, engine_end_to_end_test.go; internal/planning graph.go; internal/providers retry.go; new tests for interface repair, requirement-node resolution, review verdicts, single-line framing, quote divergence, and relation-kind advice
+Validation: Focused planning and coordinator suites pass; go build and go vet clean; full coordinator suite previously diffed against HEAD at 19 failures before and after, all pre-existing
+Failures-or-discarded-approaches: Four wrong shapes for the interface repair before the right one, each found only when its rule fired at runtime rather than by reading transition.go as a set: a dispatch that never set its phase, a strip-and-rebuild that removed a node the graph forbids removing, a frontier that read the requirement from Nodes[0], and a correction that superseded an obligation it also had to consume. Reverted the mechanically-undrivable coverage exemption idea entirely. Reverted making the cascade the default after rung 145 went from converging to failing in 47 seconds. Spent 26 paid runs on rung 151 at one blocker per run, which was the wrong loop: the same one-at-a-time diagnostic defect appeared six times and could have been found by reading the validators together
+Known-limitations: The cascade has never carried a rung to completion and stays opt-in. A review write conflict, "record planning phase review: database write conflict", is open and was surfaced by rung 145 in 47 seconds where rung 151 buried it. Rung 145 was not re-verified after the revert, so the working band is believed healthy but unproven. Recall has still never fired in production because every measurement ran in isolated ladder mode
+Next-safe-step: Re-run rung 145 with the cascade off to confirm the band is healthy, then fix the review write conflict against a cheap rung before enabling the cascade again; harden on a fast rung and only then climb
+
 Dev-Log: DL-20260815-014
 Date: 2026-08-15
 Status: RUNG 145 COMPLETE AND ACCEPTED; rung 146 fresh start next

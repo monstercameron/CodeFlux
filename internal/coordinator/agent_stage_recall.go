@@ -283,8 +283,50 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 		}
 	}
 
+	// P1 FINAL-CANDIDATE COHERENCE. Registration happens per attempt; the
+	// candidate is the tree that survives. Between the two sit checkpoint
+	// rollbacks, later patches, and abandoned attempts, any of which can leave
+	// a registered atom whose source is no longer in the delivered work.
+	//
+	// Nothing checked. The whole reuse bet rests on a later run finding a
+	// registered declaration and trusting it, so a registry that can hold an
+	// entry nobody delivered is a registry whose rows mean "somebody once wrote
+	// this". This re-reads each registered declaration from the final worktree
+	// and re-hashes it exactly as registration did.
+	coherence := verifyRegistryCoherence(worktree,
+		registeredDeclarationsFrom(atomRecords, moleculeRecords),
+		execution.redactForStorage)
+	// An incoherent registry fails the registration stages rather than being
+	// noted beside a passing one. The rows are already written at this point,
+	// so the finding is what a reader has: a stage that says it registered
+	// three declarations, next to evidence that the delivered candidate does
+	// not contain them, is the disagreement worth surfacing loudly.
+	if !registrationWithheld && !coherence.Coherent() {
+		registration.atom = broke(coherence.Detail(),
+			map[string]any{"registry_coherence": coherence.Entries})
+		registration.molecule = broke(coherence.Detail(),
+			map[string]any{"registry_coherence": coherence.Entries})
+	}
+
+	// THE CLOSURE IS MEASURED, NOT ASSUMED. Three of the four notions of an
+	// atom are one call now, so the only divergence this can still find is a
+	// declaration the registry admits that no test proved -- which is exactly
+	// the row that poisons a later run's reuse, and exactly the one nothing
+	// used to look for. Recorded as evidence rather than raised as a failure:
+	// the registry gate below already refuses unverified atoms, so a divergence
+	// here means the two disagree, and naming that is the job.
+	closure := computeAtomIdentityClosure(wanted, verifiedAtoms, nil)
+
 	reused := reusedFunctionNames(decisions)
 	evidence := map[string]any{
+		"declaration_roles":                    describeDeclarationRoles(wanted),
+		"declaration_registry_refusals":        registrableDeclarationRefusals(wanted),
+		"registry_coherent":                    coherence.Coherent(),
+		"registry_coherence_detail":            coherence.Detail(),
+		"registry_declarations_reconciled":     len(coherence.Entries),
+		"atom_identity_closed":                 closure.Closed(),
+		"atom_identity_considered":             closure.Considered,
+		"atom_identity_detail":                 closure.Detail(),
 		"functions_needed":                     len(wanted),
 		"decisions":                            decisions,
 		"already_in_project":                   reused,
@@ -714,6 +756,15 @@ func classifyReuseRegret(
 		}
 		function, ok := wanted[name]
 		if !ok {
+			continue
+		}
+		// A DECLARATION NOTHING WOULD EVER REGISTER IS NOT A GAP. Rung 14
+		// listed `main` among five registry gaps. Registration excludes main
+		// from every notion of a candidate, so its absence from the registry is
+		// the design working, and reporting it as a gap invents a defect with
+		// no available repair -- while inflating the count that is supposed to
+		// measure how much reusable work went unregistered.
+		if !classifyDeclaration(function).InScope() {
 			continue
 		}
 		hash := recallkey.ComputeContractHash(normalizeWantedContract(function))

@@ -340,6 +340,12 @@ func checkGlobalInvariants(
 	// deliberately does not do.
 	taken := map[string][]string{}
 	primitiveTaken := map[string][]string{}
+	// Kept for the whole-program pass below. A per-function scan cannot see a
+	// capability that is named in one function and used in another, which is
+	// the shape dependency injection produces and the shape this project asks
+	// runs to write. See capability_propagation.go.
+	parsedFiles := map[string]*ast.File{}
+	fileImports := map[string]map[string]string{}
 	for _, file := range files {
 		parsed, parseErr := parser.ParseFile(token.NewFileSet(),
 			filepath.Join(worktree, file), nil, 0)
@@ -347,6 +353,8 @@ func checkGlobalInvariants(
 			continue
 		}
 		imports := importMap(parsed)
+		parsedFiles[file] = parsed
+		fileImports[file] = imports
 		for _, declaration := range parsed.Decls {
 			function, ok := declaration.(*ast.FuncDecl)
 			if !ok {
@@ -369,6 +377,20 @@ func checkGlobalInvariants(
 			}
 		}
 	}
+	// The whole-program resolution, folded into the same primitive set the
+	// per-function scan produces. A capability the program genuinely exercises
+	// belongs in the report whether the write and the stream are in the same
+	// function or six calls apart.
+	propagated := resolveProcessStreamCapabilities(parsedFiles, fileImports)
+	for _, binding := range propagated {
+		if _, already := primitiveTaken[binding.Capability]; already {
+			continue
+		}
+		primitiveTaken[binding.Capability] = []string{
+			binding.Concrete + " -> " + binding.Function + "(" + binding.Parameter + ")",
+		}
+	}
+
 	var named []string
 	for capability := range taken {
 		named = append(named, capabilityMeaning[capability])
@@ -391,6 +413,7 @@ func checkGlobalInvariants(
 		"files_examined": len(files), "capabilities": named,
 		"declared_forbidden": forbidden, "exceeded": exceeded,
 		"primitive_process_capabilities": primitiveTaken,
+		"propagated_capability_bindings": describePropagatedCapabilities(propagated),
 	}
 	hazards, hazardErr := uncheckedIntegerAccumulations(worktree)
 	if hazardErr != nil {

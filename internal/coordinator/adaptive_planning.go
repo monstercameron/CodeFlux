@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -175,7 +176,22 @@ func adaptivePlanningBoundaryEventID(parts ...string) (domain.EventID, error) {
 func adaptivePlanningStageAuditMode() (string, bool, error) {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv(adaptivePlanningStageAuditEnvironment)))
 	switch value {
-	case "", "0", "false", "no":
+	case "":
+		// OPT-IN, AGAIN, AND ON EVIDENCE.
+		//
+		// This was flipped to default-on so the cascade would stop being the
+		// path nothing measured. That was the right diagnosis and the wrong
+		// default: the cascade cannot yet carry a rung to completion, and
+		// making it the default routed EVERY rung through it. Rung 145, which
+		// converged on the single-shot planner, went from a passing run to a
+		// 47-second failure -- the whole working band broken by a flag.
+		//
+		// The cascade keeps every fix it earned along the way and stays one
+		// CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=1 away. It becomes the default
+		// when it can complete a rung, not before; a default is a claim that
+		// the path works, and that claim has to be paid for.
+		return "", false, nil
+	case "0", "false", "no", "off":
 		return "", false, nil
 	case "1", "true", "yes":
 		// Boolean aliases enable adaptive planning without asserting which
@@ -310,8 +326,24 @@ func architecturePhaseInstruction() string {
 	return `Perform only semantic component partitioning. Partition every implementation-bearing relation ID offered by the schema into exactly one component. Acceptance-oracle relations are verification evidence: never place them in a component; CodeFlux attaches them to their runtime producer. A component ID is only a stable grouping handle and carries no implementation authority. Relations in one authenticated class must remain co-located along direct dependencies: constraint, feasibility, and objective form domain semantics; coupled-record, output-binding, and state-flow form interaction semantics. A cut is permitted only where a dependency crosses those authenticated classes. The quotient graph must remain acyclic. In an input→domain→output chain, do not co-locate the input-side coupled-record relations with the output-side output-binding when doing so creates interaction→domain and domain→interaction edges between the same two components; use separate input and output interaction components. Use no more than 32 components or 64 cross-component dependency pairs. CodeFlux derives component classes, dependencies, and boundaries mechanically. Do not return roles, descriptions, boundaries, dependencies, packages, files, functions, types, algorithms, data structures, tests, logging, persistence, networking, concurrency, caches, frameworks, error defaults, performance claims, implementation choices, or new product behavior.`
 }
 
+// THE RELATION CAP MUST EXCEED THE SOURCE CATALOG IT DESCRIBES.
+//
+// Semantics must supply a typed relationship for every source the accepted
+// interface exposes, and the response was capped at 32 relations. Rung 151's
+// interface declares 6 surfaces carrying 18 inputs, 23 outputs, 12 statuses
+// and an acceptance vector: 54 sources. The model emitted the 32 the schema
+// allowed and was told, correctly, that 13 sources still lacked relationships
+// -- then told the same thing five more times, because no response of 32
+// relations can cover 45 obligations.
+//
+// This is the same defect as the 300-character evidence cap: a bound sized for
+// the small rungs, unchanged as the ladder climbed into programs that declare
+// dozens of surfaces. A cap that is smaller than the problem does not restrain
+// the model, it just refuses every answer.
+//
+// 128 covers rung 151's catalog with room, and still bounds a response.
 func semanticsPhaseSchema() *providers.StructuredOutputRequirement {
-	return &providers.StructuredOutputRequirement{Name: "codeflux_program_semantics", Strict: true, Description: "typed cross-source semantic relationships", Schema: json.RawMessage(`{"type":"object","properties":{"relations":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^relation-[a-z0-9-]+$","maxLength":100},"kind":{"type":"string","enum":["coupled-record","constraint","feasibility","objective","output-binding","acceptance-oracle","state-flow"]},"subject_source_id":{"type":"string","minLength":1,"maxLength":240},"source_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":240}},"relation_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":100}}},"required":["id","kind","subject_source_id","source_ids","relation_ids"],"additionalProperties":false}}},"required":["relations"],"additionalProperties":false}`)}
+	return &providers.StructuredOutputRequirement{Name: "codeflux_program_semantics", Strict: true, Description: "typed cross-source semantic relationships", Schema: json.RawMessage(`{"type":"object","properties":{"relations":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^relation-[a-z0-9-]+$","maxLength":100},"kind":{"type":"string","enum":["coupled-record","constraint","feasibility","objective","output-binding","acceptance-oracle","state-flow"]},"subject_source_id":{"type":"string","minLength":1,"maxLength":240},"source_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":240}},"relation_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":100}}},"required":["id","kind","subject_source_id","source_ids","relation_ids"],"additionalProperties":false}}},"required":["relations"],"additionalProperties":false}`)}
 }
 
 func semanticsPhaseInstruction() string {
@@ -328,6 +360,25 @@ The closed role matrix is authoritative:
 All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
 }
 
+// EVIDENCE MUST BE ABLE TO HOLD THE SENTENCE IT QUOTES.
+//
+// Every evidence and constraint string was capped at 300 characters while the
+// coordinator separately requires each evidence fragment to be an EXACT
+// verbatim fragment of the requirement. Those two rules are compatible only
+// while requirement sentences stay under 300 characters, and the rungs this
+// ladder exists to reach do not.
+//
+// Rung 151 has sentences of 438 and 562 characters; 152 has 462; 153 has 425.
+// The model quoted the sentence it needed, the reply was cut at exactly
+// character 300 -- mid-word, "...verify again with the same token, login in"
+// -- and the verbatim check then refused it as "not an exact requirement
+// fragment". Seven identical rejections and the retry budget was gone. No
+// response the model could have written would have passed: the fragment it
+// had to cite did not fit in the field it had to cite it in.
+//
+// A thousand covers the longest sentence in the ladder with headroom and stays
+// far below quoting a whole requirement (rung 151's is about 1900 characters),
+// which is the abuse the cap is actually there to prevent.
 func interfacePhaseSchema() *providers.StructuredOutputRequirement {
 	return &providers.StructuredOutputRequirement{Name: "planning_interface_phase", Strict: true,
 		Description: "all externally observable interaction contracts, without implementation design",
@@ -341,21 +392,21 @@ func interfacePhaseSchema() *providers.StructuredOutputRequirement {
    "transport":{"type":"string","enum":["argv","stdin","api-field","parameter","event","environment","file","http","socket","ui-control","other"]},"position":{"type":"integer","minimum":-1,"maximum":1024},
    "key":{"type":"string","maxLength":200},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},
    "domain":{"type":"string","enum":["opaque-string","integer","boolean","enum","path","json","uuid","date","decimal","bytes","xml","stream","other"]},
-   "constraints":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":300}},"literal":{"type":"string","maxLength":300},
+   "constraints":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":1000}},"literal":{"type":"string","maxLength":300},
    "missing_policy":{"type":"string","enum":["accepted","rejected","not-applicable","unspecified"]},"malformed_policy":{"type":"string","enum":["accepted","rejected","not-applicable","unspecified"]},
-   "evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":300}}
+   "evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}
   },"required":["id","name","transport","position","key","cardinality","domain","constraints","literal","missing_policy","malformed_policy","evidence"],"additionalProperties":false}},
   "outputs":{"type":"array","maxItems":32,"items":{"type":"object","properties":{
    "id":{"type":"string","pattern":"^out-[a-z0-9-]+$","maxLength":80},"channel":{"type":"string","minLength":1,"maxLength":120},
    "domain":{"type":"string","enum":["opaque-string","integer","boolean","enum","path","json","uuid","date","decimal","bytes","xml","stream","other"]},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},
    "framing":{"type":"string","minLength":1,"maxLength":200},"condition":{"type":"string","minLength":1,"maxLength":200},"additional_output_policy":{"type":"string","enum":["accepted","rejected","not-applicable","unspecified"]},"terminator_policy":{"type":"string","enum":["unspecified","newline","no-newline","other-explicit"]},
-   "constraints":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":300}},
-   "evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":300}}
+   "constraints":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":1000}},
+   "evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}
   },"required":["id","channel","domain","cardinality","framing","condition","additional_output_policy","terminator_policy","constraints","evidence"],"additionalProperties":false}},
-  "statuses":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^status-[a-z0-9-]+$","maxLength":80},"condition":{"type":"string","minLength":1,"maxLength":200},"policy":{"type":"string","minLength":1,"maxLength":200},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":300}}},"required":["id","condition","policy","evidence"],"additionalProperties":false}},
-  "grammars":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^grammar-[a-z0-9-]+$","maxLength":100},"transport":{"type":"string","enum":["stdin"]},"framing":{"type":"string","enum":["ordered-records"]},"line_ending_policy":{"type":"string","enum":["lf","crlf","either","unspecified"]},"final_terminator_policy":{"type":"string","enum":["required","optional","forbidden","unspecified"]},"segments":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^segment-[a-z0-9-]+$","maxLength":100},"order":{"type":"integer","minimum":0,"maximum":1024},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},"occurrence_policy":{"type":"string","enum":["exactly-one","zero-or-one","zero-or-more","one-or-more","unspecified"]},"packing":{"type":"string","enum":["fields-once","single-record-repeated-field"]},"input_ids":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","pattern":"^in-[a-z0-9-]+$","maxLength":80}},"field_delimiter":{"type":"string","enum":["none","space","whitespace","tab","comma","colon","equals","unspecified"]},"record_delimiter":{"type":"string","enum":["line","eof","unspecified"]},"termination":{"type":"string","enum":["fixed","before-literal-input","eof","unspecified"]},"terminator_input_id":{"type":"string","maxLength":80},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":300}}},"required":["id","order","cardinality","occurrence_policy","packing","input_ids","field_delimiter","record_delimiter","termination","terminator_input_id","evidence"],"additionalProperties":false}},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":300}}},"required":["id","transport","framing","line_ending_policy","final_terminator_policy","segments","evidence"],"additionalProperties":false}},
-  "deferred_semantics":{"type":"array","maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^semantic-[a-z0-9-]+$","maxLength":100},"statement":{"type":"string","minLength":1,"maxLength":300},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":300}}},"required":["id","statement","evidence"],"additionalProperties":false}},
-  "unresolved":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unresolved-[a-z0-9-]+$","maxLength":100},"scope_id":{"type":"string","minLength":1,"maxLength":100},"policy_kind":{"type":"string","enum":["missing","malformed","range","occurrence","field-delimiter","record-delimiter","final-terminator","output-terminator","error-channel","exit-status","extra-input","eof","blank-line","trailing-data","incomplete-record","other"]},"field":{"type":"string","minLength":1,"maxLength":200},"class":{"type":"string","enum":["blocking-ambiguity","implementation-choice","explicitly-unconstrained","requires-user"]},"constraint":{"type":"string","minLength":1,"maxLength":300}},"required":["id","scope_id","policy_kind","field","class","constraint"],"additionalProperties":false}}
+  "statuses":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^status-[a-z0-9-]+$","maxLength":80},"condition":{"type":"string","minLength":1,"maxLength":200},"policy":{"type":"string","minLength":1,"maxLength":200},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","condition","policy","evidence"],"additionalProperties":false}},
+  "grammars":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^grammar-[a-z0-9-]+$","maxLength":100},"transport":{"type":"string","enum":["stdin"]},"framing":{"type":"string","enum":["ordered-records"]},"line_ending_policy":{"type":"string","enum":["lf","crlf","either","unspecified"]},"final_terminator_policy":{"type":"string","enum":["required","optional","forbidden","unspecified"]},"segments":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^segment-[a-z0-9-]+$","maxLength":100},"order":{"type":"integer","minimum":0,"maximum":1024},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},"occurrence_policy":{"type":"string","enum":["exactly-one","zero-or-one","zero-or-more","one-or-more","unspecified"]},"packing":{"type":"string","enum":["fields-once","single-record-repeated-field"]},"input_ids":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","pattern":"^in-[a-z0-9-]+$","maxLength":80}},"field_delimiter":{"type":"string","enum":["none","space","whitespace","tab","comma","colon","equals","unspecified"]},"record_delimiter":{"type":"string","enum":["line","eof","unspecified"]},"termination":{"type":"string","enum":["fixed","before-literal-input","eof","unspecified"]},"terminator_input_id":{"type":"string","maxLength":80},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","order","cardinality","occurrence_policy","packing","input_ids","field_delimiter","record_delimiter","termination","terminator_input_id","evidence"],"additionalProperties":false}},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","transport","framing","line_ending_policy","final_terminator_policy","segments","evidence"],"additionalProperties":false}},
+  "deferred_semantics":{"type":"array","maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^semantic-[a-z0-9-]+$","maxLength":100},"statement":{"type":"string","minLength":1,"maxLength":1000},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","statement","evidence"],"additionalProperties":false}},
+  "unresolved":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unresolved-[a-z0-9-]+$","maxLength":100},"scope_id":{"type":"string","minLength":1,"maxLength":100},"policy_kind":{"type":"string","enum":["missing","malformed","range","occurrence","field-delimiter","record-delimiter","final-terminator","output-terminator","error-channel","exit-status","extra-input","eof","blank-line","trailing-data","incomplete-record","other"]},"field":{"type":"string","minLength":1,"maxLength":200},"class":{"type":"string","enum":["blocking-ambiguity","implementation-choice","explicitly-unconstrained","requires-user"]},"constraint":{"type":"string","minLength":1,"maxLength":1000}},"required":["id","scope_id","policy_kind","field","class","constraint"],"additionalProperties":false}}
  },"required":["id","kind","inputs","outputs","statuses","grammars","deferred_semantics","unresolved"],"additionalProperties":false}},
 	"evidence":{"type":"string","minLength":1,"maxLength":1000},"inapplicable_reason":{"type":"string","maxLength":500}
 },"required":["interfaces","evidence","inapplicable_reason"],"additionalProperties":false}`)}
@@ -439,8 +490,10 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 		}
 		repair, repairErr := execution.repositories.LoadBlockedPlanningRepair(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
 		if repairErr == nil {
-			projection, _ := json.Marshal(repair)
+			projection := blockedReviewProjection(repair)
 			switch repair.Phase {
+			case planning.PhaseInterface:
+				return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, repair.Graph, interfaceRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection), Prework: prework})
 			case planning.PhaseSemantics:
 				return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, repair.Graph, semanticsRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection)})
 			case planning.PhaseArchitecture:
@@ -519,7 +572,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 					if repairErr != nil || repair.ReviewID != options.RepairReviewID {
 						return "", fmt.Errorf("load rejected architecture repair context: %w", storage.ErrConflict)
 					}
-					projection, _ := json.Marshal(repair)
+					projection := blockedReviewProjection(repair)
 					options.ReviewProjection = string(projection)
 				}
 				return execution.runAdaptivePlanningArchitecturePhaseWith(ctx, scope, graphID, recovery.Graph, options)
@@ -542,7 +595,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 				if repairErr != nil || repair.ReviewID != options.RepairReviewID {
 					return "", fmt.Errorf("load rejected planning repair context: %w", storage.ErrConflict)
 				}
-				projection, _ := json.Marshal(repair)
+				projection := blockedReviewProjection(repair)
 				options.ReviewProjection = string(projection)
 			}
 			return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, recovery.Graph, options)
@@ -570,8 +623,23 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 }
 
 type interfaceRunOptions struct {
-	Attempt            uint32
+	Attempt uint32
+	// RejectedProjection is a proposal the VALIDATOR refused: a schema or
+	// grounding defect diagnosed without a model.
 	RejectedProjection string
+	// RepairReviewID and ReviewProjection are the other kind of rejection: an
+	// accepted proposal a hostile REVIEW then blocked.
+	//
+	// The interface phase had neither field, and its blocked-repair case was
+	// missing from the dispatch switch entirely -- reachable only once
+	// something in production could actually block an interface review, which
+	// nothing could until the in-run reviewer existed. Rung 151 hit it on its
+	// first accepted frontier: the reviewer confirmed a blocker against an
+	// interface carrying 48 unresolved fields, the graph reopened for repair,
+	// and the dispatcher answered: blocked repair phase "interface" is not
+	// implemented.
+	RepairReviewID   string
+	ReviewProjection string
 	// Prework carries the run's memory preflight — verified reusable atoms
 	// and planning-surface preventive lessons assembled before the loop.
 	// Dropping it here was the flagship path defeating the project's own
@@ -583,8 +651,20 @@ type interfaceRunOptions struct {
 
 func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, options interfaceRunOptions) (string, error) {
 	phase, _, ok := frontier.NextRequiredWork()
-	if !ok || phase != planning.PhaseInterface {
+	// A repair frontier is reopened rather than advancing, so it does not
+	// report interface as its next required work. Same exemption the semantics
+	// phase already makes for the same reason.
+	if options.RepairReviewID == "" && (!ok || phase != planning.PhaseInterface) {
 		return "", fmt.Errorf("expected interface work, got %q", phase)
+	}
+	// AND SET IT. Bypassing the check without assigning the phase left `phase`
+	// holding whatever NextRequiredWork returned for a reopened graph -- which
+	// is not interface -- and that value went straight into the dispatch row.
+	// It surfaced as "record planning phase dispatch: database write conflict",
+	// which reads like a concurrency problem and is not one. The semantics
+	// repair path has always done this; the interface path is new and did not.
+	if options.RepairReviewID != "" {
+		phase = planning.PhaseInterface
 	}
 	if options.Attempt == 0 {
 		options.Attempt = 1
@@ -594,6 +674,14 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	if err != nil {
 		return "", err
 	}
+	// NO PLANNER, NO CASCADE. execution.escalate is nil whenever no model is
+	// configured, and calling a nil func value panics rather than erroring.
+	// That was unreachable while the cascade was opt-in; making it the default
+	// put every unconfigured run through here, and a nil dereference inside
+	// planning is a much worse failure than declining to plan.
+	if execution.escalate == nil {
+		return "", errors.New("no planning model is configured, so the phase planner cannot run")
+	}
 	planner, err := execution.escalate(route.Rung)
 	if err != nil {
 		return "", err
@@ -601,6 +689,13 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	contextItems := []agentloop.RepositoryContextItem{
 		agentContextItem("planning/interface-contract", interfacePhaseInstruction()),
 		agentContextItem("planning/interface-neutral-tuples", "When evidence states only a counted tuple of the same domain, preserve physical position with neutral ordinal names such as first value and second value. Do not invent source/target roles. Retain semantic interpretation as an implementation choice constrained by exact acceptance for later independent review."),
+	}
+	if options.ReviewProjection != "" {
+		contextItems = append(contextItems, agentContextItem("planning/blocked-hostile-review",
+			"An independent reviewer blocked the accepted interface proposal. Its "+
+				"findings name the exact defect, the invariant each one violates, and "+
+				"a counterexample. Correct every confirmed blocking finding while "+
+				"preserving every grounded part of the proposal.\n"+options.ReviewProjection))
 	}
 	if options.RejectedProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/interface-rejected-attempt",
@@ -637,11 +732,26 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	}
 	turnID := graphID + "-interface-r" + fmt.Sprint(frontier.Revision)
 	dispatchKey := "interface-at-frontier-" + fmt.Sprint(frontier.Revision)
-	if options.Attempt > 1 {
+	switch {
+	case options.RepairReviewID != "":
+		// A REPAIR NEEDS ITS OWN KEY. A blocked review reopens the phase at the
+		// SAME frontier revision, so a repair dispatch keyed only on revision
+		// and attempt collides with the dispatch that produced the proposal
+		// being repaired -- which surfaces as "record planning phase dispatch:
+		// database write conflict" and stops planning dead. Rung 151 hit this
+		// the moment the interface repair path existed to be reached.
+		//
+		// The review id is the discriminator because it is what makes this
+		// repair distinct: a second block of the same frontier is a different
+		// review and a different dispatch. Same shape the semantics phase uses.
+		suffix := fmt.Sprintf("-repair-%s-a%d", options.RepairReviewID, options.Attempt)
+		turnID += suffix
+		dispatchKey += suffix
+	case options.Attempt > 1:
 		turnID += "-a" + fmt.Sprint(options.Attempt)
 		dispatchKey += "-a" + fmt.Sprint(options.Attempt)
 	}
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "external interaction inventory", DispatchKey: dispatchKey, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: producerRank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "external interaction inventory", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: producerRank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
@@ -1969,7 +2079,9 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 				}
 			}
 			if fragment == "" || !strings.Contains(lower, strings.ToLower(fragment)) {
-				return fmt.Errorf("interface evidence %q is not an exact requirement fragment", fragment)
+				return fmt.Errorf(
+					"interface evidence %q is not an exact requirement fragment. %s",
+					fragment, whereTheQuoteDiverged(requirement, fragment))
 			}
 		}
 		return nil
@@ -2131,6 +2243,7 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 	// These are deterministic explicit-contract checks, not a general natural
 	// language oracle. They fail closed on the interaction forms the intake
 	// already recognizes and leave novel surfaces for hostile review.
+
 	if strings.Contains(lower, "first command-line argument") {
 		covered := false
 		for _, s := range answer.Interfaces {
@@ -2139,7 +2252,11 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			}
 		}
 		if !covered {
-			return errors.New("explicit first argv position is not structurally covered")
+			return errors.New(
+				"the requirement says \"first command-line argument\", so one input " +
+					"must carry transport \"argv\" with position 0, and none in this " +
+					"proposal does. Set transport=\"argv\" and position=0 on the input " +
+					"that reads it")
 		}
 	}
 	if strings.Contains(lower, "print only") {
@@ -2150,7 +2267,10 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			}
 		}
 		if !covered {
-			return errors.New("explicit no-extra-output constraint is not structurally covered")
+			return errors.New(
+				"the requirement says \"print only\", so a stdout output must carry " +
+					"additional_output_policy \"rejected\", and none in this proposal " +
+					"does. Set additional_output_policy=\"rejected\" on the stdout output")
 		}
 	}
 	if strings.Contains(lower, "one line") {
@@ -2159,7 +2279,7 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			stdoutLineFields := 0
 			for _, out := range s.Outputs {
 				framing := strings.ToLower(out.Framing)
-				covered = covered || strings.Contains(framing, "one line") || (strings.Contains(framing, "one ") && strings.Contains(framing, " line"))
+				covered = covered || framingDescribesASingleLine(framing)
 				if out.Channel == "stdout" && (strings.Contains(framing, "field") || strings.Contains(framing, "value")) && strings.Contains(framing, "line") {
 					stdoutLineFields++
 				}
@@ -2167,7 +2287,17 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			covered = covered || stdoutLineFields == len(s.Outputs) && stdoutLineFields > 1
 		}
 		if !covered {
-			return errors.New("explicit one-line framing is not structurally covered")
+			return fmt.Errorf(
+				"the requirement says \"one line\", so at least one output's framing "+
+					"must state it, and none in this proposal does. Write the framing "+
+					"as a phrase containing \"one line\" -- for example \"one line per "+
+					"step\" -- on the stdout output that produces those lines. %s",
+				observedInterfaceShapes(answer, func(output interfaceOutputAnswer) string {
+					if strings.TrimSpace(output.Framing) == "" {
+						return fmt.Sprintf("%q with no framing", output.ID)
+					}
+					return fmt.Sprintf("%q framed %q", output.ID, output.Framing)
+				}))
 		}
 	}
 	if records, recognized, err := requestedDistinctOutputRecords(requirement); err != nil {
@@ -2231,12 +2361,38 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 		}
 	}
 	if !strings.Contains(lower, "newline") && !strings.Contains(lower, "line break") {
+		// EVERY OFFENDING OUTPUT, AND THE REASON.
+		//
+		// This returned on the first one. Rung 151 declares eleven step outputs
+		// and the rejection named "out-step-signup" every time, so the model
+		// could not see that the rule applied to all of them.
+		//
+		// It also never said why, and the model has a good reason to disagree:
+		// the requirement says "prints one line per step", so a newline
+		// terminator is what a line MEANS. The rule is still right -- "one
+		// line" does not say which bytes, and LF and CRLF are both lines -- but
+		// a model told only "set unspecified" re-asserts the thing it believes
+		// and is refused again. Four of eight repair attempts went this way.
+		var unauthorized []string
 		for _, surface := range answer.Interfaces {
 			for _, output := range surface.Outputs {
 				if output.TerminatorPolicy != "unspecified" {
-					return fmt.Errorf("output %q terminator_policy %q lacks explicit byte-terminator authority; set terminator_policy=unspecified", output.ID, output.TerminatorPolicy)
+					unauthorized = append(unauthorized,
+						fmt.Sprintf("%q (declared %q)", output.ID, output.TerminatorPolicy))
 				}
 			}
+		}
+		if len(unauthorized) > 0 {
+			sort.Strings(unauthorized)
+			return fmt.Errorf(
+				"%d output(s) declare a byte-level terminator the requirement never "+
+					"states, and every one must be corrected in the SAME response: %s. "+
+					"Saying the program prints a line fixes that there IS a terminator, "+
+					"not which bytes it is -- LF and CRLF are both lines -- so the "+
+					"requirement would have to say \"newline\" or \"line break\" to "+
+					"authorise one. Set terminator_policy=\"unspecified\" on each. The "+
+					"framing field is where you record that the output is one line.",
+				len(unauthorized), strings.Join(unauthorized, ", "))
 		}
 	}
 	for _, example := range parseAcceptanceExamples(requirement) {
@@ -2676,10 +2832,44 @@ func trimEvidenceQuotes(value string) string {
 }
 
 func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAnswer) (planning.Graph, error) {
-	if len(frontier.Obligations) != 1 || len(frontier.Nodes) == 0 {
+	// A REPAIR ARRIVES AT THE FRONTIER ITS OWN OUTPUT CREATED.
+	//
+	// This builds the interface node from the intent frontier: one obligation
+	// in, one node plus one obligation plus two edges and a disposition out. A
+	// hostile review that blocks the result reopens the graph at the revision
+	// CONTAINING all of that, so a repair arrives with two obligations where
+	// this expects one.
+	//
+	// THE GRAPH IS MONOTONE. An earlier version of this fix stripped the
+	// previous interface artifact and rebuilt it under the same IDs. That is
+	// not a legal transition: validatePlanningTransition requires every node
+	// present in the previous revision to still be present, unchanged except
+	// for its state, and rung 151 was refused with "planning transition
+	// rewrites or removes node \"if-inventory\"".
+	//
+	// The legal shape is a CORRECTION, which the transition rules spell out:
+	// invalidate the superseded node, mark the obligation it produced as
+	// superseded, and add the corrected artifact under a fresh identity. The
+	// history of what was proposed and refused is kept, which is the point --
+	// a planning graph records what was decided, including what was withdrawn.
+	intent, repairing := interfaceIntentObligation(frontier)
+	if intent == "" || len(frontier.Nodes) == 0 {
 		return planning.Graph{}, errors.New("interface phase needs one intent obligation")
 	}
-	inputID := frontier.Obligations[0].ID
+	inputID := intent
+	// NODE ZERO IS NOT THE REQUIREMENT. Everything below reads the requirement
+	// text and the acceptance examples out of the graph, and it used to do so
+	// through frontier.Nodes[0] -- correct only while the graph had exactly one
+	// node, which was true until a repair frontier arrived carrying the
+	// interface artifact too.
+	//
+	// At rung 151's repair the graph's node 0 was "if-inventory", subject 41
+	// characters, and the intent node holding the 2211-character requirement
+	// was second. Every evidence fragment then failed to locate, was recorded
+	// with a negative span, and the node was refused as "invalid interface
+	// typing" -- a message that named none of that until the located diagnostic
+	// went in.
+	origin := requirementBearingNode(frontier)
 	disposition := planning.DispositionSpecialized
 	if len(answer.Interfaces) == 0 {
 		disposition = planning.DispositionInapplicable
@@ -2688,26 +2878,45 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 	result.Revision++
 	nodeID := "if-inventory"
 	obligationID := "interface-obligation-inventory"
+	// A CORRECTION CONSUMES WHAT IT REPLACES. validatePhaseConservation requires
+	// every obligation that was active in the previous revision to be consumed
+	// exactly once by a new node, and a repair frontier has two: the original
+	// intent, and the obligation the refused proposal produced. Superseding the
+	// second is not consuming it -- rung 151 was refused with "planning phase
+	// dispositions prior obligation \"interface-obligation-inventory\" 0 times"
+	// on five of eight repair attempts.
+	//
+	// Consuming both is also what actually happened: the corrected artifact is
+	// built from the intent AND from the proposal the review rejected.
+	consumed := []string{inputID}
+	if repairing {
+		// Fresh identities, because the previous ones still exist and must.
+		nodeID = fmt.Sprintf("if-inventory-r%d", result.Revision)
+		obligationID = fmt.Sprintf("interface-obligation-inventory-r%d", result.Revision)
+		var replaced []string
+		result, replaced = supersedeInterfaceArtifact(result, obligationID)
+		consumed = append(consumed, replaced...)
+	}
 	spec := planning.InterfaceSpecification{ID: nodeID, Kind: "inventory"}
 	evidenceIndex := map[string]string{}
 	registerEvidence := func(raw string) string {
 		fragment := trimEvidenceQuotes(strings.TrimSpace(raw))
 		if strings.Contains(fragment, `\n`) {
 			decoded := strings.ReplaceAll(fragment, `\n`, "\n")
-			if strings.Contains(strings.ToLower(frontier.Nodes[0].Subject), strings.ToLower(decoded)) {
+			if strings.Contains(strings.ToLower(origin.Subject), strings.ToLower(decoded)) {
 				fragment = decoded
 			}
 		}
 		if id := evidenceIndex[fragment]; id != "" {
 			return id
 		}
-		start := strings.Index(strings.ToLower(frontier.Nodes[0].Subject), strings.ToLower(fragment))
+		start := strings.Index(strings.ToLower(origin.Subject), strings.ToLower(fragment))
 		id := fmt.Sprintf("requirement-evidence-%d", len(spec.EvidenceRecords)+1)
 		spec.EvidenceRecords = append(spec.EvidenceRecords, planning.InterfaceEvidence{ID: id, Fragment: fragment, Start: int32(start), End: int32(start + len(fragment))})
 		evidenceIndex[fragment] = id
 		return id
 	}
-	for index, example := range parseAcceptanceExamples(frontier.Nodes[0].Subject) {
+	for index, example := range parseAcceptanceExamples(origin.Subject) {
 		var candidates []planning.InterfaceAcceptanceVector
 		for _, item := range answer.Interfaces {
 			vector, ok := acceptanceCandidate(example, item)
@@ -2785,8 +2994,8 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 		spec = planning.InterfaceSpecification{ID: nodeID, Kind: "other", InapplicableReason: answer.InapplicableReason}
 		subject = answer.InapplicableReason
 	}
-	result.Nodes = append(result.Nodes, planning.Node{ID: nodeID, Kind: planning.NodeArtifact, Phase: planning.PhaseInterface, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimInterface, Subject: subject, RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: []string{inputID}, ProducedObligationIDs: []string{obligationID}, Interface: &spec})
-	result.Edges = append(result.Edges, planning.Edge{From: frontier.Nodes[0].ID, To: nodeID, Kind: planning.EdgeRefines}, planning.Edge{From: frontier.Nodes[0].ID, To: nodeID, Kind: planning.EdgeGroundedIn})
+	result.Nodes = append(result.Nodes, planning.Node{ID: nodeID, Kind: planning.NodeArtifact, Phase: planning.PhaseInterface, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimInterface, Subject: subject, RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: consumed, ProducedObligationIDs: []string{obligationID}, Interface: &spec})
+	result.Edges = append(result.Edges, planning.Edge{From: origin.ID, To: nodeID, Kind: planning.EdgeRefines}, planning.Edge{From: origin.ID, To: nodeID, Kind: planning.EdgeGroundedIn})
 	result.Obligations = append(result.Obligations, planning.Obligation{ID: obligationID, Claim: planning.ClaimInterface, Statement: subject, Authority: planning.AuthorityModel, SourceNodeID: nodeID, State: planning.ObligationActive})
 	result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: inputID, Kind: disposition, OutputObligationIDs: []string{obligationID}, Evidence: answer.Evidence})
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseInterface); err != nil {
@@ -3772,4 +3981,300 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 func textSHA(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+// observedInterfaceShapes renders what the proposal actually carries, for the
+// structural-coverage diagnostics below.
+//
+// SAYING WHAT IS THERE IS HALF THE DIAGNOSTIC. "Not structurally covered"
+// names a violated property and leaves the model to guess which field it
+// belongs in and what value would satisfy it. Rung 151 spent four of its eight
+// interface attempts on one such message, re-proposing shapes that failed the
+// same way, because nothing in the rejection distinguished "you wrote the
+// wrong value" from "you wrote it in the wrong place".
+//
+// The sibling terminator_policy diagnostic says exactly what to set, and the
+// model clears it in a single attempt. That is the standard these are held to.
+func observedInterfaceShapes(answer interfacePhaseAnswer, render func(interfaceOutputAnswer) string) string {
+	var seen []string
+	for _, surface := range answer.Interfaces {
+		for _, output := range surface.Outputs {
+			if described := render(output); described != "" {
+				seen = append(seen, described)
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return "this proposal declares no outputs at all"
+	}
+	sort.Strings(seen)
+	return "this proposal declares " + strings.Join(seen, ", ")
+}
+
+// interfaceIntentObligation finds the obligation an interface proposal is
+// built from, and reports whether this frontier already carries an interface
+// artifact -- which is what makes it a repair.
+//
+// The intent obligation is the one no interface node produced. On a first
+// attempt that is the only obligation there is; on a repair it is the one that
+// was there before the refused proposal was added.
+func interfaceIntentObligation(frontier planning.Graph) (string, bool) {
+	produced := map[string]bool{}
+	repairing := false
+	for _, node := range frontier.Nodes {
+		if node.Phase != planning.PhaseInterface || node.Interface == nil {
+			continue
+		}
+		repairing = true
+		for _, id := range node.ProducedObligationIDs {
+			produced[id] = true
+		}
+	}
+	for _, obligation := range frontier.Obligations {
+		if !produced[obligation.ID] && obligation.State == planning.ObligationActive {
+			return obligation.ID, repairing
+		}
+	}
+	return "", repairing
+}
+
+// supersedeInterfaceArtifact invalidates every accepted interface node and
+// supersedes the obligations they produced, naming the obligation that
+// replaces them.
+//
+// This is the shape validateCorrectionInvalidation requires: an obligation may
+// move from active to superseded only when its source node is no longer
+// accepted, and no descendant of that source may remain accepted either. On an
+// interface repair there are no descendants yet -- semantics has not run -- so
+// invalidating the interface node and superseding its obligation is the whole
+// correction.
+//
+// Rebuilt as fresh slices because the caller appends to the result, and a
+// shared backing array would write into the frontier it was given.
+func supersedeInterfaceArtifact(graph planning.Graph, replacedBy string) (planning.Graph, []string) {
+	superseded := map[string]bool{}
+	nodes := make([]planning.Node, 0, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		if node.Phase == planning.PhaseInterface && node.Interface != nil &&
+			node.State == planning.NodeAccepted {
+			for _, id := range node.ProducedObligationIDs {
+				superseded[id] = true
+			}
+			node.State = planning.NodeInvalidated
+		}
+		nodes = append(nodes, node)
+	}
+	graph.Nodes = nodes
+
+	// THE REFUSED OBLIGATION STAYS ACTIVE, AND IS CONSUMED INSTEAD.
+	//
+	// Superseding it here was the obvious move and it is refused by a rule one
+	// layer down: an accepted node may not consume an inactive obligation
+	// (graph.go), while validatePhaseConservation simultaneously requires every
+	// previously active obligation to be consumed exactly once. Doing both is
+	// impossible, and rung 151 hit each half in turn -- "dispositions prior
+	// obligation ... 0 times", then "consumes inactive obligation".
+	//
+	// Taken together the two rules say what a correction actually is:
+	// consumption IS the discharge. The corrected node takes the refused
+	// proposal's obligation as an input and produces a new one in its place;
+	// nothing needs to mark the old one superseded, because a consumed
+	// obligation is no longer outstanding. validateCorrectionInvalidation only
+	// governs obligations that DO move to superseded, so it stays satisfied by
+	// never entering that state.
+	replaced := make([]string, 0, len(superseded))
+	for id := range superseded {
+		replaced = append(replaced, id)
+	}
+	sort.Strings(replaced)
+	return graph, replaced
+}
+
+// blockedReviewProjection renders a blocked hostile review for the prompt that
+// must repair it: the verdict and its findings, and NOT the graph.
+//
+// It used to be json.Marshal of the whole BlockedPlanningRepair, whose first
+// field is the graph -- the same graph the phase runner is separately given
+// and separately renders into the same prompt. Every repair prompt therefore
+// carried the frontier twice.
+//
+// That is wasteful on a small graph and fatal on a real one. Rung 151's
+// semantics prompt is already 143 KB; adding a second copy of a revision-4
+// graph pushed the dispatch record past validPlanningBody's 256 KiB ceiling
+// and the run died on "record planning phase dispatch: evidence is invalid" --
+// a storage-layer size refusal, reported in words that suggest malformed
+// provenance.
+//
+// The findings are what a repair actually needs: each one names a span, the
+// invariant it violates, a counterexample and the regression to add. None of
+// that is derivable from the graph, and all of it is small.
+func blockedReviewProjection(repair storage.BlockedPlanningRepair) []byte {
+	type finding struct {
+		ID             string `json:"id"`
+		Severity       string `json:"severity"`
+		Disposition    string `json:"disposition"`
+		Blocks         bool   `json:"blocks_successors"`
+		ArtifactSpan   string `json:"artifact_span"`
+		Invariant      string `json:"invariant"`
+		Counterexample string `json:"counterexample"`
+		Regression     string `json:"regression"`
+	}
+	projection := struct {
+		ReviewID string    `json:"review_id"`
+		Phase    string    `json:"phase"`
+		Subject  string    `json:"subject"`
+		Report   string    `json:"report"`
+		Findings []finding `json:"findings"`
+	}{
+		ReviewID: repair.ReviewID,
+		Phase:    string(repair.Phase),
+		Subject:  repair.Subject,
+		Report:   repair.Report,
+	}
+	for _, found := range repair.Findings {
+		projection.Findings = append(projection.Findings, finding{
+			ID: found.FindingID, Severity: found.Severity,
+			Disposition: found.Disposition, Blocks: found.BlocksSuccessors,
+			ArtifactSpan:   found.ArtifactSpanRedacted,
+			Invariant:      found.InvariantRedacted,
+			Counterexample: found.CounterexampleRedacted,
+			Regression:     found.RegressionRedacted,
+		})
+	}
+	encoded, err := json.Marshal(projection)
+	if err != nil {
+		// The findings are the whole value here, so a failure to render them
+		// is worth saying rather than sending an empty object the model will
+		// read as "no findings".
+		return []byte(`{"report":"the blocked review could not be rendered"}`)
+	}
+	return encoded
+}
+
+// whereTheQuoteDiverged says how far a rejected evidence quote matched and
+// what the requirement actually says from there.
+//
+// "is not an exact requirement fragment" is true and useless. A model that
+// paraphrases across a list -- citing "serves POST /verify" where the
+// requirement reads "serves POST /signup, POST /verify, POST /login" -- learns
+// only that something is wrong, and its next attempt is another guess. Rung
+// 151 spent repair attempts on exactly that quote.
+//
+// The longest matching prefix is the whole diagnosis: it is the character at
+// which the model stopped copying and started composing. Showing the
+// requirement's own continuation from that point turns the next attempt into a
+// transcription rather than a guess.
+func whereTheQuoteDiverged(requirement, fragment string) string {
+	lowerRequirement := strings.ToLower(requirement)
+	lowerFragment := strings.ToLower(strings.TrimSpace(fragment))
+	if lowerFragment == "" {
+		return "The quote is empty; cite a span of the requirement verbatim."
+	}
+	// The longest prefix of the quote that does appear. Walking down from the
+	// full length rather than up, so the first hit is the answer.
+	matched, at := "", -1
+	for length := len(lowerFragment); length > 0; length-- {
+		if index := strings.Index(lowerRequirement, lowerFragment[:length]); index >= 0 {
+			matched, at = lowerFragment[:length], index
+			break
+		}
+	}
+	if at < 0 || len(matched) < 8 {
+		// Nothing recognisable matched, so pointing at a position would be
+		// misleading. Say what the rule is instead.
+		return "No part of it appears in the requirement. Copy a span of the " +
+			"requirement text exactly, including its punctuation, rather than " +
+			"describing or reassembling it."
+	}
+	const window = 200
+	end := at + len(matched) + window
+	if end > len(requirement) {
+		end = len(requirement)
+	}
+	continuation := requirement[at:end]
+	if end < len(requirement) {
+		continuation += "..."
+	}
+	return fmt.Sprintf(
+		"It matches the requirement for its first %d character(s) and then "+
+			"diverges. From that point the requirement actually reads: %q. "+
+			"Quote a span of that verbatim.",
+		len(matched), continuation)
+}
+
+// framingDescribesASingleLine reports whether an output's framing says that
+// output is one line.
+//
+// TESTING THE PROPERTY, NOT THE PHRASING. This used to accept only "one line",
+// or "one " and " line" in the same string. Rung 151's requirement says the
+// program "prints one line per step" and names eleven steps, and the model
+// declared eleven outputs framed "first line", "second line", ... "eleventh
+// line" -- an enumeration that is strictly more precise than one output framed
+// "one line per step", because it also fixes their order.
+//
+// The check refused all of it and the run spent five of eight repair attempts
+// there. The model was not failing to express the property; it was failing to
+// guess the sentence the validator wanted.
+//
+// So: a framing that names a line, singular, describes a single line. "lines"
+// is excluded because plural is the thing this rule exists to distinguish, and
+// the match is whole-word so "newline" -- which is a terminator, not a framing
+// -- does not qualify.
+func framingDescribesASingleLine(framing string) bool {
+	lower := strings.ToLower(framing)
+	if lower == "" {
+		return false
+	}
+	for index := 0; ; {
+		at := strings.Index(lower[index:], "line")
+		if at < 0 {
+			return false
+		}
+		at += index
+		index = at + 1
+		if at > 0 {
+			before := lower[at-1]
+			if before == '_' || before == '-' ||
+				('a' <= before && before <= 'z') || ('0' <= before && before <= '9') {
+				// "newline", "multiline", "inline": not a framing word.
+				continue
+			}
+		}
+		after := at + len("line")
+		if after < len(lower) {
+			next := lower[after]
+			if next == 's' {
+				// "lines" is many, which is the case this rule excludes.
+				continue
+			}
+			if next == '_' || next == '-' ||
+				('a' <= next && next <= 'z') || ('0' <= next && next <= '9') {
+				continue
+			}
+		}
+		return true
+	}
+}
+
+// requirementBearingNode returns the node whose subject is the requirement the
+// interface phase is grounding against.
+//
+// That is the intent artifact: the node the phase refines, which is the only
+// one carrying the requirement text and its acceptance block. An interface
+// node's subject is a short description of the inventory, so grounding against
+// it locates nothing.
+//
+// Identified by not being an interface artifact rather than by position or by
+// id, because position is what broke and an id convention would break the same
+// way the first time one changed.
+func requirementBearingNode(frontier planning.Graph) planning.Node {
+	for _, node := range frontier.Nodes {
+		if node.Interface == nil && strings.TrimSpace(node.Subject) != "" {
+			return node
+		}
+	}
+	if len(frontier.Nodes) > 0 {
+		return frontier.Nodes[0]
+	}
+	return planning.Node{}
 }

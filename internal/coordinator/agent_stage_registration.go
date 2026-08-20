@@ -36,6 +36,13 @@ type registrationRecord struct {
 	// that case: a registration attempt that did nothing always says why,
 	// the same discipline recallDecision's Justification already follows.
 	SkipReason string
+	// File and ImplementationHash are what registration actually committed to,
+	// carried so the run can prove at the end that the final candidate still
+	// contains this declaration and that it still hashes to this. Without
+	// them, "registered" means "somebody once wrote this" rather than "this is
+	// in the code" -- and the second is the only one a later run can act on.
+	File               string
+	ImplementationHash string
 }
 
 const maximumRegistrationPreparationWorkers = 4
@@ -102,7 +109,19 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 		// on a missing field, and the other two had never been mentioned. Two
 		// places deciding one fact, disagreeing, and the ledger reporting the
 		// stricter one as the truth.
-		if !needsRegistrableSemanticContract(atoms[name]) {
+		// NOT A BARE CONTINUE. Dropping a non-candidate silently is what made
+		// "0 of 0 produced atom(s)" -- reported as "this run produced no
+		// candidate atom" -- indistinguishable from two atoms both refused.
+		// Rung 14 reported atoms_registered:0 for a run that produced two
+		// leaves, and no part of the record said which rule had excluded them.
+		if role := classifyDeclaration(atoms[name]); !role.Registrable {
+			if !role.InScope() {
+				continue
+			}
+			refused = append(refused, registrationRecord{
+				Name:       name,
+				SkipReason: "this leaf is not a registry candidate: " + role.Refusal,
+			})
 			continue
 		}
 		if verified != nil && !verified[name] {
@@ -295,6 +314,7 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 ) []registrationRecord {
 	names := sortedFunctionNames(molecules)
 	candidates := make([]registrationCandidate, 0, len(names))
+	var refused []registrationRecord
 	for _, name := range names {
 		function := molecules[name]
 		// main is never asked to document itself, so it is not counted as
@@ -306,7 +326,16 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 		// a molecule that never reached the registry, for a declaration nothing
 		// had ever asked about — "0 of 1 produced molecule(s) reached the
 		// registry" on ladder rung 4, where the one molecule was main.
-		if !needsRegistrableSemanticContract(function) {
+		// Same reasoning as registerVerifiedAtoms: an in-scope declaration the
+		// registry declines leaves a record saying which rule declined it.
+		if role := classifyDeclaration(function); !role.Registrable {
+			if !role.InScope() {
+				continue
+			}
+			refused = append(refused, registrationRecord{
+				Name:       name,
+				SkipReason: "this composition is not a registry candidate: " + role.Refusal,
+			})
 			continue
 		}
 		candidates = append(candidates, registrationCandidate{
@@ -314,8 +343,9 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 			dependencies: dependencyBindingsForMolecule(function, scope),
 		})
 	}
-	return execution.prepareAndPersistRegistrations(
+	registered := execution.prepareAndPersistRegistrations(
 		ctx, scope, worktree, candidates, registry)
+	return append(refused, registered...)
 }
 
 // dependencyBindingsForMolecule renders a molecule's composed atoms as
@@ -484,6 +514,7 @@ func (execution *AgentExecution) persistPreparedRegistration(
 		return record
 	}
 	implementation.DocumentationRevisionID = persisted.RevisionID
+	record.File = prepared.function.File
 	implementationRecord, err := execution.repositories.RecordAtomImplementation(ctx, implementation)
 	if err != nil {
 		_ = execution.repositories.InvalidateAtomDocumentationRevision(ctx,
@@ -494,6 +525,7 @@ func (execution *AgentExecution) persistPreparedRegistration(
 		record.SkipReason = "the implementation registry row could not be persisted: " + err.Error()
 		return record
 	}
+	record.ImplementationHash = implementationRecord.ImplementationHash
 	// CreateAtomDocumentationRevision may return an idempotent row projection
 	// without rehydrating its separately stored fields. The just-admitted
 	// revision is the authoritative complete document for this write.

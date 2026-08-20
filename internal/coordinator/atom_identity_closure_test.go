@@ -7,112 +7,170 @@ import (
 
 // P0: classifier atom = verifier atom = schema atom = registry candidate.
 //
-// Four places decide what an atom is and they do not agree. The registration
-// code's own comment records where that led: "0 of 3 produced atom(s) reached
-// the registry" when one had been asked for and two had never been mentioned,
-// caused by "two places deciding one fact, disagreeing, and the ledger
-// reporting the stricter one as the truth."
-
-// TestTheClassifierAndRegistryDisagreeAboutAnImpureCaller is the divergence
-// that exists today, stated so it cannot be lost.
+// The divergence these tests used to pin is now closed by construction:
+// classifyDeclaration answers the classifier, schema, and registry questions
+// with one call, so the only comparison left is against the verifier, which is
+// a fact the run establishes rather than a predicate anything can re-decide.
 //
-// `needsRegistrableSemanticContract` returns true unconditionally for anything
-// that makes a call. `worthAdmitting` requires parameters, results, a non-error
-// result, and purity. A function that calls something and is impure is
-// therefore a registry candidate the classifier never admits.
-func TestTheClassifierAndRegistryDisagreeAboutAnImpureCaller(t *testing.T) {
-	impureCaller := producedFunction{
-		Name:  "emit",
-		File:  "main.go",
-		Calls: []string{"fmt.Fprintln"},
-		Pure:  false,
-	}
-	if worthAdmitting(impureCaller) {
-		t.Fatal("the classifier admitted an impure, result-less function")
-	}
-	if !needsRegistrableSemanticContract(impureCaller) {
-		t.Fatal("the registry refused a caller; this test no longer describes the code")
-	}
+// The first test below is the inversion of the one that stood here before. It
+// asserted that an impure caller was a registry candidate the classifier
+// refused, and it passed, and it was describing the defect. It now asserts the
+// opposite, so a change that reintroduces a second opinion fails here.
 
-	closure := computeAtomIdentityClosure(
-		[]producedFunction{impureCaller}, nil, nil)
-	if closure.Closed() {
-		t.Fatal("the closure check did not notice the classifier/registry divergence")
+// TestTheClassifierAndTheRegistryCannotDisagree walks the shapes that used to
+// split the two notions apart and requires all of them to agree now.
+//
+// The impure caller is the one that mattered in practice: ladder rung 14
+// produced five declarations, registered three as molecules and zero as atoms,
+// and reported the difference as five registry gaps.
+func TestTheClassifierAndTheRegistryCannotDisagree(t *testing.T) {
+	shapes := []struct {
+		name     string
+		function producedFunction
+	}{
+		{"impure caller", producedFunction{
+			Name: "emit", File: "main.go",
+			Calls: []string{"fmt.Fprintln"}, Pure: false,
+		}},
+		{"error-only leaf", producedFunction{
+			Name: "writeProbe", File: "main.go",
+			Parameters: []string{"output io.Writer"},
+			Results:    []string{"error"}, ReturnsError: true,
+		}},
+		{"pure leaf", producedFunction{
+			Name: "total", File: "main.go",
+			Parameters: []string{"values []int"},
+			Results:    []string{"int"}, Pure: true,
+		}},
+		{"parameterless leaf", producedFunction{
+			Name: "now", File: "main.go",
+			Results: []string{"time.Time"}, Pure: true,
+		}},
 	}
-	if !strings.Contains(closure.Detail(), "emit") {
-		t.Fatalf("detail = %q, want it to name the declaration", closure.Detail())
-	}
-	if !strings.Contains(closure.Detail(), "registry") ||
-		!strings.Contains(closure.Detail(), "classifier") {
-		t.Fatalf("detail = %q, want it to name both sides", closure.Detail())
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			role := classifyDeclaration(shape.function)
+			if role.Registrable != needsRegistrableSemanticContract(shape.function) {
+				t.Fatal("the registry predicate no longer agrees with the classification")
+			}
+			classifier, schema, registry := atomIdentityMembership(shape.function)
+			if classifier != registry || classifier != schema {
+				t.Fatalf("classifier=%t schema=%t registry=%t; the three must be one answer",
+					classifier, schema, registry)
+			}
+			closure := computeAtomIdentityClosure(
+				map[string]producedFunction{shape.function.Name: shape.function}, nil, nil)
+			if !closure.Closed() {
+				t.Fatalf("the three predicate notions diverged: %s", closure.Detail())
+			}
+		})
 	}
 }
 
-// TestAgreementIsReportedAsClosed: a pure function with parameters and a real
-// result is admitted by both, so there is nothing to report.
-func TestAgreementIsReportedAsClosed(t *testing.T) {
-	pureAtom := producedFunction{
-		Name:       "total",
-		File:       "main.go",
-		Parameters: []string{"values []int"},
-		Results:    []string{"int"},
-		Pure:       true,
+// TestAnInScopeRefusalAlwaysCarriesItsReason.
+//
+// A refusal without a reason is the bare `continue` that made "0 atoms
+// registered" indistinguishable from "no atoms produced". The reason is the
+// whole repair, so its absence is a failure.
+func TestAnInScopeRefusalAlwaysCarriesItsReason(t *testing.T) {
+	refusable := []producedFunction{
+		{Name: "shout", File: "main.go", Results: []string{"string"}, Pure: true},
+		{Name: "sink", File: "main.go", Parameters: []string{"v int"}},
+		{Name: "flush", File: "main.go", Parameters: []string{"w io.Writer"},
+			Results: []string{"error"}, ReturnsError: true},
+		{Name: "readClock", File: "main.go", Parameters: []string{"z string"},
+			Results: []string{"int"}, Pure: false},
 	}
-	closure := computeAtomIdentityClosure([]producedFunction{pureAtom}, nil, nil)
-	if !closure.Closed() {
-		t.Fatalf("a function both notions admit was reported as divergent: %s",
-			closure.Detail())
+	for _, function := range refusable {
+		role := classifyDeclaration(function)
+		if !role.InScope() {
+			t.Fatalf("%s was excluded outright; this test needs an in-scope refusal", function.Name)
+		}
+		if role.Registrable {
+			t.Fatalf("%s was admitted; this test needs a refusal", function.Name)
+		}
+		if strings.TrimSpace(role.Refusal) == "" {
+			t.Fatalf("%s was refused with no reason recorded", function.Name)
+		}
 	}
-	if closure.Considered != 1 {
-		t.Fatalf("considered = %d, want 1", closure.Considered)
+	refusals := registrableDeclarationRefusals(map[string]producedFunction{
+		"shout": refusable[0],
+	})
+	if refusals["shout"] == "" {
+		t.Fatal("the refusal map dropped an in-scope refusal")
 	}
 }
 
-// TestVerifierAndSchemaJoinTheComparisonWhenTheRunEstablishedThem.
+// TestExcludedDeclarationsAreNotRefusals separates the two facts that rung 14
+// conflated. `main` is not a registry gap, not a refusal, and not a
+// divergence: nothing was ever going to register it.
+func TestExcludedDeclarationsAreNotRefusals(t *testing.T) {
+	for _, name := range []string{"main", "init"} {
+		role := classifyDeclaration(producedFunction{Name: name, File: "main.go"})
+		if role.InScope() {
+			t.Fatalf("%s is in scope; it must be excluded from every notion", name)
+		}
+		if role.Refusal != "" {
+			t.Fatalf("%s carries a refusal reason, which reads as a repairable gap", name)
+		}
+		if role.Excluded == "" {
+			t.Fatalf("%s is excluded with no reason recorded", name)
+		}
+	}
+	excluded := map[string]producedFunction{"main": {Name: "main", File: "main.go"}}
+	if len(registrableDeclarationRefusals(excluded)) != 0 {
+		t.Fatal("an excluded declaration was reported as a registry refusal")
+	}
+	closure := computeAtomIdentityClosure(excluded, nil, nil)
+	if closure.Considered != 0 {
+		t.Fatalf("considered = %d, want main excluded from the comparison",
+			closure.Considered)
+	}
+}
+
+// TestTheVerifierIsStillComparedAndCanStillDissent.
 //
-// A registrable, classified atom that unit verification never proved is the
-// divergence that matters most in practice: it is the one the registry would
-// otherwise accept on the strength of the other three.
-func TestVerifierAndSchemaJoinTheComparisonWhenTheRunEstablishedThem(t *testing.T) {
+// This is the divergence worth keeping: a declaration the registry admits that
+// no test proved. It is the row that poisons a later run's reuse, and it is
+// the one the closure exists to find now that the other three cannot differ.
+func TestTheVerifierIsStillComparedAndCanStillDissent(t *testing.T) {
 	atom := producedFunction{
-		Name:       "total",
-		File:       "main.go",
+		Name: "total", File: "main.go",
 		Parameters: []string{"values []int"},
-		Results:    []string{"int"},
-		Pure:       true,
+		Results:    []string{"int"}, Pure: true,
 	}
-	closure := computeAtomIdentityClosure([]producedFunction{atom},
-		map[string]bool{"total": false}, map[string]bool{"total": true})
+	closure := computeAtomIdentityClosure(
+		map[string]producedFunction{"total": atom},
+		map[string]bool{"total": false},
+		map[string]bool{"total": true},
+	)
 	if closure.Closed() {
-		t.Fatal("an unverified atom agreed with the other three notions")
+		t.Fatal("an unverified atom agreed with the other notions")
 	}
 	if !strings.Contains(closure.Detail(), "verifier") {
 		t.Fatalf("detail = %q, want the verifier named as the dissenter", closure.Detail())
 	}
+	if !strings.Contains(closure.Detail(), "total") {
+		t.Fatalf("detail = %q, want it to name the declaration", closure.Detail())
+	}
 }
 
-// TestAnUnestablishedNotionIsNotADisagreement.
-//
-// A nil verified/documented set means the run did not establish that notion.
-// Counting absence as exclusion would report every function as divergent on a
-// run that skipped verification, which is noise rather than a finding.
+// TestAnUnestablishedNotionIsNotADisagreement. A nil verified set means the
+// run did not establish that notion; counting absence as exclusion would
+// report every function as divergent on a run that skipped verification.
 func TestAnUnestablishedNotionIsNotADisagreement(t *testing.T) {
 	atom := producedFunction{
-		Name: "emit", File: "main.go", Calls: []string{"fmt.Fprintln"},
-		Parameters: []string{"w io.Writer"}, Results: []string{"error"},
+		Name: "total", File: "main.go",
+		Parameters: []string{"values []int"},
+		Results:    []string{"int"}, Pure: true,
 	}
-	if computeAtomIdentityClosure([]producedFunction{atom}, nil, nil).Closed() {
-		// This one genuinely diverges (registry yes, classifier no), so the
-		// point here is the SHAPE of the report, not that it is empty.
-		t.Log("divergence reported, as expected")
+	closure := computeAtomIdentityClosure(
+		map[string]producedFunction{"total": atom}, nil, nil)
+	if !closure.Closed() {
+		t.Fatalf("an unestablished notion was counted as a disagreement: %s",
+			closure.Detail())
 	}
-	// main and test scaffolding are excluded by every notion and must not be
-	// counted at all.
-	skipped := computeAtomIdentityClosure([]producedFunction{
-		{Name: "main", File: "main.go"},
-	}, nil, nil)
-	if skipped.Considered != 0 {
-		t.Fatalf("considered = %d, want main excluded from the comparison",
-			skipped.Considered)
+	if closure.Considered != 1 {
+		t.Fatalf("considered = %d, want 1", closure.Considered)
 	}
 }

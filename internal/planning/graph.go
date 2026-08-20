@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -863,7 +864,14 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					valid = subjectOK && subject.Role == "output" && roles["input"] >= 1 && allSemanticSourcesShareSurface(subject, item.SourceIDs, semanticSources)
 				}
 				if !valid {
-					return fmt.Errorf("semantics relation %q has invalid role composition: kind=%s subject_role=%s source_roles=%v", item.ID, item.Kind, subject.Role, roles)
+					return fmt.Errorf(
+						"semantics relation %q does not satisfy the rule for kind %q. "+
+							"It declares subject_source_id with role %q, %s, and "+
+							"relation_ids %s. The rule is: %s",
+						item.ID, item.Kind, subject.Role,
+						describeObservedRoles(roles),
+						describeDependencyKinds(item.RelationIDs, relations),
+						semanticRelationRule(item.Kind))
 				}
 			}
 			for _, item := range node.Semantics.Relations {
@@ -880,6 +888,24 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 			// them readable only so a blocked review can supersede them; every
 			// newly accepted semantics artifact contains relations and receives
 			// the stronger completeness check below.
+			// EVERY MISSING SOURCE, NOT THE FIRST ONE.
+			//
+			// This loop used to return on the first source lacking a typed
+			// relationship. A model told "you are missing X" writes X and
+			// resubmits, and is then told about Y. On a small frontier that
+			// converges; on a large one it burns one attempt per source and
+			// exhausts the retry budget having fixed a handful.
+			//
+			// Ladder rung 151 measured it exactly: seven interfaces, eight
+			// semantics attempts, six DIFFERENT sources named, retry budget
+			// exhausted, planning durably paused. The model was not failing to
+			// understand the rule -- it was being told one instance of it at a
+			// time.
+			//
+			// It also iterates a map, so which single source got reported was
+			// not even stable between identical proposals. Collecting and
+			// sorting fixes the diagnostic and makes it reproducible.
+			var missingRelationships []string
 			for sourceID, source := range semanticSources {
 				if len(node.Semantics.Relations) == 0 {
 					break
@@ -908,7 +934,12 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					return relation.SubjectSourceID == sourceID && relation.Kind == requiredKind
 				})
 				if !found {
-					return fmt.Errorf("semantics node %q lacks typed relationship for source %q", node.ID, sourceID)
+					// The required kind travels with the name. "lacks a typed
+					// relationship" tells the model something is missing; naming
+					// the kind tells it what to write.
+					missingRelationships = append(missingRelationships,
+						fmt.Sprintf("%q needs %s", sourceID, requiredRelationshipAdvice(requiredKind)))
+					continue
 				}
 				if source.Role == "deferred" && semanticSourceRequiresObjective(source.Text) {
 					objectiveIDs := map[string]bool{}
@@ -925,10 +956,28 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					}
 				}
 			}
+			if len(missingRelationships) > 0 {
+				sort.Strings(missingRelationships)
+				return fmt.Errorf(
+					"semantics node %q lacks typed relationships for %d source(s), "+
+						"and every one of them must be present in the SAME response: %s",
+					node.ID, len(missingRelationships),
+					strings.Join(missingRelationships, "; "))
+			}
+			// Same aggregation, same reason: one omitted source per attempt is
+			// one attempt per omitted source.
+			var omitted []string
 			for source := range semanticSources {
 				if !covered[source] {
-					return fmt.Errorf("semantics node %q omits required source %q", node.ID, source)
+					omitted = append(omitted, fmt.Sprintf("%q", source))
 				}
+			}
+			if len(omitted) > 0 {
+				sort.Strings(omitted)
+				return fmt.Errorf(
+					"semantics node %q omits %d required source(s), and every one "+
+						"must be covered in the SAME response: %s",
+					node.ID, len(omitted), strings.Join(omitted, ", "))
 			}
 		}
 		if node.Behavior != nil {
@@ -1371,7 +1420,8 @@ func validateNode(node Node, repositoryRevision string) error {
 		return fmt.Errorf("planning node %q has inconsistent verification typing", node.ID)
 	}
 	if node.Interface != nil && !validInterfaceSpecification(*node.Interface) {
-		return fmt.Errorf("planning node %q has invalid interface typing", node.ID)
+		return fmt.Errorf("planning node %q has invalid interface typing: %s",
+			node.ID, interfaceSpecificationDefect(*node.Interface))
 	}
 	if node.Semantics != nil && !validProgramSemantics(*node.Semantics) {
 		return fmt.Errorf("planning node %q has invalid semantics typing", node.ID)
@@ -2044,10 +2094,42 @@ func interfaceLiteralGroundedDelimitedToken(literal, evidence string) bool {
 		}
 		index += from
 		from = index + 1
-		if index > 0 && isTokenCharacter(evidence[index-1]) {
+		// A SENTENCE-FINAL PERIOD IS NOT PART OF THE NAME.
+		//
+		// '.' has to be a token character or "/logout" would ground from
+		// "/logout.json" and "config" from "config.yaml". But it is also how
+		// English ends a sentence, and a requirement that lists routes ends the
+		// list: "serves POST /signup, POST /verify, POST /login, GET /me and
+		// POST /logout." Four of those five are followed by a comma and ground;
+		// the fifth is followed by a period and could not be grounded by any
+		// evidence a model could cite, because the only verbatim occurrence in
+		// the requirement is the one at the end of the sentence.
+		//
+		// Rung 151 spent its entire interface retry budget on it: eight
+		// attempts, all rejected, all naming "in-logout-route". Rung 145 hit
+		// the same wall from a different direction with "/healthz", which is
+		// what the delimited-token route above was added for -- this is the
+		// residue that fix left behind.
+		//
+		// So '.' continues a token only when a token character follows it.
+		// "/logout.json" still fails to ground "/logout"; "/logout." grounds.
+		continuesToken := func(at int) bool {
+			if at < 0 || at >= len(evidence) {
+				return false
+			}
+			character := evidence[at]
+			if !isTokenCharacter(character) {
+				return false
+			}
+			if character == '.' {
+				return at+1 < len(evidence) && isTokenCharacter(evidence[at+1])
+			}
+			return true
+		}
+		if index > 0 && continuesToken(index-1) {
 			continue
 		}
-		if end := index + len(literal); end < len(evidence) && isTokenCharacter(evidence[end]) {
+		if end := index + len(literal); continuesToken(end) {
 			continue
 		}
 		// The whole preceding context is scanned, not a fixed window: the
@@ -2524,4 +2606,226 @@ func cleanID(value string) string {
 		return ""
 	}
 	return value
+}
+
+// requiredRelationshipAdvice names the relation kinds that would actually
+// satisfy a source, in the vocabulary the model writes.
+//
+// THE INTERNAL TOKEN IS NOT THE SCHEMA. requiredKind is this validator's own
+// bookkeeping: "output" means "a relation whose kind is output-binding or
+// state-flow", and "subject" means "any relation naming this source as its
+// subject". Neither is a value the model may put in a relation's kind field.
+//
+// Reporting the token verbatim produced "needs a output relationship", and a
+// model that writes kind "output" is refused again for the same reason. Rung
+// 151 closed seven of twenty missing sources -- the coupled-record and
+// acceptance-oracle ones, whose tokens happen to BE real kinds -- and then sat
+// at thirteen for six consecutive attempts, every one of them an output source.
+//
+// This was introduced by the fix that made the diagnostic report every missing
+// source at once. That change was right and this was the cost of it: naming
+// more things wrongly is worse than naming one thing wrongly.
+func requiredRelationshipAdvice(requiredKind string) string {
+	switch requiredKind {
+	case "output":
+		return `a relationship whose kind is "output-binding" or "state-flow" ` +
+			`and whose subject_source_id is this source`
+	case "subject":
+		return "a relationship whose subject_source_id is this source"
+	default:
+		return fmt.Sprintf("a relationship whose kind is %q and whose "+
+			"subject_source_id is this source", requiredKind)
+	}
+}
+
+// interfaceSpecificationDefect locates a failure validInterfaceSpecification
+// has already reported.
+//
+// THE BOOL STAYS THE AUTHORITY. This does not decide validity and must never
+// be consulted to admit anything -- it runs only after the real check has
+// refused, and explains where. Keeping the decision in one place is why the
+// two cannot disagree about what is legal; the cost is that this can fall
+// behind on detail, which is why its last branch says so rather than claiming
+// the specification is fine.
+//
+// It exists because "planning node %q has invalid interface typing" is one
+// message for roughly forty conditions. Rung 151's interface repair hit it and
+// there was no way to tell an unparseable evidence span from a malformed
+// grammar segment without reading the validator line by line.
+func interfaceSpecificationDefect(specification InterfaceSpecification) string {
+	if len(specification.Surfaces) == 0 {
+		if specification.InapplicableReason == "" {
+			return "it declares no surfaces and gives no inapplicable_reason"
+		}
+		return "it declares no surfaces"
+	}
+	if cleanID(specification.ID) == "" {
+		return "its id is empty or not trimmed"
+	}
+	if specification.Kind != "inventory" {
+		return fmt.Sprintf("its kind is %q, and an inventory specification must be \"inventory\"",
+			specification.Kind)
+	}
+	if specification.InapplicableReason != "" {
+		return "it declares surfaces and an inapplicable_reason together, which contradict"
+	}
+	seenEvidence := map[string]bool{}
+	for _, record := range specification.EvidenceRecords {
+		switch {
+		case cleanID(record.ID) == "":
+			return "an evidence record has an empty or untrimmed id"
+		case strings.TrimSpace(record.Fragment) == "":
+			return fmt.Sprintf("evidence record %q has an empty fragment", record.ID)
+		case record.Start < 0:
+			return fmt.Sprintf(
+				"evidence record %q could not be located in the requirement, so its "+
+					"span is negative; the fragment must appear verbatim", record.ID)
+		case record.End <= record.Start:
+			return fmt.Sprintf("evidence record %q has an empty or inverted span", record.ID)
+		case seenEvidence[record.ID]:
+			return fmt.Sprintf("evidence record %q is declared twice", record.ID)
+		}
+		seenEvidence[record.ID] = true
+	}
+	seenVectors := map[string]bool{}
+	for _, vector := range specification.AcceptanceVectors {
+		switch {
+		case cleanID(vector.ID) == "":
+			return "an acceptance vector has an empty or untrimmed id"
+		case cleanID(vector.SurfaceID) == "":
+			return fmt.Sprintf("acceptance vector %q names no surface", vector.ID)
+		case len(vector.OutputBindings) == 0 && vector.RawOutput == nil:
+			return fmt.Sprintf("acceptance vector %q binds no output", vector.ID)
+		case seenVectors[vector.ID]:
+			return fmt.Sprintf("acceptance vector %q is declared twice", vector.ID)
+		}
+		seenVectors[vector.ID] = true
+	}
+	seenSurfaces := map[string]bool{}
+	for _, surface := range specification.Surfaces {
+		switch {
+		case cleanID(surface.ID) == "":
+			return "a surface has an empty or untrimmed id"
+		case cleanID(surface.Kind) == "":
+			return fmt.Sprintf("surface %q has no kind", surface.ID)
+		case seenSurfaces[surface.ID]:
+			return fmt.Sprintf("surface %q is declared twice", surface.ID)
+		case !validInterfaceUnresolved(surface.Unresolved):
+			return fmt.Sprintf("surface %q has a malformed unresolved-field entry", surface.ID)
+		}
+		seenSurfaces[surface.ID] = true
+		for _, input := range surface.Inputs {
+			if input.Literal == "" {
+				continue
+			}
+			grounded := false
+			for _, evidenceID := range input.EvidenceIDs {
+				for _, record := range specification.EvidenceRecords {
+					if record.ID == evidenceID &&
+						InterfaceLiteralGrounded(input.Literal, strings.ToLower(record.Fragment)) {
+						grounded = true
+					}
+				}
+			}
+			if !grounded {
+				return fmt.Sprintf(
+					"input %q on surface %q declares literal %q that none of its "+
+						"evidence records ground", input.ID, surface.ID, input.Literal)
+			}
+		}
+		if len(surface.Grammars) > 1 {
+			return fmt.Sprintf("surface %q declares %d grammars, and at most one is allowed",
+				surface.ID, len(surface.Grammars))
+		}
+	}
+	return "the specification is structurally invalid in a way this diagnostic " +
+		"does not yet name; the grammar, segment and acceptance-binding rules in " +
+		"validInterfaceSpecification are the authority"
+}
+
+// semanticRelationRule states, in the model's own vocabulary, what a relation
+// of each kind must look like.
+//
+// The message this feeds used to render only what the model wrote --
+// "kind=constraint subject_role=deferred source_roles=map[input:1]" -- and
+// never what was required. Two things were wrong with that. It printed Go's
+// map syntax into a prompt, and more importantly the roles it showed are often
+// CORRECT: a constraint also requires dependency relations of particular
+// kinds, so a model reading that line sees a composition that satisfies every
+// stated condition and is told it is invalid.
+//
+// Rung 151 spent all eight semantics attempts here, each on a different
+// relation, none of them told the rule they were breaking.
+func semanticRelationRule(kind string) string {
+	switch kind {
+	case "coupled-record":
+		return `subject_source_id must be a source with role "segment", and ` +
+			`source_ids must be exactly that segment's related source ids, in order`
+	case "constraint":
+		return `subject_source_id must be a source with role "deferred", ` +
+			`source_ids must name at least one source, and relation_ids must ` +
+			`name at least one relation of kind "coupled-record" or "state-flow"`
+	case "feasibility":
+		return `subject_source_id must be a source with role "deferred", ` +
+			`source_ids must include at least two sources with role "input", and ` +
+			`relation_ids must name at least one relation of kind "constraint" or ` +
+			`"coupled-record"`
+	case "objective":
+		return `subject_source_id must be a source with role "deferred", ` +
+			`source_ids must include at least one "input" source and exactly one ` +
+			`"output" source, and relation_ids must name a relation of kind ` +
+			`"feasibility"`
+	case "output-binding":
+		return `subject_source_id must be a source with role "output", ` +
+			`source_ids must be EMPTY, and relation_ids must name at least one ` +
+			`relation of kind "objective" or "state-flow"`
+	case "acceptance-oracle":
+		return `subject_source_id must be a source with role "acceptance", ` +
+			`source_ids must be exactly that acceptance source's related source ` +
+			`ids, in order, and relation_ids must name a relation of kind ` +
+			`"output-binding"`
+	case "state-flow":
+		return `subject_source_id must be a source with role "output", ` +
+			`source_ids must include at least one source with role "input", and ` +
+			`every source must belong to the same interface surface as the subject`
+	default:
+		return `the kind must be one of "coupled-record", "constraint", ` +
+			`"feasibility", "objective", "output-binding", "acceptance-oracle" ` +
+			`or "state-flow"`
+	}
+}
+
+// describeObservedRoles renders the source roles a relation actually declared,
+// without printing a Go map into a prompt.
+func describeObservedRoles(roles map[string]int) string {
+	if len(roles) == 0 {
+		return "no source_ids"
+	}
+	names := make([]string, 0, len(roles))
+	for role := range roles {
+		names = append(names, role)
+	}
+	sort.Strings(names)
+	rendered := make([]string, 0, len(names))
+	for _, role := range names {
+		rendered = append(rendered, fmt.Sprintf("%d source(s) with role %q", roles[role], role))
+	}
+	return strings.Join(rendered, " and ")
+}
+
+// describeDependencyKinds renders what the relation's relation_ids point at,
+// which is the half of the rule the old message omitted entirely.
+func describeDependencyKinds(relationIDs []string, relations map[string]SemanticRelation) string {
+	if len(relationIDs) == 0 {
+		return "none"
+	}
+	rendered := make([]string, 0, len(relationIDs))
+	for _, id := range relationIDs {
+		if dependency, ok := relations[id]; ok {
+			rendered = append(rendered, fmt.Sprintf("%q (kind %q)", id, dependency.Kind))
+			continue
+		}
+		rendered = append(rendered, fmt.Sprintf("%q (no such relation)", id))
+	}
+	return strings.Join(rendered, ", ")
 }

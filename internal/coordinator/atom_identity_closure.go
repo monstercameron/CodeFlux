@@ -1,25 +1,23 @@
 // Package coordinator: proving the four notions of "atom" are one notion.
 //
-// FOUR PLACES DECIDE WHAT AN ATOM IS and they do not agree:
+// THREE OF THE FOUR ARE NOW ONE CALL. classifyDeclaration (atom_identity.go)
+// answers the classifier, schema, and registry questions with a single
+// predicate, so those three cannot disagree by construction. What used to be
+// the common divergence -- a function that calls something and returns only an
+// error being a registry candidate and not a classifier atom -- is gone
+// because there is no longer a second opinion to hold.
 //
-//	classifier  worthAdmitting -- has parameters, has results, not error-only,
-//	                              and PURE
-//	registry    needsRegistrableSemanticContract -- anything that makes a call,
-//	                              unconditionally; otherwise worthAdmitting
-//	verifier    the set unit verification actually proved
-//	schema      the declarations carrying a //codeflux:atom contract
+// THE FOURTH IS NOT A PREDICATE AND CANNOT BE MERGED. "Verified" is something
+// the run either established or did not: a test named the function and passed.
+// A predicate cannot decide that, so the verifier set is passed in and
+// COMPARED. That comparison is the whole remaining value of this file, and it
+// is a real one -- a declaration the registry admits but no test proved is
+// exactly the row that poisons a later run's reuse.
 //
-// A function that calls something and is impure, result-less, or parameter-less
-// is a registry candidate and not a classifier atom. The registration code's own
-// comment records where that led -- "0 of 3 produced atom(s) reached the
-// registry" when one had been asked for and two had never been mentioned, and it
-// names the cause exactly: "Two places deciding one fact, disagreeing, and the
-// ledger reporting the stricter one as the truth."
-//
-// This does not silently pick a winner. It computes the four sets and reports
-// every disagreement, because which way to close the gap is a design decision
-// about what an atom IS, and a divergence resolved quietly is how the ledger
-// came to report a number nobody could act on.
+// It still does not silently pick a winner. It reports every disagreement,
+// because which way to close one is a design decision, and a divergence
+// resolved quietly is how the ledger came to report "0 of 3 produced atom(s)
+// reached the registry" for a run in which nothing had gone wrong at all.
 package coordinator
 
 import (
@@ -69,20 +67,32 @@ func (closure atomIdentityClosure) Detail() string {
 // which declarations carry a contract. Recomputing either here would create a
 // fifth notion, which is the defect this exists to detect.
 func computeAtomIdentityClosure(
-	functions []producedFunction,
+	functions map[string]producedFunction,
 	verified map[string]bool,
 	documented map[string]bool,
 ) atomIdentityClosure {
 	closure := atomIdentityClosure{}
 	for _, function := range functions {
-		if isTestScaffolding(function) || function.Name == "main" || function.Name == "init" {
-			// Excluded by every notion, so not a disagreement.
+		if !classifyDeclaration(function).InScope() {
+			// Excluded by every notion, so not a disagreement. Asked through
+			// the same classification the notions use, so "out of scope" cannot
+			// mean one thing here and another at the registry.
 			continue
 		}
 		closure.Considered++
+		// One call, three notions. Separate map entries so a divergence message
+		// still names which notion is which, and so anyone who later splits
+		// them apart fails the closure test rather than drifting quietly.
+		classifier, schema, registry := atomIdentityMembership(function)
 		membership := map[string]bool{
-			"classifier": worthAdmitting(function),
-			"registry":   needsRegistrableSemanticContract(function),
+			"classifier": classifier,
+			"registry":   registry,
+		}
+		// The schema notion is only meaningful when the run established what
+		// carries documentation; when it did not, the predicate answer is what
+		// the ask WOULD demand, which is the same call again.
+		if documented == nil {
+			membership["schema"] = schema
 		}
 		// A nil set means the run did not establish it, which is not the same
 		// as the function being excluded -- so an unestablished notion is left

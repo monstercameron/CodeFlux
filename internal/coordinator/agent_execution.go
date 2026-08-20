@@ -147,13 +147,19 @@ func (execution *AgentExecution) Run(
 	taskID domain.TaskID,
 	runID domain.RunID,
 ) error {
-	_, adaptivePlanningEnabled, err := adaptivePlanningStageAuditMode()
+	adaptivePlanningAuditPhase, adaptivePlanningEnabled, err := adaptivePlanningStageAuditMode()
 	if err != nil {
 		// Configuration is authenticated before model accounting, lifecycle
 		// finalizers, or provider dispatch. An unknown nonempty phase can never
 		// silently select the legacy planner.
 		return err
 	}
+	// The cascade needs a model for every phase and for the independent review
+	// of each. With no escalation configured there is nothing to ask, and the
+	// single-shot path already degrades honestly to the request parser. This is
+	// a capability check, not a policy one: it does not override a configured
+	// preference, it declines a cascade that cannot be run.
+	adaptivePlanningEnabled = adaptivePlanningEnabled && execution.escalate != nil
 	modelAccounting, err := newAgentModelAccounting(
 		execution.repositories, taskID, runID,
 	)
@@ -355,6 +361,7 @@ func (execution *AgentExecution) Run(
 			encoded, _ := json.Marshal(compiled.Plan)
 			preworkContext = append(preworkContext, agentContextItem("adaptive-planning/compiled-implementation.json", string(encoded)))
 		} else {
+			planningPhases := 0
 			for {
 				report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
 					ctx, scope, runID, preworkContext)
@@ -373,15 +380,110 @@ func (execution *AgentExecution) Run(
 					return nil
 				}
 				if phaseErr != nil {
+					// A DURABLE ENDING, NOT A BARE RETURN. Returning the error
+					// left the task with no recorded terminal state, and the
+					// finalizer then marked it recovery-required with "this run
+					// returned without recording an ending, which is a defect in
+					// the run rather than in the work" -- which is true, and
+					// tells nobody what actually stopped planning.
+					//
+					// Rung 151 ended exactly that way. The reason it stopped was
+					// specific and actionable (an unimplemented repair path) and
+					// it survived only in the narration.
+					// withUnderlyingCause, not Error(). providers.Failure renders
+					// its classification and never what it wrapped, so this line
+					// read "provider retry budget exhausted: provider call the
+					// model failed: transport" for two consecutive rung-151
+					// deaths -- naming the bucket that every unrecognised error
+					// falls into and nothing about which socket closed.
+					cause := withUnderlyingCause(phaseErr)
 					execution.say(ctx, scope, events.KindMessageFinal,
-						"Adaptive planning stopped: "+phaseErr.Error())
-					return phaseErr
+						"Adaptive planning stopped: "+cause)
+					if pauseErr := execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
+						"Adaptive planning stopped and the worktree is kept for a person: "+
+							cause, "", 0, ""); pauseErr != nil {
+						return phaseErr
+					}
+					return nil
 				}
 				execution.say(ctx, scope, events.KindMessageFinal, report)
-				if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
-					return pauseErr
+
+				// THE CASCADE ADVANCES IN-RUN. Each phase ends accepted and
+				// awaiting an independent hostile review, and until now nothing
+				// in production could perform one -- so the run paused here and
+				// waited for a clearance no code path produced. See
+				// adaptive_planning_review.go.
+				//
+				// A cleared frontier lets the next iteration pick up the resume
+				// and dispatch the successor phase. A blocked one lets it pick
+				// up the repair. Only a review that could not be performed at
+				// all falls back to the pause, which is the previous behaviour
+				// and the right one when there is no reviewer to ask.
+				// A NAMED PHASE IS AN AUDIT, AND AN AUDIT STOPS.
+				//
+				// CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=semantics means "take
+				// the cascade as far as semantics and let me look at it". The
+				// in-run review would carry it straight past the phase the
+				// operator asked to inspect, which is the opposite of what the
+				// mode is for. Unset and the boolean aliases run the whole
+				// cascade; "full" does too, since it already means a complete
+				// attempt.
+				if adaptivePlanningAuditPhase != "" && adaptivePlanningAuditPhase != "full" {
+					if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
+						return pauseErr
+					}
+					return nil
 				}
-				return nil
+				cleared, reviewed, reviewErr := execution.reviewCurrentPlanningFrontier(
+					ctx, scope, runID)
+				if reviewErr != nil || !reviewed {
+					if reviewErr != nil {
+						execution.say(ctx, scope, events.KindMessageFinal,
+							"The planning frontier could not be independently "+
+								"reviewed, so it is left for a person: "+reviewErr.Error())
+					}
+					if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
+						return pauseErr
+					}
+					return nil
+				}
+				if cleared {
+					// The final phase's clearance promotes the compiled plan, so
+					// this is also how the cascade ends: the handoff the coding
+					// stage reads becomes loadable and the run continues.
+					if compiled, loadErr := execution.repositories.LoadCompiledPlanningImplementation(
+						ctx, graphID, taskID, runID, scope.revision); loadErr == nil {
+						compiledImplementation = &compiled
+						encoded, _ := json.Marshal(compiled.Plan)
+						preworkContext = append(preworkContext, agentContextItem(
+							"adaptive-planning/compiled-implementation.json", string(encoded)))
+						break
+					}
+				}
+				// A bound, because every other exit from this loop depends on
+				// the graph advancing and a cascade that stopped advancing would
+				// otherwise spin against a paid reviewer.
+				planningPhases++
+				if planningPhases > maximumAdaptivePlanningPhases {
+					// The SAME durable pause the phase-error path takes, not
+					// pauseForAdaptivePlanningReview. That one authorises a
+					// pause at an accepted, unreviewed frontier; a run that
+					// exhausted its phase budget is sitting at a BLOCKED one, so
+					// it refused, the error was returned, and the task ended
+					// recovery-required with "this run returned without
+					// recording an ending" -- true, and silent about the loop
+					// that caused it.
+					budget := fmt.Sprintf(
+						"Adaptive planning did not converge within its budget of "+
+							"%d phase(s), so the worktree is kept for a person.",
+						maximumAdaptivePlanningPhases)
+					execution.say(ctx, scope, events.KindMessageFinal, budget)
+					if pauseErr := execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
+						budget, "", 0, ""); pauseErr != nil {
+						return pauseErr
+					}
+					return nil
+				}
 			}
 		}
 	}
@@ -411,29 +513,44 @@ func (execution *AgentExecution) Run(
 			})
 		return fmt.Errorf("planning gate did not hold: %s", planningNote)
 	}
+	planningEvidence := map[string]any{
+		"planning_rung":              selectedPlanningRoute.Rung,
+		"configured_planning_rung":   selectedPlanningRoute.ConfiguredRung,
+		"planning_routing_policy":    selectedPlanningRoute.PolicyVersion,
+		"planning_difficulty_score":  selectedPlanningRoute.DifficultyScore,
+		"planning_routing_basis":     selectedPlanningRoute.Basis,
+		"semantic_completeness":      selectedPlanningRoute.SemanticCompleteness,
+		"task_intent_consistency":    selectedPlanningRoute.TaskIntentConsistency,
+		"structural_grounding":       selectedPlanningRoute.StructuralGrounding,
+		"planning_prompt_provenance": selectedPlanningRoute.PromptProvenance,
+		"planning_usage":             selectedPlanningRoute.PlanningUsage,
+		"planning_accepted":          selectedPlanningRoute.Accepted,
+		"steps":                      len(steps),
+		"prework_reuse":              preflight.evidence(),
+		"verified_memory":            verifiedMemory.evidence(),
+		"preventive_lessons":         preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
+		// MEM-043: what the three lanes jointly spent, and which lane lost
+		// if any did. Each lane's own evidence reports what it selected;
+		// only this reports what the window could actually carry.
+		"memory_context":            planningMemory.evidence(),
+		"llm_memory_surface_policy": llmMemoryPolicyEvidence(),
+	}
+	// The profile decision, alongside the rung it did or did not spend. Merged
+	// rather than nested so a reader scanning the row for "why did this plan
+	// look like that" finds the answer at the same level as the rung.
+	for key, value := range planningProfileEvidence(selectedPlanningRoute) {
+		planningEvidence[key] = value
+	}
+	// A CONFIGURED PLANNER THAT CONTRIBUTED NOTHING IS SAID OUT LOUD. Recorded
+	// on the stage and spoken once, because the failure mode is silence: the
+	// parser keeps producing runnable plans, the run keeps passing, and the
+	// planner stays down.
+	if advisory := planningDegradationAdvisory(selectedPlanningRoute); advisory != "" {
+		planningEvidence["planning_degradation_advisory"] = advisory
+		execution.say(ctx, scope, events.KindMessageFinal, advisory)
+	}
 	ledger.satisfied(ctx, pipeline.StageAtomicInstructions, planningNote,
-		map[string]any{
-			"planning_rung":              selectedPlanningRoute.Rung,
-			"configured_planning_rung":   selectedPlanningRoute.ConfiguredRung,
-			"planning_routing_policy":    selectedPlanningRoute.PolicyVersion,
-			"planning_difficulty_score":  selectedPlanningRoute.DifficultyScore,
-			"planning_routing_basis":     selectedPlanningRoute.Basis,
-			"semantic_completeness":      selectedPlanningRoute.SemanticCompleteness,
-			"task_intent_consistency":    selectedPlanningRoute.TaskIntentConsistency,
-			"structural_grounding":       selectedPlanningRoute.StructuralGrounding,
-			"planning_prompt_provenance": selectedPlanningRoute.PromptProvenance,
-			"planning_usage":             selectedPlanningRoute.PlanningUsage,
-			"planning_accepted":          selectedPlanningRoute.Accepted,
-			"steps":                      len(steps),
-			"prework_reuse":              preflight.evidence(),
-			"verified_memory":            verifiedMemory.evidence(),
-			"preventive_lessons":         preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
-			// MEM-043: what the three lanes jointly spent, and which lane lost
-			// if any did. Each lane's own evidence reports what it selected;
-			// only this reports what the window could actually carry.
-			"memory_context":            planningMemory.evidence(),
-			"llm_memory_surface_policy": llmMemoryPolicyEvidence(),
-		})
+		planningEvidence)
 
 	// The diagram is built from the same facts the run produces, as it produces
 	// them, so the panel fills in while the work happens rather than after. The
@@ -2122,6 +2239,10 @@ func (execution *AgentExecution) Run(
 	//
 	// Delivery is unchanged either way. Nothing is handed over before a person
 	// accepts it, and that is not a judgement this run is entitled to make.
+	// Non-empty when the acceptance gate decided no person was needed, holding
+	// the reason in the gate's own words so the review record and the ledger row
+	// do not paraphrase the same policy differently.
+	automaticAcceptance := ""
 	switch {
 	case clean && verified:
 		// The budget snapshot is read here rather than threaded from earlier so
@@ -2141,6 +2262,13 @@ func (execution *AgentExecution) Run(
 			acceptance.Detail, nil)
 		ledger.record(ctx, pipeline.StageDeliver, delivery.State,
 			delivery.Detail, nil)
+		// Carried to the terminal transition below. `skipped` on this stage
+		// means the gate found no person was required; leaving the task in
+		// awaiting-review after saying so is the record contradicting itself.
+		// See automatic_acceptance.go.
+		if acceptance.State == pipeline.StateSkipped {
+			automaticAcceptance = automaticAcceptanceReason(spend)
+		}
 	case checkpoint.taken && verified:
 		// "Ready with advisories" is reserved for a run whose hard gates all
 		// held. Rung 6 said it while a hard property-test gate had failed and
@@ -2220,6 +2348,22 @@ func (execution *AgentExecution) Run(
 		finished = execution.finaliseNonTerminalRun(
 			ctx, scope, taskID, runID, compiles && verified, recoverable,
 			finished.Reason)
+	}
+
+	// P1 TERMINAL-STATE COHERENCE. A run whose acceptance gate required nobody
+	// does not stop at the reviewer's door. This runs only after the task is
+	// durably at awaiting-review, takes the same accept path a person takes,
+	// and records itself as the actor rather than borrowing a human's name.
+	// A failure leaves the task exactly where it already was.
+	if automaticAcceptance != "" && finished.Terminal &&
+		finished.TaskState == domain.TaskStateAwaitingReview {
+		if state := execution.acceptCompletedRunWithoutAPerson(
+			ctx, scope, taskID, runID, automaticAcceptance,
+		); state != finished.TaskState {
+			finished.TaskState = state
+			finished.Reason = "every required gate held and no person was " +
+				"required to accept it, so it was accepted automatically"
+		}
 	}
 
 	// The terminal record, last, once the state it describes is durable.

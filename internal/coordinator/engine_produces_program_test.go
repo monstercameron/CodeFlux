@@ -26,6 +26,7 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/fingerprint"
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/transport"
 )
@@ -5791,7 +5792,30 @@ func validateRetainedLadderRoot(base, named string) (string, error) {
 // A factory rather than one model, so the ladder runs the escalation path the
 // product runs, and the default style, because judging the pipeline under a
 // setting nobody ships says nothing about what a person gets.
-const ladderModelRequestTimeout = 90 * time.Second
+// THE PRODUCT'S OWN BOUND, for the same reason this factory uses the default
+// style: judging the pipeline under a setting nobody ships says nothing about
+// what a person gets. Ninety seconds was such a setting -- the product ships
+// providers.DefaultRequestTimeout, five minutes.
+//
+// It is not a conservatively tighter bound, it is a different experiment. A
+// reasoning model at high effort on rung 151's requirement takes longer than
+// ninety seconds to emit its first response header, so the client killed its
+// own request, the adapter retried three times, each retry thought just as
+// long, and the run died at 4m31s -- three times ninety seconds -- reporting
+// "provider retry budget exhausted: transport". Attempts 4, 5 and 8 all died
+// at that same second, which is what a fixed timer looks like and what an
+// outage does not.
+//
+// transport.go already carries this exact analysis for the transport-level
+// ResponseHeaderTimeout, which was pinned to RequestTimeout after ladder rung
+// 16 died the same way. This is the harness-level residue of the same defect:
+// the transport now honours whatever bound it is given, and the ladder was
+// giving it ninety seconds.
+//
+// The cost of being wrong in the other direction is bounded and visible: a
+// provider that accepts a connection and says nothing costs three five-minute
+// waits, which the rung's own deadline still contains.
+const ladderModelRequestTimeout = providers.DefaultRequestTimeout
 
 func (run *ladder) models() func(string) (agentloop.FixedModel, error) {
 	return run.modelsWith(newDefaultAgentModelWithTimeoutAndAudit)

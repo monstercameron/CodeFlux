@@ -319,6 +319,20 @@ func (executor *RetryExecutor) Execute(
 			return result, err
 		}
 	}
+	// THE CAUSE SURVIVES THE BUDGET. Returning the bare sentinel discarded the
+	// last attempt's actual error, so a run that burned its whole budget on
+	// connection resets reported only "provider retry budget exhausted:
+	// provider call the model failed: transport" -- which says a network thing
+	// went wrong and nothing about what.
+	//
+	// That mattered the moment it happened: rung 151 died this way and the only
+	// way to tell an infrastructure blip from a request this code had made too
+	// large was to go and measure the request. Joined rather than replaced, so
+	// errors.Is(err, ErrRetryBudgetExhausted) keeps working everywhere it is
+	// already relied on.
+	if result.LastOutcome.Err != nil {
+		return result, errors.Join(ErrRetryBudgetExhausted, result.LastOutcome.Err)
+	}
 	return result, ErrRetryBudgetExhausted
 }
 

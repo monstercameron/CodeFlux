@@ -23,10 +23,7 @@ package coordinator
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"go/ast"
-	"go/parser"
-	"go/printer"
-	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -112,13 +109,22 @@ type registeredDeclaration struct {
 // verifyRegistryCoherence re-reads every registered declaration from the final
 // candidate worktree and compares it with what was registered.
 //
-// The re-hash uses go/printer over the parsed declaration rather than the raw
-// bytes, because registration stores the declaration's own text and a byte
-// comparison of a file slice would report formatting as drift. Same source,
-// same printed form, same hash.
+// IT MUST HASH THE WAY REGISTRATION HASHED, or every entry reports drift and
+// the check is noise. Registration stores sha256 over the exact source slice
+// from the `func` keyword to the end of the declaration, taken from the
+// REDACTED bytes (declarationImplementation, agent_stage_registration.go). So
+// this calls that same function on the same redacted bytes rather than
+// re-deriving an equivalent-looking normalisation: a go/printer round-trip
+// would have produced a different digest for identical source, and the whole
+// comparison would have reported the registry as incoherent on every run.
+//
+// redact is passed in because the redaction pipeline belongs to the execution
+// and this stays a pure function of its inputs -- which is what lets the
+// drifted and absent cases be driven by a table test with no repository.
 func verifyRegistryCoherence(
 	worktree string,
 	registrations []registeredDeclaration,
+	redact func([]byte) []byte,
 ) registryCoherence {
 	coherence := registryCoherence{}
 	byFile := map[string][]registeredDeclaration{}
@@ -133,16 +139,19 @@ func verifyRegistryCoherence(
 
 	for _, file := range files {
 		present := map[string]string{}
-		fileSet := token.NewFileSet()
-		tree, err := parser.ParseFile(fileSet,
-			filepath.Join(worktree, filepath.FromSlash(file)), nil, parser.ParseComments)
+		content, err := os.ReadFile(filepath.Join(worktree, filepath.FromSlash(file)))
 		if err == nil {
-			for _, declaration := range tree.Decls {
-				function, ok := declaration.(*ast.FuncDecl)
-				if !ok {
+			sanitized := content
+			if redact != nil {
+				sanitized = redact(content)
+			}
+			for _, registration := range byFile[file] {
+				text, declErr := declarationImplementation(sanitized, registration.Name)
+				if declErr != nil {
 					continue
 				}
-				present[function.Name.Name] = hashDeclaration(fileSet, function)
+				digest := sha256.Sum256([]byte(text))
+				present[registration.Name] = hex.EncodeToString(digest[:])
 			}
 		}
 		for _, registration := range byFile[file] {
@@ -170,15 +179,25 @@ func verifyRegistryCoherence(
 	return coherence
 }
 
-// hashDeclaration renders a declaration and hashes it the way registration
-// hashes the implementation text.
-func hashDeclaration(fileSet *token.FileSet, function *ast.FuncDecl) string {
-	var rendered strings.Builder
-	if err := printer.Fprint(&rendered, fileSet, function); err != nil {
-		return ""
+// registeredDeclarationsFrom collects the provenance every registered record
+// committed to, skipping anything that was refused: a declaration nothing
+// registered has nothing to be coherent with.
+func registeredDeclarationsFrom(records ...[]registrationRecord) []registeredDeclaration {
+	var registrations []registeredDeclaration
+	for _, group := range records {
+		for _, record := range group {
+			if !record.Registered || record.File == "" || record.ImplementationHash == "" {
+				continue
+			}
+			registrations = append(registrations, registeredDeclaration{
+				Name: record.Name, File: record.File, Hash: record.ImplementationHash,
+			})
+		}
 	}
-	digest := sha256.Sum256([]byte(rendered.String()))
-	return hex.EncodeToString(digest[:])
+	sort.Slice(registrations, func(i, j int) bool {
+		return registrations[i].Name < registrations[j].Name
+	})
+	return registrations
 }
 
 // shortRegistryHash trims a digest for a message. Twelve hex characters is

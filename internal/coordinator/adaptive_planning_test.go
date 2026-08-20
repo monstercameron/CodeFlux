@@ -95,7 +95,12 @@ func TestAdaptivePlanningActivationModesAgree(t *testing.T) {
 		enabled     bool
 		fullAttempt bool
 	}{
-		{"", false, false}, {"0", false, false}, {"1", true, false},
+		// Unset is OFF. Default-on was tried and reverted: the cascade cannot
+		// yet carry a rung to completion, and defaulting to it broke every rung
+		// that previously passed. See adaptive_planning.go.
+		{"", false, false},
+		{"0", false, false}, {"false", false, false}, {"no", false, false},
+		{"off", false, false}, {"1", true, false},
 		{"true", true, false}, {"yes", true, false},
 		{"interface", true, false}, {"semantics", true, false}, {"architecture", true, false},
 		{"behavior", true, false}, {"verification", true, false}, {"execution", true, false}, {"full", true, true},
@@ -1660,6 +1665,9 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	if engine.rows("planning_phase_turns") != 2 || !strings.Contains(engine.narration(), "durably paused") {
 		t.Fatalf("stage did not stop after one durable turn: model=%d turns=%d frontiers=%d plans=%d\n%s", model.round, engine.rows("planning_phase_turns"), engine.rows("planning_frontier_revisions"), engine.rows("agent_plan_revisions"), engine.narration())
 	}
+	// Still two. A named-phase audit stops at the phase the operator asked to
+	// inspect, so the in-run frontier review — which would otherwise carry the
+	// cascade straight past it — does not run here. See agent_execution.go.
 	if model.round != 2 {
 		t.Fatalf("provider turns=%d, want rejected interface plus one bounded retry", model.round)
 	}

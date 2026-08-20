@@ -88,14 +88,13 @@ func declarationsWithoutSemanticDocumentation(
 // Keeping this here prevents the R36 split in which the atom stage named
 // editDistance and readBlocks, contract enrichment documented run, and neither
 // registry stage could persist the declarations it had actually classified.
+// It is now one line on purpose. The rules did not move -- classifyDeclaration
+// states exactly these, with a reason attached to each refusal -- but they are
+// stated ONCE, so the classifier, the schema ask, and the registry can no
+// longer answer the same question differently. See atom_identity.go for what
+// went wrong when they could.
 func needsRegistrableSemanticContract(function producedFunction) bool {
-	if isTestScaffolding(function) || function.Name == "main" || function.Name == "init" {
-		return false
-	}
-	if len(function.Calls) == 0 {
-		return worthAdmitting(function)
-	}
-	return true
+	return classifyDeclaration(function).Registrable
 }
 
 func documentedDeclarationNames(
@@ -150,18 +149,11 @@ func documentedDeclarationNames(
 // reusable costs a later run the work of rebuilding it, and registering
 // something task-local costs every later run the context of reading past it,
 // plus the attempts spent writing it. The second is charged repeatedly.
+// The rules themselves live in atomAdmissionRefusal, which returns WHY rather
+// than merely whether. This wrapper stays because the admission question reads
+// naturally at its call sites; it is no longer a second opinion.
 func worthAdmitting(function producedFunction) bool {
-	if len(function.Results) == 0 {
-		return false
-	}
-	if len(function.Parameters) == 0 {
-		return false
-	}
-	// Returning only an error is an effect with a receipt, not a value.
-	if len(function.Results) == 1 && function.ReturnsError {
-		return false
-	}
-	return function.Pure
+	return atomAdmissionRefusal(function) == ""
 }
 
 // atomDocumentationInstruction asks for the documentation registration needs.

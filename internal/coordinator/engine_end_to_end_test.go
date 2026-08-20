@@ -61,6 +61,27 @@ func (model *scriptedEngineModel) PreparePrompt(input agentloop.ModelInput) (age
 func (model *scriptedEngineModel) ObserveThink(
 	_ context.Context, input agentloop.ModelInput,
 ) (agentloop.ModelTurn, error) {
+	// THE FRONTIER REVIEW IS ANSWERED HERE, NOT FROM THE SCRIPT.
+	//
+	// Every accepted planning frontier is now independently reviewed inside the
+	// run, so a review call lands between two phase calls. A positional script
+	// would hand it the next phase's reply and hand the next phase the one
+	// after that, desynchronising every scripted cascade test at once — which
+	// is exactly what happened, and it surfaced as "record planning phase
+	// response: evidence is invalid" several turns later.
+	//
+	// It clears, because these fixtures exist to exercise the cascade's
+	// sequencing rather than its review judgement; adaptive_planning_review_test.go
+	// is where the review's own verdict logic is pinned. It is still counted in
+	// model.round, because it is a real provider call and a test asserting how
+	// many the cascade makes should see it.
+	if scriptedReviewRequest(input) {
+		model.round++
+		return model.stampPrompt(model.stamp(agentloop.ModelTurn{
+			MessageRedacted: `{"verdict":"cleared","report":"The scripted ` +
+				`reviewer found nothing to refute.","findings":[]}`,
+		}), input), nil
+	}
 	if model.round >= len(model.turns) {
 		turn := model.stamp(agentloop.ModelTurn{
 			Completion: agentloop.CompletionImplementationComplete,
@@ -553,7 +574,25 @@ func (engine engineFixture) waitFor(t *testing.T, what string, done func() bool)
 	// was the budget for a single-model run with six attempts, and holding a
 	// four-rung run to it would report the ladder as broken every time it did
 	// the thing it was built to do.
-	const budget = 30 * time.Minute
+	// BOUNDED BY THE DEADLINE THE OPERATOR ACTUALLY SET, not by a constant.
+	//
+	// Thirty minutes was right for a four-rung run of a single-shot planner. It
+	// is not right for the phase cascade, which runs six planning phases and an
+	// independent review of each before a line of code is written. Rung 151 was
+	// cut at exactly 30m00s while semantics was still progressing -- revision 7,
+	// 89 typed relationships -- and the harness reported the run as hung when
+	// it was working.
+	//
+	// A larger constant would just move the cliff. The outer `go test -timeout`
+	// is the operator's actual statement of how long this may take, so the wait
+	// tracks it and leaves a margin for the failure message to be written. With
+	// no deadline set at all the old constant still applies.
+	budget := 30 * time.Minute
+	if deadline, present := t.Deadline(); present {
+		if remaining := time.Until(deadline) - 2*time.Minute; remaining > budget {
+			budget = remaining
+		}
+	}
 	deadline := time.Now().Add(budget)
 	for time.Now().Before(deadline) {
 		if done() {
@@ -587,4 +626,15 @@ func (engine engineFixture) narration() string {
 func shortDigest(body string) string {
 	sum := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(sum[:8])
+}
+
+// scriptedReviewRequest recognises the hostile-review call by the context item
+// the reviewer always supplies, rather than by turn position.
+func scriptedReviewRequest(input agentloop.ModelInput) bool {
+	for _, item := range input.RepositoryContext {
+		if item.Path == "review/brief" {
+			return true
+		}
+	}
+	return false
 }
