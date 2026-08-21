@@ -81,4 +81,6 @@ var Catalog = []Descriptor{
 	{Number: 74, Name: "000074_memory_new_content_kinds.sql", SHA256: "7e4de56f13c02ef0b944ea28bba9c093f658c6075576ca5330f2e13b55056f2c"},
 	{Number: 75, Name: "000075_memory_descent_trigger_vocabulary.sql", SHA256: "8c2519849732f0c4315290ce403328a19ebac249b7370167d7a11b47aeca7991"},
 	{Number: 76, Name: "000076_task_exact_fingerprint_value.sql", SHA256: "c5564866231a18e066bba36b860db2e997c57b717d084fdd6a7d4d4b2ea9cff6"},
+	{Number: 77, Name: "000077_transactional_repair_epochs.sql", SHA256: "d8c9a0e837756e680691f1e41eae86b49fa3930d8c22f8185a9b3838efd454ba"},
+	{Number: 78, Name: "000078_multi_batch_repair_barriers.sql", SHA256: "70d09c91025ec6f76d162a9acc6f1d3187eab4fa885cdda7f2623d4b14dd9cd9"},
 }

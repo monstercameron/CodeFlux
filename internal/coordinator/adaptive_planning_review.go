@@ -43,13 +43,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/providers"
+	"codeflux.dev/codeflux/internal/repair"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -61,12 +65,21 @@ import (
 // advancing, and a frontier that stops advancing while still returning a
 // reviewable turn would spin against a paid reviewer indefinitely. Hitting it
 // is a defect, and the run says so rather than continuing quietly.
-const maximumAdaptivePlanningPhases = 18
+// Canonical repair dispatches one bounded group at a time and may run more
+// than one adversarial batch for a complex phase. Eighteen counted normal
+// phase rounds adequately but incorrectly treated granular correctness work
+// as a spin. Sixty-four is still a hard paid-work bound while accommodating
+// six phases plus multiple scoped groups and re-review batches.
+const maximumAdaptivePlanningPhases = 64
 
 // planningReviewFinding is one defect the reviewer claims to have found, in
 // the shape the seal requires.
 type planningReviewFinding struct {
 	ID string `json:"id"`
+	// AffectedArtifactIDs is the complete exact host-artifact write set the
+	// finding claims a repair needs. Prose artifact spans remain human evidence;
+	// this list is the routing input for the repair group compiler.
+	AffectedArtifactIDs []string `json:"affected_artifact_ids"`
 	// Severity is blocker, high, medium, or low. Only a confirmed blocker or
 	// high blocks the successor phase; the storage layer derives that rather
 	// than trusting the reviewer to set it.
@@ -112,16 +125,68 @@ func planningReviewSchema() *providers.StructuredOutputRequirement {
 			`"report":{"type":"string","maxLength":8000},` +
 			`"findings":{"type":"array","maxItems":16,"items":{"type":"object","properties":{` +
 			`"id":{"type":"string","maxLength":100},` +
+			`"affected_artifact_ids":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":120}},` +
 			`"severity":{"type":"string","enum":["blocker","high","medium","low"]},` +
 			`"artifact_span":{"type":"string","maxLength":2000},` +
 			`"invariant":{"type":"string","maxLength":2000},` +
 			`"counterexample":{"type":"string","maxLength":4000},` +
 			`"regression":{"type":"string","maxLength":2000},` +
 			`"disposition":{"type":"string","enum":["confirmed","duplicate","unsupported","accepted-limitation"]}},` +
-			`"required":["id","severity","artifact_span","invariant","counterexample","regression","disposition"],` +
+			`"required":["id","affected_artifact_ids","severity","artifact_span","invariant","counterexample","regression","disposition"],` +
 			`"additionalProperties":false}}},` +
 			`"required":["verdict","report","findings"],"additionalProperties":false}`),
 	}
+}
+
+// planningReviewSchemaForCandidate makes routing IDs provider-valid before a
+// response can be emitted. The reviewer chooses the complete write set, but it
+// can choose only exact identities derived by the host from this candidate.
+func planningReviewSchemaForCandidate(base *providers.StructuredOutputRequirement, graph planning.Graph) (*providers.StructuredOutputRequirement, error) {
+	artifactIDs := []string{}
+	for _, surface := range canonicalPlanningRepairSurfaces(graph) {
+		artifactIDs = append(artifactIDs, surface.Name)
+	}
+	slices.Sort(artifactIDs)
+	artifactIDs = slices.Compact(artifactIDs)
+	if len(artifactIDs) == 0 {
+		return nil, errors.New("planning review candidate has no routable artifact IDs")
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(base.Schema, &schema); err != nil {
+		return nil, err
+	}
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return nil, errors.New("planning review schema has no properties")
+	}
+	findings, ok := properties["findings"].(map[string]any)
+	if !ok {
+		return nil, errors.New("planning review schema has no findings")
+	}
+	items, ok := findings["items"].(map[string]any)
+	if !ok {
+		return nil, errors.New("planning review findings have no item schema")
+	}
+	findingProperties, ok := items["properties"].(map[string]any)
+	if !ok {
+		return nil, errors.New("planning review finding has no properties")
+	}
+	affected, ok := findingProperties["affected_artifact_ids"].(map[string]any)
+	if !ok {
+		return nil, errors.New("planning review finding has no artifact routing schema")
+	}
+	affectedItems, ok := affected["items"].(map[string]any)
+	if !ok {
+		return nil, errors.New("planning review artifact routing has no item schema")
+	}
+	affectedItems["enum"] = artifactIDs
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	bound := *base
+	bound.Schema = encoded
+	return &bound, nil
 }
 
 // planningReviewInstruction is the reviewer's whole brief.
@@ -132,6 +197,7 @@ func planningReviewSchema() *providers.StructuredOutputRequirement {
 // finding to look diligent blocks correct work, and this one is in the path of
 // every phase of every run.
 func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
+	phaseAuthority := planningReviewPhaseAuthority(phase)
 	return "You are an independent reviewer. You did not write this and you are " +
 		"not being asked whether it looks reasonable.\n\n" +
 		"Try to BREAK the " + string(phase) + " frontier below. A finding counts " +
@@ -145,6 +211,21 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"Disposition: confirmed means you stand behind it. Use unsupported for a " +
 		"suspicion you could not demonstrate, and accepted-limitation for a real " +
 		"boundary that is the right call anyway. Only confirmed findings block.\n\n" +
+		"MAKE ONE COMPLETE PASS. Return every independent finding you can prove in " +
+		"this response; do not stop after the first defect. The repair loop replaces " +
+		"a whole phase artifact, so serial one-finding reviews create avoidable " +
+		"rewrites and can reintroduce an earlier defect.\n\n" +
+		"ROUTE EACH FINDING EXACTLY. affected_artifact_ids must list every exact " +
+		"accepted artifact ID that the requested repair may add to, remove, or " +
+		"change. Copy IDs byte-for-byte from the candidate. Do not use wildcards, " +
+		"ranges, 'all interfaces', examples standing in for a set, canonical " +
+		"storage IDs, or IDs that are merely read dependencies. If one finding " +
+		"requires five interfaces, list all five exact interface IDs and every " +
+		"existing child ID that must change; the repair manager treats omission as " +
+		"a hard write prohibition. A finding that requires replacing an aggregate " +
+		"unresolved-overflow placeholder with concrete leaves must route the exact " +
+		"owner plus every existing artifact ID that may be used as a new leaf's " +
+		"scope_id; naming only unresolved-overflow is incomplete.\n\n" +
 		"THIS IS ONE PHASE, NOT THE FINISHED PROGRAM. The cascade decides " +
 		"interfaces, then semantics, then architecture, then behaviour, then " +
 		"verification, then execution. Each phase's artifact can only express " +
@@ -157,9 +238,94 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"The schema this phase answers with is below. If the property you want " +
 		"to require has no field here, it is not this phase's to require.\n" +
 		schema + "\n\n" +
+		"HOST PHASE AUTHORITY\n" + phaseAuthority + "\n\n" +
+		"The host phase authority above is normative, not producer rationale or " +
+		"planning memory. Do not confirm a finding whose requested repair would " +
+		"violate it. In particular, an acceptance example binds that example's " +
+		"exact bytes; it does not by itself authorize promoting those bytes into " +
+		"a general interface policy. When the proposal follows the host rule, " +
+		"attack a different provable defect or clear the frontier.\n\n" +
 		"IF YOU CANNOT BREAK IT, CLEAR IT. Return verdict \"cleared\" with an empty " +
 		"findings list. Inventing a finding to appear thorough stops correct work, " +
 		"and you are in the path of every phase of every run."
+}
+
+// planningReviewPhaseAuthority gives the independent reviewer the same
+// normative vocabulary and authority boundary enforced after synthesis. It is
+// intentionally not producer prework, rejected output, or recalled memory:
+// independence is preserved while impossible findings are prevented. Rung
+// 151 exposed the missing half of that boundary when a reviewer used one
+// acceptance witness to demand LF terminators that interface validation must
+// reject because the requirement says only "one line".
+func planningReviewPhaseAuthority(phase planning.PhaseKind) string {
+	switch phase {
+	case planning.PhaseInterface:
+		return interfacePhaseInstruction() + "\n\n" + interfaceInputPolicyAuthority()
+	case planning.PhaseSemantics:
+		return semanticsPhaseInstruction()
+	case planning.PhaseArchitecture:
+		return architecturePhaseInstruction()
+	default:
+		return "Use only the supplied phase schema and task authority. Do not " +
+			"invent authority from an example, implementation preference, producer " +
+			"rationale, or a later phase's responsibilities."
+	}
+}
+
+// planningReviewCandidateProjection keeps the hostile reviewer focused on the
+// accepted planning artifacts that can affect the phase under review. The
+// accumulated Graph also contains invalidated predecessors, lifecycle nodes,
+// and coordinator bookkeeping; serializing all of it made later reviews pay
+// repeatedly for obsolete history and invited findings against artifacts the
+// current phase could not repair.
+func planningReviewCandidateProjection(graph planning.Graph, phase planning.PhaseKind) ([]byte, error) {
+	document := map[string]any{
+		"review_phase":         phase,
+		"candidate_revision":   graph.Revision,
+		"repository_revision":  graph.RepositoryRevision,
+		"requirement_revision": graph.RequirementRevision,
+	}
+	interfaces, _, err := interfaceRepairPromptCandidate(graph, []repair.Surface{{Kind: repair.SurfaceAPI, Name: "planning-frontier"}})
+	if err != nil {
+		return nil, fmt.Errorf("project interface review candidate: %w", err)
+	}
+	document["accepted_interfaces"] = interfaces
+	if phase == planning.PhaseInterface {
+		return json.Marshal(document)
+	}
+	semantics, err := semanticsRepairPromptCandidate(graph)
+	if err != nil {
+		return nil, fmt.Errorf("project semantics review candidate: %w", err)
+	}
+	document["accepted_semantics"] = semantics
+	if phase == planning.PhaseSemantics {
+		return json.Marshal(document)
+	}
+	architecture, err := architectureRepairPromptCandidate(graph)
+	if err != nil {
+		return nil, fmt.Errorf("project architecture review candidate: %w", err)
+	}
+	document["accepted_architecture"] = architecture
+	if phase == planning.PhaseArchitecture {
+		return json.Marshal(document)
+	}
+	phaseOrder := []planning.PhaseKind{planning.PhaseBehavior, planning.PhaseVerification, planning.PhaseExecution}
+	for _, candidatePhase := range phaseOrder {
+		nodes := make([]planning.Node, 0)
+		for _, node := range graph.Nodes {
+			if node.Phase == candidatePhase && node.State == planning.NodeAccepted {
+				nodes = append(nodes, node)
+			}
+		}
+		if len(nodes) == 0 {
+			return nil, fmt.Errorf("project %s review candidate: no accepted nodes", candidatePhase)
+		}
+		document["accepted_"+string(candidatePhase)+"_nodes"] = nodes
+		if phase == candidatePhase {
+			return json.Marshal(document)
+		}
+	}
+	return nil, fmt.Errorf("project review candidate: unsupported phase %q", phase)
 }
 
 // reviewAcceptedPlanningFrontier performs the hostile review of one accepted
@@ -191,12 +357,13 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 	reviewerRung, reviewerRank := reviewerRungAbove(
 		execution.settings.ModelLadder, execution.settings.PlanningRung,
 		route.Rung, producerRank)
+	reviewerRung = planningPhaseReviewRung(reviewerRung, turn.Phase)
 	reviewer, err := execution.escalate(reviewerRung)
 	if err != nil {
 		return false, err
 	}
 
-	frontier, err := json.Marshal(graph)
+	frontier, err := planningReviewCandidateProjection(graph, turn.Phase)
 	if err != nil {
 		return false, err
 	}
@@ -207,6 +374,10 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 	// a property it had no field for, so every repair produced another
 	// proposal with the same "defect".
 	instruction := planningReviewInstruction(turn.Phase, turn.SchemaRedactedJSON)
+	reviewSchema, err := planningReviewSchemaForCandidate(planningReviewSchema(), graph)
+	if err != nil {
+		return false, err
+	}
 	// Deliberately NOT scope's prework or planning memory. See the package
 	// comment: a reviewer primed with what produced the proposal inherits its
 	// blind spots, and llmMemoryPolicy already declares this surface as one
@@ -217,7 +388,7 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 			agentContextItem("review/brief", instruction),
 			agentContextItem("review/frontier.json", string(frontier)),
 		},
-		StructuredOutput: planningReviewSchema(),
+		StructuredOutput: reviewSchema,
 	})
 	if err != nil {
 		return false, err
@@ -235,6 +406,26 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 		return false, err
 	}
 	return review.Status == "cleared", nil
+}
+
+// planningPhaseReviewRung keeps the six correctness gates while avoiding six
+// serial high-effort passes over incrementally larger versions of one plan.
+// Intermediate review is a focused refutation task over a compact, typed phase
+// projection, so it uses the selected reviewer's model at low effort. A blocked
+// phase still receives the canonical high-effort, candidate-bound L9 re-review
+// after every repair group completes, and the final compiled execution plan
+// retains the full selected rung. This changes latency, not authority: no
+// frontier advances without an independent sealed verdict.
+func planningPhaseReviewRung(selected string, phase planning.PhaseKind) string {
+	if phase == planning.PhaseExecution {
+		return selected
+	}
+	rung, err := pipeline.ParseRung(selected)
+	if err != nil {
+		return selected
+	}
+	rung.Effort = pipeline.EffortLow
+	return rung.String()
 }
 
 // reviewerRungAbove picks the reviewer's rung: one above the producer when the
@@ -388,7 +579,7 @@ func planningReviewRecords(
 			PhaseReviewID:          reviewID,
 			FindingID:              finding.ID,
 			Severity:               finding.Severity,
-			ArtifactSpanRedacted:   finding.ArtifactSpan,
+			ArtifactSpanRedacted:   planningReviewRoutedArtifactSpan(finding.ArtifactSpan, finding.AffectedArtifactIDs),
 			InvariantRedacted:      finding.Invariant,
 			CounterexampleRedacted: finding.Counterexample,
 			RegressionRedacted:     finding.Regression,
@@ -397,6 +588,38 @@ func planningReviewRecords(
 		})
 	}
 	return review, findings
+}
+
+const planningReviewArtifactRoutingPrefix = "affected_artifact_ids="
+
+// planningReviewRoutedArtifactSpan keeps the existing immutable storage shape
+// while persisting structured routing evidence separately from the human span.
+// JSON avoids delimiter ambiguity and makes exact replay deterministic.
+func planningReviewRoutedArtifactSpan(span string, artifactIDs []string) string {
+	ids := append([]string(nil), artifactIDs...)
+	for index := range ids {
+		ids[index] = strings.TrimSpace(ids[index])
+	}
+	ids = slices.DeleteFunc(ids, func(value string) bool { return value == "" })
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 {
+		return span
+	}
+	encoded, _ := json.Marshal(ids)
+	return planningReviewArtifactRoutingPrefix + string(encoded) + "\n" + strings.TrimSpace(span)
+}
+
+func planningReviewRoutedArtifactIDs(span string) ([]string, bool) {
+	first, _, _ := strings.Cut(span, "\n")
+	if !strings.HasPrefix(first, planningReviewArtifactRoutingPrefix) {
+		return nil, false
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(first, planningReviewArtifactRoutingPrefix)), &ids); err != nil || len(ids) == 0 {
+		return nil, true
+	}
+	return ids, true
 }
 
 // planningReviewIdentity derives a deterministic id, so a replayed review

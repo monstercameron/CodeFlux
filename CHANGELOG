@@ -50,6 +50,41 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260821-001
+Commit: pending
+Date: 2026-08-21
+Type: Canonical sequential repair manager, transactional planning kernel, and
+  candidate-bound reviewer routing
+Request-or-TODO: PIPE-146 and its lettered follow-ons; user authorization to
+  commit the accumulated planning-repair work
+Outcome: Replaces whole-phase regeneration on a blocked hostile review with
+  bounded canonical repair: the reviewer names the exact artifact write set a
+  finding needs, the host compiles those findings into scoped groups, and each
+  group is repaired and re-reviewed against a candidate-bound operation schema
+  rather than by re-proposing the entire phase. Adds a transactional planning
+  kernel with atomic deltas, durable dispatch, and barrier semantics, plus
+  verification and execution phase handlers.
+Affected-behavior: A blocked planning review no longer discards the accepted
+  parts of a frontier. Repair prompts carry only the typed memory sealed into
+  their durable projection, review projections exclude invalidated graph
+  history, and provider invalid-schema turn failures are classified as
+  non-retryable rather than consuming the retry budget. The adaptive planning
+  phase bound rises from 18 to 64 because bounded group repair legitimately
+  runs more rounds than whole-phase regeneration.
+Compatibility-or-migration: Planning graph, transition, promotion, compiler and
+  planning-graph storage changed together; no data migration is declared in
+  this entry. The cascading planner remains opt-in behind
+  CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT.
+Verification: go build passes across the module. Live evidence is recorded per
+  iteration in the development log against roughly sixty rebuilt rung-151
+  ladder roots, the latest of which accept interface, semantics and
+  architecture first-try and derive behavior and verification. Rung 151 is NOT
+  declared complete and no ladder rung passed. The full test suite was not
+  re-run before this commit.
+Dev-Log: DL-20260820-002
+Dev-Log: DL-20260820-003
+Dev-Log: DL-20260820-004
+
 Change-ID: CL-20260820-001
 Commit: pending
 Date: 2026-08-20

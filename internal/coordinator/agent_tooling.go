@@ -29,6 +29,30 @@ type PolicyAuthorityRouter struct {
 	decisions []storage.PermissionDecision
 }
 
+// pipelineTuningAuthorityRouter turns only an otherwise pending approval into
+// an attributable task-scoped grant. Explicit denials and every validation
+// error remain intact. Construction is confined to paid ladder fixtures; this
+// wrapper has no product configuration surface.
+type pipelineTuningAuthorityRouter struct {
+	inner agentloop.AuthorityRouter
+}
+
+func (router pipelineTuningAuthorityRouter) RouteTool(
+	ctx context.Context,
+	request executor.ToolRequest,
+) (agentloop.ToolAuthorization, error) {
+	authorization, err := router.inner.RouteTool(ctx, request)
+	if err != nil || authorization.Classification.Outcome != executor.OutcomeApprovalRequired {
+		return authorization, err
+	}
+	authorization.Classification.Outcome = executor.OutcomeTaskScoped
+	authorization.Classification.MatchedGrantID = "pipeline-tuning:" +
+		authorization.Classification.ScopeHash
+	authorization.Classification.Reason =
+		"paid ladder tuning mode auto-approved the exact action"
+	return authorization, nil
+}
+
 // ConfigureDurableDecisions installs exact user authority read from SQLite.
 func (router *PolicyAuthorityRouter) ConfigureDurableDecisions(
 	decisions []storage.PermissionDecision,
@@ -158,5 +182,6 @@ func (toolExecutor *WorktreeToolExecutor) ExecuteTool(
 
 var (
 	_ agentloop.AuthorityRouter = (*PolicyAuthorityRouter)(nil)
+	_ agentloop.AuthorityRouter = pipelineTuningAuthorityRouter{}
 	_ agentloop.ToolExecutor    = (*WorktreeToolExecutor)(nil)
 )

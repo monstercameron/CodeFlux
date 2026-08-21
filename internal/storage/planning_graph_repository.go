@@ -33,6 +33,9 @@ type RecordPlanningPhaseDispatch struct {
 	Subject                string
 	DispatchKey            string
 	RepairReviewID         string
+	RepairEpochID          domain.RepairEpochID
+	RepairGroupID          domain.RepairGroupID
+	RepairAttemptID        domain.RepairAttemptID
 	ModelIdentifier        string
 	ProducerProvider       string
 	ProducerLineage        string
@@ -254,24 +257,9 @@ func resolveRepairedPlanningFindingsTx(ctx context.Context, transaction *Transac
 	if repairReviewID == "" {
 		return nil
 	}
-	reviewIDs := []string{}
-	seen := map[string]bool{}
-	for repairReviewID != "" {
-		if seen[repairReviewID] {
-			return fmt.Errorf("resolve repaired planning findings: cyclic repair chain: %w", ErrConflict)
-		}
-		seen[repairReviewID] = true
-		reviewIDs = append(reviewIDs, repairReviewID)
-		var parent string
-		err := transaction.sql.QueryRowContext(ctx, `SELECT coalesce(turn.repair_review_id,'')
-			FROM planning_phase_reviews AS blocked
-			JOIN planning_phase_review_seals AS seal ON seal.review_id=blocked.id
-			JOIN planning_phase_turns AS turn ON turn.id=blocked.phase_turn_id AND turn.graph_id=blocked.graph_id
-			WHERE blocked.id=? AND blocked.graph_id=? AND blocked.status='blocked'`, repairReviewID, review.GraphID).Scan(&parent)
-		if err != nil {
-			return fmt.Errorf("load causal planning repair chain: %w", ErrConflict)
-		}
-		repairReviewID = parent
+	reviewIDs, err := loadCausalPlanningRepairReviewIDsTx(ctx, transaction, review.GraphID, repairReviewID)
+	if err != nil {
+		return err
 	}
 	resolved := int64(0)
 	for _, blockedReviewID := range reviewIDs {
@@ -295,6 +283,55 @@ func resolveRepairedPlanningFindingsTx(ctx context.Context, transaction *Transac
 		return fmt.Errorf("resolve repaired planning findings: causal chain has no unresolved blocker: %w", ErrConflict)
 	}
 	return nil
+}
+
+func loadCausalPlanningRepairReviewIDsTx(ctx context.Context, transaction *Transaction, graphID, repairReviewID string) ([]string, error) {
+	reviewIDs := []string{}
+	seen := map[string]bool{}
+	for repairReviewID != "" {
+		if seen[repairReviewID] {
+			return nil, fmt.Errorf("resolve repaired planning findings: cyclic repair chain: %w", ErrConflict)
+		}
+		seen[repairReviewID] = true
+		var legacyCount int
+		var parent string
+		err := transaction.sql.QueryRowContext(ctx, `SELECT count(*),coalesce(max(coalesce(turn.repair_review_id,'')),'')
+			FROM planning_phase_reviews AS blocked
+			JOIN planning_phase_review_seals AS seal ON seal.review_id=blocked.id
+			JOIN planning_phase_turns AS turn ON turn.id=blocked.phase_turn_id AND turn.graph_id=blocked.graph_id
+			WHERE blocked.id=? AND blocked.graph_id=? AND blocked.status='blocked'`, repairReviewID, graphID).Scan(&legacyCount, &parent)
+		if err != nil {
+			return nil, fmt.Errorf("load causal planning repair chain: %w", ErrConflict)
+		}
+		if legacyCount == 1 {
+			reviewIDs = append(reviewIDs, repairReviewID)
+			repairReviewID = parent
+			continue
+		}
+		// A fresh canonical L9 review is not a legacy planning_phase_review.
+		// Authenticate its exact staged base and walk through that integration's
+		// model-authored patch inputs to the one batch that produced it. This
+		// preserves the legacy blocked review as the resolution authority without
+		// pretending the canonical review owns legacy hostile-finding rows.
+		var canonicalParentCount int
+		if err := transaction.sql.QueryRowContext(ctx, `SELECT count(DISTINCT prior.source_review_id),coalesce(min(prior.source_review_id),'')
+			FROM repair_epoch_reviews AS canonical
+			JOIN repair_epochs AS epoch ON epoch.id=canonical.epoch_id AND epoch.graph_id=?
+			JOIN repair_batches AS current ON current.epoch_id=canonical.epoch_id
+			  AND current.source_review_id=canonical.id AND current.base_candidate_sha256=canonical.candidate_sha256
+			JOIN repair_stage_integrations AS integration ON integration.epoch_id=canonical.epoch_id
+			  AND integration.output_revision_id=current.base_revision_id
+			JOIN repair_stage_integration_inputs AS input ON input.integration_id=integration.id
+			JOIN repair_staged_revisions AS staged ON staged.id=input.input_revision_id
+			  AND staged.epoch_id=canonical.epoch_id AND staged.origin_group_id IS NOT NULL
+			JOIN repair_batch_groups AS membership ON membership.group_id=staged.origin_group_id
+			JOIN repair_batches AS prior ON prior.id=membership.batch_id AND prior.epoch_id=canonical.epoch_id
+			WHERE canonical.id=? AND canonical.status='blocked' AND canonical.sealed=1`, graphID, repairReviewID).Scan(&canonicalParentCount, &parent); err != nil || canonicalParentCount != 1 {
+			return nil, fmt.Errorf("load causal planning repair chain: %w", ErrConflict)
+		}
+		repairReviewID = parent
+	}
+	return reviewIDs, nil
 }
 
 func promoteReviewedCompiledPlanningGraphTx(ctx context.Context, transaction *Transaction, review RecordPlanningPhaseReview, micros int64) error {
@@ -399,7 +436,11 @@ type BlockedPlanningRepair struct {
 	Subject  string
 	Report   string
 	Findings []RecordPlanningHostileReview
-	Attempt  uint32
+	// AuthorizedArtifactIDs is typed reviewer routing recovered from the
+	// immutable canonical review payload. It narrows a conservative legacy
+	// frontier lease; it never expands the durable group's write scope.
+	AuthorizedArtifactIDs map[string][]string
+	Attempt               uint32
 }
 
 type PlanningRecoveryState string
@@ -457,14 +498,14 @@ func (repositories *Repositories) PlanningReviewPauseHeld(
 // as unsafe until retained provider request identity makes replay exactly-once.
 func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Context, graphID string,
 	taskID domain.TaskID, runID domain.RunID, repositoryRevision string, requirementRevision uint64) (RecoverablePlanningTurn, error) {
-	var encoded string
+	var encoded, graphState string
 	var current uint64
-	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json, graph.current_revision
+	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json, graph.current_revision, graph.state
 		FROM planning_graphs AS graph JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
 		JOIN tasks AS task ON task.id=graph.task_id AND task.state='running'
 		JOIN runs AS run ON run.id=graph.run_id AND run.task_id=graph.task_id AND run.state IN ('starting','running')
-		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.requirement_revision=? AND graph.state='planning'`,
-		graphID, taskID, runID, repositoryRevision, requirementRevision).Scan(&encoded, &current)
+		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.requirement_revision=? AND graph.state IN ('planning','awaiting-final-review')`,
+		graphID, taskID, runID, repositoryRevision, requirementRevision).Scan(&encoded, &current, &graphState)
 	if err != nil {
 		return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: %w", ErrConflict)
 	}
@@ -481,6 +522,7 @@ func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Contex
 		coalesce(event_redacted,''), coalesce(usage_redacted_json,''), coalesce(decode_result,''),
 		coalesce(semantic_result,''), coalesce(rejection_redacted,''), accepted_revision, turn_source, coalesce(derivation_rule_id,''), coalesce(derivation_rule_version,'')
 		FROM planning_phase_turns WHERE graph_id=? AND (predecessor_revision=? OR accepted_revision=?)
+		AND (state<>'rejected' OR reply_sha256 IS NOT NULL)
 		ORDER BY updated_at_unix_micros DESC, id DESC LIMIT 1`, graphID, current, current).Scan(
 		&turn.ID, &turn.GraphID, &turn.PredecessorRevision, &turn.Phase, &turn.Subject, &turn.State, &turn.DispatchKey, &turn.RepairReviewID,
 		&turn.ModelIdentifier, &turn.ProducerProvider, &turn.ProducerLineage, &turn.ProducerRank, &turn.ModelEffort, &turn.RouteBasisRedacted, &turn.ProviderPromptSHA256, &turn.ProviderPromptRedacted,
@@ -491,6 +533,16 @@ func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Contex
 	}
 	if acceptedRevision != nil {
 		turn.AcceptedRevision = uint64(*acceptedRevision)
+	}
+	// AcceptPlanningPhase deliberately moves a complete execution frontier to
+	// awaiting-final-review before the independent reviewer is dispatched. The
+	// recovery loader is also the in-run dispatcher boundary, so excluding that
+	// state made the final review unreachable and paused every completed plan.
+	// Admit only the exact accepted execution turn; every other phase/state in
+	// this graph state remains a conflict.
+	if graphState == "awaiting-final-review" &&
+		(turn.Phase != planning.PhaseExecution || turn.State != "accepted" || turn.AcceptedRevision != current) {
+		return RecoverablePlanningTurn{}, fmt.Errorf("load recoverable planning turn: invalid final-review frontier: %w", ErrConflict)
 	}
 	var state PlanningRecoveryState
 	attempt := uint32(1)
@@ -508,7 +560,7 @@ func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Contex
 		state = PlanningRecoveryDispatchedUnsafe
 	case "rejected":
 		var attempts uint32
-		if err := repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns WHERE graph_id=? AND predecessor_revision=? AND phase=? AND state='rejected'`, graphID, current, turn.Phase).Scan(&attempts); err != nil {
+		if err := repositories.database.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_phase_turns WHERE graph_id=? AND predecessor_revision=? AND phase=? AND state='rejected' AND reply_sha256 IS NOT NULL`, graphID, current, turn.Phase).Scan(&attempts); err != nil {
 			return RecoverablePlanningTurn{}, err
 		}
 		if attempts >= planningRejectedRetryBudget {
@@ -532,8 +584,11 @@ func (repositories *Repositories) LoadRecoverablePlanningTurn(ctx context.Contex
 // before the run is durably paused for operator direction.
 const planningRejectedRetryBudget = 8
 
-// LoadBlockedPlanningRepair returns only a sealed, complete hostile finding
-// set. An unsealed review is indistinguishable from a reviewer still writing
+// LoadBlockedPlanningRepair returns the sealed, unresolved blocking findings
+// for the complete same-phase repair chain. A repair must retain earlier
+// invariants as well as close the newest finding; otherwise whole-artifact
+// regeneration can alternate between two individually valid corrections.
+// An unsealed review is indistinguishable from a reviewer still writing
 // findings and therefore cannot authorize provider work.
 func (repositories *Repositories) LoadBlockedPlanningRepair(ctx context.Context, graphID string,
 	taskID domain.TaskID, runID domain.RunID, repositoryRevision string, requirementRevision uint64) (BlockedPlanningRepair, error) {
@@ -558,10 +613,20 @@ func (repositories *Repositories) LoadBlockedPlanningRepair(ctx context.Context,
 	if json.Unmarshal([]byte(encoded), &graph) != nil || graph.Revision != current || graph.Validate() != nil {
 		return BlockedPlanningRepair{}, errors.New("load blocked planning repair: retained frontier is corrupt")
 	}
-	rows, err := repositories.database.sql.QueryContext(ctx, `SELECT id, graph_id, frontier_revision,
-		phase_turn_id, phase_review_id, finding_id, severity, artifact_span_redacted,
-		invariant_redacted, counterexample_redacted, regression_redacted, disposition, blocks_successors
-		FROM planning_hostile_reviews WHERE phase_review_id=? ORDER BY id`, reviewID)
+	rows, err := repositories.database.sql.QueryContext(ctx, `SELECT finding.id, finding.graph_id, finding.frontier_revision,
+		finding.phase_turn_id, finding.phase_review_id, finding.finding_id, finding.severity, finding.artifact_span_redacted,
+		finding.invariant_redacted, finding.counterexample_redacted, finding.regression_redacted, finding.disposition, finding.blocks_successors
+		FROM planning_hostile_reviews AS finding
+		JOIN planning_phase_reviews AS prior_review
+		  ON prior_review.id=finding.phase_review_id AND prior_review.graph_id=finding.graph_id
+		JOIN planning_phase_review_seals AS prior_seal ON prior_seal.review_id=prior_review.id
+		JOIN planning_phase_turns AS prior_turn
+		  ON prior_turn.id=prior_review.phase_turn_id AND prior_turn.graph_id=finding.graph_id
+		WHERE finding.graph_id=? AND prior_turn.phase=? AND prior_review.frontier_revision<=?
+		  AND finding.disposition='confirmed' AND finding.blocks_successors=1
+		  AND NOT EXISTS (SELECT 1 FROM planning_hostile_review_resolutions AS resolution
+		                  WHERE resolution.review_id=finding.id)
+		ORDER BY prior_review.frontier_revision, finding.id`, graphID, phaseText, current)
 	if err != nil {
 		return BlockedPlanningRepair{}, err
 	}
@@ -661,11 +726,49 @@ func (repositories *Repositories) LoadSealedVerificationExecutionResume(ctx cont
 	if json.Unmarshal([]byte(encoded), &graph) != nil || graph.Revision != current || graph.Validate() != nil {
 		return planning.Graph{}, errors.New("sealed verification frontier is corrupt")
 	}
+	if err := validateSealedVerificationExecutionFrontier(graph); err != nil {
+		return planning.Graph{}, fmt.Errorf("load sealed verification execution resume: %w: %w", err, ErrConflict)
+	}
 	phase, _, ok := graph.NextRequiredWork()
 	if !ok || phase != planning.PhaseExecution {
 		return planning.Graph{}, fmt.Errorf("sealed verification frontier does not require execution: %w", ErrConflict)
 	}
 	return graph, nil
+}
+
+func validateSealedVerificationExecutionFrontier(graph planning.Graph) error {
+	nodes := make(map[string]planning.Node, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		nodes[node.ID] = node
+	}
+	acceptance, independent, active := false, false, 0
+	for _, obligation := range graph.Obligations {
+		if obligation.State != planning.ObligationActive {
+			continue
+		}
+		active++
+		oracle, ok := nodes[obligation.OracleProvenanceID]
+		if obligation.OracleProvenanceID == "" || !ok || oracle.Kind != planning.NodeVerification ||
+			oracle.Authority != planning.AuthorityCoordinator || oracle.Verification == nil ||
+			oracle.Verification.SchemaVersion != 4 || !slices.Contains(oracle.InputObligationIDs, obligation.ID) ||
+			!slices.ContainsFunc(graph.Edges, func(edge planning.Edge) bool {
+				return edge.From == obligation.SourceNodeID && edge.To == oracle.ID && edge.Kind == planning.EdgeVerifiedBy
+			}) {
+			return fmt.Errorf("active obligation %q lacks sealed verification authority", obligation.ID)
+		}
+		switch oracle.Verification.OracleClass {
+		case planning.OracleAcceptance:
+			acceptance = true
+		case planning.OracleIndependentReview:
+			independent = true
+		default:
+			return fmt.Errorf("active obligation %q uses untrusted oracle class %q", obligation.ID, oracle.Verification.OracleClass)
+		}
+	}
+	if active == 0 || !acceptance || !independent {
+		return errors.New("verification frontier lacks composed acceptance and independent-review authority")
+	}
+	return nil
 }
 
 func (repositories *Repositories) CreatePlanningGraph(
@@ -813,6 +916,28 @@ func (repositories *Repositories) RecordPlanningPhaseDispatch(
 			                    WHERE review.phase_review_id = phase_review.id
 			                      AND review.disposition = 'confirmed' AND review.blocks_successors = 1)
 			    ))
+			    OR
+			    (? IS NOT NULL AND ? IS NOT NULL AND EXISTS (
+			      SELECT 1 FROM repair_epoch_reviews AS epoch_review
+			      JOIN repair_epochs AS epoch ON epoch.id = epoch_review.epoch_id
+			      JOIN repair_epoch_review_payloads AS payload ON payload.review_id = epoch_review.id
+			      JOIN repair_batches AS batch ON batch.epoch_id = epoch.id
+			        AND batch.source_review_id = epoch_review.id
+			        AND batch.base_candidate_sha256 = epoch_review.candidate_sha256
+			      JOIN repair_groups AS repair_group ON repair_group.id = ?
+			        AND repair_group.epoch_id = epoch.id
+			        AND repair_group.current_attempt_id = ?
+			        AND repair_group.base_candidate_sha256 = epoch_review.candidate_sha256
+			      JOIN repair_group_attempts AS repair_attempt ON repair_attempt.id = ?
+			        AND repair_attempt.group_id = repair_group.id
+			      WHERE epoch_review.id = ? AND epoch_review.status = 'blocked' AND epoch_review.sealed = 1
+			        AND epoch.id = ? AND epoch.graph_id = graph.id
+			        AND epoch.frontier_revision = graph.current_revision
+			        AND epoch.state IN ('epoch-open','patching','integrating','reviewing')
+			        AND repair_group.state = 'running'
+			        AND repair_attempt.state IN ('running','result-persisted')
+			        AND json_extract(payload.payload_redacted_json, '$.phase') = ?
+			    ))
 			  )
 		)`,
 			input.ID, input.GraphID, input.PredecessorRevision, input.Phase,
@@ -827,7 +952,9 @@ func (repositories *Repositories) RecordPlanningPhaseDispatch(
 			nullablePlanningString(input.RepairReviewID), input.GraphID, input.PredecessorRevision,
 			input.GraphID, input.PredecessorRevision,
 			nullablePlanningString(input.RepairReviewID), input.RepairReviewID, input.GraphID,
-			input.PredecessorRevision, input.Phase)
+			input.PredecessorRevision, input.Phase,
+			nullablePlanningString(input.RepairReviewID), nullableDomainString(input.RepairEpochID), nullableDomainString(input.RepairGroupID),
+			nullableDomainString(input.RepairAttemptID), nullableDomainString(input.RepairAttemptID), input.RepairReviewID, nullableDomainString(input.RepairEpochID), input.Phase)
 		if err != nil {
 			return repositoryWriteError("record planning phase dispatch", err)
 		}
@@ -1053,6 +1180,28 @@ func (repositories *Repositories) RejectPlanningPhase(
 		}
 		return nil
 	})
+}
+
+// AbandonPlanningPhaseDispatch records that a process lost ownership of a
+// provider call before any response was retained. It never accepts or invents
+// model output; it only closes the exact dispatched turn so its owning repair
+// attempt can be failed and safely retried by the durable scheduler.
+func (repositories *Repositories) AbandonPlanningPhaseDispatch(ctx context.Context, input RejectPlanningPhase) error {
+	if repositories == nil || repositories.database == nil {
+		return errors.New("abandon planning phase dispatch: repository is unavailable")
+	}
+	if cleanStorageID(input.ID) == "" || strings.TrimSpace(input.ReasonRedacted) == "" || len(input.ReasonRedacted) > 8192 {
+		return errors.New("abandon planning phase dispatch: evidence is invalid")
+	}
+	_, micros := repositories.timestamp()
+	result, err := repositories.database.sql.ExecContext(ctx, `UPDATE planning_phase_turns SET state='rejected', rejection_redacted=?, updated_at_unix_micros=? WHERE id=? AND state='dispatched' AND reply_sha256 IS NULL`, input.ReasonRedacted, micros, input.ID)
+	if err != nil {
+		return repositoryWriteError("abandon planning phase dispatch", err)
+	}
+	if changed, _ := result.RowsAffected(); changed != 1 {
+		return fmt.Errorf("abandon planning phase dispatch: %w", ErrConflict)
+	}
+	return nil
 }
 
 func (repositories *Repositories) recordUnsealedPlanningHostileReviewForLegacyTest(
@@ -1439,6 +1588,10 @@ func validatePlanningDispatch(input RecordPlanningPhaseDispatch) error {
 	if input.RepairReviewID != "" && cleanStorageID(input.RepairReviewID) == "" {
 		return errors.New("record planning phase dispatch: repair review is invalid")
 	}
+	canonicalRepairIDs := !input.RepairEpochID.IsZero() || !input.RepairGroupID.IsZero() || !input.RepairAttemptID.IsZero()
+	if canonicalRepairIDs && (input.RepairReviewID == "" || input.RepairEpochID.IsZero() || input.RepairGroupID.IsZero() || input.RepairAttemptID.IsZero()) {
+		return errors.New("record planning phase dispatch: canonical repair scope is incomplete")
+	}
 	if !oneOf(input.TurnSource, "provider", "coordinator-derivation") ||
 		(input.TurnSource == "coordinator-derivation") != (cleanStorageID(input.DerivationRuleID) != "" && cleanStorageID(input.DerivationRuleVersion) != "") {
 		return errors.New("record planning phase dispatch: source provenance is invalid")
@@ -1490,4 +1643,11 @@ func nullablePlanningString(value string) any {
 		return nil
 	}
 	return value
+}
+
+func nullableDomainString(value fmt.Stringer) any {
+	if value.String() == "" {
+		return nil
+	}
+	return value.String()
 }

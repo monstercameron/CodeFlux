@@ -3,6 +3,7 @@ package codexmodel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,15 @@ import (
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/providers"
 )
+
+func TestCodexFailureCauseSeparatesInvalidSchemaFromTransientTransport(t *testing.T) {
+	if err := codexFailureCause(`{"type":"invalid_request_error","code":"invalid_json_schema"}`); !errors.Is(err, providers.ErrInvalidRequest) {
+		t.Fatalf("invalid schema classified as %v", err)
+	}
+	if err := codexFailureCause("server error 500 while processing request"); !errors.Is(err, providers.ErrTransport) {
+		t.Fatalf("transient provider failure classified as %v", err)
+	}
+}
 
 func TestCancelledCodexTurnDoesNotWaitForDescendantHeldPipes(t *testing.T) {
 	if runtime.GOOS != "windows" {

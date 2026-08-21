@@ -1,0 +1,319 @@
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/planning"
+	"codeflux.dev/codeflux/internal/repair"
+	"codeflux.dev/codeflux/internal/storage"
+)
+
+type stagedPlanningRepairPatch struct {
+	Proposal      domain.PatchProposal
+	Revision      domain.CanonicalRepairRevision
+	GateIDs       [5]string
+	Candidate     planning.Graph
+	CandidateJSON string
+}
+
+// planningRepairObservedSurfaces combines the durable mutation lease with the
+// hostile reviewer's exact artifact routing. The durable surfaces remain the
+// coarse concurrency/lease boundary; routed artifact IDs only narrow the
+// current group's semantic write authority inside that boundary.
+func planningRepairObservedSurfaces(binding planningRepairDispatchBinding) []repair.Surface {
+	result := append([]repair.Surface(nil), binding.ScheduledSurfaces...)
+	seen := make(map[string]bool, len(result)+len(binding.AuthorizedArtifactIDs))
+	for _, surface := range result {
+		seen[surface.Name] = true
+	}
+	for _, artifactID := range binding.AuthorizedArtifactIDs {
+		artifactID = strings.TrimSpace(artifactID)
+		if artifactID == "" || seen[artifactID] {
+			continue
+		}
+		seen[artifactID] = true
+		result = append(result, repair.Surface{Kind: repair.SurfaceInvariant, Name: artifactID})
+	}
+	slices.SortFunc(result, func(a, b repair.Surface) int { return strings.Compare(a.Key(), b.Key()) })
+	return result
+}
+
+// StagePatch is the host-owned local repair transaction protocol. It admits a
+// model result only after the exact base, topology and observed write set have
+// been mechanically checked; retains the immutable candidate; records L0-L4;
+// provisionally closes exactly the group's findings; and atomically consumes
+// the attempt while completing the group. It never mutates planning_frontier.
+func (manager transactionalPlanningRepairManager) StagePatch(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	binding planningRepairDispatchBinding,
+	turnID string,
+	phase planning.PhaseKind,
+	resultSHA256 string,
+	proposed planning.Graph,
+) (stagedPlanningRepairPatch, error) {
+	if manager.repositories == nil || projectID.IsZero() || binding.EpochID.IsZero() || binding.GroupID.IsZero() ||
+		binding.AttemptID.IsZero() || binding.LeaseID.IsZero() || binding.BaseRevisionID.IsZero() || turnID == "" ||
+		!isCanonicalSHA256(resultSHA256) {
+		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch: incomplete dispatch binding")
+	}
+	if err := planning.ValidateTransition(binding.BaseGraph, proposed, phase); err != nil {
+		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch transition: %w", err)
+	}
+	observed, err := observePlanningRepairScope(binding.BaseGraph, proposed, planningRepairObservedSurfaces(binding))
+	if err != nil {
+		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch scope: %w", err)
+	}
+	candidateJSON, err := proposed.CanonicalJSON()
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	candidateHash := planningHash(string(candidateJSON))
+	if candidateHash == binding.BaseCandidateHash {
+		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch: candidate did not change its exact base")
+	}
+	resultHash, _ := domain.ParseContentHash(resultSHA256)
+	if err := manager.repositories.RecordRepairAttemptResult(ctx, projectID, binding.AttemptID, resultHash); err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	proposalID, err := domain.NewPatchProposalID()
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	observedHash, _ := domain.ParseContentHash(observed.Hash)
+	proposal, err := manager.repositories.RecordOrLoadCanonicalPatchProposal(ctx, storage.CanonicalPatchProposal{
+		ProjectID: projectID, GroupID: binding.GroupID, AttemptID: binding.AttemptID,
+		Proposal: domain.PatchProposal{
+			ID: proposalID, EpochID: binding.EpochID, BaseHash: binding.BaseCandidateHash,
+			FindingIDs:        append([]domain.FindingID(nil), binding.FindingIDs...),
+			PredictedReadHash: binding.ScheduledReadHash, PredictedWriteHash: binding.ScheduledWriteHash,
+			PatchHash: planningHash(binding.BaseCandidateHash.String() + "\x00" + candidateHash.String()),
+			TestsHash: planningHash("planning-host-l0-l4-v1"), AssumptionsHash: planningHash("[]"),
+			ProvenanceHash: planningHash("planning-repair-patch\x00" + turnID + "\x00" + resultSHA256),
+			Outcome:        domain.PatchOutcomeApplied,
+		},
+		ScheduledReadHash: binding.ScheduledReadHash, ScheduledWriteHash: binding.ScheduledWriteHash,
+		ObservedReadHash: binding.ScheduledReadHash, ObservedWriteHash: observedHash,
+		ScopeAccepted: true, TopologyAccepted: true, OracleMutationAttempted: false,
+	})
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	revisionID, err := domain.NewStagedRevisionID()
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	epoch, err := manager.repositories.LoadCanonicalRepairEpochByID(ctx, projectID, binding.EpochID)
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	revision, err := manager.repositories.RecordOrLoadCanonicalRepairRevision(ctx, projectID, domain.CanonicalRepairRevision{
+		ID: revisionID, EpochID: binding.EpochID, RootHash: epoch.Epoch.ExpectedFrontierHash,
+		ParentHash: binding.BaseCandidateHash, CandidateHash: candidateHash,
+		ParentRevisionID: &binding.BaseRevisionID, OriginGroupID: &binding.GroupID, OriginAttemptID: &binding.AttemptID,
+		PatchProposalID: &proposal.ID, Kind: domain.StagedRevisionPatch,
+		ProvenanceHash: planningHash("planning-repair-revision\x00" + turnID + "\x00" + candidateHash.String()),
+	})
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	if err := manager.repositories.RecordPlanningCandidatePayload(ctx, storage.PlanningCandidatePayload{
+		ProjectID: projectID, StagedRevisionID: revision.ID, ContentHash: candidateHash,
+		GraphRedactedJSON: string(candidateJSON), ProvenanceHash: revision.ProvenanceHash,
+	}); err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	if err := manager.repositories.AttachOrLoadRepairPlanningTurnOutput(ctx, projectID, turnID, revision.ID, canonicalPlanningRepairTurnProvenance(binding, turnID)); err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	state, err := manager.repairGroupState(ctx, projectID, binding.EpochID, binding.GroupID)
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	evidence := planningHash("planning-repair-local-validation\x00" + revision.ID.String() + "\x00" + candidateHash.String())
+	if state == domain.RepairGroupRunning {
+		if err := manager.repositories.TransitionRepairGroup(ctx, projectID, binding.GroupID, state, domain.RepairGroupPatched, evidence); err != nil {
+			return stagedPlanningRepairPatch{}, err
+		}
+		state = domain.RepairGroupPatched
+	}
+	if state == domain.RepairGroupPatched {
+		if err := manager.repositories.TransitionRepairGroup(ctx, projectID, binding.GroupID, state, domain.RepairGroupValidating, evidence); err != nil {
+			return stagedPlanningRepairPatch{}, err
+		}
+		state = domain.RepairGroupValidating
+	}
+	if state != domain.RepairGroupValidating && state != domain.RepairGroupComplete {
+		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch: group state %s cannot finish L0-L4", state)
+	}
+	environment := planningHash("planning-repair-host-validation-v1")
+	gateEvidence := [5]domain.ContentHash{
+		planningHash("canonical-payload\x00" + candidateHash.String()),
+		planningHash("observed-scope\x00" + observed.Hash),
+		planningHash("planning-transition\x00" + string(phase) + "\x00" + binding.BaseCandidateHash.String() + "\x00" + candidateHash.String()),
+		planningHash("authenticated-turn\x00" + turnID + "\x00" + resultSHA256),
+		planningHash("preserved-unscheduled-and-oracles\x00" + observed.Hash + "\x00" + binding.ForbiddenWriteHash.String()),
+	}
+	var gateIDs [5]string
+	for level := range gateIDs {
+		gateIDs[level] = "canonical-planning-gate-" + textSHA(binding.EpochID.String() + "\x00" + binding.GroupID.String() + "\x00" + binding.AttemptID.String() + "\x00" + fmt.Sprint(level) + "\x00" + candidateHash.String())[:24]
+		if err := manager.repositories.RecordCanonicalGateResult(ctx, storage.CanonicalGateResult{
+			RepairGateResult: storage.RepairGateResult{ID: gateIDs[level], ProjectID: projectID, EpochID: binding.EpochID, CandidateHash: candidateHash, Level: uint8(level), GateKeyHash: planningHash(fmt.Sprintf("planning-L%d-v1", level)), ResultHash: gateEvidence[level], Passed: true},
+			GroupID:          &binding.GroupID, AttemptID: &binding.AttemptID,
+			Binding: domain.RepairGateBinding{CandidateHash: candidateHash, AuthorityManifestHash: binding.AuthorityHash, OracleManifestHash: binding.OracleHash, EnvironmentHash: environment, ResultHash: gateEvidence[level]},
+		}); err != nil {
+			return stagedPlanningRepairPatch{}, err
+		}
+	}
+	if err := manager.repositories.StageCloseCanonicalFindings(ctx, projectID, binding.EpochID, binding.GroupID, proposal.ID, gateIDs[4], binding.FindingIDs, gateEvidence[4]); err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	if err := manager.repositories.CompleteRepairGroupAttempt(ctx, storage.CompleteRepairGroupAttempt{
+		ProjectID: projectID, GroupID: binding.GroupID, AttemptID: binding.AttemptID,
+		PatchRevisionID: revision.ID, GateResultIDs: gateIDs, EvidenceHash: evidence,
+	}); err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	lease, err := manager.repositories.LoadRepairMutationLeaseByAttempt(ctx, projectID, binding.AttemptID)
+	if err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	if !lease.Released {
+		if err := manager.repositories.ReleaseRepairMutationLease(ctx, projectID, lease.Lease.ID); err != nil {
+			return stagedPlanningRepairPatch{}, err
+		}
+	}
+	if err := manager.rebaseCompletedPlanningRepairSuccessors(ctx, projectID, binding.EpochID); err != nil {
+		return stagedPlanningRepairPatch{}, err
+	}
+	return stagedPlanningRepairPatch{Proposal: proposal, Revision: revision, GateIDs: gateIDs, Candidate: proposed, CandidateJSON: string(candidateJSON)}, nil
+}
+
+func (manager transactionalPlanningRepairManager) rebaseCompletedPlanningRepairSuccessors(ctx context.Context, projectID domain.ProjectID, epochID domain.RepairEpochID) error {
+	// Compatibility for retained batches created while sequential execution was
+	// only an in-memory policy: if a multi-group batch has no durable topology,
+	// append the exact ordinal chain before attempting successor rebases.
+	batches, err := manager.repositories.ListRepairBatches(ctx, projectID, epochID)
+	if err != nil {
+		return err
+	}
+	existing, err := manager.repositories.ListRepairGroupDependencies(ctx, projectID, epochID)
+	if err != nil {
+		return err
+	}
+	for _, batch := range batches {
+		if len(batch.Groups) < 2 {
+			continue
+		}
+		member := map[domain.RepairGroupID]bool{}
+		for _, group := range batch.Groups {
+			member[group.Group.ID] = true
+		}
+		hasTopology := false
+		for _, dependency := range existing {
+			hasTopology = hasTopology || member[dependency.PredecessorID] && member[dependency.SuccessorID]
+		}
+		if hasTopology {
+			continue
+		}
+		chain := make([]storage.RepairGroupDependency, 0, len(batch.Groups)-1)
+		for index := 1; index < len(batch.Groups); index++ {
+			predecessor, successor := batch.Groups[index-1].Group.ID, batch.Groups[index].Group.ID
+			chain = append(chain, storage.RepairGroupDependency{PredecessorID: predecessor, SuccessorID: successor, Strength: domain.DependencyStrengthHard, Relation: domain.RepairDependencyDirectional, EvidenceHash: planningHash("planning-sequential-recovery\x00" + batch.ID + "\x00" + predecessor.String() + "\x00" + successor.String())})
+		}
+		if err := manager.repositories.EnsureRepairGroupDependencies(ctx, projectID, epochID, chain); err != nil {
+			return err
+		}
+		existing = append(existing, chain...)
+	}
+	groups, err := manager.repositories.ListRepairGroups(ctx, projectID, epochID)
+	if err != nil {
+		return err
+	}
+	dependencies, err := manager.repositories.ListRepairGroupDependencies(ctx, projectID, epochID)
+	if err != nil {
+		return err
+	}
+	byID := map[domain.RepairGroupID]storage.CompiledRepairGroup{}
+	for _, group := range groups {
+		byID[group.Group.ID] = group
+	}
+	revisions, err := manager.repositories.ListCanonicalRepairRevisions(ctx, projectID, epochID)
+	if err != nil {
+		return err
+	}
+	patchByGroup := map[domain.RepairGroupID]domain.CanonicalRepairRevision{}
+	for _, revision := range revisions {
+		if revision.Kind == domain.StagedRevisionPatch && revision.OriginGroupID != nil {
+			patchByGroup[*revision.OriginGroupID] = revision
+		}
+	}
+	for _, dependency := range dependencies {
+		predecessor, successor := byID[dependency.PredecessorID], byID[dependency.SuccessorID]
+		if dependency.Strength != domain.DependencyStrengthHard || predecessor.Group.State != domain.RepairGroupComplete || successor.Group.State == domain.RepairGroupComplete {
+			continue
+		}
+		patch, ok := patchByGroup[predecessor.Group.ID]
+		if !ok {
+			return errors.New("rebase planning repair successor: completed predecessor has no patch")
+		}
+		if successor.BaseRevisionID == patch.ID || successor.Group.BaseCandidateHash == patch.CandidateHash {
+			continue
+		}
+		payload, err := manager.repositories.LoadPlanningCandidatePayload(ctx, projectID, patch.ID)
+		if err != nil || payload.ContentHash != patch.CandidateHash {
+			return fmt.Errorf("rebase planning repair successor payload: %w", err)
+		}
+		integrationID, err := domain.NewStagedRevisionID()
+		if err != nil {
+			return err
+		}
+		provenance := planningHash("planning-sequential-group-integration\x00" + epochID.String() + "\x00" + patch.ID.String())
+		integration, err := manager.repositories.RecordOrLoadCanonicalRepairRevision(ctx, projectID, domain.CanonicalRepairRevision{
+			ID: integrationID, EpochID: epochID, RootHash: patch.RootHash, ParentHash: patch.CandidateHash,
+			CandidateHash: patch.CandidateHash, ParentRevisionID: &patch.ID, Kind: domain.StagedRevisionIntegration, ProvenanceHash: provenance,
+		})
+		if err != nil {
+			return err
+		}
+		if err := manager.repositories.RecordPlanningCandidatePayload(ctx, storage.PlanningCandidatePayload{ProjectID: projectID, StagedRevisionID: integration.ID, ContentHash: patch.CandidateHash, GraphRedactedJSON: payload.GraphRedactedJSON, ProvenanceHash: provenance}); err != nil {
+			return err
+		}
+		integrationRecordID, err := domain.NewRepairIntegrationID()
+		if err != nil {
+			return err
+		}
+		ordering := planningHash(patch.ID.String())
+		if _, err := manager.repositories.RecordOrLoadRepairIntegration(ctx, projectID, domain.RepairIntegration{ID: integrationRecordID, EpochID: epochID, OutputRevisionID: integration.ID, InputRevisionIDs: []domain.StagedRevisionID{patch.ID}, OrderingHash: ordering, ProvenanceHash: planningHash("planning-sequential-group-order\x00" + ordering.String())}); err != nil {
+			return err
+		}
+		if successor.Group.CurrentAttemptID != nil && successor.Group.State == domain.RepairGroupRunning {
+			evidence := planningHash("planning-successor-stale-base\x00" + successor.Group.ID.String() + "\x00" + successor.Group.CurrentAttemptID.String())
+			if err := manager.repositories.FailRepairGroupAttempt(ctx, projectID, successor.Group.ID, *successor.Group.CurrentAttemptID, domain.RepairFailurePatchStale, evidence); err != nil {
+				return err
+			}
+		}
+		if err := manager.repositories.RebasePendingRepairGroup(ctx, projectID, successor.Group.ID, successor.Group.BaseCandidateHash, integration.ID, provenance); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (manager transactionalPlanningRepairManager) repairGroupState(ctx context.Context, projectID domain.ProjectID, epochID domain.RepairEpochID, groupID domain.RepairGroupID) (domain.RepairGroupState, error) {
+	groups, err := manager.repositories.ListRepairGroups(ctx, projectID, epochID)
+	if err != nil {
+		return "", err
+	}
+	for _, group := range groups {
+		if group.Group.ID == groupID {
+			return group.Group.State, nil
+		}
+	}
+	return "", storage.ErrNotFound
+}

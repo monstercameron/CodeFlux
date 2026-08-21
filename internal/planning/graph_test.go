@@ -126,6 +126,101 @@ func TestZeroInputAcceptanceRequiresAnExactZeroInputCLI(t *testing.T) {
 	}
 }
 
+func TestEmptyInventorySurfaceDiagnosticRejectsInternalPlaceholder(t *testing.T) {
+	specification := validZeroInputCLIInventory()
+	specification.Surfaces[0].Outputs = nil
+	specification.AcceptanceVectors = nil
+	if validInterfaceSpecification(specification) {
+		t.Fatal("empty internal placeholder surface was accepted")
+	}
+	defect := interfaceSpecificationDefect(specification)
+	if !strings.Contains(defect, `surface "if-cli" declares no externally observable`) || !strings.Contains(defect, "remove") {
+		t.Fatalf("empty surface received non-actionable diagnostic: %s", defect)
+	}
+}
+
+func TestInterfaceUnresolvedDiagnosticNamesInvalidFieldAndDuplicatePolicy(t *testing.T) {
+	specification := validZeroInputCLIInventory()
+	specification.Surfaces[0].Unresolved = []InterfaceUnresolved{
+		{ID: "unresolved-first", ScopeID: "if-cli", PolicyKind: "other", Field: "encoding", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
+		{ID: "unresolved-second", ScopeID: "if-cli", PolicyKind: "other", Field: "framing", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
+	}
+	defect := interfaceSpecificationDefect(specification)
+	for _, want := range []string{`unresolved entry "unresolved-second"`, `policy_kind "other"`, `scope_id "if-cli"`, "must be unique"} {
+		if !strings.Contains(defect, want) {
+			t.Fatalf("duplicate unresolved diagnostic %q omitted %q", defect, want)
+		}
+	}
+
+	specification.Surfaces[0].Unresolved[1].ScopeID = "out-result"
+	specification.Surfaces[0].Unresolved[1].PolicyKind = "missing_policy"
+	defect = interfaceSpecificationDefect(specification)
+	if !strings.Contains(defect, `unresolved entry "unresolved-second" has unsupported policy_kind "missing_policy"`) {
+		t.Fatalf("invalid policy diagnostic was not actionable: %s", defect)
+	}
+}
+
+func TestInterfaceOutputDiagnosticNamesInvalidTypedEnum(t *testing.T) {
+	specification := validZeroInputCLIInventory()
+	specification.Surfaces[0].Outputs[0].Domain = "session cookie"
+	defect := interfaceSpecificationDefect(specification)
+	for _, want := range []string{`output "` + specification.Surfaces[0].Outputs[0].ID + `"`, `unsupported domain "session cookie"`, "opaque-string", "other"} {
+		if !strings.Contains(defect, want) {
+			t.Fatalf("invalid output-domain diagnostic %q omitted %q", defect, want)
+		}
+	}
+
+	specification.Surfaces[0].Outputs[0].Domain = DomainOpaqueString
+	specification.Surfaces[0].Outputs[0].Cardinality = "exactly one"
+	defect = interfaceSpecificationDefect(specification)
+	if !strings.Contains(defect, `unsupported cardinality "exactly one"`) || !strings.Contains(defect, "required-one") {
+		t.Fatalf("invalid output-cardinality diagnostic was not actionable: %s", defect)
+	}
+}
+
+func TestInterfaceOutputDiagnosticNamesPolicyTerminatorAndEvidenceDefects(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*InterfaceOutput)
+		want   string
+	}{
+		{"additional output policy", func(output *InterfaceOutput) { output.AdditionalOutputPolicy = "maybe" }, `unsupported additional_output_policy "maybe"`},
+		{"terminator policy", func(output *InterfaceOutput) { output.TerminatorPolicy = "line-ish" }, `unsupported terminator_policy "line-ish"`},
+		{"missing evidence", func(output *InterfaceOutput) { output.EvidenceIDs = nil }, "has no evidence"},
+		{"duplicate evidence", func(output *InterfaceOutput) { output.EvidenceIDs = append(output.EvidenceIDs, output.EvidenceIDs[0]) }, "repeats an evidence id"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			specification := validZeroInputCLIInventory()
+			test.mutate(&specification.Surfaces[0].Outputs[0])
+			defect := interfaceSpecificationDefect(specification)
+			if !strings.Contains(defect, test.want) {
+				t.Fatalf("output diagnostic %q omitted %q", defect, test.want)
+			}
+		})
+	}
+}
+
+func TestVerificationRequirementAssertionDiagnosticNamesMissingObligations(t *testing.T) {
+	assertions := []VerificationRequirementAssertion{{
+		ID: "verify-storage", Kind: "persistence", Statement: "state persists", TestMethod: "restart the process",
+		ObligationIDs: []string{"architecture-obligation-program", "interface-obligation-inventory"},
+		ArtifactIDs:   []string{"component-storage"},
+	}}
+	defect := verificationRequirementAssertionsDefect(
+		assertions,
+		[]string{"architecture-obligation-program", "behavior-obligation-program", "interface-obligation-inventory", "semantics-obligation-program"},
+		map[string]bool{"architecture-obligation-program": true, "behavior-obligation-program": true, "interface-obligation-inventory": true, "semantics-obligation-program": true},
+		map[string]bool{"component-storage": true},
+		true,
+	)
+	for _, want := range []string{"missing=[behavior-obligation-program semantics-obligation-program]", "extra=[]"} {
+		if !strings.Contains(defect, want) {
+			t.Fatalf("verification assertion diagnostic %q omitted %q", defect, want)
+		}
+	}
+}
+
 func validStdinInventory() InterfaceSpecification {
 	return InterfaceSpecification{ID: "inventory", Kind: "inventory",
 		EvidenceRecords: []InterfaceEvidence{{ID: "e-1", Fragment: "first line then records separated by a space", Start: 0, End: 44}},
@@ -163,6 +258,9 @@ func TestStdinGrammarRejectsStructuralBypasses(t *testing.T) {
 			test.mutate(&spec)
 			if validInterfaceSpecification(spec) {
 				t.Fatal("invalid stdin grammar accepted")
+			}
+			if defect := interfaceSpecificationDefect(spec); strings.Contains(defect, "structurally invalid") {
+				t.Fatalf("invalid stdin atom received fallback diagnostic: %s", defect)
 			}
 		})
 	}
@@ -357,6 +455,13 @@ func TestPlanningExpansionIsContentAddressedAndBounded(t *testing.T) {
 	graph.Profile.PhaseNodeBudget = 1
 	if err := graph.Validate(); err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Fatalf("phase budget error = %v", err)
+	}
+}
+
+func TestLivePlanningNodeCountExcludesTerminalRepairHistory(t *testing.T) {
+	nodes := []Node{{State: NodeAccepted}, {State: NodeProposed}, {State: NodeInvalidated}, {State: NodeConflicting}}
+	if got := livePlanningNodeCount(nodes); got != 2 {
+		t.Fatalf("live node count=%d, want 2", got)
 	}
 }
 

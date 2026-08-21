@@ -101,6 +101,12 @@ func (graph Graph) CanonicalJSON() ([]byte, error) {
 				copy.Assertions[assertionIndex].DependencyRelationIDs = sortedCopy(copy.Assertions[assertionIndex].DependencyRelationIDs)
 			}
 			slices.SortFunc(copy.Assertions, func(a, b VerificationAssertion) int { return strings.Compare(a.ID, b.ID) })
+			copy.RequirementAssertions = append([]VerificationRequirementAssertion(nil), copy.RequirementAssertions...)
+			for assertionIndex := range copy.RequirementAssertions {
+				copy.RequirementAssertions[assertionIndex].ObligationIDs = sortedCopy(copy.RequirementAssertions[assertionIndex].ObligationIDs)
+				copy.RequirementAssertions[assertionIndex].ArtifactIDs = sortedCopy(copy.RequirementAssertions[assertionIndex].ArtifactIDs)
+			}
+			slices.SortFunc(copy.RequirementAssertions, func(a, b VerificationRequirementAssertion) int { return strings.Compare(a.ID, b.ID) })
 			copy.ChoiceAssertions = append([]VerificationChoiceAssertion(nil), copy.ChoiceAssertions...)
 			slices.SortFunc(copy.ChoiceAssertions, func(a, b VerificationChoiceAssertion) int { return strings.Compare(a.ID, b.ID) })
 			canonical.Nodes[index].Verification = &copy

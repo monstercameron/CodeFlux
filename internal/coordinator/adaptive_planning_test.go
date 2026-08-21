@@ -14,6 +14,7 @@ import (
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/providers"
+	"codeflux.dev/codeflux/internal/repair"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/transport"
 )
@@ -25,13 +26,128 @@ func TestInterfacePhasePromptIsNarrowAndRungAgnostic(t *testing.T) {
 			t.Fatalf("interface instruction contains rung/implementation detail %q", prohibited)
 		}
 	}
-	for _, boundary := range []string{"Do not design algorithms", "files", "implementation steps"} {
+	for _, boundary := range []string{"Do not design algorithms", "files", "implementation steps", "never splice the clause prefix to one later list member"} {
 		if !strings.Contains(instruction, boundary) {
 			t.Fatalf("interface instruction omits scope boundary %q", boundary)
 		}
 	}
 	if !json.Valid(interfacePhaseSchema().Schema) {
 		t.Fatal("interface phase schema is not valid JSON")
+	}
+}
+
+func TestBlockedReviewProjectionExcludesNarrativeAndRetainsBlockingEvidence(t *testing.T) {
+	projection := string(blockedReviewProjection(storage.BlockedPlanningRepair{
+		ReviewID: "review-1", Phase: planning.PhaseInterface, Subject: "interface inventory",
+		Report: "non-blocking narrative that must not direct a repair",
+		Findings: []storage.RecordPlanningHostileReview{{
+			FindingID: "finding-1", Severity: "high", Disposition: "confirmed", BlocksSuccessors: true,
+			ArtifactSpanRedacted: "login status conditions", InvariantRedacted: "one request has one outcome",
+			CounterexampleRedacted: "one request matches 401 and 403", RegressionRedacted: "assert one status",
+		}},
+	}))
+	for _, required := range []string{"Only the structured confirmed blocking findings", "finding-1", "one request has one outcome"} {
+		if !strings.Contains(projection, required) {
+			t.Fatalf("blocked review projection omitted %q: %s", required, projection)
+		}
+	}
+	if strings.Contains(projection, "non-blocking narrative") {
+		t.Fatalf("blocked review projection retained narrative report: %s", projection)
+	}
+}
+
+type recordingPlanningRepairManager struct {
+	called     int
+	projection []byte
+	err        error
+}
+
+func (manager *recordingPlanningRepairManager) BuildProjection(context.Context, planningRepairRequest) ([]byte, error) {
+	manager.called++
+	return manager.projection, manager.err
+}
+
+func TestBlockedPlanningRepairProjectionUsesConfiguredManager(t *testing.T) {
+	manager := &recordingPlanningRepairManager{projection: []byte(`{"manager":"transactional"}`)}
+	execution := &AgentExecution{planningRepairManager: manager}
+
+	projection, err := execution.blockedPlanningRepairProjection(t.Context(), agentScope{}, domain.RunID{}, storage.BlockedPlanningRepair{ReviewID: "review-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manager.called != 1 || string(projection) != `{"manager":"transactional"}` {
+		t.Fatalf("manager calls=%d projection=%s", manager.called, projection)
+	}
+}
+
+func TestTransactionalPlanningRepairManagerBatchesEveryFindingExactlyOnce(t *testing.T) {
+	manager := newTransactionalPlanningRepairManager()
+	projection, err := manager.BuildProjection(t.Context(), planningRepairRequest{Blocked: storage.BlockedPlanningRepair{
+		ReviewID: "review-9", Phase: planning.PhaseInterface, Subject: "interface inventory",
+		Graph:  planning.Graph{Revision: 4},
+		Report: "narrative must not enter repair context",
+		Findings: []storage.RecordPlanningHostileReview{
+			{FindingID: "finding-a", Severity: "high", Disposition: "confirmed", BlocksSuccessors: true, ArtifactSpanRedacted: "stdout contract", InvariantRedacted: "one final terminator", CounterexampleRedacted: "two terminators", RegressionRedacted: "assert one terminator"},
+			{FindingID: "finding-b", Severity: "high", Disposition: "confirmed", BlocksSuccessors: true, ArtifactSpanRedacted: "stdout contract", InvariantRedacted: "bounded output", CounterexampleRedacted: "unbounded output", RegressionRedacted: "assert bound"},
+			{FindingID: "finding-c", Severity: "high", Disposition: "confirmed", BlocksSuccessors: true, ArtifactSpanRedacted: "sqlite store", InvariantRedacted: "durable state", CounterexampleRedacted: "state disappears", RegressionRedacted: "restart fixture"},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Mode      string `json:"mode"`
+		Atomicity string `json:"atomicity"`
+		Groups    []struct {
+			FindingIDs []string `json:"finding_ids"`
+		} `json:"groups"`
+		ReadyGroupIDs []string `json:"ready_group_ids"`
+		ActiveGroup   *struct {
+			FindingIDs []string `json:"finding_ids"`
+		} `json:"active_group"`
+		DeferredGroupIDs  []string                 `json:"deferred_group_ids"`
+		AuthorityManifest repair.AuthorityManifest `json:"authority_manifest"`
+		Authority         string                   `json:"authority"`
+		Review            json.RawMessage          `json:"review"`
+	}
+	if err := json.Unmarshal(projection, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Mode != "transactional-repair-epoch-canonical-v1" || len(decoded.Groups) != 1 || len(decoded.ReadyGroupIDs) != 1 {
+		t.Fatalf("unexpected manager projection: %s", projection)
+	}
+	if decoded.AuthorityManifest.Hash == "" || strings.Contains(decoded.Atomicity, "whole-phase replacement") {
+		t.Fatalf("projection is not candidate/authority-bound delta repair: %s", projection)
+	}
+	if decoded.ActiveGroup == nil || len(decoded.ActiveGroup.FindingIDs) != 3 || len(decoded.DeferredGroupIDs) != 0 || !strings.Contains(decoded.Authority, "omitted candidate items") {
+		t.Fatalf("projection did not isolate one active group with preservation context: %s", projection)
+	}
+	counts := map[string]int{}
+	for _, group := range decoded.Groups {
+		for _, id := range group.FindingIDs {
+			counts[id]++
+		}
+	}
+	for _, id := range []string{"finding-a", "finding-b", "finding-c"} {
+		if counts[id] != 1 {
+			t.Fatalf("finding %s appears %d times: %s", id, counts[id], projection)
+		}
+	}
+	if strings.Contains(string(decoded.Review), "narrative must not enter repair context") {
+		t.Fatalf("manager retained narrative review: %s", projection)
+	}
+}
+
+func TestTransactionalPlanningRepairManagerFailsClosedOnMalformedFindingSet(t *testing.T) {
+	manager := newTransactionalPlanningRepairManager()
+	for _, repair := range []storage.BlockedPlanningRepair{
+		{ReviewID: "review-empty", Phase: planning.PhaseInterface},
+		{ReviewID: "review-open", Phase: planning.PhaseInterface, Findings: []storage.RecordPlanningHostileReview{{FindingID: "finding-1", Disposition: "suggested", BlocksSuccessors: true}}},
+		{ReviewID: "review-duplicate", Phase: planning.PhaseInterface, Findings: []storage.RecordPlanningHostileReview{{FindingID: "finding-1", Disposition: "confirmed", BlocksSuccessors: true}, {FindingID: "finding-1", Disposition: "confirmed", BlocksSuccessors: true}}},
+	} {
+		if _, err := manager.BuildProjection(t.Context(), planningRepairRequest{Blocked: repair}); err == nil {
+			t.Fatalf("malformed finding set for %s was accepted", repair.ReviewID)
+		}
 	}
 }
 
@@ -79,6 +195,21 @@ func TestInterfacePhaseAnswerConservesIntentIntoTypedBoundary(t *testing.T) {
 		proposed.Nodes[len(proposed.Nodes)-1].Interface.Surfaces[0].Inputs[0].Transport != planning.TransportArgv {
 		t.Fatalf("unexpected interface frontier: %+v", proposed)
 	}
+	corrected, err := applyInterfacePhaseAnswer(proposed, interfacePhaseAnswer{
+		Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli",
+			Inputs: []interfaceInputAnswer{{ID: "in-value", Name: "value", Transport: "argv", Position: 0,
+				Cardinality: "required-one", Domain: "integer", MissingPolicy: "rejected", MalformedPolicy: "rejected", Evidence: []string{"one integer argument"}}},
+			Outputs: []interfaceOutputAnswer{{ID: "out-result", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one line", Condition: "success", AdditionalOutputPolicy: "unspecified", TerminatorPolicy: "unspecified", Evidence: []string{"print its square"}}}}},
+		Evidence: "the requirement says one integer argument and print",
+	})
+	if err != nil {
+		t.Fatalf("correct interface proposal: %v", err)
+	}
+	if corrected.Nodes[len(corrected.Nodes)-2].State != planning.NodeInvalidated ||
+		corrected.Obligations[len(corrected.Obligations)-2].State != planning.ObligationSuperseded ||
+		len(corrected.Nodes[len(corrected.Nodes)-1].InputObligationIDs) != 2 {
+		t.Fatalf("interface correction did not supersede the refused artifact: %+v", corrected)
+	}
 }
 
 func TestAdaptivePlanningRouteHonorsProfileFloor(t *testing.T) {
@@ -95,10 +226,9 @@ func TestAdaptivePlanningActivationModesAgree(t *testing.T) {
 		enabled     bool
 		fullAttempt bool
 	}{
-		// Unset is OFF. Default-on was tried and reverted: the cascade cannot
-		// yet carry a rung to completion, and defaulting to it broke every rung
-		// that previously passed. See adaptive_planning.go.
-		{"", false, false},
+		// Unset selects the cascaded planner. An explicit false value retains
+		// the single-shot control arm for comparisons and recovery.
+		{"", true, false},
 		{"0", false, false}, {"false", false, false}, {"no", false, false},
 		{"off", false, false}, {"1", true, false},
 		{"true", true, false}, {"yes", true, false},
@@ -1082,21 +1212,21 @@ func TestNoStderrNormalizationOnlyDowncastsAuthenticatedProhibitedStream(t *test
 	}
 
 	nonRejected := normalizeInterfaceUncertainty(requirement, makeAnswer("no-newline", "unspecified"))
-	if nonRejected.Interfaces[0].Outputs[1].TerminatorPolicy != "no-newline" {
-		t.Fatal("non-rejected stderr was normalized")
+	if nonRejected.Interfaces[0].Outputs[1].TerminatorPolicy != "unspecified" {
+		t.Fatal("non-rejected stderr without byte authority was not normalized")
 	}
 	wrongEvidence := makeAnswer("no-newline", "rejected")
 	wrongEvidence.Interfaces[0].Outputs[1].Evidence = []string{"stderr stream"}
 	wrongEvidence = normalizeInterfaceUncertainty(requirement, wrongEvidence)
-	if wrongEvidence.Interfaces[0].Outputs[1].TerminatorPolicy != "no-newline" {
-		t.Fatal("stderr without exact prohibition evidence was normalized")
+	if wrongEvidence.Interfaces[0].Outputs[1].TerminatorPolicy != "unspecified" {
+		t.Fatal("stderr without byte authority was not normalized")
 	}
 	stdout := makeAnswer("unspecified", "rejected")
 	stdout.Interfaces[0].Outputs[0].TerminatorPolicy = "newline"
 	stdout.Interfaces[0].Outputs[0].Evidence = []string{"Nothing may be written to standard error."}
 	stdout = normalizeInterfaceUncertainty(requirement, stdout)
-	if stdout.Interfaces[0].Outputs[0].TerminatorPolicy != "newline" {
-		t.Fatal("stdout terminator was normalized by stderr prohibition")
+	if stdout.Interfaces[0].Outputs[0].TerminatorPolicy != "unspecified" {
+		t.Fatal("stdout terminator without byte authority was not normalized")
 	}
 }
 
@@ -1108,6 +1238,122 @@ func TestUnauthorizedOutputTerminatorDiagnosticNamesFieldAndValue(t *testing.T) 
 	err := validateInterfaceEvidence("Print one line.", answer)
 	if err == nil || !strings.Contains(err.Error(), `output "out-value"`) || !strings.Contains(err.Error(), `terminator_policy "no-newline"`) || !strings.Contains(err.Error(), "set terminator_policy=unspecified") {
 		t.Fatalf("imprecise terminator diagnostic: %v", err)
+	}
+}
+
+func TestInterfaceUncertaintyNormalizesUnsupportedOutputTerminatorWithoutModelRetry(t *testing.T) {
+	requirement := "Print one line."
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli", Outputs: []interfaceOutputAnswer{{
+		ID: "out-value", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one line", Condition: "success",
+		AdditionalOutputPolicy: "rejected", TerminatorPolicy: "no-newline", Evidence: []string{"Print one line."},
+	}}}}}
+
+	normalized := normalizeInterfaceUncertainty(requirement, answer)
+	output := normalized.Interfaces[0].Outputs[0]
+	if output.TerminatorPolicy != "unspecified" {
+		t.Fatalf("unsupported byte policy survived normalization: %+v", output)
+	}
+	if !slices.ContainsFunc(normalized.Interfaces[0].Unresolved, func(value interfaceUnresolvedAnswer) bool {
+		return value.ScopeID == output.ID && value.PolicyKind == "output-terminator"
+	}) {
+		t.Fatalf("normalization dropped unresolved authority: %+v", normalized.Interfaces[0].Unresolved)
+	}
+	if err := validateInterfaceEvidence(requirement, normalized); err != nil {
+		t.Fatalf("host-normalized uncertainty still forced a model retry: %v", err)
+	}
+
+	for _, authorized := range []struct {
+		requirement string
+		policy      string
+	}{
+		{requirement: "Print the result followed by a newline.", policy: "newline"},
+		{requirement: "Print the result with no newline.", policy: "no-newline"},
+	} {
+		candidate := answer
+		candidate.Interfaces = append([]interfaceAnswer(nil), answer.Interfaces...)
+		candidate.Interfaces[0].Outputs = append([]interfaceOutputAnswer(nil), answer.Interfaces[0].Outputs...)
+		candidate.Interfaces[0].Outputs[0].TerminatorPolicy = authorized.policy
+		candidate.Interfaces[0].Outputs[0].Evidence = []string{authorized.requirement}
+		got := normalizeInterfaceUncertainty(authorized.requirement, candidate).Interfaces[0].Outputs[0].TerminatorPolicy
+		if got != authorized.policy {
+			t.Fatalf("explicit %q authority was normalized to %q", authorized.policy, got)
+		}
+	}
+}
+
+func TestInterfaceUncertaintyEnrichesBareLiteralEvidenceFromExactRequirementSpan(t *testing.T) {
+	requirement := "The service exposes POST /signup for account creation."
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-http", Kind: "http", Inputs: []interfaceInputAnswer{{
+		ID: "in-signup-route", Name: "signup route", Transport: "http", Position: -1, Key: "route", Literal: "/signup",
+		Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"/signup"},
+	}}}}}
+
+	normalized := normalizeInterfaceUncertainty(requirement, answer)
+	evidence := normalized.Interfaces[0].Inputs[0].Evidence
+	if len(evidence) < 2 || evidence[len(evidence)-1] == "/signup" || !strings.Contains(requirement, evidence[len(evidence)-1]) {
+		t.Fatalf("host did not append an exact contextual requirement span: %#v", evidence)
+	}
+	if err := validateInterfaceEvidence(requirement, normalized); err != nil {
+		t.Fatalf("host-grounded literal still forced a model retry: %v", err)
+	}
+
+	for _, unsafe := range []string{
+		"The service must not expose /signup.",
+		"The service exposes only /signup-v2.",
+	} {
+		candidate := normalizeInterfaceUncertainty(unsafe, answer)
+		if err := validateInterfaceEvidence(unsafe, candidate); err == nil {
+			t.Fatalf("requirement %q manufactured literal authority", unsafe)
+		}
+	}
+}
+
+func TestAtomicInterfaceEvidenceAuthenticatesOnlyChosenLiteralAndUnsupportedPolicies(t *testing.T) {
+	requirement := "The service exposes POST /signup for account creation."
+	unrelatedEvidence := []string{"The service exposes POST /signup for account creation."}
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{
+		{ID: "if-existing", Kind: "http", Inputs: []interfaceInputAnswer{{
+			ID: "in-existing", Name: "existing route", Transport: "http", Position: -1, Key: "route", Literal: "/signup",
+			Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: append([]string(nil), unrelatedEvidence...),
+		}}},
+		{ID: "if-repair", Kind: "http", Inputs: []interfaceInputAnswer{{
+			ID: "in-signup-http-method", Name: "HTTP method", Transport: "http", Position: -1, Key: "method", Literal: "POST",
+			Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "rejected", MalformedPolicy: "rejected", Evidence: []string{"POST"},
+		}}},
+	}}
+
+	normalized := normalizeAtomicInterfaceEvidence(requirement, answer)
+	repaired := normalized.Interfaces[1].Inputs[0]
+	if repaired.MissingPolicy != "unspecified" || repaired.MalformedPolicy != "unspecified" {
+		t.Fatalf("unsupported policies survived atomic authentication: missing=%q malformed=%q", repaired.MissingPolicy, repaired.MalformedPolicy)
+	}
+	if len(repaired.Evidence) < 2 || repaired.Evidence[len(repaired.Evidence)-1] == "POST" || !strings.Contains(requirement, repaired.Evidence[len(repaired.Evidence)-1]) {
+		t.Fatalf("atomic authentication did not append exact contextual evidence: %#v", repaired.Evidence)
+	}
+	if got := normalized.Interfaces[0].Inputs[0]; got.MissingPolicy != "unspecified" || got.MalformedPolicy != "unspecified" || !slices.Equal(got.Evidence, unrelatedEvidence) {
+		t.Fatalf("unrelated accepted input changed: %+v", got)
+	}
+	if len(normalized.Interfaces[0].Unresolved) != 0 || len(normalized.Interfaces[1].Unresolved) != 0 {
+		t.Fatalf("atomic authentication synthesized unresolved leaves: %#v", normalized.Interfaces)
+	}
+	if err := validateInterfaceEvidence(requirement, normalized); err != nil {
+		t.Fatalf("authenticated atomic repair was rejected: %v", err)
+	}
+}
+
+func TestAtomicInterfaceEvidenceDoesNotInventLiteralAuthority(t *testing.T) {
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-http", Kind: "http", Inputs: []interfaceInputAnswer{{
+		ID: "in-route", Name: "route", Transport: "http", Position: -1, Key: "route", Literal: "/signup",
+		Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"/signup"},
+	}}}}}
+	for _, requirement := range []string{"The service exposes /signup-v2.", "The service must not expose /signup."} {
+		normalized := normalizeAtomicInterfaceEvidence(requirement, answer)
+		if len(normalized.Interfaces[0].Inputs[0].Evidence) != 1 {
+			t.Fatalf("requirement %q manufactured literal authority: %#v", requirement, normalized.Interfaces[0].Inputs[0].Evidence)
+		}
+		if err := validateInterfaceEvidence(requirement, normalized); err == nil {
+			t.Fatalf("requirement %q accepted ungrounded literal", requirement)
+		}
 	}
 }
 
@@ -1501,6 +1747,45 @@ func TestBlockedArchitectureRepairSupersedesExactArtifact(t *testing.T) {
 	}
 }
 
+func TestRepairDeltasPreserveUntouchedKnownGoodPlanningItems(t *testing.T) {
+	semantics := mergeSemanticsRepairDelta([]planning.SemanticRelation{
+		{ID: "relation-good", Kind: "constraint", SubjectSourceID: "source-good"},
+		{ID: "relation-bad", Kind: "constraint", SubjectSourceID: "source-old"},
+	}, []semanticRelationAnswer{{ID: "relation-bad", Kind: "constraint", SubjectSourceID: "source-fixed"}})
+	if len(semantics) != 2 || semantics[0].ID != "relation-bad" || semantics[0].SubjectSourceID != "source-fixed" || semantics[1].ID != "relation-good" {
+		t.Fatalf("semantic delta clobbered known-good relation: %+v", semantics)
+	}
+	architecture := mergeArchitectureRepairDelta([]planning.ArchitectureComponent{
+		{ID: "component-good", SemanticRelationIDs: []string{"relation-good"}},
+		{ID: "component-old", SemanticRelationIDs: []string{"relation-bad"}},
+	}, []architectureComponentAnswer{{ID: "component-fixed", SemanticRelationIDs: []string{"relation-bad"}}})
+	if len(architecture) != 2 || architecture[0].ID != "component-fixed" || architecture[1].ID != "component-good" {
+		t.Fatalf("architecture delta clobbered known-good component: %+v", architecture)
+	}
+	frontier := planning.Graph{Nodes: []planning.Node{{ID: "accepted-interface", State: planning.NodeAccepted, Interface: &planning.InterfaceSpecification{
+		EvidenceRecords: []planning.InterfaceEvidence{{ID: "e1", Fragment: "one input"}, {ID: "e2", Fragment: "one output"}},
+		Surfaces: []planning.InterfaceSurface{
+			{ID: "if-good", Kind: "cli", Inputs: []planning.InterfaceInput{{ID: "in-good", Name: "good", Transport: planning.TransportArgv, Position: 0, Cardinality: planning.CardinalityRequiredOne, Domain: planning.DomainInteger, MissingPolicy: planning.PolicyUnspecified, MalformedPolicy: planning.PolicyUnspecified, EvidenceIDs: []string{"e1"}}}},
+			{ID: "if-bad", Kind: "cli", Outputs: []planning.InterfaceOutput{{ID: "out-old", Channel: "stdout", Domain: planning.DomainInteger, Cardinality: planning.CardinalityRequiredOne, EvidenceIDs: []string{"e2"}}}},
+		},
+	}}}}
+	merged, err := mergeInterfaceRepairDelta(frontier, interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-bad", Kind: "cli", Outputs: []interfaceOutputAnswer{{ID: "out-fixed", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one value", Condition: "always", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"one output"}}}}}})
+	if err != nil || len(merged.Interfaces) != 2 || merged.Interfaces[0].ID != "if-bad" || merged.Interfaces[1].ID != "if-good" || merged.Interfaces[1].Inputs[0].ID != "in-good" {
+		t.Fatalf("interface delta clobbered known-good surface: %+v err=%v", merged.Interfaces, err)
+	}
+}
+
+func TestArchitectureRepairDecoderAcceptsBoundedPartialPartition(t *testing.T) {
+	allowed := map[string]bool{"relation-a": true, "relation-b": true}
+	raw := `{"components":[{"id":"component-fixed","semantic_relation_ids":["relation-a"]}]}`
+	if _, err := decodeArchitecturePhaseRepairDelta(raw, allowed); err != nil {
+		t.Fatalf("bounded architecture delta=%v", err)
+	}
+	if _, err := decodeArchitecturePhaseAnswer(raw, allowed); err == nil {
+		t.Fatal("initial architecture accepted an incomplete partition")
+	}
+}
+
 func TestArchitectureResponseRecoveryRejectsHashMismatch(t *testing.T) {
 	frontier := semanticsFrontierForArchitectureTest(t)
 	execution := &AgentExecution{}
@@ -1561,6 +1846,42 @@ func TestBehaviorRecoveryAuthenticatesEveryLocalIdentityField(t *testing.T) {
 	}
 }
 
+func TestPlanningVerificationCandidateIDsSelectExactPromotionPair(t *testing.T) {
+	graph := planning.Graph{Nodes: []planning.Node{
+		{ID: "verification-acceptance", Phase: planning.PhaseVerification, State: planning.NodeAccepted, Verification: &planning.VerificationSpecification{OracleClass: planning.OracleImplementationCandidate, Strategy: "exact-acceptance"}},
+		{ID: "verification-properties", Phase: planning.PhaseVerification, State: planning.NodeAccepted, Verification: &planning.VerificationSpecification{OracleClass: planning.OracleImplementationCandidate, Strategy: "property-feasibility-optimality"}},
+		{ID: "unrelated", Phase: planning.PhaseVerification, State: planning.NodeAccepted, Verification: &planning.VerificationSpecification{OracleClass: planning.OracleImplementationCandidate, Strategy: "other"}},
+	}}
+	acceptance, property, err := planningVerificationCandidateIDs(graph)
+	if err != nil || acceptance != "verification-acceptance" || property != "verification-properties" {
+		t.Fatalf("promotion candidates = %q, %q, %v", acceptance, property, err)
+	}
+	graph.Nodes = append(graph.Nodes, planning.Node{ID: "duplicate", Phase: planning.PhaseVerification, State: planning.NodeAccepted, Verification: &planning.VerificationSpecification{OracleClass: planning.OracleImplementationCandidate, Strategy: "exact-acceptance"}})
+	if _, _, err := planningVerificationCandidateIDs(graph); err == nil {
+		t.Fatal("duplicate exact-acceptance candidate was accepted")
+	}
+}
+
+func TestAdaptivePlanningExecutionDerivationReplyExcludesAccumulatedGraph(t *testing.T) {
+	frontier := planning.Graph{Nodes: []planning.Node{{ID: "semantics-large", Phase: planning.PhaseSemantics, Subject: strings.Repeat("retained-upstream-", 20)}}}
+	proposed := frontier
+	proposed.Nodes = append([]planning.Node(nil), frontier.Nodes...)
+	proposed.Nodes = append(proposed.Nodes,
+		planning.Node{ID: "execution-main", Phase: planning.PhaseExecution, Execution: &planning.ExecutionSpecification{ID: "unit-main"}},
+		planning.Node{ID: "verification-interface-choices", Phase: planning.PhaseExecution, Verification: &planning.VerificationSpecification{SchemaVersion: 5}},
+	)
+	reply, err := adaptivePlanningExecutionDerivationReply(frontier, proposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(reply, "semantics-large") || strings.Contains(reply, "retained-upstream") {
+		t.Fatalf("execution evidence duplicated accumulated graph: %s", reply)
+	}
+	if !strings.Contains(reply, "execution-main") || !strings.Contains(reply, "verification-interface-choices") {
+		t.Fatalf("execution evidence omitted created nodes: %s", reply)
+	}
+}
+
 func semanticsFrontierForArchitectureTest(t *testing.T) planning.Graph {
 	t.Helper()
 	seed, err := planning.NewSeed(planning.SeedInput{GraphID: "architecture-test", RepositoryRevision: "repo", RequirementRevision: 1, RequirementBody: "read one integer argument and print it", RequirementSHA256: textSHA("read one integer argument and print it")})
@@ -1584,6 +1905,42 @@ func semanticsFrontierForArchitectureTest(t *testing.T) planning.Graph {
 		t.Fatal(err)
 	}
 	return frontier
+}
+
+func TestArchitectureCoLocationDiagnosticBatchesEveryViolation(t *testing.T) {
+	relations := map[string]planning.SemanticRelation{
+		"relation-input":  {ID: "relation-input", Kind: "state-flow"},
+		"relation-output": {ID: "relation-output", Kind: "output-binding", RelationIDs: []string{"relation-input"}},
+		"relation-other":  {ID: "relation-other", Kind: "output-binding"},
+		"relation-oracle": {ID: "relation-oracle", Kind: "acceptance-oracle", RelationIDs: []string{"relation-output", "relation-other"}},
+	}
+	components := map[string]string{
+		"relation-input": "component-a", "relation-output": "component-b",
+		"relation-other": "component-c",
+	}
+	violations := architectureCoLocationViolations(relations, components)
+	if len(violations) != 2 {
+		t.Fatalf("violations=%v, want both same-class and verification constraints", violations)
+	}
+	rendered := strings.Join(violations, "\n")
+	for _, required := range []string{
+		`same-class relations "relation-input" and "relation-output"`,
+		`verification relation "relation-oracle" output producers "relation-other", "relation-output"`,
+	} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("batched diagnostic omitted %q: %s", required, rendered)
+		}
+	}
+}
+
+func TestArchitecturePartitionDiagnosticNamesEveryMissingRelation(t *testing.T) {
+	_, err := decodeArchitecturePhaseAnswer(
+		`{"components":[{"id":"component-a","semantic_relation_ids":["relation-a"]}]}`,
+		map[string]bool{"relation-a": true, "relation-b": true, "relation-c": true},
+	)
+	if err == nil || !strings.Contains(err.Error(), `missing relation_ids: "relation-b", "relation-c"`) {
+		t.Fatalf("partition diagnostic did not name every missing relation: %v", err)
+	}
 }
 
 func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
@@ -1787,5 +2144,30 @@ func TestPlanningRungFloorRisesWithRejectedAttempts(t *testing.T) {
 	top := planningRungFloorForAttempt(settings, uint8(ladder), 9)
 	if int(top) > ladder {
 		t.Errorf("floor climbed past the ladder: %d of %d rungs", top, ladder)
+	}
+}
+
+func TestBoundedPlanningPhaseStartsLowAndRetainedRejectionsEarnHighEffort(t *testing.T) {
+	settings := pipeline.DefaultSettings()
+	high := pipeline.Rung{Model: pipeline.ModelSol, Effort: pipeline.EffortHigh}.String()
+	low := pipeline.Rung{Model: pipeline.ModelSol, Effort: pipeline.EffortLow}.String()
+	lowRank := uint8(slices.Index(settings.ModelLadder, low) + 1)
+	base := planningRoute{Rung: high, Basis: "protected-risk"}
+	for _, attempt := range []uint32{0, 1, 2} {
+		got, rank := planningPhaseSynthesisRoute(settings, base, 4, planning.PhaseInterface, attempt)
+		if got.Rung != low || rank != lowRank || !strings.Contains(got.Basis, "bounded-interface-first-pass") {
+			t.Fatalf("attempt %d route=%+v rank=%d, want %q rank %d", attempt, got, rank, low, lowRank)
+		}
+	}
+	got, rank := planningPhaseSynthesisRoute(settings, base, 4, planning.PhaseInterface, 3)
+	if got.Rung != high || rank != 4 || got.Basis != base.Basis {
+		t.Fatalf("third attempt route=%+v rank=%d, want retained high route", got, rank)
+	}
+
+	withoutLow := settings
+	withoutLow.ModelLadder = []string{high}
+	got, rank = planningPhaseSynthesisRoute(withoutLow, base, 1, planning.PhaseInterface, 1)
+	if got.Rung != base.Rung || got.Basis != base.Basis || rank != 1 {
+		t.Fatalf("route invented an unconfigured rung: %+v rank=%d", got, rank)
 	}
 }

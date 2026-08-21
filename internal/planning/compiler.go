@@ -140,7 +140,12 @@ func Compile(graph Graph, options CompileOptions) (CompiledPlan, error) {
 			return CompiledPlan{}, fmt.Errorf("compile planning graph: node %q is unresolved", node.ID)
 		}
 		nodes[node.ID] = node
-		if node.Interface != nil {
+		// Invalidated nodes are retained immutable history. Their unresolved
+		// fields describe an older candidate, not the current implementation
+		// contract. Compile and handoff already use only accepted nodes; enforce
+		// interface completion against that same active set so a repaired
+		// blocking ambiguity cannot survive solely through historical retention.
+		if node.State == NodeAccepted && node.Interface != nil {
 			if len(node.Interface.UnresolvedFields) > 0 {
 				return CompiledPlan{}, fmt.Errorf("compile planning graph: interface %q has unresolved fields", node.ID)
 			}
@@ -365,7 +370,7 @@ func validateExecutionUnits(
 		if cleanID(unit.ID) == "" || unit.Order == 0 || unit.Order != uint32(index+1) ||
 			!nodeOK || node.Kind != NodeExecution || node.State != NodeAccepted ||
 			!validFileRole(unit.Role) || !validPlanPath(unit.Path) || paths[strings.ToLower(unit.Path)] ||
-			(unit.Role != FileTestSource && len(unit.ObligationIDs) == 0) || len(unit.VerificationIDs) == 0 || len(unit.Tools) == 0 {
+			len(unit.VerificationIDs) == 0 || len(unit.Tools) == 0 {
 			return fmt.Errorf("compile planning graph: execution unit %q is invalid", unit.ID)
 		}
 		if _, duplicate := byID[unit.ID]; duplicate {
@@ -422,6 +427,32 @@ func validateExecutionUnits(
 			if !ok || dependency.Order >= unit.Order {
 				return fmt.Errorf("compile planning graph: unit %q has an unready dependency %q", unit.ID, dependencyID)
 			}
+		}
+	}
+	// A file-level DAG can contain support units such as a schema migration,
+	// package-local model, or manifest that does not independently own a
+	// top-level obligation. Admit it only when it is on the transitive dependency
+	// path of a unit that does own one; this enables honest multi-file plans
+	// without allowing decorative or unrelated files into the execution scope.
+	requiredSupport := map[string]bool{}
+	var markDependencies func(string)
+	markDependencies = func(id string) {
+		for _, dependencyID := range byID[id].DependencyUnitIDs {
+			if requiredSupport[dependencyID] {
+				continue
+			}
+			requiredSupport[dependencyID] = true
+			markDependencies(dependencyID)
+		}
+	}
+	for _, unit := range units {
+		if len(unit.ObligationIDs) != 0 {
+			markDependencies(unit.ID)
+		}
+	}
+	for _, unit := range units {
+		if unit.Role != FileTestSource && len(unit.ObligationIDs) == 0 && !requiredSupport[unit.ID] {
+			return fmt.Errorf("compile planning graph: support unit %q is not required by an obligation owner", unit.ID)
 		}
 	}
 	for obligationID := range active {

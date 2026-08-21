@@ -38,7 +38,7 @@ func PromoteVerification(graph Graph, evidence TrustedEvidence) (Graph, error) {
 		return Graph{}, errors.New("verification promotion rule or version is not trusted")
 	}
 	if source.Kind != NodeVerification || !slices.Contains([]AuthorityClass{AuthorityModel, AuthorityCoordinator}, source.Authority) || source.State != NodeAccepted ||
-		source.Verification == nil || source.Verification.OracleClass != OracleImplementationCandidate || source.Verification.SchemaVersion != 3 {
+		source.Verification == nil || source.Verification.OracleClass != OracleImplementationCandidate || !slices.Contains([]uint32{3, 6}, source.Verification.SchemaVersion) {
 		return Graph{}, errors.New("verification promotion evidence does not match its proposal")
 	}
 	promoted := graph
@@ -51,7 +51,7 @@ func PromoteVerification(graph Graph, evidence TrustedEvidence) (Graph, error) {
 		InputObligationIDs: append([]string(nil), source.InputObligationIDs...),
 		Verification: &VerificationSpecification{OracleClass: evidence.OracleClass, EvidenceID: evidence.ID,
 			SchemaVersion: 4, Positive: source.Verification.Positive, Negative: source.Verification.Negative,
-			Strategy: source.Verification.Strategy, BehaviorUnitIDs: append([]string(nil), source.Verification.BehaviorUnitIDs...), SemanticRelationIDs: append([]string(nil), source.Verification.SemanticRelationIDs...), SourceIDs: append([]string(nil), source.Verification.SourceIDs...), UnresolvedExclusionIDs: append([]string(nil), source.Verification.UnresolvedExclusionIDs...), OracleBindings: append([]VerificationOracleBinding(nil), source.Verification.OracleBindings...), Assertions: append([]VerificationAssertion(nil), source.Verification.Assertions...)},
+			Strategy: source.Verification.Strategy, BehaviorUnitIDs: append([]string(nil), source.Verification.BehaviorUnitIDs...), SemanticRelationIDs: append([]string(nil), source.Verification.SemanticRelationIDs...), SourceIDs: append([]string(nil), source.Verification.SourceIDs...), UnresolvedExclusionIDs: append([]string(nil), source.Verification.UnresolvedExclusionIDs...), OracleBindings: append([]VerificationOracleBinding(nil), source.Verification.OracleBindings...), Assertions: append([]VerificationAssertion(nil), source.Verification.Assertions...), RequirementAssertions: append([]VerificationRequirementAssertion(nil), source.Verification.RequirementAssertions...)},
 		Derivation: &CoordinatorDerivation{RuleID: evidence.RuleID, RuleVersion: evidence.RuleVersion,
 			SourceNodeID: source.ID, EvidenceID: evidence.ID, EvidenceSHA: evidence.SHA256}})
 	promoted.Edges = append(append([]Edge(nil), graph.Edges...), Edge{From: source.ID, To: id, Kind: EdgeDerives})

@@ -27,6 +27,40 @@ type durablePlan struct {
 }
 
 func (execution *AgentExecution) approveCompiledDurablePlan(ctx context.Context, taskID domain.TaskID) error {
+	return execution.approveCurrentDurablePlan(
+		ctx,
+		taskID,
+		"sealed hostile review approved the compiled adaptive implementation plan",
+		"sealed independent hostile review cleared the exact compiled plan",
+		"compiled-plan",
+	)
+}
+
+// approvePipelineTuningDurablePlan records the approval that the paid ladder
+// deliberately omits as an operator interaction. It does not weaken or skip a
+// storage constraint: the exact current revision still receives a granted
+// approval and an immutable binding, so every downstream authority join is
+// exercised while pipeline tuning can proceed unattended.
+func (execution *AgentExecution) approvePipelineTuningDurablePlan(
+	ctx context.Context,
+	taskID domain.TaskID,
+) error {
+	return execution.approveCurrentDurablePlan(
+		ctx,
+		taskID,
+		"paid ladder tuning mode auto-approves the exact generated plan",
+		"operator requested approval-free pipeline tuning for paid ladder runs",
+		"pipeline-tuning-plan",
+	)
+}
+
+func (execution *AgentExecution) approveCurrentDurablePlan(
+	ctx context.Context,
+	taskID domain.TaskID,
+	requestReason string,
+	resolutionReason string,
+	idempotencyPrefix string,
+) error {
 	current, err := execution.repositories.GetCurrentPlanRevision(ctx, taskID)
 	if err != nil || current.ApprovalID != nil {
 		return err
@@ -35,15 +69,15 @@ func (execution *AgentExecution) approveCompiledDurablePlan(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	approval, err := execution.repositories.CreateApproval(ctx, storage.CreateApproval{ID: approvalID, TaskID: taskID, Scope: storage.PlanApprovalScope(current), RequestReason: "sealed hostile review approved the compiled adaptive implementation plan", IdempotencyKey: fmt.Sprintf("compiled-plan-approval:%s:%d", taskID, current.Revision)})
+	approval, err := execution.repositories.CreateApproval(ctx, storage.CreateApproval{ID: approvalID, TaskID: taskID, Scope: storage.PlanApprovalScope(current), RequestReason: requestReason, IdempotencyKey: fmt.Sprintf("%s-approval:%s:%d", idempotencyPrefix, taskID, current.Revision)})
 	if err != nil {
 		return err
 	}
-	approval, err = execution.repositories.ResolveApproval(ctx, storage.ResolveApproval{ID: approval.ID, ExpectedRevision: approval.Revision, To: domain.ApprovalRequestStateGranted, ResolutionReason: "sealed independent hostile review cleared the exact compiled plan"})
+	approval, err = execution.repositories.ResolveApproval(ctx, storage.ResolveApproval{ID: approval.ID, ExpectedRevision: approval.Revision, To: domain.ApprovalRequestStateGranted, ResolutionReason: resolutionReason})
 	if err != nil {
 		return err
 	}
-	_, err = execution.repositories.ApprovePlanRevision(ctx, storage.ApprovePlanRevision{TaskID: taskID, PlanRevision: current.Revision, ApprovalID: approval.ID, IdempotencyKey: fmt.Sprintf("compiled-plan-binding:%s:%d", taskID, current.Revision)})
+	_, err = execution.repositories.ApprovePlanRevision(ctx, storage.ApprovePlanRevision{TaskID: taskID, PlanRevision: current.Revision, ApprovalID: approval.ID, IdempotencyKey: fmt.Sprintf("%s-binding:%s:%d", idempotencyPrefix, taskID, current.Revision)})
 	return err
 }
 
@@ -63,7 +97,12 @@ func (execution *AgentExecution) recordDurablePlan(
 	current, currentErr := execution.repositories.GetCurrentPlanRevision(ctx, scope.taskID)
 	if currentErr == nil {
 		if current.ApprovalID == nil {
-			return durablePlan{}, errors.New("the current durable plan is not approved")
+			if !execution.pipelineTuningAutoApprove {
+				return durablePlan{}, errors.New("the current durable plan is not approved")
+			}
+			if err := execution.approvePipelineTuningDurablePlan(ctx, scope.taskID); err != nil {
+				return durablePlan{}, fmt.Errorf("auto-approve the retained tuning plan: %w", err)
+			}
 		}
 		return durablePlan{
 			Revision: current.Revision,
@@ -145,6 +184,11 @@ func (execution *AgentExecution) recordDurablePlan(
 	})
 	if err != nil {
 		return durablePlan{}, fmt.Errorf("record the plan: %w", err)
+	}
+	if recorded.ApprovalRequired && recorded.ApprovalID == nil && execution.pipelineTuningAutoApprove {
+		if err := execution.approvePipelineTuningDurablePlan(ctx, scope.taskID); err != nil {
+			return durablePlan{}, fmt.Errorf("auto-approve the tuning plan: %w", err)
+		}
 	}
 
 	// The loop's step identities and the durable plan's are different

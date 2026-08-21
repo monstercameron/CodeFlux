@@ -101,6 +101,20 @@ type ApplicationOptions struct {
 	// writes in. The zero value means the defaults, which are deliberately
 	// neutral: a preference the engine holds without being asked is a bias.
 	Settings pipeline.Settings
+	// PipelineTuningAutoApprove records exact plan approvals without waiting for
+	// an operator. It exists only for the paid ladder harness, whose repositories
+	// and databases are disposable experiment inputs. No product command or
+	// environment setting exposes it; ordinary operation remains fail-closed.
+	PipelineTuningAutoApprove bool
+	// PipelineTuningTransactionalRepair enables the deterministic repair-plan
+	// bridge only for paid ladder fixtures. It remains construction-time only
+	// while the complete durable atomic epoch is not yet a product default.
+	PipelineTuningTransactionalRepair bool
+	// PipelineTuningRunTimeout widens the background-agent lifetime only for a
+	// paid tuning fixture. The product default remains bounded at thirty
+	// minutes; a live cascaded-planning rung can explicitly reserve enough time
+	// for review/repair convergence without changing ordinary task behaviour.
+	PipelineTuningRunTimeout time.Duration
 	// AgentWorkingDirectory is where a .env holding a provider key is looked
 	// for. It defaults to the process working directory.
 	AgentWorkingDirectory string
@@ -512,6 +526,11 @@ func StartApplication(
 		taskPreflight, repositories, launcher,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if err := application.taskLifecycle.setAgentRunTimeout(
+		options.PipelineTuningRunTimeout,
+	); err != nil {
 		return nil, err
 	}
 	// Granting an approval unblocks the task it was blocking, which is a

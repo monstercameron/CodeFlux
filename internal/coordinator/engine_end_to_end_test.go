@@ -347,8 +347,7 @@ func startEscalatingEngineFixtureAt(
 	root string,
 ) engineFixture {
 	t.Helper()
-	return startEngineWithRoot(
-		t, ApplicationOptions{AgentModelFactory: factory}, root)
+	return startEngineWithRoot(t, paidPipelineTuningOptions(factory), root)
 }
 
 func resumeEscalatingEngineFixtureAt(
@@ -357,8 +356,18 @@ func resumeEscalatingEngineFixtureAt(
 	root string,
 ) engineFixture {
 	t.Helper()
-	return startEngineWithExistingRoot(
-		t, ApplicationOptions{AgentModelFactory: factory}, root)
+	return startEngineWithExistingRoot(t, paidPipelineTuningOptions(factory), root)
+}
+
+func paidPipelineTuningOptions(
+	factory func(named string) (agentloop.FixedModel, error),
+) ApplicationOptions {
+	return ApplicationOptions{
+		AgentModelFactory:                 factory,
+		PipelineTuningAutoApprove:         true,
+		PipelineTuningTransactionalRepair: true,
+		PipelineTuningRunTimeout:          90 * time.Minute,
+	}
 }
 
 // durableEngineRootEnvironment names a directory the engine fixture should
@@ -453,13 +462,16 @@ func startEngineAt(
 		DatabasePath:    filepath.Join(root, "codeflux.sqlite3"),
 		BackupDirectory: filepath.Join(root, "backups"),
 		ListenAddress:   listenAddress, TaskListenAddress: "127.0.0.1:0",
-		WorktreeRoot:            filepath.Join(root, "worktrees"),
-		WorkerExecutable:        buildCoordinatorWorkerExecutable(t),
-		TaskControls:            &applicationTaskControlStub{},
-		AgentModel:              agent.AgentModel,
-		AgentModelFactory:       agent.AgentModelFactory,
-		CredentialStore:         agent.CredentialStore,
-		FrontendAssetsDirectory: observable.Assets,
+		WorktreeRoot:                      filepath.Join(root, "worktrees"),
+		WorkerExecutable:                  buildCoordinatorWorkerExecutable(t),
+		TaskControls:                      &applicationTaskControlStub{},
+		AgentModel:                        agent.AgentModel,
+		AgentModelFactory:                 agent.AgentModelFactory,
+		PipelineTuningAutoApprove:         agent.PipelineTuningAutoApprove,
+		PipelineTuningTransactionalRepair: agent.PipelineTuningTransactionalRepair,
+		PipelineTuningRunTimeout:          agent.PipelineTuningRunTimeout,
+		CredentialStore:                   agent.CredentialStore,
+		FrontendAssetsDirectory:           observable.Assets,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -323,6 +323,7 @@ type InterfaceSpecification struct {
 
 type InterfaceEvidence struct {
 	ID       string
+	ScopeID  string `json:",omitempty"`
 	Fragment string
 	Start    int32
 	End      int32
@@ -419,7 +420,12 @@ type InterfaceUnresolved struct {
 }
 
 type InterfaceDeferredSemantic struct {
-	ID          string
+	ID string
+	// ScopeID is the host-owned interface surface that introduced this
+	// deferred rule. Older retained graphs may omit it; newly compiled
+	// interface phases always preserve it so bounded repairs can authorize a
+	// child semantic through its leased interface without leasing the frontier.
+	ScopeID     string `json:",omitempty"`
 	Statement   string
 	EvidenceIDs []string
 }
@@ -509,6 +515,7 @@ type VerificationSpecification struct {
 	UnresolvedExclusionIDs []string
 	OracleBindings         []VerificationOracleBinding
 	Assertions             []VerificationAssertion
+	RequirementAssertions  []VerificationRequirementAssertion
 	ChoiceAssertions       []VerificationChoiceAssertion
 }
 
@@ -521,6 +528,16 @@ type VerificationAssertion struct {
 	ID, Kind, SubjectRelationID string
 	OperandSourceIDs            []string
 	DependencyRelationIDs       []string
+}
+
+// VerificationRequirementAssertion is a model-authored verification intent
+// bound to host-authenticated task and architecture authority. It describes
+// what an implementation test must prove without pretending the host has
+// deterministically derived the test design from a semantic relation.
+type VerificationRequirementAssertion struct {
+	ID, Kind, Statement, TestMethod string
+	ObligationIDs                   []string
+	ArtifactIDs                     []string
 }
 
 // VerificationChoiceAssertion is coordinator-owned policy conformance
@@ -600,8 +617,18 @@ func (graph Graph) Validate() error {
 	if err := graph.Profile.Validate(); err != nil {
 		return fmt.Errorf("planning graph depth profile: %w", err)
 	}
-	if len(graph.Nodes) > int(graph.MaxPhaseNodes) {
+	// PhaseNodeBudget bounds the current executable planning shape. Corrective
+	// transitions retain invalidated/conflicting nodes as immutable audit
+	// history; charging those dead records against the live shape makes a
+	// reviewed multi-unit replacement impossible even when the replacement is
+	// itself within budget. Keep a separate generous hard history ceiling so a
+	// malformed graph still cannot grow without bound.
+	liveNodes := livePlanningNodeCount(graph.Nodes)
+	if liveNodes > int(graph.MaxPhaseNodes) {
 		return errors.New("planning graph exhausted its phase-node budget")
+	}
+	if len(graph.Nodes) > int(graph.MaxPhaseNodes)*8 {
+		return errors.New("planning graph exhausted its retained-history budget")
 	}
 	nodes := make(map[string]Node, len(graph.Nodes))
 	for _, node := range graph.Nodes {
@@ -673,6 +700,16 @@ func (graph Graph) Validate() error {
 		return err
 	}
 	return nil
+}
+
+func livePlanningNodeCount(nodes []Node) int {
+	count := 0
+	for _, node := range nodes {
+		if node.State != NodeInvalidated && node.State != NodeConflicting {
+			count++
+		}
+	}
+	return count
 }
 
 func validateInterfaceChoiceResolutions(graph Graph, nodes map[string]Node) error {
@@ -864,14 +901,19 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					valid = subjectOK && subject.Role == "output" && roles["input"] >= 1 && allSemanticSourcesShareSurface(subject, item.SourceIDs, semanticSources)
 				}
 				if !valid {
+					surfaceDetail := ""
+					if item.Kind == "state-flow" {
+						surfaceDetail = " " + describeStateFlowSurfaceMismatch(
+							subject, item.SourceIDs, semanticSources)
+					}
 					return fmt.Errorf(
 						"semantics relation %q does not satisfy the rule for kind %q. "+
 							"It declares subject_source_id with role %q, %s, and "+
-							"relation_ids %s. The rule is: %s",
+							"relation_ids %s. The rule is: %s.%s",
 						item.ID, item.Kind, subject.Role,
 						describeObservedRoles(roles),
 						describeDependencyKinds(item.RelationIDs, relations),
-						semanticRelationRule(item.Kind))
+						semanticRelationRule(item.Kind), surfaceDetail)
 				}
 			}
 			for _, item := range node.Semantics.Relations {
@@ -1071,20 +1113,29 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				}
 			}
 		}
-		if node.Verification != nil && slices.Contains([]uint32{3, 4}, node.Verification.SchemaVersion) && node.State == NodeAccepted {
+		if node.Verification != nil && slices.Contains([]uint32{3, 4, 6}, node.Verification.SchemaVersion) && node.State == NodeAccepted {
 			units, runtimeRelations, oracleRelations, sources, unresolvedSources, acceptanceSources := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+			artifacts, activeObligations := map[string]bool{}, map[string]bool{}
+			for _, obligation := range obligations {
+				if obligation.State == ObligationActive {
+					activeObligations[obligation.ID] = true
+				}
+			}
 			relationRecords := map[string]SemanticRelation{}
 			for _, predecessor := range nodeList {
 				if predecessor.State != NodeAccepted {
 					continue
 				}
+				artifacts[predecessor.ID] = true
 				if predecessor.Behavior != nil {
 					for _, unit := range predecessor.Behavior.Units {
 						units[unit.ID] = true
+						artifacts[unit.ID] = true
 					}
 				}
 				if predecessor.Semantics != nil {
 					for _, relation := range predecessor.Semantics.Relations {
+						artifacts[relation.ID] = true
 						relationRecords[relation.ID] = relation
 						if relation.Kind == "acceptance-oracle" {
 							oracleRelations[relation.ID] = true
@@ -1094,6 +1145,10 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					}
 				}
 				if predecessor.Interface != nil {
+					artifacts[predecessor.Interface.ID] = true
+					for _, surface := range predecessor.Interface.Surfaces {
+						artifacts[surface.ID] = true
+					}
 					for id, source := range InterfaceSemanticCatalog(predecessor.ID, *predecessor.Interface) {
 						sources[id] = true
 						if source.Role == "unresolved" {
@@ -1102,6 +1157,14 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 						if source.Role == "acceptance" || source.Role == "output" {
 							acceptanceSources[id] = true
 						}
+					}
+				}
+				if predecessor.Architecture != nil {
+					for _, component := range predecessor.Architecture.Components {
+						artifacts[component.ID] = true
+					}
+					for _, boundary := range predecessor.Architecture.Boundaries {
+						artifacts[boundary.ID] = true
 					}
 				}
 			}
@@ -1123,7 +1186,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				if !sameStringSet(node.Verification.SemanticRelationIDs, mapKeys(oracleRelations)) || !node.Verification.Positive || node.Verification.Negative ||
 					!sameStringSet(node.Verification.BehaviorUnitIDs, mapKeys(bindingUnits)) || len(node.Verification.Assertions) != 0 ||
 					!sameStringSet(node.Verification.SourceIDs, mapKeys(acceptanceSources)) || len(node.Verification.UnresolvedExclusionIDs) != 0 ||
-					!validExactOracleBindings(*node.Verification, nodeList) || (completed && node.Verification.OracleClass != OracleAcceptance) {
+					!validExactOracleBindings(*node.Verification, nodeList) || len(node.Verification.RequirementAssertions) != 0 || (completed && node.Verification.OracleClass != OracleAcceptance) {
 					return fmt.Errorf("verification node %q has invalid acceptance scope", node.ID)
 				}
 			case "property-feasibility-optimality":
@@ -1133,9 +1196,13 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 						authoritySources[id] = true
 					}
 				}
+				if defect := verificationRequirementAssertionsDefect(node.Verification.RequirementAssertions, node.InputObligationIDs, activeObligations, artifacts, node.Verification.SchemaVersion == 6); defect != "" {
+					return fmt.Errorf("verification node %q has invalid requirement-assertion scope: %s", node.ID, defect)
+				}
 				if !sameStringSet(node.Verification.SemanticRelationIDs, mapKeys(runtimeRelations)) || !sameStringSet(node.Verification.BehaviorUnitIDs, mapKeys(units)) || !node.Verification.Positive || !node.Verification.Negative ||
 					!sameStringSet(node.Verification.SourceIDs, mapKeys(authoritySources)) || !sameStringSet(node.Verification.UnresolvedExclusionIDs, mapKeys(unresolvedSources)) || len(node.Verification.OracleBindings) != 0 ||
-					len(node.Verification.Assertions) == 0 || !verificationAssertionsCoverRelations(node.Verification.Assertions, relationRecords) || (completed && node.Verification.OracleClass != OracleIndependentReview) {
+					len(node.Verification.Assertions) == 0 || !verificationAssertionsCoverRelations(node.Verification.Assertions, relationRecords) ||
+					(completed && node.Verification.OracleClass != OracleIndependentReview) {
 					return fmt.Errorf("verification node %q has incomplete property scope", node.ID)
 				}
 			}
@@ -1273,6 +1340,43 @@ func allSemanticSourcesShareSurface(subject SemanticSource, sourceIDs []string, 
 		}
 	}
 	return true
+}
+
+// describeStateFlowSurfaceMismatch turns a failed containment predicate into
+// an actionable correction. A role count says nothing about which of several
+// similarly named interface inputs crossed the surface boundary; naming both
+// the foreign IDs and the eligible local inputs lets one retry repair the
+// exact relation without guessing another combination.
+func describeStateFlowSurfaceMismatch(subject SemanticSource, sourceIDs []string, catalog map[string]SemanticSource) string {
+	foreign := []string{}
+	for _, sourceID := range sourceIDs {
+		source := catalog[sourceID]
+		if source.InterfaceNodeID != subject.InterfaceNodeID || source.SurfaceID != subject.SurfaceID {
+			foreign = append(foreign, fmt.Sprintf(
+				"%q (interface_node_id=%q surface_id=%q)",
+				sourceID, source.InterfaceNodeID, source.SurfaceID))
+		}
+	}
+	eligible := []string{}
+	for sourceID, source := range catalog {
+		if source.Role == "input" && source.InterfaceNodeID == subject.InterfaceNodeID &&
+			source.SurfaceID == subject.SurfaceID {
+			eligible = append(eligible, fmt.Sprintf("%q", sourceID))
+		}
+	}
+	sort.Strings(foreign)
+	sort.Strings(eligible)
+	if len(foreign) == 0 {
+		foreign = append(foreign, "none")
+	}
+	if len(eligible) == 0 {
+		eligible = append(eligible, "none")
+	}
+	return fmt.Sprintf(
+		"Surface detail: subject surface is interface_node_id=%q surface_id=%q; "+
+			"foreign source_ids: %s; eligible same-surface input source_ids: %s.",
+		subject.InterfaceNodeID, subject.SurfaceID,
+		strings.Join(foreign, ", "), strings.Join(eligible, ", "))
 }
 func semanticRelationCycle(relations []SemanticRelation) bool {
 	deps := map[string][]string{}
@@ -1769,10 +1873,14 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 			return false
 		}
 		seenSurfaces := map[string]bool{}
+		declaredSurfaces := map[string]bool{}
+		for _, surface := range specification.Surfaces {
+			declaredSurfaces[surface.ID] = true
+		}
 		seenEvidence := map[string]bool{}
 		evidenceFragments := map[string]string{}
 		for _, record := range specification.EvidenceRecords {
-			if cleanID(record.ID) == "" || strings.TrimSpace(record.Fragment) == "" || record.Start < 0 || record.End <= record.Start || seenEvidence[record.ID] {
+			if cleanID(record.ID) == "" || strings.TrimSpace(record.Fragment) == "" || record.Start < 0 || record.End <= record.Start || seenEvidence[record.ID] || (record.ScopeID != "" && !declaredSurfaces[record.ScopeID]) {
 				return false
 			}
 			seenEvidence[record.ID] = true
@@ -1961,6 +2069,9 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 		seenDeferred := map[string]bool{}
 		for _, deferred := range specification.DeferredSemantics {
 			if cleanID(deferred.ID) == "" || strings.TrimSpace(deferred.Statement) == "" || len(deferred.EvidenceIDs) == 0 || hasDuplicateStrings(deferred.EvidenceIDs) || seenDeferred[deferred.ID] {
+				return false
+			}
+			if deferred.ScopeID != "" && !seenSurfaces[deferred.ScopeID] {
 				return false
 			}
 			seenDeferred[deferred.ID] = true
@@ -2193,17 +2304,35 @@ func interfaceLiteralGroundedUniqueSubspan(literal, evidence string) bool {
 }
 
 func validInterfaceUnresolved(values []InterfaceUnresolved) bool {
+	return interfaceUnresolvedDefect(values) == ""
+}
+
+func interfaceUnresolvedDefect(values []InterfaceUnresolved) string {
 	seen, seenPolicy := map[string]bool{}, map[string]bool{}
 	for _, value := range values {
 		policyKey := value.ScopeID + "\x00" + value.PolicyKind
-		if cleanID(value.ID) == "" || cleanID(value.ScopeID) == "" || !slices.Contains([]string{"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "other"}, value.PolicyKind) || strings.TrimSpace(value.Field) == "" || strings.TrimSpace(value.Constraint) == "" || seen[value.ID] || seenPolicy[policyKey] ||
-			!slices.Contains([]InterfaceResolutionClass{ResolutionBlockingAmbiguity, ResolutionImplementationChoice, ResolutionExplicitlyUnconstrained, ResolutionRequiresUser}, value.Class) {
-			return false
+		switch {
+		case cleanID(value.ID) == "":
+			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed id", value.ID)
+		case cleanID(value.ScopeID) == "":
+			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed scope_id", value.ID)
+		case !slices.Contains([]string{"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "other"}, value.PolicyKind):
+			return fmt.Sprintf("unresolved entry %q has unsupported policy_kind %q", value.ID, value.PolicyKind)
+		case strings.TrimSpace(value.Field) == "":
+			return fmt.Sprintf("unresolved entry %q has an empty field", value.ID)
+		case strings.TrimSpace(value.Constraint) == "":
+			return fmt.Sprintf("unresolved entry %q has an empty constraint", value.ID)
+		case seen[value.ID]:
+			return fmt.Sprintf("unresolved id %q is declared twice", value.ID)
+		case seenPolicy[policyKey]:
+			return fmt.Sprintf("unresolved entry %q duplicates policy_kind %q for scope_id %q; each scope_id/policy_kind pair must be unique", value.ID, value.PolicyKind, value.ScopeID)
+		case !slices.Contains([]InterfaceResolutionClass{ResolutionBlockingAmbiguity, ResolutionImplementationChoice, ResolutionExplicitlyUnconstrained, ResolutionRequiresUser}, value.Class):
+			return fmt.Sprintf("unresolved entry %q has unsupported class %q", value.ID, value.Class)
 		}
 		seen[value.ID] = true
 		seenPolicy[policyKey] = true
 	}
-	return true
+	return ""
 }
 
 func validProgramSemantics(spec ProgramSemanticsSpecification) bool {
@@ -2582,7 +2711,82 @@ func validVerificationSpecification(specification VerificationSpecification) boo
 	if specification.SchemaVersion == 2 {
 		return slices.Contains([]string{"exact-acceptance", "property-feasibility-optimality"}, specification.Strategy) && len(specification.BehaviorUnitIDs) > 0 && len(specification.SemanticRelationIDs) > 0 && len(specification.SourceIDs) > 0 && !hasDuplicateStrings(specification.BehaviorUnitIDs) && !hasDuplicateStrings(specification.SemanticRelationIDs) && !hasDuplicateStrings(specification.SourceIDs)
 	}
-	return slices.Contains([]uint32{3, 4}, specification.SchemaVersion) && (specification.SchemaVersion != 3 || specification.OracleClass == OracleImplementationCandidate) && slices.Contains([]string{"exact-acceptance", "property-feasibility-optimality"}, specification.Strategy) && len(specification.BehaviorUnitIDs) > 0 && len(specification.SemanticRelationIDs) > 0 && len(specification.SourceIDs) > 0 && !hasDuplicateStrings(specification.BehaviorUnitIDs) && !hasDuplicateStrings(specification.SemanticRelationIDs) && !hasDuplicateStrings(specification.SourceIDs) && !hasDuplicateStrings(specification.UnresolvedExclusionIDs)
+	return slices.Contains([]uint32{3, 4, 6}, specification.SchemaVersion) &&
+		(specification.SchemaVersion != 3 && specification.SchemaVersion != 6 || specification.OracleClass == OracleImplementationCandidate) &&
+		(specification.SchemaVersion != 6 || specification.Strategy == "property-feasibility-optimality") &&
+		slices.Contains([]string{"exact-acceptance", "property-feasibility-optimality"}, specification.Strategy) &&
+		len(specification.BehaviorUnitIDs) > 0 && len(specification.SemanticRelationIDs) > 0 && len(specification.SourceIDs) > 0 &&
+		!hasDuplicateStrings(specification.BehaviorUnitIDs) && !hasDuplicateStrings(specification.SemanticRelationIDs) && !hasDuplicateStrings(specification.SourceIDs) && !hasDuplicateStrings(specification.UnresolvedExclusionIDs)
+}
+
+func validVerificationRequirementAssertions(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) bool {
+	return verificationRequirementAssertionsDefect(assertions, inputObligations, obligations, artifacts, required) == ""
+}
+
+func verificationRequirementAssertionsDefect(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
+	if required && len(assertions) == 0 {
+		return "schema version 6 requires at least one requirement assertion"
+	}
+	covered, ids := map[string]bool{}, map[string]bool{}
+	validKinds := map[string]bool{
+		"package-boundary": true, "dependency": true, "persistence": true,
+		"migration": true, "query-safety": true, "schema-constraint": true,
+		"runtime-configuration": true, "integration": true, "other": true,
+	}
+	for _, assertion := range assertions {
+		switch {
+		case cleanID(assertion.ID) == "":
+			return fmt.Sprintf("assertion %q has an empty or untrimmed id", assertion.ID)
+		case ids[assertion.ID]:
+			return fmt.Sprintf("assertion id %q is duplicated", assertion.ID)
+		case !validKinds[assertion.Kind]:
+			return fmt.Sprintf("assertion %q has unsupported kind %q", assertion.ID, assertion.Kind)
+		case strings.TrimSpace(assertion.Statement) == "":
+			return fmt.Sprintf("assertion %q has an empty statement", assertion.ID)
+		case strings.TrimSpace(assertion.TestMethod) == "":
+			return fmt.Sprintf("assertion %q has an empty test_method", assertion.ID)
+		case len(assertion.ObligationIDs) == 0:
+			return fmt.Sprintf("assertion %q has no obligation_ids", assertion.ID)
+		case len(assertion.ArtifactIDs) == 0:
+			return fmt.Sprintf("assertion %q has no artifact_ids", assertion.ID)
+		case hasDuplicateStrings(assertion.ObligationIDs):
+			return fmt.Sprintf("assertion %q repeats an obligation_id", assertion.ID)
+		case hasDuplicateStrings(assertion.ArtifactIDs):
+			return fmt.Sprintf("assertion %q repeats an artifact_id", assertion.ID)
+		case !allIDsKnown(assertion.ObligationIDs, obligations):
+			return fmt.Sprintf("assertion %q names an unknown obligation_id", assertion.ID)
+		case !allIDsKnown(assertion.ArtifactIDs, artifacts):
+			return fmt.Sprintf("assertion %q names an unknown artifact_id", assertion.ID)
+		}
+		ids[assertion.ID] = true
+		for _, obligationID := range assertion.ObligationIDs {
+			covered[obligationID] = true
+		}
+	}
+	if !required && len(assertions) == 0 {
+		return ""
+	}
+	want := map[string]bool{}
+	for _, obligationID := range inputObligations {
+		want[obligationID] = true
+	}
+	missing, extra := []string{}, []string{}
+	for id := range want {
+		if !covered[id] {
+			missing = append(missing, id)
+		}
+	}
+	for id := range covered {
+		if !want[id] {
+			extra = append(extra, id)
+		}
+	}
+	slices.Sort(missing)
+	slices.Sort(extra)
+	if len(missing) != 0 || len(extra) != 0 {
+		return fmt.Sprintf("obligation coverage must equal the node input obligations; missing=%v extra=%v", missing, extra)
+	}
+	return ""
 }
 
 func validCoordinatorDerivation(derivation CoordinatorDerivation, verification VerificationSpecification) bool {
@@ -2710,10 +2914,13 @@ func interfaceSpecificationDefect(specification InterfaceSpecification) string {
 			return fmt.Sprintf("surface %q has no kind", surface.ID)
 		case seenSurfaces[surface.ID]:
 			return fmt.Sprintf("surface %q is declared twice", surface.ID)
-		case !validInterfaceUnresolved(surface.Unresolved):
-			return fmt.Sprintf("surface %q has a malformed unresolved-field entry", surface.ID)
+		case interfaceUnresolvedDefect(surface.Unresolved) != "":
+			return fmt.Sprintf("surface %q has invalid unresolved choices: %s", surface.ID, interfaceUnresolvedDefect(surface.Unresolved))
 		}
 		seenSurfaces[surface.ID] = true
+		if !validInterfaceSpecification(InterfaceSpecification{ID: surface.ID, Kind: surface.Kind, Inputs: surface.Inputs, Outputs: surface.Outputs, Statuses: surface.Statuses}) {
+			return interfaceSurfaceShapeDefect(surface)
+		}
 		for _, input := range surface.Inputs {
 			if input.Literal == "" {
 				continue
@@ -2737,10 +2944,145 @@ func interfaceSpecificationDefect(specification InterfaceSpecification) string {
 			return fmt.Sprintf("surface %q declares %d grammars, and at most one is allowed",
 				surface.ID, len(surface.Grammars))
 		}
+		stdinCount := 0
+		for _, input := range surface.Inputs {
+			if input.Transport == TransportStdin {
+				stdinCount++
+			}
+		}
+		if stdinCount > 0 && len(surface.Grammars) != 1 {
+			return fmt.Sprintf("surface %q has %d stdin input(s) but %d grammars; it requires exactly one", surface.ID, stdinCount, len(surface.Grammars))
+		}
+		for _, grammar := range surface.Grammars {
+			if defect := interfaceGrammarDefect(surface, grammar); defect != "" {
+				return defect
+			}
+		}
+	}
+	for _, vector := range specification.AcceptanceVectors {
+		if defect := interfaceAcceptanceBindingDefect(specification.Surfaces, vector); defect != "" {
+			return defect
+		}
 	}
 	return "the specification is structurally invalid in a way this diagnostic " +
 		"does not yet name; the grammar, segment and acceptance-binding rules in " +
 		"validInterfaceSpecification are the authority"
+}
+
+func interfaceSurfaceShapeDefect(surface InterfaceSurface) string {
+	if len(surface.Inputs)+len(surface.Outputs)+len(surface.Statuses) == 0 {
+		return fmt.Sprintf("surface %q declares no externally observable inputs, outputs, or statuses; remove the empty/internal surface instead of inventing interface members", surface.ID)
+	}
+	seen := map[string]bool{}
+	for _, input := range surface.Inputs {
+		if cleanID(input.ID) == "" {
+			return fmt.Sprintf("surface %q has an input with an empty or untrimmed id", surface.ID)
+		}
+		if seen[input.ID] {
+			return fmt.Sprintf("surface %q declares member id %q more than once", surface.ID, input.ID)
+		}
+		seen[input.ID] = true
+		if cleanID(input.Name) == "" || input.Position < -1 || !slices.Contains([]InputTransport{TransportArgv, TransportStdin, TransportAPIField, TransportParameter, TransportEvent, TransportEnvironment, TransportFile, TransportHTTP, TransportSocket, TransportUI, TransportOther}, input.Transport) || !slices.Contains([]InputCardinality{CardinalityRequiredOne, CardinalityOptionalOne, CardinalityRepeated, CardinalityVariadic}, input.Cardinality) || !slices.Contains([]InputDomain{DomainOpaqueString, DomainInteger, DomainBoolean, DomainEnum, DomainPath, DomainJSON, DomainUUID, DomainDate, DomainDecimal, DomainBytes, DomainXML, DomainStream, DomainOther}, input.Domain) || !validBoundaryPolicy(input.MissingPolicy) || !validBoundaryPolicy(input.MalformedPolicy) || len(input.EvidenceIDs) == 0 || hasDuplicateStrings(input.EvidenceIDs) {
+			return fmt.Sprintf("input %q on surface %q has invalid name, position, transport, cardinality, domain, policy, or evidence fields", input.ID, surface.ID)
+		}
+	}
+	for _, output := range surface.Outputs {
+		switch {
+		case cleanID(output.ID) == "":
+			return fmt.Sprintf("surface %q has an output with an empty or untrimmed id", surface.ID)
+		case seen[output.ID]:
+			return fmt.Sprintf("surface %q has an empty, untrimmed, or duplicate output id %q", surface.ID, output.ID)
+		case cleanID(output.Channel) == "":
+			return fmt.Sprintf("output %q on surface %q has an empty or untrimmed channel", output.ID, surface.ID)
+		case cleanID(output.Framing) == "":
+			return fmt.Sprintf("output %q on surface %q has empty or untrimmed framing", output.ID, surface.ID)
+		case cleanID(output.Condition) == "":
+			return fmt.Sprintf("output %q on surface %q has an empty or untrimmed condition", output.ID, surface.ID)
+		case !slices.Contains([]InputDomain{DomainOpaqueString, DomainInteger, DomainBoolean, DomainEnum, DomainPath, DomainJSON, DomainUUID, DomainDate, DomainDecimal, DomainBytes, DomainXML, DomainStream, DomainOther}, output.Domain):
+			return fmt.Sprintf("output %q on surface %q has unsupported domain %q; use one of opaque-string, integer, boolean, enum, path, json, uuid, date, decimal, bytes, xml, stream, or other", output.ID, surface.ID, output.Domain)
+		case !slices.Contains([]InputCardinality{CardinalityRequiredOne, CardinalityOptionalOne, CardinalityRepeated, CardinalityVariadic}, output.Cardinality):
+			return fmt.Sprintf("output %q on surface %q has unsupported cardinality %q; use one of required-one, optional-one, repeated, or variadic", output.ID, surface.ID, output.Cardinality)
+		case !validBoundaryPolicy(output.AdditionalOutputPolicy):
+			return fmt.Sprintf("output %q on surface %q has unsupported additional_output_policy %q; use one of accepted, rejected, not-applicable, or unspecified", output.ID, surface.ID, output.AdditionalOutputPolicy)
+		case !slices.Contains([]string{"unspecified", "newline", "no-newline", "other-explicit"}, output.TerminatorPolicy):
+			return fmt.Sprintf("output %q on surface %q has unsupported terminator_policy %q; use one of unspecified, newline, no-newline, or other-explicit", output.ID, surface.ID, output.TerminatorPolicy)
+		case len(output.EvidenceIDs) == 0:
+			return fmt.Sprintf("output %q on surface %q has no evidence", output.ID, surface.ID)
+		case hasDuplicateStrings(output.EvidenceIDs):
+			return fmt.Sprintf("output %q on surface %q repeats an evidence id", output.ID, surface.ID)
+		}
+		seen[output.ID] = true
+	}
+	for _, status := range surface.Statuses {
+		if cleanID(status.ID) == "" || seen[status.ID] || cleanID(status.Condition) == "" || cleanID(status.Policy) == "" || len(status.EvidenceIDs) == 0 || hasDuplicateStrings(status.EvidenceIDs) {
+			return fmt.Sprintf("status %q on surface %q has invalid or duplicate identity, condition, policy, or evidence fields", status.ID, surface.ID)
+		}
+		seen[status.ID] = true
+	}
+	return fmt.Sprintf("surface %q has invalid interface member typing", surface.ID)
+}
+
+func interfaceGrammarDefect(surface InterfaceSurface, grammar InterfaceGrammar) string {
+	if cleanID(grammar.ID) == "" || grammar.Transport != TransportStdin || grammar.Framing != "ordered-records" || !slices.Contains([]string{"", "lf", "crlf", "either", "unspecified"}, grammar.LineEndingPolicy) || !slices.Contains([]string{"required", "optional", "forbidden", "unspecified"}, grammar.FinalTerminatorPolicy) || len(grammar.Segments) == 0 || len(grammar.EvidenceIDs) == 0 {
+		return fmt.Sprintf("grammar %q on surface %q has invalid identity, stdin transport, ordered-records framing, line policy, terminator policy, segments, or evidence", grammar.ID, surface.ID)
+	}
+	stdinIDs := map[string]InterfaceInput{}
+	for _, input := range surface.Inputs {
+		if input.Transport == TransportStdin {
+			stdinIDs[input.ID] = input
+		}
+	}
+	seenOrder, seenSegment, covered := map[int32]bool{}, map[string]bool{}, map[string]bool{}
+	for _, segment := range grammar.Segments {
+		if cleanID(segment.ID) == "" || seenSegment[segment.ID] || segment.Order != int32(len(seenSegment)) || seenOrder[segment.Order] || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.EvidenceIDs) == 0 {
+			return fmt.Sprintf("segment %q in grammar %q has invalid identity, order, inputs, packing, occurrence, delimiter, termination, or evidence", segment.ID, grammar.ID)
+		}
+		seenOrder[segment.Order], seenSegment[segment.ID] = true, true
+		repeatedField := segment.Packing == "single-record-repeated-field"
+		for _, inputID := range segment.InputIDs {
+			input, ok := stdinIDs[inputID]
+			if !ok {
+				return fmt.Sprintf("segment %q in grammar %q names non-stdin or unknown input %q", segment.ID, grammar.ID, inputID)
+			}
+			if covered[inputID] {
+				return fmt.Sprintf("stdin input %q is bound more than once in grammar %q", inputID, grammar.ID)
+			}
+			covered[inputID] = true
+			if repeatedField && !slices.Contains([]InputCardinality{CardinalityRepeated, CardinalityVariadic}, input.Cardinality) {
+				return fmt.Sprintf("repeated-field segment %q binds non-repeated input %q", segment.ID, inputID)
+			}
+			if !repeatedField && input.Cardinality != segment.Cardinality {
+				return fmt.Sprintf("segment %q cardinality %q does not match input %q cardinality %q", segment.ID, segment.Cardinality, inputID, input.Cardinality)
+			}
+		}
+		if len(segment.InputIDs) > 1 && !slices.Contains([]string{"space", "whitespace", "tab", "comma", "colon", "equals", "unspecified"}, segment.FieldDelimiter) {
+			return fmt.Sprintf("multi-field segment %q in grammar %q has invalid field delimiter %q", segment.ID, grammar.ID, segment.FieldDelimiter)
+		}
+		if len(segment.InputIDs) == 1 && !repeatedField && segment.FieldDelimiter != "none" {
+			return fmt.Sprintf("single-field segment %q in grammar %q must use field delimiter none", segment.ID, grammar.ID)
+		}
+	}
+	if len(covered) != len(stdinIDs) {
+		return fmt.Sprintf("grammar %q binds %d of %d stdin inputs", grammar.ID, len(covered), len(stdinIDs))
+	}
+	return ""
+}
+
+func interfaceAcceptanceBindingDefect(surfaces []InterfaceSurface, vector InterfaceAcceptanceVector) string {
+	var surface *InterfaceSurface
+	for index := range surfaces {
+		if surfaces[index].ID == vector.SurfaceID {
+			surface = &surfaces[index]
+			break
+		}
+	}
+	if surface == nil {
+		return fmt.Sprintf("acceptance vector %q names unknown surface %q", vector.ID, vector.SurfaceID)
+	}
+	if vector.RawInput != nil && !slices.ContainsFunc(surface.Grammars, func(grammar InterfaceGrammar) bool { return grammar.ID == vector.RawInput.GrammarID }) {
+		return fmt.Sprintf("acceptance vector %q raw input names unknown grammar %q on surface %q", vector.ID, vector.RawInput.GrammarID, surface.ID)
+	}
+	return ""
 }
 
 // semanticRelationRule states, in the model's own vocabulary, what a relation

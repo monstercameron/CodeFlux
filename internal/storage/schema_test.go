@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -287,6 +288,62 @@ func openMigratedSchema(t *testing.T) *Database {
 		t.Fatal(err)
 	}
 	return database
+}
+
+func TestRepairCandidateBarrierUniquenessSupportsMultipleBatchesPerEpoch(t *testing.T) {
+	database := openMigratedSchema(t)
+	rows, err := database.sql.Query(`PRAGMA index_list(repair_candidate_barriers)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type index struct {
+		name   string
+		unique bool
+	}
+	indexes := []index{}
+	for rows.Next() {
+		var sequence, unique, partial int
+		var name, origin string
+		if err := rows.Scan(&sequence, &name, &unique, &origin, &partial); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		indexes = append(indexes, index{name: name, unique: unique == 1})
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	foundRevision, foundCandidate := false, false
+	for _, candidate := range indexes {
+		if !candidate.unique {
+			continue
+		}
+		columns := []string{}
+		columnRows, err := database.sql.Query(`PRAGMA index_info(` + candidate.name + `)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for columnRows.Next() {
+			var sequence, tableColumn int
+			var name string
+			if err := columnRows.Scan(&sequence, &tableColumn, &name); err != nil {
+				columnRows.Close()
+				t.Fatal(err)
+			}
+			columns = append(columns, name)
+		}
+		if err := columnRows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(columns) == 1 && columns[0] == "epoch_id" {
+			t.Fatal("repair candidate barriers still permit only one batch per epoch")
+		}
+		foundRevision = foundRevision || slices.Equal(columns, []string{"epoch_id", "final_revision_id"})
+		foundCandidate = foundCandidate || slices.Equal(columns, []string{"epoch_id", "candidate_sha256"})
+	}
+	if !foundRevision || !foundCandidate {
+		t.Fatalf("repair barrier uniqueness missing epoch/revision or epoch/candidate indexes: %#v", indexes)
+	}
 }
 
 func seedOperationalParents(t *testing.T, database *Database) {

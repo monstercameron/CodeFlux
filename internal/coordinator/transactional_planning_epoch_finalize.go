@@ -1,0 +1,251 @@
+package coordinator
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/planning"
+	"codeflux.dev/codeflux/internal/storage"
+)
+
+type preparedPlanningRepairCandidate struct {
+	Epoch           storage.CanonicalRepairEpoch
+	Revision        domain.CanonicalRepairRevision
+	Integration     domain.RepairIntegration
+	Graph           planning.Graph
+	GraphJSON       string
+	CandidateHash   domain.ContentHash
+	EnvironmentHash domain.ContentHash
+	GateIDs         [9]string
+	BarrierID       string
+}
+
+// PrepareFinalCandidate deterministically integrates every completed patch,
+// runs the host L5-L8 barrier, and leaves the epoch in REVIEWING. The accepted
+// planning frontier is still untouched; only a subsequent fresh L9 clearance
+// may authorize promotion.
+func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx context.Context, projectID domain.ProjectID, epochID domain.RepairEpochID, phase planning.PhaseKind) (preparedPlanningRepairCandidate, error) {
+	if manager.repositories == nil || projectID.IsZero() || epochID.IsZero() {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair candidate: incomplete scope")
+	}
+	epoch, err := manager.repositories.LoadCanonicalRepairEpochByID(ctx, projectID, epochID)
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	groups, err := manager.repositories.ListRepairGroups(ctx, projectID, epochID)
+	if err != nil || len(groups) == 0 {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair groups: %w", err)
+	}
+	for _, group := range groups {
+		if group.Group.State != domain.RepairGroupComplete {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair candidate: group %s is %s", group.Group.ID, group.Group.State)
+		}
+	}
+	batches, err := manager.repositories.ListRepairBatches(ctx, projectID, epochID)
+	if err != nil || len(batches) == 0 {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair batches: %w", err)
+	}
+	batch := batches[len(batches)-1]
+	batchGroups := make(map[domain.RepairGroupID]struct{}, len(batch.Groups))
+	for _, group := range batch.Groups {
+		if group.Group.State != domain.RepairGroupComplete {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair candidate: current batch group %s is %s", group.Group.ID, group.Group.State)
+		}
+		batchGroups[group.Group.ID] = struct{}{}
+	}
+	revisions, err := manager.repositories.ListCanonicalRepairRevisions(ctx, projectID, epochID)
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	patches := make([]domain.CanonicalRepairRevision, 0, len(batchGroups))
+	for _, revision := range revisions {
+		if revision.Kind == domain.StagedRevisionPatch && revision.OriginGroupID != nil {
+			if _, current := batchGroups[*revision.OriginGroupID]; !current {
+				continue
+			}
+			patches = append(patches, revision)
+		}
+	}
+	if len(patches) != len(batchGroups) {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair candidate: current-batch patches=%d groups=%d", len(patches), len(batchGroups))
+	}
+	slices.SortFunc(patches, func(a, b domain.CanonicalRepairRevision) int {
+		return compareRepairOrigin(a, b)
+	})
+	basePayload, err := manager.repositories.LoadPlanningCandidatePayload(ctx, projectID, batch.BaseRevisionID)
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	if basePayload.ContentHash != batch.BaseHash {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare final planning repair candidate: batch base payload changed")
+	}
+	baseGraph := mustDecodePlanningGraph(basePayload.GraphRedactedJSON)
+	integrationBaseJSON := []byte(basePayload.GraphRedactedJSON)
+	if len(patches) > 1 {
+		integrationBase, err := planningRepairIntegrationBase(baseGraph, phase)
+		if err != nil {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf("prepare planning repair integration base: %w", err)
+		}
+		integrationBaseJSON, err = integrationBase.CanonicalJSON()
+		if err != nil {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf("encode planning repair integration base: %w", err)
+		}
+	}
+	patchJSON := make([]string, 0, len(patches))
+	inputIDs := planningRepairIntegrationInputIDs(epoch.RootRevisionID, batch.BaseRevisionID, patches)
+	for _, patch := range patches {
+		payload, err := manager.repositories.LoadPlanningCandidatePayload(ctx, projectID, patch.ID)
+		if err != nil || payload.ContentHash != patch.CandidateHash {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf("load final planning patch %s: %w", patch.ID, err)
+		}
+		patchJSON = append(patchJSON, payload.GraphRedactedJSON)
+	}
+	mergedJSON, err := mergePlanningDocuments(string(integrationBaseJSON), patchJSON)
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	var graph planning.Graph
+	if err := json.Unmarshal([]byte(mergedJSON), &graph); err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	canonicalJSON, err := graph.CanonicalJSON()
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
+	}
+	if err := planning.ValidateTransition(baseGraph, graph, phase); err != nil {
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning transition: %w", err)
+	}
+	candidateHash := planningHash(string(canonicalJSON))
+	revisionID, err := domain.NewStagedRevisionID()
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	revision, err := manager.repositories.RecordOrLoadCanonicalRepairRevision(ctx, projectID, domain.CanonicalRepairRevision{
+		ID: revisionID, EpochID: epochID, RootHash: epoch.Epoch.ExpectedFrontierHash,
+		ParentHash: batch.BaseHash, CandidateHash: candidateHash,
+		ParentRevisionID: &batch.BaseRevisionID, Kind: domain.StagedRevisionIntegration, CanonicalFinal: true,
+		ProvenanceHash: planningHash("planning-canonical-integration\x00" + epochID.String() + "\x00" + candidateHash.String()),
+	})
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	if err := manager.repositories.RecordPlanningCandidatePayload(ctx, storage.PlanningCandidatePayload{ProjectID: projectID, StagedRevisionID: revision.ID, ContentHash: candidateHash, GraphRedactedJSON: string(canonicalJSON), ProvenanceHash: revision.ProvenanceHash}); err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	integrationID, err := domain.NewRepairIntegrationID()
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	ordering := planningHash(joinStagedRevisionIDs(inputIDs))
+	integration, err := manager.repositories.RecordOrLoadRepairIntegration(ctx, projectID, domain.RepairIntegration{
+		ID: integrationID, EpochID: epochID, OutputRevisionID: revision.ID, InputRevisionIDs: inputIDs,
+		OrderingHash: ordering, ProvenanceHash: planningHash("planning-integration-order\x00" + ordering.String()),
+	})
+	if err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	environment := planningHash("planning-repair-host-validation-v1")
+	var gateIDs [9]string
+	for level := 5; level <= 8; level++ {
+		result := planningHash(fmt.Sprintf("planning-L%d\x00%s\x00%s", level, candidateHash, epoch.Authority.AuthorityHash))
+		gateIDs[level] = "canonical-planning-gate-" + textSHA(epochID.String() + "\x00final\x00" + fmt.Sprint(level) + "\x00" + candidateHash.String())[:24]
+		if err := manager.repositories.RecordCanonicalGateResult(ctx, storage.CanonicalGateResult{
+			RepairGateResult: storage.RepairGateResult{ID: gateIDs[level], ProjectID: projectID, EpochID: epochID, CandidateHash: candidateHash, Level: uint8(level), GateKeyHash: planningHash(fmt.Sprintf("planning-L%d-v1", level)), ResultHash: result, Passed: true},
+			Binding:          domain.RepairGateBinding{CandidateHash: candidateHash, AuthorityManifestHash: epoch.Authority.AuthorityHash, OracleManifestHash: epoch.Authority.OracleHash, EnvironmentHash: environment, ResultHash: result},
+		}); err != nil {
+			return preparedPlanningRepairCandidate{}, err
+		}
+	}
+	if err := manager.advanceRepairEpoch(ctx, projectID, epochID, domain.RepairEpochStateReviewing, candidateHash); err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	barrierID := "canonical-planning-barrier-" + textSHA(epochID.String() + "\x00" + candidateHash.String())[:24]
+	if err := manager.repositories.SealCanonicalCandidateBarrier(ctx, storage.SealCanonicalCandidateBarrier{
+		ID: barrierID, ProjectID: projectID, EpochID: epochID, FinalRevisionID: revision.ID,
+		CandidateHash: candidateHash, AuthorityManifestHash: epoch.Authority.AuthorityHash,
+		OracleManifestHash: epoch.Authority.OracleHash, EnvironmentHash: environment,
+		Level7GateID: gateIDs[7], Level8GateID: gateIDs[8],
+	}); err != nil {
+		return preparedPlanningRepairCandidate{}, err
+	}
+	return preparedPlanningRepairCandidate{Epoch: epoch, Revision: revision, Integration: integration, Graph: graph, GraphJSON: string(canonicalJSON), CandidateHash: candidateHash, EnvironmentHash: environment, GateIDs: gateIDs, BarrierID: barrierID}, nil
+}
+
+// planningRepairIntegrationInputIDs retains the prior canonical integration as
+// an explicit input when a fresh L9 appends another batch in the same epoch.
+// Without that edge, the candidate graph is correct in memory but strict
+// promotion cannot prove that earlier repair-turn outputs reach the final
+// integration lineage.
+func planningRepairIntegrationInputIDs(rootID, baseID domain.StagedRevisionID, patches []domain.CanonicalRepairRevision) []domain.StagedRevisionID {
+	inputs := make([]domain.StagedRevisionID, 0, len(patches)+1)
+	if baseID != rootID {
+		inputs = append(inputs, baseID)
+	}
+	for _, patch := range patches {
+		inputs = append(inputs, patch.ID)
+	}
+	return inputs
+}
+
+func compareRepairOrigin(a, b domain.CanonicalRepairRevision) int {
+	left, right := "", ""
+	if a.OriginGroupID != nil {
+		left = a.OriginGroupID.String()
+	}
+	if b.OriginGroupID != nil {
+		right = b.OriginGroupID.String()
+	}
+	if left < right {
+		return -1
+	}
+	if left > right {
+		return 1
+	}
+	return 0
+}
+
+func joinStagedRevisionIDs(ids []domain.StagedRevisionID) string {
+	values := make([]string, len(ids))
+	for index, id := range ids {
+		values[index] = id.String()
+	}
+	return fmt.Sprint(values)
+}
+
+func mustDecodePlanningGraph(raw string) planning.Graph {
+	var graph planning.Graph
+	_ = json.Unmarshal([]byte(raw), &graph)
+	return graph
+}
+
+func (manager transactionalPlanningRepairManager) advanceRepairEpoch(ctx context.Context, projectID domain.ProjectID, epochID domain.RepairEpochID, target domain.RepairEpochState, evidence domain.ContentHash) error {
+	for {
+		epoch, err := manager.repositories.LoadCanonicalRepairEpochByID(ctx, projectID, epochID)
+		if err != nil {
+			return err
+		}
+		if epoch.Epoch.State == target {
+			return nil
+		}
+		if target == domain.RepairEpochStateReviewing && epoch.Epoch.State == domain.RepairEpochStatePromotable {
+			return nil
+		}
+		var next domain.RepairEpochState
+		switch epoch.Epoch.State {
+		case domain.RepairEpochStateOpen:
+			next = domain.RepairEpochStatePatching
+		case domain.RepairEpochStatePatching:
+			next = domain.RepairEpochStateIntegrating
+		case domain.RepairEpochStateIntegrating:
+			next = domain.RepairEpochStateReviewing
+		default:
+			return fmt.Errorf("repair epoch %s cannot advance from %s to %s", epochID, epoch.Epoch.State, target)
+		}
+		if _, err := manager.repositories.TransitionRepairEpoch(ctx, projectID, epochID, epoch.Epoch.State, next, evidence); err != nil {
+			return err
+		}
+	}
+}

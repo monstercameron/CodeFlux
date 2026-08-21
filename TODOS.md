@@ -25,6 +25,792 @@
 - [ ] Persist and hostile-review the Rung 35 behavior frontier, then implement
   verification planning without legacy-planner fallthrough.
 
+## Active Transactional Reviewer Repair Epochs
+
+Plan: [`docs/reviewer-phase-plan.md`](docs/reviewer-phase-plan.md). This work
+extends the typed adaptive-planning and hostile-review lineage under
+`PIPE-139co` through `PIPE-139dn`. It must not weaken requirement authority,
+reviewer independence, deterministic validation, or the append-only planning
+history already established there.
+
+- [ ] `PIPE-145 BLOCKER` Replace whole-artifact hostile-review repair with a
+  content-addressed transactional repair epoch whose partial patches remain
+  staged and whose integrated candidate reaches the planning frontier through
+  one deterministic compare-and-swap only after every barrier clears.
+  Depends on: `PIPE-139dn`. Output: the completed `PIPE-145a` through
+  `PIPE-145am` chain. Verify: the epoch E2E fixture demonstrates multi-finding
+  repair, one failed patch retry, integrated re-review, and exactly one
+  frontier promotion with no partial revision visible downstream.
+  - [x] `PIPE-145a DATA` Define closed domain enums and constructors for repair
+    epoch state, authority kind/status, finding disposition, dependency
+    strength, patch outcome, staged-revision status, and promotion status.
+    Depends on: `PIPE-139cy`. Output: domain types that reject unknown values
+    and illegal zero identities. Verify: table-driven constructor and enum
+    round-trip tests cover every valid and invalid value.
+    - Evidence: `internal/domain/repair_epoch.go`; `TestRepairEnumsRoundTripAndRejectUnknownValues`, `TestRepairEpochTransitionGraphIsClosed`.
+  - [x] `PIPE-145b DATA` Add immutable domain records for `Invariant`,
+    `AuthorityItem`, `Finding`, `PatchProposal`, `RepairEpoch`,
+    `StagedRevision`, and `Promotion`, with typed IDs and content hashes rather
+    than prose identity. Depends on: `PIPE-145a`. Output: domain records and
+    validation rules. Verify: malformed IDs, hashes, missing provenance, and
+    invalid cross-record references fail closed.
+    - Evidence: `internal/domain/repair_epoch.go`; repair record/ID/hash tests cover confidence, duplicate, recurrence, and provenance constraints.
+  - [x] `PIPE-145c DATA` Add forward-only SQLite migrations for repair epochs,
+    authority items, findings, dependency edges, patch proposals, staged
+    revisions, deterministic gate results, and promotions. Depends on:
+    `PIPE-145b`. Output: normalized tables, foreign keys, unique identities,
+    append-only triggers, and project/task/run boundaries. Verify: real-SQLite
+    migration, rollback, immutability, uniqueness, and cross-project refusal
+    tests.
+    - Evidence: migration `000077`; migration-check, upgrade-path, append-only mutation, uniqueness, and project-scope tests pass on real SQLite.
+  - [x] `PIPE-145d DATA` Implement repository methods that open an epoch from
+    one exact promoted frontier hash and persist its initial candidate hash
+    idempotently. Depends on: `PIPE-145c`. Output: atomic open/read operations.
+    Verify: duplicate same-key opens converge, competing hashes conflict, and
+    stale/frontier-mismatched opens write nothing.
+    - Evidence: `TestOpenRepairEpochIsAtomicIdempotentAndFrontierBound` authenticates exact retries and refuses altered/stale opens atomically.
+  - [x] `PIPE-145e DATA` Implement the host-owned epoch transition machine:
+    `EPOCH_OPEN -> PATCHING -> INTEGRATING -> REVIEWING -> PROMOTABLE`, with
+    findings returning `REVIEWING -> PATCHING`. Depends on: `PIPE-145d`.
+    Output: compare-and-swap transition methods. Verify: every legal edge
+    succeeds once; skipped, reversed, repeated, and stale edges fail without a
+    partial write.
+    - Evidence: `internal/storage/repair_epoch_repository.go`; `TestRepairEpochTransitionCASPinsEveryLegalAndIllegalEdge`.
+  - [x] `PIPE-145f DATA` Persist the typed `MUST/GOOD/BAD/PREF` authority ledger
+    with source revision, affected surfaces, optional oracle, authority hash,
+    and immutable provenance. Depends on: `PIPE-145c`. Output: ledger storage
+    and project-scoped queries. Verify: no model-authored record can claim user
+    or coordinator authority and no cross-project item is returned.
+    - Evidence: authority/project/provenance repository tests pass for every ledger kind and host/model boundary.
+  - [x] `PIPE-145g DATA` Implement `GOOD` lifecycle transitions
+    `PROVISIONAL -> COMMITTED -> SUPERSEDED|INVALID`, retaining append-only
+    history and requiring exact replacement or invalidating evidence. Depends
+    on: `PIPE-145f`. Output: lifecycle repository. Verify: committed GOODs
+    cannot disappear, supersession preserves lineage, and conflicting active
+    GOODs block the epoch.
+    - Evidence: append-only GOOD history tests cover commit, supersede, invalidate, conflict, and mutation refusal.
+  - [x] `PIPE-145h` Generate `SHAPE` mechanically from an exact staged content
+    hash: packages, files, exported APIs, changed symbols, relevant dependency
+    edges, and hashes; never persist or trust model prose as shape authority.
+    Depends on: `PIPE-145b`. Output: deterministic shape projector. Verify:
+    stable trees hash identically, semantic/file changes alter the relevant
+    projection, and ordering/line-ending noise does not create false shape.
+    - Evidence: `internal/repair/shape.go`; `TestProjectShapeIsCanonicalAndLineEndingInsensitive`, `TestProjectShapeRejectsUnsafeAndDuplicateInputs`.
+  - [x] `PIPE-145i BLOCKER` Replace narrative hostile-review output with a
+    closed structured finding schema containing authority IDs, affected
+    surfaces, violated invariant, observed/expected behavior, counterexample,
+    optional reproducer, regression oracle, dependencies, and confidence.
+    Depends on: `PIPE-145b`, `PIPE-139dg`. Output: schema, decoder, and
+    validator. Verify: prose-only, ungrounded, duplicate, authority-amplifying,
+    and incomplete blocking findings are rejected.
+    - Evidence: `internal/repair/finding.go`; `TestDecodeReviewResponseRetainsAllFindingsAndRequiresAllDimensions`, `TestFindingDecoderRejectsNarrativeUnknownAuthorityAndIncomplete`.
+  - [x] `PIPE-145j` Instruct hostile review to traverse every configured review
+    dimension after finding a blocker and return every independently justified
+    finding from the pass without claiming proof of completeness. Depends on:
+    `PIPE-145i`. Output: bounded reviewer instruction and dimension ledger.
+    Verify: a scripted reviewer returning three independent defects retains all
+    three; a short-circuit response leaves the review incomplete and uncleared.
+    - Evidence: `repair.ReviewerInstruction` and its dimension ledger are pinned by `TestDecodeReviewResponseRetainsAllFindingsAndRequiresAllDimensions`.
+  - [x] `PIPE-145k DATA` Normalize one review response into immutable findings,
+    exact duplicate links, and explicit unsupported/accepted-limitation
+    dispositions in one transaction. Depends on: `PIPE-145i`, `PIPE-145j`.
+    Output: review-ingestion service. Verify: partial insertion rolls back and
+    replay is byte-identical/idempotent.
+    - Evidence: `RecordRepairFindings`; batch rollback, exact/altered replay, duplicate-link, disposition, and confidence tests pass.
+  - [ ] `PIPE-145l DATA` Preserve closed finding identity permanently; a
+    recurrence receives a new finding ID plus `recurrence_of`, never reopens or
+    mutates the closed row. Depends on: `PIPE-145k`. Output: recurrence
+    operation and query. Verify: old identity remains closed and recurrence
+    metrics count only linked new findings.
+  - [x] `PIPE-145m BLOCKER` Build deterministic context slicing from assigned
+    BAD findings through affected symbols, dependency neighborhood, public
+    APIs/state/schema, overlapping MUST/GOOD/PREF, and required tests. Depends
+    on: `PIPE-145f`, `PIPE-145h`, `PIPE-145k`. Output: content-addressed
+    `PatchContext`. Verify: relevant authority is included, unrelated ledger
+    entries are excluded from the prompt, and uncertain dependency edges widen
+    rather than narrow the slice.
+    - Evidence: `internal/repair/context.go`; `TestContextSliceSeparatesPromptAndHostGOODSets`, `TestContextSliceWidensUncertainDependency`.
+  - [x] `PIPE-145n` Separate the prompt verification subset from the host
+    verification set: patchers receive relevant GOODs while the epoch barrier
+    retains every applicable committed GOOD. Depends on: `PIPE-145m`. Output:
+    two explicit projections with independent hashes. Verify: prompt slicing
+    never removes an applicable host oracle and a large unrelated ledger does
+    not grow a focused patch prompt.
+    - Evidence: independently hashed `PromptGOOD` and `HostGOOD` projections in `internal/repair/context.go`, exercised by both context-slice tests.
+  - [x] `PIPE-145o` Define hierarchical `SurfaceSet` values over files,
+    packages, symbols, APIs, schemas, state keys, config keys, and invariants,
+    including deterministic subset/intersection operations. Depends on:
+    `PIPE-145a`. Output: canonical surface algebra. Verify: canonical ordering,
+    cross-level overlaps, empty sets, and ambiguous containment fail safely.
+    - Evidence: `internal/repair/surface.go`; `TestSurfaceSetCanonicalHierarchyAndAlgebra`, `TestSurfaceSetFailsSafelyOnAmbiguousContainment`.
+  - [x] `PIPE-145p BLOCKER` Derive observed read/write effects mechanically
+    from proposed patches using Git diff plus applicable Go AST, schema, and
+    configuration inspection. Depends on: `PIPE-145o`. Output: observed
+    `SurfaceSet` evidence. Verify: it detects symbol/API/schema changes that a
+    file-only diff would miss and never trusts the patcher's self-report.
+    - Evidence: `internal/repair/effects.go`; `TestDeriveObservedEffectsFindsGoAPISchemaConfigAndDependencies`, `TestDeriveObservedEffectsRejectsEscapeSymlinkNoopAndMalformedGo`.
+  - [x] `PIPE-145q BLOCKER` Enforce `observed writes subset-of predicted writes`
+    and `observed writes subset-of allowed writes` before a patch enters a
+    staged revision. Depends on: `PIPE-145p`. Output: scope gate with typed
+    refusal evidence. Verify: undeclared, forbidden, stale-base, and symlink or
+    path-escape writes are rejected atomically.
+    - Evidence: `repair.CheckPatchScope` plus `stageRepairPatch`; `TestPatchDecoderAndScopeGateUseObservedWrites`, `TestScopeViolationNeverConsumesAStagedRevision`.
+  - [x] `PIPE-145r` Define the delta-only `PatchProposal` model contract with
+    base hash, finding IDs, predicted reads/writes, patch, changed tests, and
+    assumptions; reject replacement inventories and pathless narrative.
+    Depends on: `PIPE-145b`, `PIPE-145o`. Output: model schema and prompt.
+    Verify: bounded valid diffs decode; whole-artifact, no-op, stale, and
+    unassigned-finding proposals do not consume a staged revision.
+    - Evidence: `repair.PatchInstruction`, `DecodePatchProposal`, and the staging boundary; proposal/scope/no-consumption tests pass.
+  - [x] `PIPE-145s` Add per-group `PatchBudget` limits for files, packages,
+    symbols, changed lines, public APIs, schema, and dependencies, with typed
+    `SCOPE_INSUFFICIENT` escalation rather than silent widening. Depends on:
+    `PIPE-145q`, `PIPE-145r`. Output: budget evaluator and explicit widening
+    operation. Verify: opportunistic refactors are refused and a justified
+    widened scope requires a new host-authored budget revision.
+    - Evidence: `repair.EvaluateBudget` and `repair.WidenBudget`; `TestPatchProposalAndBudgetFailClosed`.
+  - [x] `PIPE-145t` Build the finding dependency graph using explicit finding
+    dependencies, write/write and write/read overlap, shared APIs/state/schema,
+    shared invariants/oracles, and established static semantic edges. Depends
+    on: `PIPE-145k`, `PIPE-145o`. Output: deterministic HARD/SOFT graph.
+    Verify: hard edges never fan out, uncertain edges combine conservatively,
+    and independent components remain parallelizable.
+    - Evidence: `internal/repair/graph.go`; `TestGraphCompilerCollapsesConflictsAndPreservesIndependentComponents`, `TestHardWriteWriteCycleCollapsesButDirectedChainSchedulesByCriticalPath`.
+  - [x] `PIPE-145u` Collapse dependency cycles and uncertain semantic clusters
+    into patch groups, then produce a deterministic stage order and stable
+    group IDs. Depends on: `PIPE-145t`. Output: repair plan compiler. Verify:
+    input ordering cannot alter grouping and every unresolved finding belongs
+    to exactly one group.
+    - Evidence: `repair.CompileRepairPlan` and the graph compiler permutation/cycle tests.
+  - [x] `PIPE-145v` Schedule dependency-ready patch groups by critical-path
+    weight under explicit provider, token, cost, and concurrency caps. Depends
+    on: `PIPE-145u`. Output: bounded scheduler. Verify: the `A->B->C, D, E->F,
+    G` fixture starts `A,D,E,G`, releases successors promptly, and never exceeds
+    a cap or hard dependency.
+    - Evidence: `repair.ReadyGroups`; `TestHardWriteWriteCycleCollapsesButDirectedChainSchedulesByCriticalPath`, `TestSchedulerHonorsEveryCap`.
+  - [x] `PIPE-145w` Generate host-owned predecessor summaries containing exact
+    before/after hashes, resolved findings, changed symbols/APIs, and affected
+    GOODs; do not ask a patch model to summarize itself. Depends on:
+    `PIPE-145q`. Output: `PredecessorPatch` projection. Verify: summaries match
+    derived diffs and stale predecessor hashes block sequential generation.
+    - Evidence: `internal/repair/predecessor.go`; `TestPredecessorProjectionIsCanonicalAndRejectsStaleBase`.
+  - [x] `PIPE-145x BLOCKER` Apply valid patch proposals to internal staged
+    revisions with immutable content hashes while leaving the promoted
+    planning frontier unchanged. Depends on: `PIPE-145e`, `PIPE-145q`.
+    Output: staged apply transaction. Verify: downstream frontier queries see
+    no partial patch; audit queries retain every internal staged revision.
+    - Evidence: `stageRepairPatch`, `RecordStagedRevision`, and append-only status history; pre-promotion frontier and S0/S1 audit assertions pass.
+  - [x] `PIPE-145y` Implement the per-patch validation pyramid levels 0-4:
+    apply/parse, scope/hash, affected-package compile, focused tests, and
+    directly affected GOOD oracles. Depends on: `PIPE-145n`, `PIPE-145x`.
+    Output: attributed level results bound to candidate hash. Verify: a failure
+    stops before higher-cost levels and cannot mark the group resolved.
+    - Evidence: `runPatchValidation` and `persistRepairValidationRun`; fail-fast, candidate binding, and level-4 closure tests pass.
+  - [x] `PIPE-145z` Implement per-stage validation levels 5-6: integration
+    compile and dependency-neighborhood regressions after every fanout barrier.
+    Depends on: `PIPE-145v`, `PIPE-145y`. Output: integrated stage result.
+    Verify: individually valid but mutually incompatible patches fail before
+    epoch integration.
+    - Evidence: `runStageValidation`; integration-conflict and SQLite L5+L6 transition tests pass.
+  - [x] `PIPE-145aa BLOCKER` Implement epoch-barrier validation levels 7-8:
+    complete deterministic suite and every applicable committed GOOD oracle
+    against one integrated candidate hash. Depends on: `PIPE-145g`,
+    `PIPE-145z`. Output: sealed barrier result. Verify: one failed GOOD blocks
+    review/promotion even when all focused patch checks passed.
+    - Evidence: `runEpochBarrierForGOOD`; omitted/failed GOOD and SQLite L7+L8 clearance tests pass.
+  - [ ] `PIPE-145ab` Cache deterministic shape, compile, test, oracle, static
+    analysis, and context-slice results by content plus sound dependency-closure
+    hashes. Depends on: `PIPE-145h`, `PIPE-145m`, `PIPE-145y`, `PIPE-145aa`.
+    Output: cache records and conservative invalidation. Verify: unaffected
+    checks reuse exact results, affected/uncertain closures rerun, and a cache
+    record from another project or toolchain cannot satisfy a gate.
+  - [x] `PIPE-145ac` Classify repair failures as `PATCH_INVALID`,
+    `PATCH_SCOPE_VIOLATION`, `PATCH_STALE`, `PATCH_INCOMPLETE`,
+    `PATCH_REGRESSION`, `PATCH_CONFLICT`, `CONTEXT_MISSING`,
+    `SCOPE_INSUFFICIENT`, `REQUIREMENT_CONFLICT`, or
+    `REVIEW_GROUNDING_FAILURE`. Depends on: `PIPE-145a`. Output: deterministic
+    classifier and response policy. Verify: every failure selects the intended
+    retry/escalation target and unknown failures stop rather than retry blind.
+    - Evidence: `internal/repair/failure.go`; `TestFailureClassificationPolicyRetryAndRouting` covers all ten outcomes, ambiguity, and unknown refusal.
+  - [x] `PIPE-145ad` Make patch retry context delta-based: original BAD IDs,
+    previous patch, exact deterministic rejection, unchanged authority/context
+    IDs and hashes, and latest staged base. Depends on: `PIPE-145ac`.
+    Output: retry projection. Verify: regression retries contain the failed
+    GOOD evidence, stale retries rebase, and prompt size does not return to the
+    whole-artifact baseline.
+    - Evidence: `repair.ProjectRetry`; `TestFailureClassificationPolicyRetryAndRouting` pins BAD/context/hash retention, exact GOOD evidence, and latest-base rebasing.
+  - [x] `PIPE-145ae` Route models by classified failure complexity and minimum
+    expected total cost to accepted repair rather than attempt count or cheapest
+    single request. Depends on: `PIPE-145ac`, `PIPE-145ad`. Output: governed
+    repair routing decision with retained estimates. Verify: syntax failure
+    stays cheap, semantic failure escalates with its evidence, and authority
+    conflict reaches the reasoning planner without skipping deterministic
+    checks.
+    - Evidence: `repair.RouteModel`; `TestFailureClassificationPolicyRetryAndRouting` pins expected-total-cost selection and highest-reasoning conflict routing.
+  - [x] `PIPE-145af` Reconcile disjoint staged patches deterministically when
+    writes do not overlap, reads are not invalidated, and integration gates
+    pass; invoke a model reconciler only for a retained textual/semantic
+    conflict or invalidated assumption. Depends on: `PIPE-145t`, `PIPE-145z`.
+    Output: reconciliation decision and optional exception route. Verify: clean
+    fanout uses zero merge-model calls and conflicts never auto-merge.
+    - Evidence: `reconcileStagedPatches`; disjoint mechanical and conflict/refusal tests pass.
+  - [x] `PIPE-145ag BLOCKER` Re-review the integrated candidate at level 9 with
+    MUST, committed GOOD, candidate state, prior BAD IDs, and requirement
+    provenance while requiring an independent fresh pass over every review
+    dimension. Depends on: `PIPE-145aa`, `PIPE-145j`. Output: candidate-bound
+    sealed review. Verify: old findings are checked, emergent findings can be
+    added, and patch-by-patch anchoring cannot clear the epoch.
+    - Evidence: `runIntegratedRepairReview` and immutable `repair_epoch_reviews`; fresh-dimension, emergent-finding, short-circuit, and candidate-bound seal tests pass.
+  - [ ] `PIPE-145ah BLOCKER` Promote exactly once by compare-and-swap over
+    expected frontier hash, cleared candidate hash, and cleared review ID only
+    when every group is resolved, no BAD remains, levels 7-8 pass, and level 9
+    is clear. Depends on: `PIPE-145e`, `PIPE-145ag`. Output: atomic promotion.
+    Verify: stale frontier, unresolved finding, failed GOOD, wrong candidate,
+    unsealed review, duplicate request, and concurrent promoter cases never
+    expose a partial frontier.
+  - [ ] `PIPE-145ai E2E TEST` Exercise two complete epochs with multiple
+    findings, safe fanout, one sequential dependency, one focused regression
+    retry, a newly discovered second-pass finding, and final clearance through
+    the real coordinator and SQLite store. Depends on: `PIPE-145ah`. Output:
+    deterministic end-to-end fixture and retained event assertions. Verify:
+    only the final cleared candidate is visible downstream and every staged
+    hash, finding, retry, gate, review, and promotion remains auditable.
+  - [ ] `PIPE-145aj BENCH GATE` Record closed-finding recurrence,
+    undeclared-write acceptance, failed-GOOD promotions, patches per review,
+    reviews per phase, whole-artifact generations, patch prompt/output tokens,
+    cached checks, retry rate, concurrency, cleared-epoch latency, provider
+    cost per accepted frontier, and frontier revisions per phase. Depends on:
+    `PIPE-145ai`. Output: stable metric projection and benchmark baseline.
+    Verify: correctness metrics gate at zero where required; optimization
+    metrics report unknown rather than zero when unavailable.
+  - [ ] `PIPE-145ak BLOCKER` Inject only eligible authority-bearing project
+    memories into repair context slicing, retain their artifact/revision IDs,
+    evidence strength, applicability decision, and exposure identity, and keep
+    them categorically separate from `MUST` and committed `GOOD`. Depends on:
+    `PIPE-145m`, `MEM-G13`, `MEM-G14`. Output: memory-aware `PatchContext` and
+    exposure records. Verify: same-project eligible memory can be presented;
+    candidate/quarantined/foreign/stale memory is refused; no memory item can
+    manufacture requirement authority or silently widen patch scope.
+  - [ ] `PIPE-145al DATA` Record patch- and epoch-scoped memory influence as
+    used, adapted, rejected, or retrieved-only against the exact memory
+    revision, staged candidate hash, finding group, and final promoted outcome.
+    Depends on: `PIPE-145ak`, `PIPE-145ah`. Output: durable influence linkage
+    through the existing governed memory subsystem rather than a parallel
+    sidecar. Verify: unexposed or ineligible artifacts cannot receive influence;
+    rollback/retry preserves history; promotion attributes only the memories
+    actually exposed to the responsible patch context.
+  - [ ] `PIPE-145am BLOCKER` Learn from a repair epoch only after atomic
+    promotion and accepted episode closure. Admit reproducible closed findings
+    as regression-case candidates and verified commands/invariants through the
+    existing memory candidacy funnel; never learn authority from reviewer prose,
+    failed patches, unpromoted staged revisions, or self-reported success.
+    Depends on: `PIPE-145al`, `PIPE-145ai`, `MEM-G15`. Output: post-promotion
+    extraction and negative-lap integration. Verify: a promoted repair can aid a
+    later task with exact provenance, while every non-promoted control produces
+    zero authority-bearing learned artifacts.
+  - [ ] `PIPE-145an DATA` Bind each epoch to canonical MUST, GOOD, PREF,
+    MEMORY, SHAPE, candidate, reviewer-configuration, and environment manifest
+    hashes. Depends on: `PIPE-145f`, `PIPE-145h`. Verify: any authority or
+    candidate drift yields `STALE_AUTHORITY` or `STALE_FRONTIER` before work.
+  - [ ] `PIPE-145ao BLOCKER` Replace reviewer-owned surface authority with
+    host canonical surface resolution over file, package, symbol, type, API,
+    schema, table, column, state, config, dependency, invariant, and oracle
+    namespaces. Depends on: `PIPE-145o`. Verify: unknown and conflicting
+    proposals fail as `UNRESOLVED_SURFACE` and never authorize a write.
+  - [x] `PIPE-145ap` Distinguish proven-disjoint, directional, uncertain-
+    serialized, and atomic-merge topology. Depends on: `PIPE-145ao`,
+    `PIPE-145t`. Verify: uncertainty prevents fanout without over-merging,
+    while cycles and shared atomic invariants form one group deterministically.
+    - Evidence: `internal/repair/graph.go` uses separate HARD, SOFT-serialized,
+      and MERGE relations; deterministic merge/chain/uncertainty tests pass at
+      `go test -count=20 ./internal/repair`.
+  - [ ] `PIPE-145aq DATA` Persist repair groups, finding ownership, scheduled
+    surfaces, dependencies, critical-path weights, and immutable plan hashes.
+    Depends on: `PIPE-145ap`. Verify: every open finding has exactly one group
+    owner and re-opening the same plan is idempotent but a changed plan conflicts.
+  - [ ] `PIPE-145ar DATA` Add append-only group lifecycle events for PENDING,
+    READY, RUNNING, PATCHED, VALIDATING, COMPLETE and exceptional retry,
+    replan, and blocked states. Depends on: `PIPE-145aq`. Verify: illegal or
+    skipped transitions fail and history survives restart.
+  - [ ] `PIPE-145as DATA` Add host mutation leases with owner, attempt,
+    acquisition, expiry, renewal, and release identity. Depends on:
+    `PIPE-145ar`. Verify: one live owner, expired takeover, stale-owner refusal,
+    and crash recovery are deterministic.
+  - [ ] `PIPE-145at BLOCKER` Bind PatchContract and PatchProposal to epoch root,
+    group, exact base, finding ownership, scheduled/predicted scope, budgets,
+    oracle manifest, tests, assumptions, and idempotency key. Depends on:
+    `PIPE-145aq`, `PIPE-145r`. Verify: whole artifacts, cross-group findings,
+    stale roots, duplicate-different responses, and oracle mutations fail closed.
+  - [ ] `PIPE-145au BLOCKER` Evaluate scheduled, predicted, and mechanically
+    observed effects separately. Depends on: `PIPE-145at`, `PIPE-145p`.
+    Verify: observed outside scheduled is `PATCH_SCOPE_VIOLATION`; observed
+    inside scheduled but outside predicted is `TOPOLOGY_MISPREDICTION`, rejects
+    integration, invalidates concurrency assumptions, and requests replanning.
+  - [ ] `PIPE-145av DATA` Persist immutable patch attempts and proposals under
+    the idempotency key epoch/group/attempt with exact prompt, base, manifests,
+    response, classification, and evidence hashes. Depends on: `PIPE-145at`.
+    Verify: exact replay succeeds, same identity with different content conflicts.
+  - [ ] `PIPE-145aw DATA` Persist staged candidates as an immutable revision DAG
+    with epoch root, parent hash, candidate hash, PATCH or INTEGRATION kind, and
+    provenance. Depends on: `PIPE-145x`, `PIPE-145av`. Verify: orphan, cycle,
+    mutable lineage, and cross-epoch parent cases fail.
+  - [ ] `PIPE-145ax` Dispatch only dependency-ready groups and pass exact
+    host-generated predecessor summaries plus current authority/GOOD/SHAPE
+    context. Depends on: `PIPE-145ar`, `PIPE-145aw`. Verify: asynchronous
+    dependencies release promptly and stale predecessor context is refused.
+  - [ ] `PIPE-145ay BLOCKER` Run levels 0-4 per group, 5-6 on canonical
+    integration, and 7-8 once per epoch barrier, with every GateResult bound to
+    candidate, authority, oracle, and environment hashes. Depends on:
+    `PIPE-145an`, `PIPE-145aw`. Verify: a result for any other context is stale.
+  - [ ] `PIPE-145az` Prefer deterministic integration, replan on topology or
+    dependency invalidation, and invoke model reconciliation only for retained
+    semantic conflicts. Depends on: `PIPE-145au`, `PIPE-145ay`. Verify:
+    disjoint patches use zero merge-model calls and invalidated plans never merge.
+  - [ ] `PIPE-145ba BLOCKER` Seal fresh level-9 review with candidate,
+    authority, complete GOOD, reviewer configuration, dimensions, and findings
+    hashes. Depends on: `PIPE-145ay`. Verify: reused, partial, stale, or
+    candidate-mismatched review cannot clear an epoch; recurrence creates a new
+    finding linked by `recurrence_of`.
+  - [ ] `PIPE-145bb BLOCKER` Implement one SQLite planning-frontier promotion
+    transaction that authenticates current frontier revision/hash, epoch root,
+    current authority, canonical candidate lineage, group completion, blockers,
+    levels 7-9, then inserts the frontier and CAS-updates the graph. Depends on:
+    `PIPE-145ah`, `PIPE-145ba`. Verify: concurrent promoters have one winner and
+    no partial frontier is ever visible.
+  - [ ] `PIPE-145bc DATA` Recover epochs after restart by reloading immutable
+    state, expiring leases, preserving completed groups, and resuming only safe
+    attempts. Depends on: `PIPE-145as`, `PIPE-145av`, `PIPE-145bb`. Verify:
+    crashes after dispatch, patch receipt, staging, each gate, L9, and commit
+    produce neither duplicate provider work nor lost progress.
+  - [ ] `PIPE-145bd BLOCKER` Make the cascaded rung runner use the canonical
+    durable manager with one implementation path; remove the whole-phase bridge
+    and keep fanout disabled until sequential recovery/promotion E2E passes.
+    Depends on: `PIPE-145bc`. Verify: every blocked phase opens/resumes an epoch
+    and downstream phases see only a promoted frontier.
+  - [ ] `PIPE-145be` Add typed GOOD and eligible memory context to each group,
+    record exposures and influence, and keep MEMORY advisory and outside the
+    promotion transaction. Depends on: `PIPE-145ak`, `PIPE-145al`, `PIPE-145bd`.
+    Verify: ineligible memory cannot enter prompts or acquire authority.
+  - [ ] `PIPE-145bf` Run post-promotion learning outside the frontier
+    transaction with exact promoted provenance and retryable failure semantics.
+    Depends on: `PIPE-145am`, `PIPE-145be`. Verify: learning failure cannot roll
+    back or contaminate promotion and unpromoted work teaches nothing.
+  - [ ] `PIPE-145bg` Extend the closed failure taxonomy with unresolved surface,
+    topology misprediction, dependency invalidation, oracle mutation, stale
+    authority/frontier, lost lease, and L9 new finding routes. Depends on:
+    `PIPE-145au`, `PIPE-145bc`. Verify: every failure has one deterministic
+    retry/replan/stop owner and unknown combinations stop.
+  - [ ] `PIPE-145bh TEST` Add exhaustive unit and property tests for authority
+    hashing, canonical resolution, topology compilation, scope partitions,
+    oracle immutability, lifecycle transitions, leases, lineage, barrier
+    freshness, recurrence, and retry classification. Depends on: `PIPE-145bg`.
+  - [ ] `PIPE-145bi E2E TEST` Add crash/restart, duplicate response, stale base,
+    lying writes, oracle mutation, stale authority/frontier/L9, concurrent
+    promotion, memory failure, recurrence, and two-epoch real-SQLite fixtures.
+    Depends on: `PIPE-145bd`, `PIPE-145bf`, `PIPE-145bh`.
+  - [ ] `PIPE-145bj BENCH GATE` Establish sequential correctness and recovery
+    baselines before enabling fanout; then gate fanout on zero correctness
+    regressions and improved accepted-patch critical-path cost. Depends on:
+    `PIPE-145bi`. Verify: unknown telemetry remains unknown, not synthetic zero.
+
+- [ ] `PIPE-146 BLOCKER` Stop whole-interface retry churn before transactional
+  repair begins. Rung 151 spent three full provider responses on defects that
+  were either mechanically decidable or reported only as an unnamed structural
+  failure. Depends on: `PIPE-145bd`. Output: host-normalized uncertainty and
+  atom-specific structural diagnostics without weakening interface validity.
+  - [x] `PIPE-146a` Normalize an output terminator to `unspecified` when exact
+    requirement authority names neither newline nor line break nor no-newline,
+    then retain the host-owned unresolved terminator leaf. Explicit byte-level
+    authority must remain unchanged. Verify: focused normalization tests cover
+    unsupported newline/no-newline and authorized newline/no-newline controls.
+  - [ ] `PIPE-146b` Make the post-refusal interface diagnostic name every
+    grammar, segment, raw-input, binding, deferred-semantic, and scoped-evidence
+    invariant enforced by `validInterfaceSpecification`. The bool remains the
+    sole admission authority. Verify: mutation-driven tests make every validator
+    branch produce a non-fallback diagnostic.
+  - [x] `PIPE-146c BLOCKER` Render `active_group_base_candidate` as the exact
+    lower-case interface phase document patched by the atomic applier, and
+    expose a host-derived `operation_target_artifact_ids` allowlist. Canonical
+    `srf_*` storage IDs are never operation targets. Verify:
+    `TestAtomicInterfaceRepairPromptUsesPatchDocumentIDsNotCanonicalSurfaceIDs`
+    and the SQLite-backed dispatch replay pass at `count=10`; the focused
+    planning/coordinator set passes at `count=3`.
+  - [x] `PIPE-146d` Enrich a model's bare literal evidence only when the host
+    can extract an exact, affirmative requirement sentence that grounds the
+    literal as a unique delimited token. Negated and similar-token occurrences
+    remain rejected. Verify:
+    `TestInterfaceUncertaintyEnrichesBareLiteralEvidenceFromExactRequirementSpan`
+    and adjacent uncertainty controls pass at `count=10`.
+  - [x] `PIPE-146e BLOCKER` Do not re-normalize the complete accepted interface
+    after applying an atomic repair operation. The accepted base is already
+    normalized; a repair must validate the exact patched document without
+    introducing host-authored changes outside the mutation lease. Verify: the
+    atomic repair/scope/uncertainty set passes at `count=3`, and live rung 151
+    no longer reports an unrelated artifact that was absent from the retained
+    repair reply.
+  - [x] `PIPE-146f BLOCKER` Compare repair scope over the canonical set of
+    distinct artifact definitions across retained planning history. Ignore the
+    coordinator-owned graph/node lifecycle envelope while continuing to hash
+    every nested model patch surface independently. Verify: an appended
+    successor with one authorized child change reports exactly that child;
+    changed duplicate definitions remain observable; the focused scope and
+    atomic suite passes at `count=20`.
+  - [x] `PIPE-146g BLOCKER` Canonicalize nil and empty planning collections as
+    one semantic value during scope hashing, and exclude coordinator-authored
+    phase-root, obligation, expansion, and resolution lifecycle identities
+    from model mutation scope. Nested patch artifacts remain independently
+    strict. Verify: exact replay of the retained repairman12 graph reports only
+    the scheduled `if-verify` change; the synthetic successor/obligation
+    history regression and focused scope suite pass at `count=20`.
+  - [x] `PIPE-146h BLOCKER` Bind canonical authority bootstrap provenance only
+    to immutable project, repository-revision, and requirement-invariant
+    identity. Reviewer IDs and evolving candidate hashes belong to batches,
+    not the epoch's immutable MUST/invariant bootstrap. Verify: changed project
+    or invariant changes provenance, exact authority replay converges, and the
+    real-SQLite manager/bootstrap suites pass at `count=10`.
+  - [x] `PIPE-146i BLOCKER` Replace full-graph repair prompt bases for semantics
+    and architecture with exact phase-only relation/component documents. State
+    explicitly that responses are bounded deltas and omitted accepted items are
+    host-preserved. Verify: phase-base tests reject ambiguity, expose only the
+    expected top-level collection, and the SQLite-backed canonical dispatch
+    suite passes repeatedly without weakening the 256 KiB storage ceiling.
+  - [x] `PIPE-146j BLOCKER` Continue a fresh hostile-review batch against its
+    retained staged integration in the graph's current nonterminal repair
+    epoch, even though the staged graph revision is ahead of the committed
+    frontier. Never interpret that staged revision as authority to open a new
+    epoch. Verify: the SQLite-backed staged-patch fixture resolves the candidate
+    payload to the retained integration/base revision and keeps the same epoch.
+  - [x] `PIPE-146k BLOCKER` Scope every canonical planning repair turn and
+    dispatch key by durable group ID as well as review and group-local attempt
+    ordinal. Apply the identity rule uniformly to model-backed interface,
+    semantics, and architecture repairs and deterministic behavior,
+    verification, and execution repairs. Verify: distinct groups under the
+    same sealed review/attempt cannot collide and exact replay is stable.
+  - [x] `PIPE-146l BLOCKER` Admit repair dispatches sourced from a sealed,
+    blocked canonical epoch L9 review as well as legacy frontier phase reviews.
+    Bind admission to the exact epoch, running group/current attempt, staged
+    candidate, current committed frontier, and payload phase before the turn is
+    inserted; keep the subsequent immutable turn binding mandatory. Verify:
+    exact canonical scope dispatches, while wrong group and wrong phase fail
+    closed, repeatedly on real SQLite.
+  - [x] `PIPE-146m BLOCKER` Make the durable current/ready repair group
+    authoritative over earlier unscheduled pending groups, and reload the
+    selected group after `BuildProjection` performs scheduler transitions.
+    Bind the dispatch to that reloaded group's local next-attempt ordinal and
+    fail closed if the scheduler projection and durable loader disagree.
+    Verify: exact replay of repairman18 selects ready group `…776b` at attempt
+    2 and binds successfully; the real-SQLite lifecycle regression passes at
+    `count=10`; canonical repair tests, vet, and diff-check pass.
+  - [x] `PIPE-146n BLOCKER` Integrate sibling phase patches against the
+    coordinator-derived no-op repair successor, not directly against the epoch
+    root that predates their shared monotone lifecycle envelope. Preserve the
+    invalidated predecessor and one revision-scoped successor, merge disjoint
+    identified leaves, and continue to reject overlapping scalar writes.
+    Verify: repairman19's retained two-group database prepares revision 4 and
+    a canonical integration successfully; disjoint/overlap integration tests
+    pass at `count=20`; canonical repair tests, vet, and diff-check pass.
+  - [x] `PIPE-146o BLOCKER` Treat authenticated `source_ids` and
+    `relation_ids` on existing semantic relations as GOOD: repair may add
+    members, but may remove one only when an active confirmed finding names
+    that exact member. Persist semantic preservation failures as rejected
+    attempts and inject the exact rejected-turn projection into the next
+    canonical group retry. Verify: unmentioned removal, additive repair, and
+    explicitly authorized removal controls pass at `count=20`; canonical
+    repair tests, vet, and diff-check pass.
+  - [x] `PIPE-146p BLOCKER` Publish exact lower-case object wire schemas for
+    every atomic interface `add-child` field in the repair projection, and
+    require `value_json` to use exactly those keys and JSON value types.
+    Empty retained arrays must not force the repair model to guess aliases.
+    Verify: the unresolved schema exposes exactly `id`, `scope_id`,
+    `policy_kind`, `field`, `class`, and `constraint`, rejects invented
+    `classification`/`description`/`question` guidance, and the focused atomic
+    prompt/application controls pass at `count=10`.
+  - [x] `PIPE-146q BLOCKER` Replace canonical semantic whole-relation repair
+    payloads with typed atomic operations for adding/removing one source or
+    relation dependency, adding a new relation, or replacing one kind/subject.
+    Existing dependency members must be preserved by construction rather than
+    reconstructed by the model; removals remain subject to confirmed-finding
+    authority. Verify: member additions preserve exact existing order and
+    contents, whole-relation replacement is rejected, atomic controls pass at
+    `count=20`, and SQLite-backed canonical dispatch/lifecycle tests pass at
+    `count=3` with coordinator vet and diff-check clean.
+  - [x] `PIPE-146r BLOCKER` Keep rejected repair turns as durable audit
+    bindings, but exclude any turn without an authenticated staged output from
+    promotion lineage. Strict promotion must authenticate only accepted patch
+    outputs that recursively reach the final candidate. Verify: a fixture with
+    two accepted outputs plus one rejected bound attempt lists all three audit
+    bindings but exactly the two promotable turn IDs; strict concurrent
+    promotion and exact replay remain green.
+  - [x] `PIPE-146s BLOCKER` Publish exact per-artifact lower-case field/type
+    maps for atomic interface `replace-field` operations, excluding immutable
+    IDs and invented aliases. Verify: an unresolved artifact exposes `class`
+    but not `status`, `classification`, `description`, or `question`; focused
+    atomic interface/semantic controls pass at `count=20`.
+  - [x] `PIPE-146t BLOCKER` Carry reviewer-local source finding IDs beside
+    durable `fnd_*` identities in every canonical group projection. Use the
+    source IDs when matching confirmed finding text that authorizes semantic
+    dependency removal, while retaining durable IDs for storage and closure.
+    Verify: a durable/source-mapped finding authorizes its explicitly named
+    removal and still rejects unmentioned removal; canonical tests pass 3×.
+  - [x] `PIPE-146u BLOCKER` Make exact atomic semantic add operations
+    idempotent across later L9 batches: adding an already-present source or
+    relation member is a no-op, and re-adding an identical relation converges;
+    a changed relation redefinition still conflicts. Verify: exact member and
+    relation replay controls pass 20× and the canonical suite passes 3×.
+  - [x] `PIPE-146v BLOCKER` Permit multiple immutable candidate barriers in
+    one repair epoch, keyed by `(epoch_id, final_revision_id)` and separately
+    by `(epoch_id, candidate_sha256)`, so every later hostile-review batch can
+    seal L7/L8 before fresh L9. Remove the obsolete epoch-only uniqueness via
+    forward migration 000078 while preserving existing barrier rows and
+    immutability triggers. Verify: migration order/embed/checksum, every-version
+    upgrade, exact composite uniqueness, strict promotion, generate-check, and
+    diff-check pass.
+  - [x] `PIPE-146w BLOCKER` Give every hostile phase reviewer the exact
+    host-enforced phase authority contract in addition to the structured
+    schema, without exposing producer prework, rejected output, or recalled
+    memory. A reviewer must not confirm a repair that the host validator is
+    required to reject; an exact acceptance witness binds only that witness's
+    bytes and does not create a general byte-level interface policy. Verify:
+    the review instruction contains the interface terminator authority and
+    exact semantics/architecture contracts, excludes producer/repair/memory
+    context, and the focused review plus canonical repair suite passes at
+    `count=3`.
+  - [x] `PIPE-146x BLOCKER` Treat the owner reference-list change caused by
+    removing an exact scheduled child as a host-derived membership envelope,
+    not as a second unscheduled model write. Authorize only the old parent of
+    a scheduled child that actually disappeared; adding a new child still
+    requires parent authority, sibling leases remain insufficient, and the
+    atomic operation-target allowlist remains stricter than scope observation.
+    Verify: scheduled removal plus owner evidence passes, a sibling lease and
+    child-only addition fail closed at `count=20`, and canonical repair tests
+    pass at `count=3`.
+  - [x] `PIPE-146y BLOCKER` Make atomic interface removal dependency-closed
+    for canonical unresolved leaves whose exact `scope_id` is the removed
+    artifact, while preserving all sibling scopes and unrelated references.
+    Bind the structured-output schema itself to the active candidate's exact
+    artifact-ID and existing-field enums so a model cannot spend retries on
+    invented fields such as `body`, `semantics`, or `grammar`. The host still
+    validates exact artifact/field pairs and operation semantics after decode.
+    Verify: scoped cascade and sibling preservation plus candidate-bound enum
+    controls pass at `count=20`; canonical repair tests pass at `count=3`;
+    coordinator vet and diff-check pass.
+  - [x] `PIPE-146z BLOCKER` Make the interface repair operation grammar atomic
+    at the value boundary, not merely at artifact and field identity. Exclude
+    object-array containers from `replace-field` so inputs, outputs, unresolved
+    leaves, grammars, and segments can only change through exact child
+    operations; publish every retained scalar field's candidate-valid JSON
+    vocabulary and type as LLM context and host validation without encoding
+    the repair answer into the provider schema; and treat a rejected atomic patch solely as
+    negative evidence to rebuild from the frozen base rather than as GOOD to
+    preserve. Verify the retained rung-151 invalid empty key, invented
+    `logical-value` transport, whole-array replacement, and valid bounded
+    scalar/add/remove controls, then rerun the canonical repair suite.
+    Evidence: operation-specific candidate schemas bind exact artifact/field
+    pairs while prompt context publishes host-valid scalar vocabularies for
+    the LLM to choose from; object-array replacement is refused by both schema
+    and applier; atomic rejected-attempt context is
+    explicitly non-authoritative. Atomic/scope controls pass at `count=20`,
+    canonical real-SQLite tests pass at `count=3`, and vet, generate-check,
+    migration-check, artifact-check, and diff-check pass.
+  - [x] `PIPE-146aa BLOCKER` Classify Codex structured-output 4xx failures as
+    non-retryable invalid provider requests and stop the canonical repair group
+    after one durable attempt. Never create a fresh LLM repair attempt for the
+    same byte-identical request hash when the provider has already said its
+    schema/request is invalid. Preserve ordinary transport retry semantics for
+    disconnects, timeouts, and unavailable responses. Verify the nested Codex
+    error envelope, coordinator non-retry transition, and transport control.
+    Evidence: the Codex CLI adapter recognizes `invalid_request_error` and
+    `invalid_json_schema` turn failures as `ErrInvalidRequest`; canonical
+    planning records those as blocked rather than retryable provider failures,
+    while `ErrTransport` remains retryable. The schema binds atomic target
+    identity/shape but leaves `value_json` to the LLM, prompt context, and host
+    validator. Classifier and atomic controls pass at `count=20`, canonical
+    real-SQLite tests pass at `count=3`, and vet, generate-check,
+    migration-check, artifact-check, and diff-check pass.
+  - [ ] `PIPE-146ab BLOCKER` Make cascaded planning fit the rung wall-clock
+    budget without weakening its correctness boundaries. A canonical repair
+    prompt must carry its durable typed memory snapshot exactly once, not both
+    inside the repair projection and again as ordinary prework. Adversarial
+    review must receive a compact, phase-relevant accepted-candidate projection
+    rather than the accumulated planning graph with obsolete lifecycle history.
+    Preserve the full task requirement, phase authority, accepted dependency
+    context, independent reviewer, atomic repair barrier, and fresh re-review.
+    Verify prompt-context deduplication, compact projection completeness and
+    exclusion, typed representation of implementation-choice wire bindings,
+    exact scoped-child additions without widening sibling authority, fast
+    independent intermediate reviews with full high-effort final/L9 review,
+    reviewer-supplied candidate-enum-bound affected artifact IDs for complete
+    group write sets, atomic-only authentication of LLM-selected literal
+    evidence and unsupported policy claims without whole-document
+    normalization, focused review/repair tests, then a live rung-151 timing
+    trace.
+    - [x] `PIPE-146ac` Preserve atomic child-removal authority across retained
+      planning history without leasing the parent contract. Record a separate
+      intrinsic artifact hash that excludes identified-child references;
+      authorize the exact scheduled child's owner membership envelope only
+      while that intrinsic hash is unchanged. Verify retained historical child
+      removal, owner scalar-mutation refusal, sibling refusal, and the broader
+      canonical planner/repair suite. Repairman44 supplied the retained SQLite
+      reproduction; focused scope controls pass 20x and the broader set passes
+      3x in 57.393s.
+    - [x] `PIPE-146ad` Keep input-admission policy distinct from application
+      outcomes. Tell interface synthesis, repair, and hostile review that
+      missing/malformed policies use their exact syntactic-admission enum and
+      cannot carry HTTP status/body prose; retain observable outcomes in
+      statuses or deferred semantics. Convert an atomic repair normalized back
+      to its unchanged base into a typed semantic retry instead of a terminal
+      staging pause. Repairman45 supplied the retained reproduction; focused
+      controls pass 20x and the broader set passes 3x in 62.335s.
+    - [x] `PIPE-146ae` Compile aggregate unresolved-overflow decomposition as
+      one semantically coupled atomic scope. Preserve exact parent ancestry in
+      the interface surface catalog; expand only an overflow finding to the
+      owner's existing descendant scope IDs while withholding the parent
+      contract, and instruct reviewers to route that full set. Repairman46
+      supplied the retained reproduction; exact expansion and hostile controls
+      pass 20x and the broader set passes 3x in 53.498s.
+    - [x] `PIPE-146af` Authenticate sealed-verification resume by graph
+      authority, not revision adjacency. Require every active obligation to
+      reference an exact schema-v4 coordinator acceptance/independent-review
+      oracle with input membership and verified-by lineage, including both
+      composed classes; otherwise run the real atomic seal. Repairman47's exact
+      retained frontier seals and compiles execution in 1.03s; focused controls
+      pass 20x and broader storage/coordinator suites pass 3x.
+    - [x] `PIPE-146ag` Preserve the full host-authenticated ancestry universe
+      separately from a finding's selected repair surfaces. Use the universe
+      to prove owner/child overlap or disjoint roots during dependency
+      compilation without widening the selected write lease or persisted
+      scope; continue to fail closed on genuinely incomplete ancestry.
+      Repairman48 supplied the live ambiguous-root reproduction; exact controls
+      pass 20x, the repair package passes 10x, and broader coordinator repair
+      tests pass 3x.
+    - [x] `PIPE-146ah` Keep semantic repair authority at the exact scheduled
+      relation boundary. Let the LLM choose atomic member additions/removals
+      from the sealed finding and current candidate without requiring generated
+      member IDs in reviewer prose; preserve every unscheduled relation and
+      retain fresh adversarial review. Repairman49 supplied the live evidence.
+    - [x] `PIPE-146ai` Make retained-history scope identity distinguish the
+      current artifact definition from its deduplicated historical definition
+      set. Exact duplicate successors remain non-writes, while a legitimate
+      A-to-B-to-A repair is observable and scoped. The focused regression
+      passes 20x and broader coordinator repair tests pass 3x.
+    - [x] `PIPE-146aj` Keep fresh canonical L9 candidate-bound while removing
+      obsolete graph history from its model context. Review the compact current
+      phase projection plus exact candidate/authority/schema bindings and all
+      six dimensions; retry one transient provider timeout or transport error
+      while refusing cancellation, invalid requests, and decode failures.
+      Repairman50 supplied the five-minute timeout reproduction; focused
+      controls pass 20x and the broader coordinator set passes 3x.
+    - [x] `PIPE-146ak` Chain every non-root repair batch's retained base
+      integration into its new final integration inputs before current patch
+      outputs. Preserve recursive reachability of all earlier repair turns so
+      strict multi-batch promotion can authenticate the complete lineage.
+      Repairman51 supplied the live conflict; input controls pass 10x, broader
+      coordinator tests pass 3x, and strict two-batch storage promotion passes
+      3x.
+    - [x] `PIPE-146al` Make an atomic removal list idempotent when an earlier
+      exact parent removal in the same transaction already cascaded a second
+      explicitly listed base-existing child. Freeze eligibility from the base
+      candidate, keep never-existing targets and roots fail-closed, and do not
+      widen the repair lease. Repairman52 supplied the retained first-response
+      reproduction; focused atomic interface tests pass 20x, the broader
+      coordinator set passes 3x, and strict two-batch promotion passes 3x.
+    - [x] `PIPE-146am` Wire canonical catalog ancestry into the live repair
+      projection builder. Resolve each reviewer-selected leaf through the full
+      host catalog so dependency grouping can prove different interface roots
+      disjoint without adding ancestors to the selected write lease. Include
+      the conservative frontier fallback in the authenticated catalog and keep
+      unknown selections fail-closed. Repairman53 supplied the live two-root
+      reproduction; focused grouping controls pass 20x, repair passes 10x,
+      and the broader coordinator set passes 3x.
+    - [x] `PIPE-146an` Admit the exact completed execution frontier to the
+      in-run final-review dispatcher. `awaiting-final-review` may recover only
+      an accepted execution turn whose accepted revision equals the current
+      graph revision; every other phase or state remains a conflict. Repairman54
+      reached compiled execution revision 10 at 8m44s and supplied the live
+      pause; exact recovery controls pass 20x and broader storage/coordinator
+      sets pass 3x.
+    - [x] `PIPE-146ao` Align compiler admission with the active implementation
+      handoff: validate blocking unresolved fields and owned verified choices
+      only on accepted interface nodes, while retaining invalidated candidate
+      history without treating it as current authority. Proposed/conflicting
+      nodes and accepted blockers remain fail-closed. Repairman55 supplied a
+      graph containing both old blocking and repaired implementation-choice
+      request encodings; compiler controls pass 20x and broader coordinator
+      repair/planning passes 3x.
+    - [x] `PIPE-146ap` Keep fresh canonical L9 findings inside the current
+      phase's repair vocabulary. Requirement completeness is cumulative only
+      through the reviewed phase: a verification review must not demand
+      package layout, imports, database technology, or schema files that only
+      the future execution decomposition can express. Preserve the complete
+      MUST manifest and require the final execution review to judge those
+      implementation constraints once an execution candidate exists.
+      Repairman56 supplied the impossible verification-batch reproduction;
+      exact verification-versus-execution boundary controls pass 20x.
+    - [ ] `PIPE-146aq` Replace the fixed `main.go`/`main_test.go` execution
+      scaffold with a model-authored, host-validated atomic execution-unit DAG.
+      Let the planner choose files, packages, migrations, manifests, unit
+      dependencies, required tests, and explicit interface-choice decisions;
+      let the host bind exact obligations, reviewed oracles, available tools,
+      route floors, grounding edges, and compile validation. Prove a rung-151
+      shaped multi-package plan and reject missing ownership, duplicate paths,
+      cycles, unavailable tools, or unverified choices.
+    - [ ] `PIPE-146ar BLOCKER` Replace whole-phase deterministic verification
+      repair with a model-authored, host-validated verification plan and atomic
+      verification deltas. The LLM must choose the checks that prove behavioral
+      and mandatory structural properties; the host must bind those checks to
+      exact obligations, semantic/architecture sources, accepted behavior
+      units, oracle classes, and immutable GOOD assertions. A repair group must
+      own the exact derived-assertion closure of its scheduled source changes,
+      preserve every unscheduled check byte-for-byte, and recover/replay without
+      regenerating unrelated assertions. Prove initial planning, one-finding
+      repair, multi-group sequential repair, scope refusal, fresh L9, and crash
+      recovery before claiming live convergence.
+    - [ ] `PIPE-146as BLOCKER` Give atomic semantic repair creation authority
+      for new relation-path IDs that cannot exist when the lease is compiled.
+      Admit a new relation only when its authenticated semantic subject's
+      original interface/deferred artifact is exactly scheduled; retain exact
+      surface authority for every edit to an existing relation. Prove the
+      rung-151 disconnected-HTTP-binding repair, unrelated-subject refusal,
+      and retained-history scope observation without granting frontier-wide
+      write authority.
+    - [x] `PIPE-146at BLOCKER` Make atomic interface repair retries actionable
+      at the typed unresolved-choice boundary. Publish the supported add-child
+      field vocabularies without choosing the repair, require each unresolved
+      scope/policy pair to be unique, and return the exact offending unresolved
+      ID, field value, scope, and invariant instead of one aggregate malformed
+      error. Prove the Repairman59 duplicate-`other`/invalid-policy reproduction
+      at count 20, preserve fail-closed graph validation, then obtain live proof
+      that the next repair changes its answer or clears rather than repeating
+      the same diagnostic three times.
+      Repairman60 cleared the original aggregate-unresolved repair on attempt
+      1. Its second batch changed failure shape on each precise type diagnostic
+      and completed both groups, including the formerly looping unresolved
+      repair, before sealing barrier 2. Exact duplicate/unsupported-policy
+      diagnostics pass at count 20; focused atomic/canonical controls pass at
+      count 3; vet, generate-check, and diff-check pass.
+    - [x] `PIPE-146au BLOCKER` Extend atom-specific interface diagnostics to
+      typed output fields. Repairman60's third batch correctly isolated the
+      required login cookie output but repeatedly authored semantic labels such
+      as `domain=session cookie` and `cardinality=exactly one`; the host hid the
+      invalid enum behind an aggregate output-shape error. Name the exact output
+      ID, invalid field/value, and supported grammar while leaving the LLM to
+      choose the repair. Prove domain/cardinality/policy/terminator/evidence
+      diagnostics at count 20 and obtain live convergence beyond this batch.
+      Repairman61 crossed interface on one first-attempt repair and promoted,
+      then cleared semantics, architecture, and behavior before verification;
+      no output-enum retry recurred. Domain/cardinality/policy/terminator/
+      evidence diagnostics pass at count 20; broader interface validation
+      passes at count 5; vet, generate-check, and diff-check pass.
+    - [ ] `PIPE-146av BLOCKER` Make model-authored verification scope failures
+      identify their exact missing and extra obligation IDs. Repairman61's first
+      three otherwise substantive verification plans covered architecture and
+      interface but omitted `behavior-obligation-program` and
+      `semantics-obligation-program`; the host returned only `incomplete
+      property scope`, so the model repeated the omission. Preserve LLM
+      authorship of the checks, retain exact host coverage validation, and
+      report the set difference. Prove the exact rung-shaped omission at count
+      20 and obtain live verification convergence.
+
 This is the dependency-ordered execution checklist for the first usable Codeflux prototype.
 
 The prototype is a local-first coding agent for repositories the user controls. It optimizes correctness first, then speed and cost. Its primary interface is a GoWebComponents v5 chat thread with a task-scoped graph showing program structure, live execution, and correctness evidence. The local Go coordinator, task workers, model adapters, Git integration, and SQLite database remain authoritative.

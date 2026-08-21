@@ -93,7 +93,7 @@ func ValidateTransition(previous, proposed Graph, phase PhaseKind) error {
 		if node.Phase == PhaseBehavior && (node.Behavior == nil || node.Behavior.SchemaVersion != 2) {
 			return fmt.Errorf("planning transition adds legacy behavior node %q", id)
 		}
-		if node.Phase == PhaseVerification && (node.Verification == nil || node.Verification.SchemaVersion != 3) {
+		if node.Phase == PhaseVerification && (node.Verification == nil || !slices.Contains([]uint32{3, 6}, node.Verification.SchemaVersion)) {
 			return fmt.Errorf("planning transition adds legacy verification node %q", id)
 		}
 		if node.Phase == PhaseExecution && node.Kind == NodeVerification && (node.Verification == nil || node.Verification.SchemaVersion != 5) {

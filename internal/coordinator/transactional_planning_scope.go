@@ -1,0 +1,556 @@
+package coordinator
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"codeflux.dev/codeflux/internal/planning"
+	"codeflux.dev/codeflux/internal/repair"
+)
+
+type planningArtifactIndex struct {
+	hashes          map[string]string
+	intrinsicHashes map[string]string
+	parent          map[string]string
+}
+
+// planningArtifactIntrinsic removes identified-child references while retaining
+// the artifact's own scalar/object content. It lets the scope observer
+// distinguish an owner collection-envelope mutation from an unrelated edit to
+// the owner itself, including when an older retained planning projection still
+// contains the removed child.
+func planningArtifactIntrinsic(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		if _, reference := typed["$ref"]; reference && len(typed) == 1 {
+			return nil
+		}
+		result := make(map[string]any, len(typed))
+		for key, child := range typed {
+			if intrinsic := planningArtifactIntrinsic(child); intrinsic != nil {
+				result[key] = intrinsic
+			}
+		}
+		if len(result) == 0 {
+			return nil
+		}
+		return result
+	case map[string]string:
+		if _, reference := typed["$ref"]; reference && len(typed) == 1 {
+			return nil
+		}
+		return value
+	case []any:
+		result := make([]any, 0, len(typed))
+		for _, child := range typed {
+			if intrinsic := planningArtifactIntrinsic(child); intrinsic != nil {
+				result = append(result, intrinsic)
+			}
+		}
+		if len(result) == 0 {
+			return nil
+		}
+		return result
+	default:
+		return value
+	}
+}
+
+// indexPlanningArtifacts turns every host-owned planning object carrying an
+// `id` into an independently hashable surface. Nested identified objects are
+// represented by references in their parent, so editing a child does not
+// falsely look like a write to every ancestor. Membership changes still alter
+// the parent, which is the authority required to add or remove a child.
+func indexPlanningArtifacts(graph planning.Graph) (planningArtifactIndex, error) {
+	body, err := json.Marshal(graph)
+	if err != nil {
+		return planningArtifactIndex{}, err
+	}
+	var document any
+	if err := json.Unmarshal(body, &document); err != nil {
+		return planningArtifactIndex{}, err
+	}
+	index := planningArtifactIndex{hashes: map[string]string{}, intrinsicHashes: map[string]string{}, parent: map[string]string{}}
+	definitions := map[string][]string{}
+	intrinsicDefinitions := map[string][]string{}
+	currentDefinitions := map[string]string{}
+	currentIntrinsicDefinitions := map[string]string{}
+	var normalize func(any, string) (any, error)
+	normalize = func(value any, owner string) (any, error) {
+		switch typed := value.(type) {
+		case map[string]any:
+			id, _ := typed["id"].(string)
+			if id == "" {
+				id, _ = typed["ID"].(string)
+			}
+			id = strings.TrimSpace(id)
+			artifactKey := id
+			scoped, _ := typed["scope_id"].(string)
+			if scoped == "" {
+				scoped, _ = typed["ScopeID"].(string)
+			}
+			if id != "" && strings.TrimSpace(scoped) != "" {
+				artifactKey = id + "@" + strings.TrimSpace(scoped)
+			}
+			currentOwner := owner
+			if id != "" {
+				if owner != "" {
+					if previous, exists := index.parent[artifactKey]; !exists {
+						index.parent[artifactKey] = owner
+					} else if previous != owner {
+						// The graph may embed one immutable record at multiple
+						// projection sites. Direct authority over its ID remains
+						// unambiguous, but parent-only authority must not silently
+						// select one of several owners.
+						index.parent[artifactKey] = ""
+					}
+				}
+				currentOwner = artifactKey
+			}
+			keys := make([]string, 0, len(typed))
+			for key := range typed {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			normalized := make(map[string]any, len(typed))
+			for _, key := range keys {
+				child, err := normalize(typed[key], currentOwner)
+				if err != nil {
+					return nil, err
+				}
+				// Interface evidence is a host-derived, content-addressed child
+				// collection. Each record carries its owning interface scope and
+				// every consumer retains the evidence ID, so hashing membership into
+				// the inventory root would make a bounded evidence repair look like
+				// an unrelated write to the whole interface phase.
+				if strings.EqualFold(strings.ReplaceAll(key, "_", ""), "evidencerecords") {
+					normalized[key] = map[string]string{"$scoped_children": "evidence-records"}
+					continue
+				}
+				if childMap, ok := typed[key].(map[string]any); ok {
+					childID, _ := childMap["id"].(string)
+					if childID == "" {
+						childID, _ = childMap["ID"].(string)
+					}
+					if strings.TrimSpace(childID) != "" && childID != id {
+						child = map[string]string{"$ref": childID}
+					}
+				}
+				if childList, ok := typed[key].([]any); ok {
+					if len(childList) == 0 {
+						normalized[key] = nil
+						continue
+					}
+					refs := make([]any, len(childList))
+					copy(refs, child.([]any))
+					for position, rawChild := range childList {
+						if childMap, ok := rawChild.(map[string]any); ok {
+							childID, _ := childMap["id"].(string)
+							if childID == "" {
+								childID, _ = childMap["ID"].(string)
+							}
+							if strings.TrimSpace(childID) != "" {
+								refs[position] = map[string]string{"$ref": childID}
+							}
+						}
+					}
+					child = refs
+				}
+				normalized[key] = child
+			}
+			if id != "" {
+				encoded, err := json.Marshal(normalized)
+				if err != nil {
+					return nil, err
+				}
+				definitions[artifactKey] = append(definitions[artifactKey], textSHA(string(encoded)))
+				currentDefinitions[artifactKey] = textSHA(string(encoded))
+				intrinsic, err := json.Marshal(planningArtifactIntrinsic(normalized))
+				if err != nil {
+					return nil, err
+				}
+				intrinsicDefinitions[artifactKey] = append(intrinsicDefinitions[artifactKey], textSHA(string(intrinsic)))
+				currentIntrinsicDefinitions[artifactKey] = textSHA(string(intrinsic))
+			}
+			return normalized, nil
+		case []any:
+			// Planning collection fields use nil and an empty slice
+			// interchangeably to mean "no members". Phase adapters may preserve
+			// one spelling while typed reconstruction emits the other; scope
+			// identity must follow the semantic collection, not JSON allocation.
+			if len(typed) == 0 {
+				return nil, nil
+			}
+			result := make([]any, len(typed))
+			for position, item := range typed {
+				child, err := normalize(item, owner)
+				if err != nil {
+					return nil, err
+				}
+				result[position] = child
+			}
+			return result, nil
+		default:
+			return value, nil
+		}
+	}
+	if _, err := normalize(document, ""); err != nil {
+		return planningArtifactIndex{}, err
+	}
+	for id, hashes := range definitions {
+		slices.Sort(hashes)
+		// A repair frontier retains the accepted predecessor and appends a
+		// successor. Unchanged artifacts therefore appear in both historical
+		// projections. Scope is defined by the canonical set of distinct
+		// definitions, not by how many retained revisions embed one definition.
+		hashes = slices.Compact(hashes)
+		// Retained planning history may contain A, then B, then a legitimate
+		// repair back to A. The distinct-definition set is unchanged in that
+		// case, but the current definition changed. Bind both the historical
+		// set and the last retained definition so exact duplicate successors do
+		// not look like writes while a reversion remains observable.
+		encoded, err := json.Marshal(struct {
+			Definitions []string `json:"definitions"`
+			Current     string   `json:"current"`
+		}{Definitions: hashes, Current: currentDefinitions[id]})
+		if err != nil {
+			return planningArtifactIndex{}, err
+		}
+		index.hashes[id] = textSHA(string(encoded))
+		intrinsic := intrinsicDefinitions[id]
+		slices.Sort(intrinsic)
+		intrinsic = slices.Compact(intrinsic)
+		intrinsicEncoded, err := json.Marshal(struct {
+			Definitions []string `json:"definitions"`
+			Current     string   `json:"current"`
+		}{Definitions: intrinsic, Current: currentIntrinsicDefinitions[id]})
+		if err != nil {
+			return planningArtifactIndex{}, err
+		}
+		index.intrinsicHashes[id] = textSHA(string(intrinsicEncoded))
+	}
+	return index, nil
+}
+
+type planningObservedScope struct {
+	ChangedIDs []string
+	Hash       string
+}
+
+var errPlanningRepairNoObservableChange = errors.New("planning repair produced no observable artifact change")
+
+func observePlanningRepairScope(before, after planning.Graph, scheduled []repair.Surface) (planningObservedScope, error) {
+	oldIndex, err := indexPlanningArtifacts(before)
+	if err != nil {
+		return planningObservedScope{}, err
+	}
+	newIndex, err := indexPlanningArtifacts(after)
+	if err != nil {
+		return planningObservedScope{}, err
+	}
+	// Graph and phase-node lifecycle records are written by the coordinator
+	// while applying a validated transition; they are not model patch surfaces.
+	// Counting the retained predecessor plus its successor as repair writes
+	// makes every atomic delta appear to mutate the graph envelope. Nested
+	// planning artifacts remain independently indexed and fail closed below.
+	hostEnvelopeIDs := map[string]bool{before.ID: true, after.ID: true}
+	for _, graph := range []planning.Graph{before, after} {
+		for _, node := range graph.Nodes {
+			hostEnvelopeIDs[node.ID] = true
+			if node.Interface != nil {
+				hostEnvelopeIDs[node.Interface.ID] = true
+			}
+		}
+		for _, obligation := range graph.Obligations {
+			hostEnvelopeIDs[obligation.ID] = true
+		}
+		for _, expansion := range graph.Expansions {
+			hostEnvelopeIDs[expansion.ID] = true
+		}
+		for _, resolution := range graph.InterfaceResolutions {
+			hostEnvelopeIDs[resolution.ID] = true
+		}
+	}
+	for id := range hostEnvelopeIDs {
+		delete(oldIndex.hashes, id)
+		delete(newIndex.hashes, id)
+	}
+	allowed := make(map[string]bool, len(scheduled))
+	global := false
+	for _, surface := range scheduled {
+		allowed[surface.Name] = true
+		global = global || surface.Kind == repair.SurfaceInvariant && surface.Name == "planning-frontier"
+	}
+	// Requirement-verification assertions are authored by the model but bound
+	// to exact host-owned obligations and phase artifacts. Adding or replacing
+	// one is an authorized derived write only when the assertion itself or at
+	// least one of those authenticated sources is in the group's lease. This is
+	// the narrow closure deterministic verification re-derivation lacked: it
+	// admits the requested check without leasing unrelated semantic assertions.
+	allowedRequirementAssertions := map[string]bool{}
+	verificationAggregateScheduled := false
+	for _, graph := range []planning.Graph{before, after} {
+		for _, node := range graph.Nodes {
+			if node.Verification == nil {
+				continue
+			}
+			verificationAggregateScheduled = verificationAggregateScheduled || allowed[node.ID]
+			for _, assertion := range node.Verification.RequirementAssertions {
+				if verificationAggregateScheduled || allowed[node.ID] || allowed[assertion.ID] || assertionBoundToScheduledSurface(assertion, allowed) {
+					allowedRequirementAssertions[assertion.ID] = true
+				}
+			}
+		}
+	}
+	// A hostile semantic finding can require a new relation path whose ID does
+	// not exist when the lease is compiled. The model still authors that ID and
+	// relation, but creation authority is bounded by the exact scheduled
+	// deferred/interface subject: only a newly added relation whose authenticated
+	// subject OriginalID is scheduled is admitted. Existing relation edits still
+	// require their own scheduled IDs, so this cannot be used to rewrite GOOD.
+	allowedAddedRelations := scheduledAddedSemanticRelationIDs(before, after, allowed)
+	executionRepairArtifacts := scheduledExecutionRepairArtifactIDs(before, after, allowed)
+	// Evidence records are content-addressed at the owning interface because the
+	// planning schema requires that scope, while their actual consumers are
+	// finer-grained inputs, outputs, statuses, grammars, and segments. Replacing
+	// or removing an exactly scheduled child can therefore add/remove a derived
+	// evidence record whose serialized scope names only the parent interface.
+	// Authenticate that envelope from the child's retained EvidenceIDs instead
+	// of widening the lease to every evidence record owned by the interface.
+	allowedEvidence := scheduledInterfaceEvidenceIDs(before, allowed)
+	for id := range scheduledInterfaceEvidenceIDs(after, allowed) {
+		allowedEvidence[id] = true
+	}
+	// Removing an explicitly scheduled child necessarily changes the retained
+	// parent's membership envelope as well as deleting the child definition.
+	// That envelope change is host-derived, not extra model authority. Rung 151
+	// scheduled out-me-anonymous, accepted its atomic removal, then falsely
+	// rejected the resulting if-me reference-list change as collateral damage.
+	// Authorize only the old parent of an exact scheduled child that disappeared;
+	// adding an unknown child still requires explicit parent authority, and the
+	// atomic operation allowlist remains the stricter mutation boundary.
+	removedChildEnvelopes := map[string]bool{}
+	for id := range oldIndex.hashes {
+		baseID, _, _ := strings.Cut(id, "@")
+		if !allowed[id] && !allowed[baseID] {
+			continue
+		}
+		if _, stillPresent := newIndex.hashes[id]; stillPresent {
+			continue
+		}
+		if parent := oldIndex.parent[id]; parent != "" {
+			removedChildEnvelopes[parent] = true
+		}
+	}
+	// Adding an unresolved leaf whose exact scope_id is assigned necessarily
+	// changes the owning interface's child-membership envelope. The new leaf is
+	// itself authorized below only through that exact scope_id; allow the
+	// resulting owner reference change without broadening authority to the owner
+	// or any sibling. This is the additive counterpart to the removal envelope
+	// above and lets a repair preserve a logical input while marking its wire
+	// binding as an implementation choice.
+	addedScopedChildEnvelopes := map[string]bool{}
+	for id := range newIndex.hashes {
+		if _, existed := oldIndex.hashes[id]; existed {
+			continue
+		}
+		_, scopeID, scoped := strings.Cut(id, "@")
+		if !scoped || !allowed[scopeID] {
+			continue
+		}
+		if parent := newIndex.parent[id]; parent != "" {
+			addedScopedChildEnvelopes[parent] = true
+		}
+	}
+	// A planning graph retains earlier accepted projections. Removing an exact
+	// scheduled child from the current candidate therefore may leave that child
+	// present in history, so presence alone cannot identify the owner-envelope
+	// write. Authorize the child's unchanged owner only when the owner's
+	// intrinsic (non-child-reference) content is byte-identical. This admits the
+	// collection membership change while continuing to reject scalar edits to
+	// the owner and all sibling artifacts.
+	scheduledChildEnvelopes := map[string]bool{}
+	for childID := range oldIndex.hashes {
+		baseID, _, _ := strings.Cut(childID, "@")
+		if !allowed[childID] && !allowed[baseID] {
+			continue
+		}
+		oldParent, newParent := oldIndex.parent[childID], newIndex.parent[childID]
+		if oldParent == "" || oldParent != newParent {
+			continue
+		}
+		if oldIndex.intrinsicHashes[oldParent] != "" && oldIndex.intrinsicHashes[oldParent] == newIndex.intrinsicHashes[oldParent] {
+			scheduledChildEnvelopes[oldParent] = true
+		}
+	}
+	all := map[string]bool{}
+	for id := range oldIndex.hashes {
+		all[id] = true
+	}
+	for id := range newIndex.hashes {
+		all[id] = true
+	}
+	changed := []string{}
+	for id := range all {
+		if oldIndex.hashes[id] == newIndex.hashes[id] {
+			continue
+		}
+		changed = append(changed, id)
+		baseID, scopeID, _ := strings.Cut(id, "@")
+		// Rebuilding a verification aggregate can rebind an unchanged derived
+		// relation assertion to the successor phase-node envelope. Its intrinsic
+		// assertion is still byte-identical and model-inert. Treat only that
+		// provenance/reference churn as host-owned; a semantic field change alters
+		// intrinsicHashes and continues to fail closed.
+		stableDerivedAssertionEnvelope := strings.HasPrefix(baseID, "assert-relation-") && oldIndex.intrinsicHashes[id] != "" && oldIndex.intrinsicHashes[id] == newIndex.intrinsicHashes[id]
+		// Relation assertions are host-derived, not model-authored. When the
+		// hostile reviewer explicitly schedules the verification aggregate, its
+		// deterministic re-derivation is part of that aggregate write. Exact leaf
+		// repairs do not receive this closure.
+		scheduledVerificationDerivation := verificationAggregateScheduled && strings.HasPrefix(baseID, "assert-relation-")
+		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || executionRepairArtifacts[baseID] || stableDerivedAssertionEnvelope || scheduledVerificationDerivation || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
+			continue
+		}
+		parent := newIndex.parent[id]
+		if parent == "" {
+			parent = oldIndex.parent[id]
+		}
+		for parent != "" && !allowed[parent] {
+			next := newIndex.parent[parent]
+			if next == "" {
+				next = oldIndex.parent[parent]
+			}
+			parent = next
+		}
+		if parent == "" {
+			return planningObservedScope{}, fmt.Errorf("planning repair changed unscheduled artifact %q", id)
+		}
+	}
+	slices.Sort(changed)
+	if len(changed) == 0 {
+		return planningObservedScope{}, errPlanningRepairNoObservableChange
+	}
+	encoded, _ := json.Marshal(changed)
+	return planningObservedScope{ChangedIDs: changed, Hash: textSHA(string(encoded))}, nil
+}
+
+// scheduledExecutionRepairArtifactIDs carries exact reviewer authority across
+// the revisioned IDs of two execution aggregates. A finding on an execution
+// unit authorizes replacement of the model-authored file DAG; a finding on the
+// implementation-choice verification node authorizes replacement of that
+// node's choice assertions. The closures are independent, so neither grants
+// authority over upstream interface, semantic, architecture, oracles, or the
+// other execution aggregate.
+func scheduledExecutionRepairArtifactIDs(before, after planning.Graph, allowed map[string]bool) map[string]bool {
+	unitAggregate, choiceAggregate := false, false
+	for _, node := range before.Nodes {
+		if node.Phase != planning.PhaseExecution {
+			continue
+		}
+		if node.Execution != nil && (allowed[node.ID] || allowed[node.Execution.ID]) {
+			unitAggregate = true
+		}
+		if node.Verification != nil && allowed[node.ID] && strings.Contains(node.Verification.Strategy, "implementation-choice") {
+			choiceAggregate = true
+		}
+	}
+	result := map[string]bool{}
+	for _, graph := range []planning.Graph{before, after} {
+		for _, node := range graph.Nodes {
+			if node.Phase != planning.PhaseExecution {
+				continue
+			}
+			if unitAggregate && node.Execution != nil {
+				result[node.ID] = true
+				result[node.Execution.ID] = true
+			}
+			if choiceAggregate && node.Verification != nil && strings.Contains(node.Verification.Strategy, "implementation-choice") {
+				result[node.ID] = true
+				for _, assertion := range node.Verification.ChoiceAssertions {
+					result[assertion.ID] = true
+				}
+			}
+		}
+	}
+	return result
+}
+
+func scheduledAddedSemanticRelationIDs(before, after planning.Graph, allowed map[string]bool) map[string]bool {
+	existing := map[string]bool{}
+	for _, node := range before.Nodes {
+		if node.Semantics == nil {
+			continue
+		}
+		for _, relation := range node.Semantics.Relations {
+			existing[relation.ID] = true
+		}
+	}
+	sources := map[string]planning.SemanticSource{}
+	for _, node := range after.Nodes {
+		if node.Interface == nil {
+			continue
+		}
+		for id, source := range planning.InterfaceSemanticCatalog(node.ID, *node.Interface) {
+			sources[id] = source
+		}
+	}
+	result := map[string]bool{}
+	for _, node := range after.Nodes {
+		if node.Semantics == nil {
+			continue
+		}
+		for _, relation := range node.Semantics.Relations {
+			if existing[relation.ID] {
+				continue
+			}
+			subject, ok := sources[relation.SubjectSourceID]
+			if ok && (allowed[subject.OriginalID] || allowed[subject.SurfaceID]) {
+				result[relation.ID] = true
+			}
+		}
+	}
+	return result
+}
+
+func scheduledInterfaceEvidenceIDs(graph planning.Graph, allowed map[string]bool) map[string]bool {
+	result := map[string]bool{}
+	add := func(id string, evidenceIDs []string) {
+		if !allowed[id] {
+			return
+		}
+		for _, evidenceID := range evidenceIDs {
+			if evidenceID != "" {
+				result[evidenceID] = true
+			}
+		}
+	}
+	for _, node := range graph.Nodes {
+		if node.Interface == nil {
+			continue
+		}
+		for _, surface := range node.Interface.Surfaces {
+			for _, input := range surface.Inputs {
+				add(input.ID, input.EvidenceIDs)
+			}
+			for _, output := range surface.Outputs {
+				add(output.ID, output.EvidenceIDs)
+			}
+			for _, status := range surface.Statuses {
+				add(status.ID, status.EvidenceIDs)
+			}
+			for _, grammar := range surface.Grammars {
+				add(grammar.ID, grammar.EvidenceIDs)
+				for _, segment := range grammar.Segments {
+					add(segment.ID, segment.EvidenceIDs)
+				}
+			}
+		}
+		for _, deferred := range node.Interface.DeferredSemantics {
+			add(deferred.ID, deferred.EvidenceIDs)
+		}
+	}
+	return result
+}

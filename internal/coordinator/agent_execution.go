@@ -69,6 +69,15 @@ type AgentExecution struct {
 	// call has actually produced passing evidence.
 	completionValidations *agentExecutionValidationRunner
 	completionGate        *agentExecutionCompletionGate
+	// pipelineTuningAutoApprove is injected only by the paid ladder fixture.
+	// It records a real, exact approval binding so downstream invariants remain
+	// exercised while the experiment does not pause for operator decisions.
+	pipelineTuningAutoApprove bool
+	// planningRepairManager turns a sealed blocked-review finding set into a
+	// deterministic batch plan before another planning-phase model call. It is
+	// nil for ordinary product runs while the durable epoch integration remains
+	// incomplete; the paid rung fixture enables the explicit bridge.
+	planningRepairManager planningRepairProjectionManager
 }
 
 // WithSettings replaces every choice the flow leaves open.
@@ -365,6 +374,16 @@ func (execution *AgentExecution) Run(
 			for {
 				report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
 					ctx, scope, runID, preworkContext)
+				var repairProgress *adaptivePlanningRepairProgressError
+				if errors.As(phaseErr, &repairProgress) {
+					execution.say(ctx, scope, events.KindMessageFinal, repairProgress.report)
+					planningPhases++
+					if planningPhases >= maximumAdaptivePlanningPhases {
+						phaseErr = fmt.Errorf("adaptive planning exceeded %d phase and repair rounds", maximumAdaptivePlanningPhases)
+					} else {
+						continue
+					}
+				}
 				var retry *adaptivePlanningRetryError
 				if errors.As(phaseErr, &retry) {
 					execution.say(ctx, scope, events.KindMessageFinal, retry.report)
@@ -670,6 +689,10 @@ func (execution *AgentExecution) Run(
 	if err := router.ConfigureDurableDecisions(permissionDecisions); err != nil {
 		return err
 	}
+	var authority agentloop.AuthorityRouter = router
+	if execution.pipelineTuningAutoApprove {
+		authority = pipelineTuningAuthorityRouter{inner: router}
+	}
 	narrator := &narratingExecutor{
 		inner: tools, execution: execution, scope: scope, ctx: ctx,
 		worktree: scope.worktree, layout: fileLayout,
@@ -714,7 +737,7 @@ func (execution *AgentExecution) Run(
 		journals = append(journals, journal)
 		narrator.journal = journal
 		return agentloop.NewExecutionLoop(agentloop.LoopDependencies{
-			Model: model, Authority: router, Tools: narrator,
+			Model: model, Authority: authority, Tools: narrator,
 			Journal: journal, PromptProjections: journal, PlanSteps: planSteps,
 			Checkpoints:             agentNoDurableJournal{},
 			PlanApprovalCheckpoints: agentNoDurableJournal{},
@@ -2760,6 +2783,10 @@ func buildAgentExecution(
 		return nil, err
 	}
 	execution.escalate = buildNamed
+	execution.pipelineTuningAutoApprove = options.PipelineTuningAutoApprove
+	if options.PipelineTuningTransactionalRepair {
+		execution.planningRepairManager = newTransactionalPlanningRepairManager(repositories)
+	}
 	built, err := execution.WithSettings(settings)
 	if err != nil {
 		return nil, err

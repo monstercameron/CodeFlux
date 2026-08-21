@@ -1,0 +1,938 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CodeFlux Pipeline Architecture Map</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#f4f7fb, #0c111b);
+      --surface: light-dark(#ffffff, #141b28);
+      --surface-2: light-dark(#edf3fa, #1a2433);
+      --text: light-dark(#172033, #ecf2fb);
+      --muted: light-dark(#5d687a, #a9b6c8);
+      --line: light-dark(#ccd6e3, #334155);
+      --blue: light-dark(#175cd3, #70a5ff);
+      --green: light-dark(#067647, #47d18c);
+      --amber: light-dark(#9a6700, #f1bd58);
+      --red: light-dark(#b42318, #ff8078);
+      --purple: light-dark(#6941c6, #b698ff);
+      --shadow: 0 12px 32px light-dark(rgb(40 55 80 / 10%), rgb(0 0 0 / 32%));
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    button, input, select { font: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 3px solid color-mix(in srgb, var(--blue) 65%, transparent);
+      outline-offset: 2px;
+    }
+    .shell { max-width: 1720px; margin: 0 auto; padding: 24px; }
+    header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 24px;
+      align-items: end;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: clamp(1.75rem, 3vw, 3rem); line-height: 1.05; letter-spacing: -0.035em; }
+    h2 { margin: 0 0 6px; font-size: 1.35rem; }
+    h3 { margin: 0 0 8px; font-size: 1rem; }
+    p { margin: 0; }
+    .lede { max-width: 920px; color: var(--muted); margin-top: 10px; }
+    .stamp { color: var(--muted); text-align: right; font-size: .86rem; }
+    .status-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: .78rem;
+      color: var(--muted);
+      background: var(--surface);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.current { background: var(--blue); }
+    .dot.proposed { background: var(--purple); }
+    .dot.host { background: var(--green); }
+    .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
+    nav {
+      position: sticky;
+      top: 18px;
+      display: grid;
+      gap: 7px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    nav button {
+      border: 0;
+      border-radius: 9px;
+      padding: 10px 12px;
+      text-align: left;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    nav button:hover { background: var(--surface-2); color: var(--text); }
+    nav button[aria-selected="true"] { background: var(--text); color: var(--bg); }
+    nav .group-label { padding: 10px 12px 2px; color: var(--muted); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+    main { min-width: 0; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      align-items: end;
+      margin-bottom: 12px;
+    }
+    .panel-head p { color: var(--muted); max-width: 850px; }
+    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .controls button, .controls select {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 7px 10px;
+      color: var(--text);
+      background: var(--surface);
+      cursor: pointer;
+    }
+    .zoom-label { color: var(--muted); font-size: .8rem; }
+    .graph-frame {
+      overflow: auto;
+      min-height: 500px;
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .graph-scale { transform-origin: top left; width: 100%; }
+    .mermaid { min-width: 920px; }
+    .mermaid svg { max-width: none !important; height: auto; }
+    .legend-grid, .fact-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin: 12px 0 18px;
+    }
+    .legend-item, .fact {
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--surface);
+    }
+    .legend-item strong, .fact strong { display: block; margin-bottom: 3px; }
+    .legend-item span, .fact span { color: var(--muted); font-size: .86rem; }
+    .swatch { width: 18px; height: 4px; display: inline-block; margin-right: 7px; vertical-align: middle; border-radius: 3px; }
+    .swatch.blue { background: var(--blue); }
+    .swatch.green { background: var(--green); }
+    .swatch.amber { background: var(--amber); }
+    .swatch.red { background: var(--red); }
+    .swatch.purple { background: var(--purple); }
+    details {
+      margin-top: 12px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--surface);
+    }
+    summary { cursor: pointer; padding: 12px 14px; font-weight: 600; }
+    details > div { padding: 0 14px 14px; color: var(--muted); }
+    code { color: var(--blue); }
+    table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+    .callout {
+      margin: 12px 0;
+      padding: 12px 14px;
+      border-left: 4px solid var(--amber);
+      background: color-mix(in srgb, var(--amber) 8%, var(--surface));
+      border-radius: 8px;
+    }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 900px) {
+      .shell { padding: 14px; }
+      header { grid-template-columns: 1fr; }
+      .stamp { text-align: left; }
+      .layout { grid-template-columns: 1fr; }
+      nav { position: static; display: flex; overflow-x: auto; }
+      nav .group-label { display: none; }
+      nav button { white-space: nowrap; }
+      .panel-head { align-items: start; flex-direction: column; }
+      .graph-frame { padding: 10px; min-height: 420px; }
+    }
+    @media print {
+      nav, .controls { display: none !important; }
+      .layout { display: block; }
+      .panel { display: block !important; break-before: page; }
+      .panel:first-child { break-before: auto; }
+      .graph-frame { overflow: visible; box-shadow: none; }
+      .mermaid { min-width: 0; }
+      .mermaid svg { max-width: 100% !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div>
+        <h1>CodeFlux pipeline architecture map</h1>
+        <p class="lede">A source-aligned map of task intake, cascaded planning, generation, the 41-stage assurance flow, delivery, recovery, and the proposed transactional reviewer repair epochs. Use the views to identify revision boundaries without confusing current behavior with planned behavior.</p>
+        <div class="status-row" aria-label="Diagram status legend">
+          <span class="status"><span class="dot current"></span>Current source path</span>
+          <span class="status"><span class="dot proposed"></span>PIPE-145 proposal</span>
+          <span class="status"><span class="dot host"></span>Deterministic host authority</span>
+        </div>
+      </div>
+      <div class="stamp">Source snapshot: 2026-08-20<br>Planning proposal: <code>PIPE-145a..aj</code></div>
+    </header>
+
+    <div class="layout">
+      <nav aria-label="Pipeline map views">
+        <div class="group-label">System</div>
+        <button type="button" data-panel="overview" aria-selected="true">1. Whole system</button>
+        <button type="button" data-panel="lifecycle" aria-selected="false">2. Task lifecycle</button>
+        <button type="button" data-panel="planning" aria-selected="false">3. Cascaded planning</button>
+        <button type="button" data-panel="assurance" aria-selected="false">4. 41-stage assurance</button>
+        <div class="group-label">Review revision</div>
+        <button type="button" data-panel="current-repair" aria-selected="false">5. Repair today</button>
+        <button type="button" data-panel="proposed-repair" aria-selected="false">6. Transactional repair</button>
+        <button type="button" data-panel="authority" aria-selected="false">7. Authority + data</button>
+        <button type="button" data-panel="memory" aria-selected="false">8. Memory + learning</button>
+        <button type="button" data-panel="revision-map" aria-selected="false">9. Revision plan</button>
+      </nav>
+
+      <main>
+        <section class="panel active" id="panel-overview" aria-labelledby="overview-title">
+          <div class="panel-head">
+            <div><h2 id="overview-title">Whole pipeline atlas: every phase and numbered stage</h2><p>The complete current path on one canvas: durable intake, the cascaded planning phases and review barriers, agent execution, all 41 assurance stages, recovery, delivery, and future-task recall. Purple shows where PIPE-145 will replace the current whole-artifact repair edge.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart TB
+  U["USER REQUIREMENT\nacceptance examples · constraints · authority"] --> I1["Intake: persist task + requirement hash"]
+  I1 --> I2["Forecast: effort · cost · uncertainty"]
+  I2 --> I3["Policy: provider · model ladder · budgets · tools"]
+  I3 --> I4{"Exact approval required?"}
+  I4 -- "yes" --> I5["Scoped durable approval"]
+  I4 -- "no" --> P1
+  I5 --> P1["Preflight: repository + base revision"]
+  P1 --> P2["Credential resolution + redaction boundary"]
+  P2 --> P3["Memory retrieval + eligibility gate"]
+  P3 --> P4["Worktree + run + worker lease"]
+
+  subgraph PLAN["CASCADED ADAPTIVE PLANNING · each accepted frontier independently reviewed"]
+    direction LR
+    PD["Depth controller\ntri-state risk profile"] --> PI["Interface\ngrammars · inputs · outputs · status · unresolved"]
+    PI --> RI{"Interface review"}
+    RI -- "blocked" --> PIR["Interface repair"] --> RI
+    RI -- "clear" --> PS["Semantics\ncoordinator derivation"]
+    PS --> RS{"Semantics review"}
+    RS -- "blocked" --> PSR["Semantic/upstream repair"] --> RS
+    RS -- "clear" --> PA["Architecture\ncomponents · boundaries · ownership"]
+    PA --> RA{"Architecture review"}
+    RA -- "blocked" --> PAR["Architecture repair + descendant invalidation"] --> RA
+    RA -- "clear" --> PB["Behavior\nexact dependency quotient"]
+    PB --> RB{"Behavior review"}
+    RB -- "blocked" --> PBR["Rule successor / upstream repair"] --> RB
+    RB -- "clear" --> PV["Verification\noracle derivation"]
+    PV --> RV{"Final planning review"}
+    RV -- "blocked" --> PVR["Verification repair"] --> RV
+    RV -- "clear" --> PE["Execution graph\ndeterministic compile"]
+  end
+  P4 --> PD
+
+  PE --> X0["Agent attempt: checkpoint + current repair frontier"]
+  X0 --> X1["Model route + prompt assembly"]
+  X1 --> X2["Mediated read / patch / command tools"]
+  X2 --> X3["Candidate worktree + attributed validations"]
+
+  subgraph A["A · intake/specification stages"]
+    direction LR
+    S1["1 instructions"] --> S2["2 clarification"] --> S3["3 atomic instructions"] --> S4["4 decomposition coverage"] --> S5["5 contracts"] --> S6["6 recall"]
+  end
+  subgraph B["B · atom stages"]
+    direction LR
+    S7["7 case synthesis"] --> S8["8 example tests"] --> S9["9 property tests"] --> S10["10 atoms"] --> S11["11 atom verification"] --> S12["12 fuzz"] --> S13["13 mutation"] --> S14["14 anti-patterns"] --> S15["15 optimization"] --> S16["16 complexity"] --> S17["17 documentation"]
+  end
+  subgraph C["C · molecule stages"]
+    direction LR
+    S18["18 composition obligations"] --> S19["19 molecule tests"] --> S20["20 molecules"] --> S21["21 molecule verification"]
+  end
+  subgraph D["D · control-flow stages"]
+    direction LR
+    S22["22 control obligations"] --> S23["23 control tests"] --> S24["24 control flow"] --> S25["25 path coverage"]
+  end
+  subgraph E["E · program stages"]
+    direction LR
+    S26["26 assembly"] --> S27["27 program"] --> S28["28 integration tests"] --> S29["29 end-to-end tests"]
+  end
+  subgraph F["F · verification-depth stages"]
+    direction LR
+    S30["30 global invariants"] --> S31["31 adversarial"] --> S32["32 repetition"] --> S33["33 platform matrix"] --> S34["34 non-functional"]
+  end
+  subgraph G["G · evidence/delivery stages"]
+    direction LR
+    S35["35 evidence bundle"] --> S36["36 human acceptance"] --> S37["37 deliver"]
+  end
+  subgraph APP["Compatibility-appended stages · numeric order retained"]
+    direction LR
+    S38["38 acceptance oracle"] --> S39["39 skip audit"] --> S40["40 atom registration"] --> S41["41 molecule registration"]
+  end
+
+  X3 --> S1
+  S6 --> S7
+  S17 --> S18
+  S21 --> S22
+  S25 --> S26
+  S29 --> S30
+  S34 --> S35
+  S37 --> S38
+  S41 --> HG{"All required gates clear?"}
+  HG -- "repairable" --> RF["Typed preserved repair frontier"] --> X0
+  HG -- "timeout/crash/uncertain" --> RC["Checkpoint + recovery-required"] --> X0
+  HG -- "yes" --> DP{"Spend / delivery decision"}
+  DP -- "review" --> HR["Human accept · repair · reject · rollback"]
+  HR -- "repair" --> RF
+  HR -- "accept" --> CLOSE["Deliver + close run/episode"]
+  DP -- "eligible auto-delivery" --> CLOSE
+  CLOSE --> MEM["Extract reviewed commands, evidence, atoms, molecules, influence"]
+  MEM -. "future task" .-> P3
+
+  RI -. "PIPE-145 replacement" .-> TE["Transactional repair epoch"]
+  RS -.-> TE
+  RA -.-> TE
+  RB -.-> TE
+  RV -.-> TE
+  TE --> TG["Grouped scoped deltas + staged candidate"]
+  TG --> TB["L0-8 deterministic barriers"]
+  TB --> TR["L9 integrated adversarial re-review"]
+  TR -- "new BAD" --> TE
+  TR -- "clear" --> TP["One atomic CAS promotion"]
+  TP -.-> PE
+
+  classDef current fill:#dbeafe,stroke:#175cd3,color:#172033,stroke-width:2px;
+  classDef host fill:#dcfae6,stroke:#067647,color:#172033,stroke-width:2px;
+  classDef proposed fill:#eee8ff,stroke:#6941c6,color:#172033,stroke-width:2px;
+  classDef review fill:#fff2cc,stroke:#9a6700,color:#172033,stroke-width:2px;
+  classDef failure fill:#fee4e2,stroke:#b42318,color:#172033;
+  class U,I1,I2,I3,I5,P1,P2,P3,P4,PI,PIR,PA,PAR,X0,X1,X2,X3,RF,HR,CLOSE,MEM current;
+  class I4,PD,PS,PSR,PB,PBR,PV,PVR,PE,HG,DP,S38,S39,S40,S41 host;
+  class RI,RS,RA,RB,RV,S11,S12,S13,S14,S15,S16,S21,S25,S28,S29,S30,S31,S32,S33,S34,S35,S36,S37 review;
+  class TE,TG,TB,TR,TP proposed;
+  class RC failure;
+          </pre></div></div>
+          <div class="fact-grid">
+            <div class="fact"><strong>Authoritative runtime</strong><span>SQLite owns tasks, runs, phase turns, reviews, stages, evidence, budgets, and recovery state.</span></div>
+            <div class="fact"><strong>Model boundary</strong><span>Models propose typed planning artifacts or code/tool actions; they do not establish gate success.</span></div>
+            <div class="fact"><strong>Promotion boundary</strong><span>Today accepted planning repairs become frontier revisions. PIPE-145 stages patches and publishes only a fully cleared candidate.</span></div>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-lifecycle" aria-labelledby="lifecycle-title">
+          <div class="panel-head">
+            <div><h2 id="lifecycle-title">Task and run lifecycle</h2><p>Durable states, asynchronous execution, approvals, recovery, and terminal outcomes. A task request returns before the detached agent finishes.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Draft: requirement submitted
+  Draft --> Forecasted: forecast + policy persisted
+  Forecasted --> AwaitingApproval: plan/spend/authority requires decision
+  Forecasted --> Prepared: no approval checkpoint
+  AwaitingApproval --> Prepared: exact scoped approval
+  AwaitingApproval --> Rejected: denied
+  Prepared --> Running: run row + worker lease + worktree created
+  Running --> Paused: planning review boundary / user pause
+  Paused --> Running: exact retained resume authority
+  Running --> Validating: candidate produced
+  Validating --> Running: repairable gate failure
+  Validating --> AwaitingReview: all mechanical gates clear
+  AwaitingReview --> Running: repair requested
+  AwaitingReview --> Completed: acceptance/delivery policy clears
+  AwaitingReview --> Rejected: rejected by user/policy
+  Running --> RecoveryRequired: timeout, crash, lost owner, uncertain outcome
+  Validating --> RecoveryRequired: checkpoint/validation interrupted
+  RecoveryRequired --> Running: reconciled checkpoint resume
+  RecoveryRequired --> Failed: recovery cannot proceed safely
+  Running --> Failed: non-recoverable execution failure
+  Completed --> [*]
+  Rejected --> [*]
+  Failed --> [*]
+          </pre></div></div>
+          <details open><summary>Start ownership boundary</summary><div><code>TaskLifecycleAdapter</code> durably records the run and launches a worker before starting the detached <code>AgentExecution.Run</code>. Ordinary runs retain a 30-minute background context; paid tuning fixtures may explicitly widen it.</div></details>
+          <details><summary>Recovery rule</summary><div>Uncertain external or worker outcomes are reconciled from durable state. Recovery never guesses success, silently widens authority, or treats a partial frontier as compiled.</div></details>
+        </section>
+
+        <section class="panel" id="panel-planning" aria-labelledby="planning-title">
+          <div class="panel-head">
+            <div><h2 id="planning-title">Cascaded adaptive planning DAG</h2><p>One provider phase per invocation, each followed by an independently sealed review. Coordinator-owned derivations are green; provider-authored typed phases are blue.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart TB
+  RQ["Trusted requirement seed\ntask + repo revision + depth profile"] --> DC["Plan Depth Controller\ntri-state risk vector"]
+  DC --> IF["INTERFACE\ninputs · outputs · statuses · grammars\nunresolved policies · deferred semantics"]
+  IF --> IV{"Sealed hostile review"}
+  IV -- "blocked findings" --> IFR["Same-phase interface correction"]
+  IFR --> IV
+  IV -- "clear" --> SEM["SEMANTICS\ncoordinator derivation from accepted interface"]
+  SEM --> SV{"Sealed hostile review"}
+  SV -- "blocked" --> SEMR["Coordinator re-derivation / upstream route"]
+  SEMR --> SV
+  SV -- "clear" --> ARC["ARCHITECTURE\ncomponents · boundaries · ownership"]
+  ARC --> AV{"Sealed hostile review"}
+  AV -- "blocked" --> ARCR["Architecture correction\ninvalidates dependent descendants"]
+  ARCR --> AV
+  AV -- "clear" --> BEH["BEHAVIOR\ncoordinator exact quotient\nunits + dependencies"]
+  BEH --> BV{"Sealed hostile review"}
+  BV -- "blocked" --> BR["Registered rule successor or\nupstream architecture remediation"]
+  BR --> BV
+  BV -- "clear" --> VER["VERIFICATION\ncoordinator oracle derivation"]
+  VER --> VV{"Final independent review"}
+  VV -- "blocked" --> VR["Typed verification correction route"]
+  VR --> VV
+  VV -- "clear" --> EXEC["EXECUTION\ndeterministic compiled work graph"]
+  EXEC --> HAND["Final-plan handoff to agent loop"]
+
+  DC -. "bounded expansion" .-> INT["Optional interaction / security /\npersistence / migration / performance nodes"]
+  INT --> IF
+
+  classDef provider fill:#dbeafe,stroke:#175cd3,color:#172033,stroke-width:2px;
+  classDef host fill:#dcfae6,stroke:#067647,color:#172033,stroke-width:2px;
+  classDef review fill:#fff2cc,stroke:#9a6700,color:#172033,stroke-width:2px;
+  class RQ,DC,SEM,SEMR,BEH,BR,VER,VR,EXEC,HAND host;
+  class IF,IFR,ARC,ARCR,INT provider;
+  class IV,SV,AV,BV,VV review;
+          </pre></div></div>
+          <div class="legend-grid">
+            <div class="legend-item"><strong><span class="swatch blue"></span>Provider phase</strong><span>Typed proposal, schema validated, provenance retained.</span></div>
+            <div class="legend-item"><strong><span class="swatch green"></span>Coordinator derivation</strong><span>Closed versioned rule over accepted predecessors.</span></div>
+            <div class="legend-item"><strong><span class="swatch amber"></span>Independent review barrier</strong><span>Successors cannot run until an exact sealed frontier clears.</span></div>
+          </div>
+          <div class="callout"><strong>Current tuning pain:</strong> a blocked provider phase is regenerated as one replacement artifact. Multiple findings are cumulative, but each accepted replacement becomes a new frontier revision before the next hostile pass. That is the edge PIPE-145 changes.</div>
+        </section>
+
+        <section class="panel" id="panel-assurance" aria-labelledby="assurance-title">
+          <div class="panel-head">
+            <div><h2 id="assurance-title">The current 41-stage assurance flow</h2><p>The numeric order in <code>internal/pipeline/stages.go</code>. Stages 38–41 were appended for compatibility and are conceptually positioned earlier, as shown by dotted edges.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart LR
+  subgraph A["Phase A · intake and specification"]
+    S1["1 instructions"] --> S2["2 clarification"] --> S3["3 atomic instructions"] --> S4["4 decomposition coverage"] --> S5["5 contracts"] --> S6["6 recall"]
+  end
+  subgraph B["Phase B · atoms"]
+    S7["7 case synthesis"] --> S8["8 example tests"] --> S9["9 property tests"] --> S10["10 atoms"] --> S11["11 atom verification"] --> S12["12 fuzz"] --> S13["13 mutation"] --> S14["14 anti-patterns"] --> S15["15 optimization"] --> S16["16 complexity"] --> S17["17 documentation"]
+  end
+  subgraph C["Phase C · molecules"]
+    S18["18 composition obligations"] --> S19["19 molecule tests"] --> S20["20 molecules"] --> S21["21 molecule verification"]
+  end
+  subgraph D["Phase D · control flow"]
+    S22["22 control obligations"] --> S23["23 control tests"] --> S24["24 control flow"] --> S25["25 path coverage"]
+  end
+  subgraph E["Phase E · program"]
+    S26["26 assembly"] --> S27["27 program"] --> S28["28 integration tests"] --> S29["29 end-to-end tests"]
+  end
+  subgraph F["Phase F · verification depth"]
+    S30["30 global invariants"] --> S31["31 adversarial"] --> S32["32 repetition"] --> S33["33 platform matrix"] --> S34["34 non-functional"]
+  end
+  subgraph G["Phase G · delivery"]
+    S35["35 evidence bundle"] --> S36["36 human acceptance"] --> S37["37 deliver"]
+  end
+  subgraph X["Compatibility-appended stages"]
+    S38["38 acceptance oracle"] --> S39["39 skip audit"] --> S40["40 atom registration"] --> S41["41 molecule registration"]
+  end
+  S6 --> S7
+  S17 --> S18
+  S21 --> S22
+  S25 --> S26
+  S29 --> S30
+  S34 --> S35
+  S37 --> S38
+  S38 -. "conceptually after instructions" .-> S2
+  S39 -. "conceptually before delivery" .-> S35
+  S40 -. "conceptually after atom docs" .-> S18
+  S41 -. "conceptually after molecule verification" .-> S22
+
+  classDef intake fill:#dbeafe,stroke:#175cd3,color:#172033;
+  classDef build fill:#dcfae6,stroke:#067647,color:#172033;
+  classDef verify fill:#fff2cc,stroke:#9a6700,color:#172033;
+  classDef deliver fill:#eee8ff,stroke:#6941c6,color:#172033;
+  class S1,S2,S3,S4,S5,S6,S38 intake;
+  class S7,S8,S9,S10,S17,S18,S19,S20,S22,S23,S24,S26,S27,S40,S41 build;
+  class S11,S12,S13,S14,S15,S16,S21,S25,S28,S29,S30,S31,S32,S33,S34,S39 verify;
+  class S35,S36,S37 deliver;
+          </pre></div></div>
+          <details><summary>Stage outcome vocabulary</summary><div><code>satisfied</code> means its bound check held; <code>failed</code> means the check ran and did not hold; <code>blocked</code> means an upstream dependency prevented it; <code>skipped</code> means it did not apply; <code>not-implemented</code> means CodeFlux has no implementation for that stage.</div></details>
+          <details><summary>Repair routing</summary><div>Gate failures remain durable on the frontier. Compatible repair categories are sliced into bounded attempts; model escalation preserves the verified checkpoint and capability floor. Acceptance, adversarial, mutation, complexity, and other stages have distinct evidence and failure semantics.</div></details>
+        </section>
+
+        <section class="panel" id="panel-current-repair" aria-labelledby="current-repair-title">
+          <div class="panel-head">
+            <div><h2 id="current-repair-title">Planning repair today</h2><p>The live cascaded planner’s same-phase loop. Findings are durable and cumulative, but the repair unit is still a replacement phase artifact and the reviewer runs after each accepted replacement.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant F as Promoted planning frontier
+  participant C as Coordinator
+  participant R as Independent reviewer
+  participant M as Phase repair model
+  participant S as SQLite
+
+  C->>R: Review exact accepted phase turn + frontier hash
+  R-->>C: One pass: blocked or clear + structured findings
+  C->>S: Seal review and all confirmed findings atomically
+  alt review clear
+    C->>S: Authorize successor phase
+  else blocked
+    C->>S: Load cumulative unresolved confirmed blockers
+    C->>M: Full phase schema + requirement + current artifact + blockers
+    M-->>C: Replacement phase artifact
+    C->>C: Decode + semantic + obligation conservation checks
+    alt response rejected
+      C->>S: Retain rejected attempt and exact reason
+      C->>M: Retry whole phase with latest rejection context
+    else accepted
+      C->>S: Accept correction as new frontier revision
+      C->>R: Review replacement frontier again
+    end
+  end
+          </pre></div></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Property</th><th>Current behavior</th><th>Consequence</th></tr></thead>
+            <tbody>
+              <tr><td>Review frequency</td><td>After each accepted replacement artifact</td><td>Serial latency and repeated large prompts</td></tr>
+              <tr><td>Repair scope</td><td>Whole typed phase response</td><td>Good fields can be clobbered while fixing one finding</td></tr>
+              <tr><td>Finding retention</td><td>Cumulative unresolved confirmed blockers</td><td>Known blockers survive, but nonblocking narrative must not gain authority</td></tr>
+              <tr><td>Visibility</td><td>Each accepted correction becomes a frontier revision</td><td>Later review sees partial repair history as successive frontiers</td></tr>
+              <tr><td>Validation</td><td>Full phase schema and semantic validator</td><td>Strong artifact gate, weak delta/write-set isolation</td></tr>
+            </tbody>
+          </table></div>
+        </section>
+
+        <section class="panel" id="panel-proposed-repair" aria-labelledby="proposed-repair-title">
+          <div class="panel-head">
+            <div><h2 id="proposed-repair-title">PIPE-145 transactional repair epoch</h2><p>The proposed reviewer loop batches findings, groups dependencies, runs scoped patch workers, validates at progressively broader barriers, re-reviews the integrated candidate, and promotes once.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart TB
+  F["PROMOTED FRONTIER F\ncontent hash + authority ledger"] --> REV["ADVERSARIAL REVIEW\nall configured dimensions\nnon-short-circuiting"]
+  REV --> NORM["Normalize findings\nimmutable IDs · evidence · recurrence links"]
+  NORM --> CLEAR0{"No confirmed BAD?"}
+  CLEAR0 -- "yes" --> READY["Frontier already clear"]
+  CLEAR0 -- "no" --> EOPEN["Open RepairEpoch\nexpected frontier hash"]
+  EOPEN --> GRAPH["Deterministic repair graph\nHARD/SOFT dependencies\nread/write/shared invariants"]
+  GRAPH --> GROUP["Collapse cycles + uncertain clusters\nstable patch group IDs"]
+  GROUP --> SCHED["Critical-path scheduler\nprovider · token · cost · concurrency caps"]
+
+  SCHED --> PA["Group A patch context\nrelevant MUST/GOOD/BAD/PREF/SHAPE"]
+  SCHED --> PB["Group B patch context\nrelevant authority slice"]
+  SCHED --> PC["Group C patch context\npredecessor facts if sequential"]
+
+  PA --> DA["Delta proposal A"]
+  PB --> DB["Delta proposal B"]
+  PC --> DC["Delta proposal C"]
+
+  DA --> VA["L0-4\napply · scope · compile · focused tests · GOOD"]
+  DB --> VB["L0-4"]
+  DC --> VC["L0-4"]
+
+  VA --> RA{"valid?"}
+  VB --> RB{"valid?"}
+  VC --> RC{"valid?"}
+  RA -- "typed failure" --> RETA["Retry only A\nexact rejection + latest staged hash"]
+  RB -- "typed failure" --> RETB["Retry only B"]
+  RC -- "typed failure" --> RETC["Retry only C"]
+  RETA --> DA
+  RETB --> DB
+  RETC --> DC
+  RA -- "yes" --> BAR["Fanout barrier"]
+  RB -- "yes" --> BAR
+  RC -- "yes" --> BAR
+
+  BAR --> INT["Deterministic reconciliation\nL5 integration compile\nL6 neighborhood regressions"]
+  INT --> CONFLICT{"Conflict?"}
+  CONFLICT -- "yes" --> REPLAN["Sequence/merge affected groups\nmodel reconciliation only by exception"]
+  REPLAN --> SCHED
+  CONFLICT -- "no" --> CAND["Integrated staged candidate S(n)\nfrontier still F"]
+  CAND --> FULL["Epoch barrier\nL7 full suite\nL8 every applicable committed GOOD"]
+  FULL --> PASS{"Barrier clear?"}
+  PASS -- "no" --> CLASS["Classify exact failure\nregression · missing context · conflict · scope"]
+  CLASS --> GRAPH
+  PASS -- "yes" --> REREV["L9 fresh adversarial re-review\nintegrated program, not patches"]
+  REREV --> NEWBAD{"New confirmed BAD?"}
+  NEWBAD -- "yes" --> NORM2["New IDs; recurrence_of when applicable"]
+  NORM2 --> GRAPH
+  NEWBAD -- "no" --> PROM["Atomic promote(expected F, candidate hash, review ID)"]
+  PROM --> F2["PROMOTED FRONTIER F+1"]
+
+  classDef proposed fill:#eee8ff,stroke:#6941c6,color:#172033,stroke-width:2px;
+  classDef host fill:#dcfae6,stroke:#067647,color:#172033,stroke-width:2px;
+  classDef review fill:#fff2cc,stroke:#9a6700,color:#172033,stroke-width:2px;
+  classDef fail fill:#fee4e2,stroke:#b42318,color:#172033;
+  class F,F2,EOPEN,PA,PB,PC,DA,DB,DC,CAND proposed;
+  class NORM,CLEAR0,GRAPH,GROUP,SCHED,VA,VB,VC,RA,RB,RC,BAR,INT,CONFLICT,FULL,PASS,CLASS,PROM host;
+  class REV,REREV,NEWBAD review;
+  class RETA,RETB,RETC,REPLAN,NORM2 fail;
+          </pre></div></div>
+          <div class="callout"><strong>Atomicity invariant:</strong> internal staged states are durable and inspectable, but downstream phases see only <code>F</code> until the candidate’s deterministic barrier and fresh adversarial review are both clear.</div>
+        </section>
+
+        <section class="panel" id="panel-authority" aria-labelledby="authority-title">
+          <div class="panel-head">
+            <div><h2 id="authority-title">Authority, evidence, and durable data</h2><p>What agents may propose versus what the host must derive, validate, and persist. Arrows indicate provenance or gating, not generic data access.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart LR
+  subgraph AUTH["Typed authority ledger"]
+    MUST["MUST\nimmutable requirement authority"]
+    GOOD["GOOD\nbehavior to preserve\nprovisional · committed · superseded · invalid"]
+    BAD["BAD\nconfirmed defect to repair"]
+    PREF["PREF\nsoft architecture guidance"]
+    SHAPE["SHAPE\nmechanically projected candidate structure"]
+  end
+
+  subgraph AGENTS["Probabilistic agents may propose"]
+    RF["review finding"]
+    DEP["dependency hypothesis"]
+    PATCH["bounded patch delta"]
+    EXPL["short explanation / assumption"]
+  end
+
+  subgraph HOST["Deterministic host decides"]
+    GROUND["finding grounding + normalization"]
+    SLICE["context slice"]
+    OBS["observed read/write sets"]
+    APPLY["base hash + scope applicability"]
+    TEST["compile/test/oracle results"]
+    HASH["candidate/content hashes"]
+    TRANS["epoch transitions"]
+    PROM["promotion CAS"]
+  end
+
+  subgraph STORE["SQLite authority"]
+    EPOCH[("repair_epochs")]
+    ITEMS[("authority_items")]
+    FIND[("review_findings")]
+    EDGES[("repair_dependencies")]
+    PROPS[("patch_proposals")]
+    STAGED[("staged_revisions")]
+    GATES[("gate_results")]
+    PROMS[("promotions")]
+  end
+
+  MUST --> GROUND
+  GOOD --> SLICE
+  BAD --> SLICE
+  PREF --> SLICE
+  SHAPE --> SLICE
+  RF --> GROUND
+  DEP --> GROUND
+  PATCH --> OBS
+  EXPL --> SLICE
+  GROUND --> FIND
+  GROUND --> EDGES
+  SLICE --> PROPS
+  OBS --> APPLY
+  APPLY --> TEST
+  TEST --> HASH
+  HASH --> TRANS
+  TRANS --> EPOCH
+  MUST --> ITEMS
+  GOOD --> ITEMS
+  BAD --> ITEMS
+  PREF --> ITEMS
+  PATCH --> PROPS
+  HASH --> STAGED
+  TEST --> GATES
+  TRANS --> PROM
+  PROM --> PROMS
+
+  classDef authority fill:#dbeafe,stroke:#175cd3,color:#172033,stroke-width:2px;
+  classDef model fill:#eee8ff,stroke:#6941c6,color:#172033;
+  classDef host fill:#dcfae6,stroke:#067647,color:#172033,stroke-width:2px;
+  classDef store fill:#fff2cc,stroke:#9a6700,color:#172033;
+  class MUST,GOOD,BAD,PREF,SHAPE authority;
+  class RF,DEP,PATCH,EXPL model;
+  class GROUND,SLICE,OBS,APPLY,TEST,HASH,TRANS,PROM host;
+  class EPOCH,ITEMS,FIND,EDGES,PROPS,STAGED,GATES,PROMS store;
+          </pre></div></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Record</th><th>Identity binding</th><th>Mutation rule</th><th>Can authorize promotion?</th></tr></thead>
+            <tbody>
+              <tr><td>MUST</td><td>Source + source revision + authority hash</td><td>Immutable; successor requires stronger/exact authority</td><td>Required but not sufficient</td></tr>
+              <tr><td>GOOD</td><td>Oracle + affected surfaces + candidate lineage</td><td>Lifecycle transition only; no silent deletion</td><td>Every applicable committed GOOD must pass</td></tr>
+              <tr><td>BAD / Finding</td><td>Stable ID + evidence + candidate hash</td><td>Closed forever; recurrence gets a new ID</td><td>Any unresolved confirmed BAD blocks</td></tr>
+              <tr><td>Patch proposal</td><td>Base hash + finding IDs + predicted sets</td><td>Immutable proposal; retry is a new proposal</td><td>No</td></tr>
+              <tr><td>Staged revision</td><td>Before/after content hashes</td><td>Append-only internal history</td><td>No, until cleared candidate selected</td></tr>
+              <tr><td>Promotion</td><td>Expected frontier + candidate + review</td><td>Exactly-once compare-and-swap</td><td>It is the only publication operation</td></tr>
+            </tbody>
+          </table></div>
+        </section>
+
+        <section class="panel" id="panel-memory" aria-labelledby="memory-title">
+          <div class="panel-head">
+            <div><h2 id="memory-title">Memory injection and learning lifecycle</h2><p>The current governed memory path from retrieval through exposure and influence to post-episode learning. The lower purple branch is the proposed PIPE-145 integration; it is not current runtime behavior.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart TB
+  START["TASK START\nproject · repository · base revision · fingerprint"] --> Q["RunPreWorkGate\nopen retrieval query"]
+
+  subgraph DISC["Discovery channels · candidates are not yet authority"]
+    direction LR
+    EXACT["Exact identity\nknown artifact / command / atom IDs"]
+    STRUCT["Structured fields\nkind · purpose · concepts · repository facts"]
+    VECTOR["Vector similarity\ndiscovery only"]
+    EPISODE["Earlier episode links\nproducer + supporting evidence"]
+  end
+  Q --> EXACT
+  Q --> STRUCT
+  Q --> VECTOR
+  Q --> EPISODE
+
+  EXACT --> MERGE["Canonical candidate merge + dedup"]
+  STRUCT --> MERGE
+  VECTOR --> MERGE
+  EPISODE --> MERGE
+
+  subgraph GATE["Fail-closed eligibility and authority gate"]
+    direction LR
+    GP["Same project/repository boundary"] --> GM["Discoverable maturity\nnot candidate or retired"]
+    GM --> GV["Validity + evidence still current"]
+    GV --> GA["Applicability to task/fingerprint"]
+    GA --> GC["No contamination / circular confirmation"]
+    GC --> GR["Authority-bearing kind + evidence strength"]
+  end
+  MERGE --> GP
+  GR --> ELIG{"Eligible?"}
+  ELIG -- "no" --> REFUSE["Record refusal/reason\nor query-level fallback when none eligible"]
+  ELIG -- "yes" --> RANK["Rank by exactness, applicability, evidence,\nprior influence, diversity, token cost"]
+  RANK --> BUDGET["Presentation budget\nitem cap · byte cap · per-kind diversity"]
+  BUDGET --> PRESENT["Render bounded prose\nartifact + revision ID · evidence strength"]
+  PRESENT --> EXP["Record injection exposure event"]
+  EXP --> PROMPT["Prompt context assembly\nlearned memory kept separate from requirement"]
+
+  subgraph STATIC["Separate current preventive-lesson path"]
+    direction LR
+    CLASS["Deterministic task classifier"] --> LESSONS["Governed preventive lessons"]
+    LESSONS --> LCAP["Dedup + context limit"]
+  end
+  START --> CLASS
+  LCAP --> PROMPT
+
+  PROMPT --> PLAN["Planning / implementation / repair model calls"]
+  PLAN --> OUT["Candidate work + validation evidence"]
+  OUT --> REPORT["Agent completion report\nused · adapted · rejected memory IDs"]
+  REPORT --> CHECK["Validate report against exact exposure set"]
+  CHECK --> INFL["Record episode_memory_influence_events"]
+
+  OUT --> CLOSE{"Episode closes with exact outcome?"}
+  CLOSE -- "still running / uncertain" --> WAIT["No final learning authority yet"]
+  CLOSE -- "rejected/failed" --> NEG["Gate-failure observations\nnegative or hypothesis candidacy"]
+  CLOSE -- "accepted" --> EXTRACT["Extract attributable facts\nreviewed commands · repository conventions · atoms · molecules"]
+
+  NEG --> FUNNEL["Memory candidacy funnel\nstrongest expressible kind only"]
+  EXTRACT --> FUNNEL
+  FUNNEL --> EVID["Bind exact episode, revision, evidence,\ncontent hash, producer, and applicability"]
+  EVID --> MAT["Maturity transition\ncandidate -> validated -> authority-bearing\nonly through required independent evidence"]
+  MAT --> STORE[("SQLite memory artifacts + immutable revisions")]
+  STORE -. "later task retrieval" .-> Q
+
+  subgraph REPAIR["PIPE-145 proposed memory bridge · planned, not current"]
+    direction LR
+    PC["PatchContext slice"] --> MI["Inject eligible authority-bearing memories only\nnever as MUST or committed GOOD"]
+    MI --> PE["Patch/epoch exposure identity"]
+    PE --> PO["Promoted outcome-linked influence"]
+    PO --> PL["Learn only after atomic promotion + accepted episode close"]
+  end
+  PRESENT -. "planned repair-context input" .-> MI
+  PL -. "existing candidacy funnel" .-> FUNNEL
+  WAIT -. "never learn staged patch/reviewer prose" .-> PL
+
+  classDef current fill:#dbeafe,stroke:#175cd3,color:#172033,stroke-width:2px;
+  classDef host fill:#dcfae6,stroke:#067647,color:#172033,stroke-width:2px;
+  classDef proposed fill:#eee8ff,stroke:#6941c6,color:#172033,stroke-width:2px;
+  classDef failure fill:#fee4e2,stroke:#b42318,color:#172033;
+  class START,Q,EXACT,STRUCT,VECTOR,EPISODE,MERGE,RANK,BUDGET,PRESENT,EXP,PROMPT,CLASS,LESSONS,LCAP,PLAN,OUT,REPORT current;
+  class GP,GM,GV,GA,GC,GR,ELIG,CHECK,INFL,CLOSE,EXTRACT,FUNNEL,EVID,MAT,STORE host;
+  class PC,MI,PE,PO,PL proposed;
+  class REFUSE,WAIT,NEG failure;
+          </pre></div></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Path</th><th>When it runs</th><th>What can enter a prompt</th><th>What can become learned authority</th></tr></thead>
+            <tbody>
+              <tr><td>Learned memory retrieval</td><td>Task preflight / governed recall boundary</td><td>Only eligible, applicable, authority-bearing revisions within the presentation budget</td><td>Nothing; retrieval and exposure do not promote maturity</td></tr>
+              <tr><td>Preventive lessons</td><td>Current run classification</td><td>Bounded governed lessons selected by deterministic task features</td><td>Not merely because they were presented</td></tr>
+              <tr><td>Influence accounting</td><td>After exposed work reports a disposition</td><td>Already exposed IDs only</td><td>Influence affects later ranking; it is not truth evidence</td></tr>
+              <tr><td>Episode learning</td><td>After an exact terminal outcome</td><td>Not an injection path</td><td>Attributable facts through candidacy, evidence, and maturity gates</td></tr>
+              <tr><td>PIPE-145 bridge</td><td>Planned patch-context and post-promotion boundaries</td><td>Eligible memory separated from MUST/GOOD and bound to exact patch exposure</td><td>Only atomically promoted, accepted, independently evidenced outcomes</td></tr>
+            </tbody>
+          </table></div>
+          <div class="callout"><strong>Rung 151 snapshot:</strong> the isolated root performed two learned-memory retrieval queries with zero eligible prior candidates and recorded two fallbacks. Its separate preventive-lesson path considered 17 lessons and presented four. The episode is still open, so final influence and learning attribution are not complete.</div>
+        </section>
+
+        <section class="panel" id="panel-revision-map" aria-labelledby="revision-map-title">
+          <div class="panel-head">
+            <div><h2 id="revision-map-title">Implementation dependency map</h2><p>The granular PIPE-145 order in four releasable tranches. Correctness boundaries land before scheduling and economic optimization.</p></div>
+            <div class="controls" data-controls><button type="button" data-zoom="out">−</button><span class="zoom-label">100%</span><button type="button" data-zoom="in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+          </div>
+          <div class="graph-frame"><div class="graph-scale"><pre class="mermaid">
+flowchart TB
+  subgraph T1["Tranche 1 · durable correctness kernel"]
+    A["145a enums + states"] --> B["145b domain records"] --> C["145c migrations"] --> D["145d epoch open"] --> E["145e transition CAS"]
+    C --> F["145f authority ledger"] --> G["145g GOOD lifecycle"]
+    B --> H["145h mechanical SHAPE"]
+    B --> I["145i finding schema"] --> J["145j non-short-circuit review"] --> K["145k atomic finding ingestion"] --> L["145l recurrence identity"]
+  end
+
+  subgraph T2["Tranche 2 · safe bounded deltas"]
+    F --> M["145m context slicing"]
+    H --> M
+    K --> M
+    M --> N["145n prompt vs host GOOD sets"]
+    A --> O["145o SurfaceSet algebra"] --> P["145p observed effects"] --> Q["145q scope enforcement"]
+    B --> R["145r delta contract"]
+    O --> R
+    Q --> S["145s patch budgets"]
+    R --> S
+  end
+
+  subgraph T3["Tranche 3 · graph, staging, validation"]
+    K --> T["145t dependency graph"]
+    O --> T
+    T --> U["145u stable groups"] --> V["145v critical-path scheduler"]
+    Q --> W["145w predecessor summaries"]
+    E --> X["145x staged revisions"]
+    Q --> X
+    N --> Y["145y L0-4 patch gates"]
+    X --> Y
+    V --> Z["145z L5-6 integration gates"]
+    Y --> Z
+    G --> AA["145aa L7-8 epoch barrier"]
+    Z --> AA
+    H --> AB["145ab content-hash caches"]
+    M --> AB
+    Y --> AB
+    AA --> AB
+  end
+
+  subgraph T4["Tranche 4 · retries, review, promotion, metrics"]
+    A --> AC["145ac failure taxonomy"] --> AD["145ad delta retry context"] --> AE["145ae model routing"]
+    T --> AF["145af deterministic reconciliation"]
+    Z --> AF
+    AA --> AG["145ag integrated re-review"]
+    J --> AG
+    E --> AH["145ah atomic promotion"]
+    AG --> AH
+    AH --> AI["145ai two-epoch E2E"] --> AJ["145aj metrics + benchmark gate"]
+  end
+
+  classDef t1 fill:#dbeafe,stroke:#175cd3,color:#172033;
+  classDef t2 fill:#dcfae6,stroke:#067647,color:#172033;
+  classDef t3 fill:#fff2cc,stroke:#9a6700,color:#172033;
+  classDef t4 fill:#eee8ff,stroke:#6941c6,color:#172033;
+  class A,B,C,D,E,F,G,H,I,J,K,L t1;
+  class M,N,O,P,Q,R,S t2;
+  class T,U,V,W,X,Y,Z,AA,AB t3;
+  class AC,AD,AE,AF,AG,AH,AI,AJ t4;
+          </pre></div></div>
+          <div class="legend-grid">
+            <div class="legend-item"><strong>Tranche 1</strong><span>Persisted state and authority. No patch concurrency yet.</span></div>
+            <div class="legend-item"><strong>Tranche 2</strong><span>Delta safety and context authority. Removes clobber risk.</span></div>
+            <div class="legend-item"><strong>Tranche 3</strong><span>Safe batching, staging, validation pyramid, and caching.</span></div>
+            <div class="legend-item"><strong>Tranche 4</strong><span>Failure-aware economics, integrated review, atomic promotion, and metrics.</span></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // Interaction is deliberately independent of Mermaid. Navigation and zoom
+    // remain usable even when one diagram is malformed or the CDN is offline.
+    (() => {
+      const navButtons = [...document.querySelectorAll('nav button[data-panel]')];
+      const panels = [...document.querySelectorAll('.panel')];
+      function showPanel(name) {
+        navButtons.forEach(button => button.setAttribute('aria-selected', String(button.dataset.panel === name)));
+        panels.forEach(panel => panel.classList.toggle('active', panel.id === `panel-${name}`));
+        history.replaceState(null, '', `#${name}`);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      navButtons.forEach(button => button.addEventListener('click', () => showPanel(button.dataset.panel)));
+      document.querySelectorAll('[data-controls]').forEach(controls => {
+        const panel = controls.closest('.panel');
+        const scaleTarget = panel.querySelector('.graph-scale');
+        const label = controls.querySelector('.zoom-label');
+        let zoom = 1;
+        const renderZoom = () => {
+          scaleTarget.style.transform = `scale(${zoom})`;
+          scaleTarget.style.width = `${100 / zoom}%`;
+          label.textContent = `${Math.round(zoom * 100)}%`;
+        };
+        controls.querySelector('[data-zoom="in"]').addEventListener('click', () => { zoom = Math.min(2, zoom + .15); renderZoom(); });
+        controls.querySelector('[data-zoom="out"]').addEventListener('click', () => { zoom = Math.max(.5, zoom - .15); renderZoom(); });
+        controls.querySelector('[data-zoom="fit"]').addEventListener('click', () => { zoom = 1; renderZoom(); panel.querySelector('.graph-frame').scrollTo({ left: 0, top: 0, behavior: 'smooth' }); });
+      });
+      const requested = location.hash.slice(1);
+      if (navButtons.some(button => button.dataset.panel === requested)) showPanel(requested);
+    })();
+  </script>
+  <script type="module">
+    const blocks = [...document.querySelectorAll('.mermaid')];
+    try {
+      const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+      const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      mermaid.initialize({
+      startOnLoad: false,
+      theme: isDark ? 'dark' : 'base',
+      securityLevel: 'strict',
+      flowchart: { htmlLabels: true, curve: 'basis', nodeSpacing: 34, rankSpacing: 48, useMaxWidth: false },
+      sequence: { useMaxWidth: false, wrap: true, diagramMarginX: 40, actorMargin: 54 },
+      themeVariables: isDark ? {
+        background: '#141b28', primaryColor: '#1a2433', primaryTextColor: '#ecf2fb',
+        primaryBorderColor: '#70a5ff', lineColor: '#a9b6c8', secondaryColor: '#182736',
+        tertiaryColor: '#251f35', fontFamily: 'Inter, system-ui, sans-serif'
+      } : {
+        background: '#ffffff', primaryColor: '#edf3fa', primaryTextColor: '#172033',
+        primaryBorderColor: '#175cd3', lineColor: '#5d687a', secondaryColor: '#effaf4',
+        tertiaryColor: '#f6f1ff', fontFamily: 'Inter, system-ui, sans-serif'
+      }
+      });
+      for (let index = 0; index < blocks.length; index += 1) {
+        const block = blocks[index];
+        const source = block.textContent.trim();
+        try {
+          const rendered = await mermaid.render(`pipeline-map-${index}`, source);
+          block.innerHTML = rendered.svg;
+          rendered.bindFunctions?.(block);
+        } catch (error) {
+          block.dataset.renderError = 'true';
+          block.insertAdjacentHTML('beforebegin', '<p class="callout"><strong>Diagram render failed.</strong> The Mermaid source remains visible below so this view does not become blank.</p>');
+        }
+      }
+    } catch (error) {
+      document.body.dataset.mermaidUnavailable = 'true';
+      blocks.forEach(block => block.insertAdjacentHTML('beforebegin', '<p class="callout"><strong>Diagram engine unavailable.</strong> Navigation still works and the Mermaid source remains readable.</p>'));
+    }
+  </script>
+</body>
+</html>

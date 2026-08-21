@@ -50,19 +50,19 @@ func (execution *AgentExecution) planFromRequirement(
 	// and reaching one and using it would ignore the configuration.
 	if route.Profile == planningProfileDeterministic {
 		return parsed, "parsed from the request, which is how this project is " +
-			"configured to plan", deterministicPlanningOutcome(
-			route, planningFallbackChosen, "")
+				"configured to plan", deterministicPlanningOutcome(
+				route, planningFallbackChosen, "")
 	}
 	if execution.escalate == nil || route.Rung == "" {
 		return parsed, "parsed from the request, because no planning model is " +
-			"configured", deterministicPlanningOutcome(route,
-			planningFallbackUnconfigured, "no planning model is configured for this project")
+				"configured", deterministicPlanningOutcome(route,
+				planningFallbackUnconfigured, "no planning model is configured for this project")
 	}
 	planner, err := execution.escalate(route.Rung)
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
-			"could not be built: " + err.Error(), deterministicPlanningOutcome(route,
-			planningFallbackUnavailable, "the planning model could not be built: "+err.Error())
+				"could not be built: " + err.Error(), deterministicPlanningOutcome(route,
+				planningFallbackUnavailable, "the planning model could not be built: "+err.Error())
 	}
 	contextItems := []agentloop.RepositoryContextItem{
 		agentContextItem("planning-request", planningInstruction()),
@@ -77,8 +77,8 @@ func (execution *AgentExecution) planFromRequirement(
 	})
 	if err != nil {
 		return parsed, "parsed from the request, because the planning model " +
-			"did not answer: " + err.Error(), deterministicPlanningOutcome(route,
-			planningFallbackUnavailable, "the planning model did not answer: "+err.Error())
+				"did not answer: " + err.Error(), deterministicPlanningOutcome(route,
+				planningFallbackUnavailable, "the planning model did not answer: "+err.Error())
 	}
 	route.PromptProvenance = turn.PromptProvenance
 	route.PlanningUsage = turn.Usage
@@ -89,21 +89,21 @@ func (execution *AgentExecution) planFromRequirement(
 	behaviours := plannerBehaviourStatements(plannedBehaviours)
 	if !structured {
 		return parsed, "parsed from the request, because the planning model did " +
-			"not return the required structured decomposition", deterministicPlanningOutcome(
-			route, planningFallbackUnusable,
-			"the planning model did not return the required structured decomposition")
+				"not return the required structured decomposition", deterministicPlanningOutcome(
+				route, planningFallbackUnusable,
+				"the planning model did not return the required structured decomposition")
 	}
 	if len(behaviours) == 0 {
 		return parsed, "parsed from the request, because the planning model " +
-			"named no distinct behaviours", deterministicPlanningOutcome(
-			route, planningFallbackUnusable,
-			"the planning model named no distinct behaviours")
+				"named no distinct behaviours", deterministicPlanningOutcome(
+				route, planningFallbackUnusable,
+				"the planning model named no distinct behaviours")
 	}
 	if structured && !planningAnswerGrounded(requirement, plannedBehaviours, acceptance, plannedFiles) {
 		return parsed, "parsed from the request, because the planning model's " +
-			"schema-valid answer did not preserve the task contracts", deterministicPlanningOutcome(
-			route, planningFallbackUnusable,
-			"the planning model's schema-valid answer did not preserve the task contracts")
+				"schema-valid answer did not preserve the task contracts", deterministicPlanningOutcome(
+				route, planningFallbackUnusable,
+				"the planning model's schema-valid answer did not preserve the task contracts")
 	}
 	if structured {
 		route.SemanticCompleteness = "unknown-not-measured"

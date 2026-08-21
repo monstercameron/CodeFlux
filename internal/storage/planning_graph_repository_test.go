@@ -59,6 +59,33 @@ func planningGraphRevision(revision uint64) planning.Graph {
 	return graph
 }
 
+func TestValidateSealedVerificationExecutionFrontierRejectsUnpromotedArchitectureObligation(t *testing.T) {
+	graph := planning.Graph{
+		Nodes: []planning.Node{{ID: "intent", Kind: planning.NodeArtifact, Authority: planning.AuthorityUser}, {ID: "architecture", Kind: planning.NodeArtifact, Phase: planning.PhaseArchitecture, Authority: planning.AuthorityModel}},
+		Obligations: []planning.Obligation{
+			{ID: "requirement-obligation", SourceNodeID: "intent", State: planning.ObligationActive},
+			{ID: "architecture-obligation-program", SourceNodeID: "architecture", State: planning.ObligationActive},
+		},
+	}
+	if err := validateSealedVerificationExecutionFrontier(graph); err == nil {
+		t.Fatal("an unpromoted architecture obligation was accepted as a sealed execution frontier")
+	}
+
+	graph.Nodes = append(graph.Nodes,
+		planning.Node{ID: "acceptance-oracle", Kind: planning.NodeVerification, Authority: planning.AuthorityCoordinator, InputObligationIDs: []string{"requirement-obligation"}, Verification: &planning.VerificationSpecification{SchemaVersion: 4, OracleClass: planning.OracleAcceptance}},
+		planning.Node{ID: "review-oracle", Kind: planning.NodeVerification, Authority: planning.AuthorityCoordinator, InputObligationIDs: []string{"architecture-obligation-program"}, Verification: &planning.VerificationSpecification{SchemaVersion: 4, OracleClass: planning.OracleIndependentReview}},
+	)
+	graph.Obligations[0].OracleProvenanceID = "acceptance-oracle"
+	graph.Obligations[1].OracleProvenanceID = "review-oracle"
+	graph.Edges = []planning.Edge{
+		{From: "intent", To: "acceptance-oracle", Kind: planning.EdgeVerifiedBy},
+		{From: "architecture", To: "review-oracle", Kind: planning.EdgeVerifiedBy},
+	}
+	if err := validateSealedVerificationExecutionFrontier(graph); err != nil {
+		t.Fatalf("exact composed verification authority was rejected: %v", err)
+	}
+}
+
 func planningInterfaceFromSeed(seed planning.Graph) planning.Graph {
 	graph := seed
 	graph.Revision++
@@ -495,6 +522,45 @@ func TestPlanningRecoveryClassifiesRespondedRejectedAndUnsafeDispatch(t *testing
 				t.Fatalf("retry attempt=%d", recovery.Attempt)
 			}
 		})
+	}
+}
+
+func TestPlanningRecoveryAdmitsOnlyAcceptedExecutionAwaitingFinalReview(t *testing.T) {
+	fixture := createBoundAgentRunFixture(t, 82_079)
+	graphID := "planning-final-review-recovery"
+	if err := fixture.repositories.CreatePlanningGraph(t.Context(), CreatePlanningGraph{TaskID: fixture.task.ID, RunID: fixture.runID, GraphID: graphID, RepositoryRevision: "repo-rev", RequirementRevision: fixture.requirement.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := planning.NewSeed(planning.SeedInput{GraphID: graphID, RepositoryRevision: "repo-rev", RequirementRevision: fixture.requirement.Revision, RequirementBody: fixture.message.BodyRedacted, RequirementSHA256: fixture.requirement.OriginalBodySHA256})
+	seed = clearSeedScreenings(t, fixture.repositories, seed)
+	turn := planningDispatch()
+	turn.ID, turn.GraphID, turn.DispatchKey, turn.PredecessorRevision = "turn-final-review-recovery", graphID, "final-review-recovery", seed.Revision
+	if err := fixture.repositories.RecordPlanningPhaseDispatch(t.Context(), turn); err != nil {
+		t.Fatal(err)
+	}
+	reply, event := `{}`, `{"type":"turn.completed"}`
+	if err := fixture.repositories.RecordPlanningPhaseResponse(t.Context(), RecordPlanningPhaseResponse{ID: turn.ID, ReplySHA256: planningBodySHA(reply), ReplyRedacted: reply, EventSHA256: planningBodySHA(event), EventRedacted: event, UsageRedactedJSON: `{}`, DecodeAccepted: true, SemanticAccepted: true}); err != nil {
+		t.Fatal(err)
+	}
+	frontier := planningInterfaceFromSeed(seed)
+	if err := fixture.repositories.AcceptPlanningPhase(t.Context(), turn.ID, seed.Revision, frontier, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(), `UPDATE planning_phase_turns SET phase='execution' WHERE id=?`, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(), `UPDATE planning_graphs SET state='awaiting-final-review' WHERE id=?`, graphID); err != nil {
+		t.Fatal(err)
+	}
+	recovery, err := fixture.repositories.LoadRecoverablePlanningTurn(t.Context(), graphID, fixture.task.ID, fixture.runID, "repo-rev", fixture.requirement.Revision)
+	if err != nil || recovery.State != PlanningRecoveryAcceptedUnreviewed || recovery.Turn.Phase != planning.PhaseExecution {
+		t.Fatalf("final review recovery=%#v err=%v", recovery, err)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(), `UPDATE planning_phase_turns SET phase='interface' WHERE id=?`, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.LoadRecoverablePlanningTurn(t.Context(), graphID, fixture.task.ID, fixture.runID, "repo-rev", fixture.requirement.Revision); err == nil {
+		t.Fatal("non-execution frontier was admitted in awaiting-final-review state")
 	}
 }
 

@@ -1,13 +1,84 @@
 package coordinator
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/planning"
 )
 
 // The reviewer is in the path of every phase of every run, so the two ways it
 // can be useless are both worth pinning: clearing everything (an attestation
 // wearing a schema) and blocking on anything (which stops correct work).
+
+func TestPlanningReviewerReceivesHostPhaseAuthorityWithoutProducerContext(t *testing.T) {
+	instruction := planningReviewInstruction(planning.PhaseInterface, `{"type":"object"}`)
+	for _, required := range []string{
+		"HOST PHASE AUTHORITY",
+		`"One line" does not specify a byte terminator`,
+		"an acceptance example binds that example's exact bytes",
+		"Do not confirm a finding whose requested repair would violate it",
+		"describe only syntactic admission",
+		"does not by itself prove an absent cookie is syntactically rejected",
+	} {
+		if !strings.Contains(instruction, required) {
+			t.Fatalf("review instruction omitted normative authority %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"planning/blocked-hostile-review",
+		"planning/interface-rejected-attempt",
+		"planning/memory",
+	} {
+		if strings.Contains(instruction, forbidden) {
+			t.Fatalf("review instruction leaked producer or repair context %q", forbidden)
+		}
+	}
+
+	if got := planningReviewPhaseAuthority(planning.PhaseSemantics); got != semanticsPhaseInstruction() {
+		t.Fatal("semantics reviewer did not receive the exact enforced semantics contract")
+	}
+	if got := planningReviewPhaseAuthority(planning.PhaseArchitecture); got != architecturePhaseInstruction() {
+		t.Fatal("architecture reviewer did not receive the exact enforced architecture contract")
+	}
+}
+
+func TestPlanningReviewCandidateProjectionExcludesObsoleteGraphHistory(t *testing.T) {
+	graph := planningScopeGraph(t)
+	graph.Nodes = append(graph.Nodes, planning.Node{
+		ID: "obsolete-interface-history", Phase: planning.PhaseInterface,
+		State: planning.NodeInvalidated, Subject: "must-not-reach-reviewer",
+	})
+	projection, err := planningReviewCandidateProjection(graph, planning.PhaseInterface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(projection)
+	if !strings.Contains(text, `"accepted_interfaces"`) || !strings.Contains(text, `"input-a"`) {
+		t.Fatalf("compact review projection omitted accepted interface data: %s", text)
+	}
+	if strings.Contains(text, ":null") {
+		t.Fatalf("compact strict-schema projection serialized an empty collection as null: %s", text)
+	}
+	for _, forbidden := range []string{"must-not-reach-reviewer", `"Nodes"`, `"nodes"`} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("compact review projection retained obsolete graph material %q: %s", forbidden, text)
+		}
+	}
+}
+
+func TestCanonicalRepairPromptUsesDurableMemorySnapshotOnce(t *testing.T) {
+	prework := []agentloop.RepositoryContextItem{{Path: "memory/a", ContentRedacted: "one authoritative prompt copy"}}
+	if got := planningPromptPrework(prework, false); len(got) != 1 {
+		t.Fatalf("ordinary planning prework length = %d, want 1", len(got))
+	}
+	if got := planningPromptPrework(prework, true); len(got) != 0 {
+		t.Fatalf("canonical repair duplicated %d ordinary prework items", len(got))
+	}
+}
 
 // TestAFindingWithoutACounterexampleIsNotAFinding.
 //
@@ -70,7 +141,7 @@ func TestTheEvidenceOutranksTheVerdict(t *testing.T) {
 		"findings": [{
 			"id": "f1", "severity": "low",
 			"artifact_span": "interface-1", "invariant": "naming could be clearer",
-			"counterexample": "readers may misread `+"`x`"+`",
+			"counterexample": "readers may misread ` + "`x`" + `",
 			"regression": "rename it",
 			"disposition": "unsupported"
 		}]
@@ -177,6 +248,48 @@ func TestTheReviewerRungIsOneAboveTheProducerAndNeverAboveTheCeiling(t *testing.
 	// At the top of the ladder there is nothing above.
 	if rung, _ := reviewerRungAbove(ladder, "sol:high", "sol:high", 1); rung != "sol:high" {
 		t.Fatalf("rung = %q, want the top rung reused", rung)
+	}
+}
+
+func TestIntermediatePlanningReviewsUseFastIndependentPassAndFinalStaysFull(t *testing.T) {
+	selected := pipeline.Rung{Model: pipeline.ModelSol, Effort: pipeline.EffortHigh}.String()
+	for _, phase := range []planning.PhaseKind{
+		planning.PhaseInterface, planning.PhaseSemantics, planning.PhaseArchitecture,
+		planning.PhaseBehavior, planning.PhaseVerification,
+	} {
+		want := pipeline.Rung{Model: pipeline.ModelSol, Effort: pipeline.EffortLow}.String()
+		if got := planningPhaseReviewRung(selected, phase); got != want {
+			t.Fatalf("%s review rung = %q, want %q", phase, got, want)
+		}
+	}
+	if got := planningPhaseReviewRung(selected, planning.PhaseExecution); got != selected {
+		t.Fatalf("final execution review rung = %q, want %q", got, selected)
+	}
+	if got := planningPhaseReviewRung("not-a-rung", planning.PhaseInterface); got != "not-a-rung" {
+		t.Fatalf("invalid selected rung was rewritten to %q", got)
+	}
+}
+
+func TestPlanningReviewSchemaBindsExactCandidateArtifactRoutingIDs(t *testing.T) {
+	graph := planningScopeGraph(t)
+	bound, err := planningReviewSchemaForCandidate(planningReviewSchema(), graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := string(bound.Schema)
+	for _, required := range []string{"surface-a", "input-a", "input-b", "affected_artifact_ids"} {
+		if !strings.Contains(schema, required) {
+			t.Fatalf("candidate-bound review schema omitted %q: %s", required, schema)
+		}
+	}
+	if strings.Contains(schema, "invented-artifact") {
+		t.Fatalf("candidate-bound review schema invented an artifact: %s", schema)
+	}
+
+	span := planningReviewRoutedArtifactSpan("all named outputs violate the invariant", []string{"input-b", "input-a", "input-a"})
+	ids, routed := planningReviewRoutedArtifactIDs(span)
+	if !routed || !slices.Equal(ids, []string{"input-a", "input-b"}) {
+		t.Fatalf("routed artifact IDs = %v routed=%t from %q", ids, routed, span)
 	}
 }
 

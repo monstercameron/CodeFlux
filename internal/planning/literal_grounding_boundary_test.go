@@ -163,6 +163,28 @@ func TestObservedRolesReadAsProseNotAsAGoMap(t *testing.T) {
 	}
 }
 
+func TestStateFlowSurfaceDiagnosticNamesForeignAndEligibleSources(t *testing.T) {
+	catalog := map[string]SemanticSource{
+		"subject":        {ID: "subject", Role: "output", InterfaceNodeID: "if-node", SurfaceID: "verify"},
+		"verify-token":   {ID: "verify-token", Role: "input", InterfaceNodeID: "if-node", SurfaceID: "verify"},
+		"verify-status":  {ID: "verify-status", Role: "status", InterfaceNodeID: "if-node", SurfaceID: "verify"},
+		"signup-address": {ID: "signup-address", Role: "input", InterfaceNodeID: "if-node", SurfaceID: "signup"},
+	}
+	rendered := describeStateFlowSurfaceMismatch(catalog["subject"], []string{"signup-address", "verify-token"}, catalog)
+	for _, required := range []string{
+		`subject surface is interface_node_id="if-node" surface_id="verify"`,
+		`foreign source_ids: "signup-address" (interface_node_id="if-node" surface_id="signup")`,
+		`eligible same-surface input source_ids: "verify-token"`,
+	} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("surface diagnostic omitted %q: %s", required, rendered)
+		}
+	}
+	if strings.Contains(rendered, "verify-status") {
+		t.Fatalf("non-input source was offered as a state-flow repair: %s", rendered)
+	}
+}
+
 // TestDependencyKindsAreNamedIncludingDanglingOnes. A relation_id pointing at
 // nothing is a different mistake from one pointing at the wrong kind, and the
 // repair differs.

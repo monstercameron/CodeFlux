@@ -2,9 +2,11 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +64,60 @@ func TestResumeRetainedAgentExecution(t *testing.T) {
 	control, err := engine.repositories.ReadTaskControl(ctx, taskID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if control.Disposition == storage.TaskControlRecovery {
+		graphs, graphErr := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningGraph, TaskID: taskID.String(), RunID: runID.String(), Limit: 2})
+		if graphErr != nil {
+			t.Fatal(graphErr)
+		}
+		if len(graphs.Rows) == 1 {
+			resumeScope, scopeErr := engine.lifecycle.agent.(*AgentExecution).resolveScope(ctx, taskID)
+			if scopeErr != nil {
+				t.Fatal(scopeErr)
+			}
+			if epoch, epochErr := engine.repositories.LoadCurrentCanonicalRepairEpochByGraph(ctx, resumeScope.projectID, graphs.Rows[0].Fields["id"]); epochErr == nil {
+				frontier, parseErr := strconv.ParseUint(graphs.Rows[0].Fields["current_revision"], 10, 64)
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				eventID, eventErr := domain.NewEventID()
+				if eventErr != nil {
+					t.Fatal(eventErr)
+				}
+				control, err = engine.repositories.RecoverCanonicalPlanningRepairBoundary(ctx, storage.RecoverCanonicalPlanningRepairBoundary{
+					EventID: eventID, TaskID: taskID, RunID: runID, ProjectID: epoch.Epoch.ProjectID, EpochID: epoch.Epoch.ID,
+					GraphID: graphs.Rows[0].Fields["id"], FrontierRevision: frontier,
+					ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision,
+					ReasonRedacted: "operator authorized recovery of the exact retained canonical repair epoch",
+					IdempotencyKey: fmt.Sprintf("operator-recover-canonical-repair-%s-%s-taskrev%d", runID, epoch.Epoch.ID, control.TaskRevision),
+				})
+				if err != nil {
+					t.Fatalf("recover exact canonical planning repair boundary: %v", err)
+				}
+			} else if !errors.Is(epochErr, storage.ErrNotFound) {
+				t.Fatal(epochErr)
+			}
+		}
+	}
+	if control.Disposition == storage.TaskControlRecovery {
+		graphs, graphErr := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningGraph, TaskID: taskID.String(), RunID: runID.String(), Limit: 2})
+		if graphErr != nil {
+			t.Fatal(graphErr)
+		}
+		if len(graphs.Rows) == 1 && graphs.Rows[0].Fields["state"] == "awaiting-final-review" {
+			frontier, parseErr := strconv.ParseUint(graphs.Rows[0].Fields["current_revision"], 10, 64)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			eventID, eventErr := domain.NewEventID()
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			control, err = engine.repositories.RecoverAwaitingPlanningReviewBoundary(ctx, storage.RecoverAwaitingPlanningReviewBoundary{EventID: eventID, TaskID: taskID, RunID: runID, GraphID: graphs.Rows[0].Fields["id"], FrontierRevision: frontier, ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision, ReasonRedacted: "operator authorized exact pending hostile planning review recovery", IdempotencyKey: fmt.Sprintf("operator-recover-awaiting-review-%s-r%d-taskrev%d", runID, frontier, control.TaskRevision)})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if control.Disposition == storage.TaskControlRecovery {
 		assessment, assessmentErr := engine.repositories.GetCurrentRecoveryAssessment(ctx, taskID, control.TaskRevision)
@@ -125,10 +181,10 @@ func TestResumeRetainedAgentExecution(t *testing.T) {
 		t.Fatalf("retained task is not safely resumable: %s", control.Disposition)
 	}
 	planRevision, err := engine.repositories.GetCurrentPlanRevision(ctx, taskID)
-	if err != nil {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if planRevision.ApprovalID == nil {
+	if err == nil && planRevision.ApprovalID == nil {
 		approvalID, approvalErr := domain.NewApprovalID()
 		if approvalErr != nil {
 			t.Fatal(approvalErr)

@@ -146,6 +146,32 @@ func TestCompilerFailsClosedOnStaleUnknownOrUnverifiedFrontier(t *testing.T) {
 	}
 }
 
+func TestCompilerIgnoresInvalidatedInterfaceAmbiguityButRejectsAcceptedAmbiguity(t *testing.T) {
+	graph := compilablePlanningGraph()
+	history := graph.Nodes[1]
+	history.ID = "n-interface-history"
+	history.State = NodeInvalidated
+	history.Authority = AuthorityCoordinator
+	history.InputObligationIDs = nil
+	history.ProducedObligationIDs = nil
+	copyInterface := validZeroInputCLIInventory()
+	copyInterface.ID = "interface-history"
+	copyInterface.Surfaces[0].Unresolved = []InterfaceUnresolved{{
+		ID: "unresolved-history-encoding", ScopeID: copyInterface.Surfaces[0].ID,
+		PolicyKind: "other", Field: "historical encoding", Class: ResolutionBlockingAmbiguity,
+		Constraint: "the repaired successor selects an implementation choice",
+	}}
+	history.Interface = &copyInterface
+	graph.Nodes = append(graph.Nodes, history)
+	if _, err := Compile(graph, compileOptions()); err != nil {
+		t.Fatalf("invalidated interface history blocked the current plan: %v", err)
+	}
+	graph.Nodes[len(graph.Nodes)-1].State = NodeAccepted
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "blocking unresolved field") {
+		t.Fatalf("accepted blocking ambiguity compiled: %v", err)
+	}
+}
+
 func TestCompilerRejectsUnresolvedExpansionAndUnavailableCapability(t *testing.T) {
 	graph := compilablePlanningGraph()
 	graph.Expansions = []ExpansionRequest{{ID: "x1", Phase: PhaseArchitecture,
@@ -249,5 +275,27 @@ func TestCompilerRejectsFileAndOwnershipConflicts(t *testing.T) {
 	graph.Nodes[3].Execution.Path = "../escape.go"
 	if _, err := Compile(graph, compileOptions()); err == nil {
 		t.Fatal("escaping path compiled")
+	}
+}
+
+func TestCompilerAllowsOnlyDependencyRequiredSupportUnitsWithoutDirectObligations(t *testing.T) {
+	graph := compilablePlanningGraph()
+	owner := &graph.Nodes[3]
+	owner.Execution.Order = 2
+	owner.Execution.DependencyNodeIDs = []string{"n-schema"}
+	support := Node{ID: "n-schema", Kind: NodeExecution, Phase: PhaseExecution,
+		State: NodeAccepted, Authority: AuthorityCoordinator, Claim: ClaimExecution,
+		Subject: "startup schema migration", RepositoryRevision: graph.RepositoryRevision,
+		Execution: &ExecutionSpecification{ID: "unit-schema", Order: 1,
+			Path: "internal/store/schema.sql", Role: FileMigration,
+			VerificationNodeIDs: []string{"n-verify"}, Tools: []string{"write-file"}, RouteFloor: "sol-low"}}
+	graph.Nodes = append(graph.Nodes, support)
+	graph.Edges = append(graph.Edges, Edge{From: "n-verify", To: support.ID, Kind: EdgeCompiledTo})
+	if _, err := Compile(graph, compileOptions()); err != nil {
+		t.Fatalf("required zero-obligation support unit was rejected: %v", err)
+	}
+	graph.Nodes[3].Execution.DependencyNodeIDs = nil
+	if _, err := Compile(graph, compileOptions()); err == nil || !strings.Contains(err.Error(), "not required by an obligation owner") {
+		t.Fatalf("orphan zero-obligation support unit passed: %v", err)
 	}
 }

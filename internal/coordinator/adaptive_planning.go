@@ -29,6 +29,13 @@ type adaptivePlanningRetryError struct{ report string }
 
 func (failure *adaptivePlanningRetryError) Error() string { return failure.report }
 
+// adaptivePlanningRepairProgressError means a canonical repair made durable
+// progress without accepting an intermediate planning frontier. The outer
+// cascade must reload the epoch instead of invoking the legacy per-turn review.
+type adaptivePlanningRepairProgressError struct{ report string }
+
+func (progress *adaptivePlanningRepairProgressError) Error() string { return progress.report }
+
 type adaptivePlanningRetryExhaustedError struct{ report string }
 
 func (failure *adaptivePlanningRetryExhaustedError) Error() string { return failure.report }
@@ -177,20 +184,11 @@ func adaptivePlanningStageAuditMode() (string, bool, error) {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv(adaptivePlanningStageAuditEnvironment)))
 	switch value {
 	case "":
-		// OPT-IN, AGAIN, AND ON EVIDENCE.
-		//
-		// This was flipped to default-on so the cascade would stop being the
-		// path nothing measured. That was the right diagnosis and the wrong
-		// default: the cascade cannot yet carry a rung to completion, and
-		// making it the default routed EVERY rung through it. Rung 145, which
-		// converged on the single-shot planner, went from a passing run to a
-		// 47-second failure -- the whole working band broken by a flag.
-		//
-		// The cascade keeps every fix it earned along the way and stays one
-		// CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=1 away. It becomes the default
-		// when it can complete a rung, not before; a default is a claim that
-		// the path works, and that claim has to be paid for.
-		return "", false, nil
+		// The cascade is the default experiment path. The paid ladder is where
+		// its remaining defects are meant to surface, and leaving it opt-in made
+		// every ordinary rung continue measuring the single-shot parser instead.
+		// An explicit false value still restores that control arm.
+		return "", true, nil
 	case "0", "false", "no", "off":
 		return "", false, nil
 	case "1", "true", "yes":
@@ -413,7 +411,11 @@ func interfacePhaseSchema() *providers.StructuredOutputRequirement {
 }
 
 func interfacePhaseInstruction() string {
-	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Exact means one contiguous substring: when one clause enumerates several routes, fields, or records, never splice the clause prefix to one later list member as if the intervening members were absent; quote the complete contiguous enumerating clause or another exact contiguous fragment. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+}
+
+func interfaceInputPolicyAuthority() string {
+	return `missing_policy and malformed_policy describe only syntactic admission of an omitted or malformed input and must use the schema enum. They do not encode an HTTP status, response body, or application meaning such as "no valid session". A requirement that GET /me returns 401 for no valid session does not by itself prove an absent cookie is syntactically rejected: keep the input policy unspecified without exact omission authority, and represent observable outcomes in statuses or deferred semantics.`
 }
 
 // planningRungFloorForAttempt gives rejected planning retries the same
@@ -461,6 +463,32 @@ func adaptivePlanningRoute(settings pipeline.Settings, requirement string, floor
 	return route, uint8(wanted + 1), nil
 }
 
+// planningPhaseSynthesisRoute starts a bounded, schema-constrained phase on
+// the selected model at low effort and lets retained rejection evidence earn
+// the configured high-effort rung. Protected task risk still selects the model
+// family; it no longer forces every incremental interface/semantics/
+// architecture proposal to pay high-effort latency before the host validator
+// or independent reviewer has found a defect. Attempts three and later keep
+// the ordinary adaptive route, and no rung outside the configured ladder is
+// introduced.
+func planningPhaseSynthesisRoute(settings pipeline.Settings, route planningRoute, rank uint8, phase planning.PhaseKind, attempt uint32) (planningRoute, uint8) {
+	if attempt > 2 {
+		return route, rank
+	}
+	rung, err := pipeline.ParseRung(route.Rung)
+	if err != nil || rung.Effort == pipeline.EffortLow {
+		return route, rank
+	}
+	rung.Effort = pipeline.EffortLow
+	index := slices.Index(settings.ModelLadder, rung.String())
+	if index < 0 {
+		return route, rank
+	}
+	route.Rung = rung.String()
+	route.Basis += "+bounded-" + string(phase) + "-first-pass"
+	return route, uint8(index + 1)
+}
+
 func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.Context, scope agentScope, runID domain.RunID, prework []agentloop.RepositoryContextItem) (string, error) {
 	analysis, err := storage.AnalyzeTaskRequirement(scope.requirement)
 	if err != nil {
@@ -473,6 +501,9 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 	graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
 	createErr := execution.repositories.CreatePlanningGraph(ctx, storage.CreatePlanningGraph{TaskID: scope.taskID, RunID: runID, GraphID: graphID, RepositoryRevision: scope.revision, RequirementRevision: requirementRevision})
 	if errors.Is(createErr, storage.ErrConflict) {
+		if report, resumeErr, handled := execution.resumeCanonicalPlanningRepair(ctx, scope, runID, graphID, requirementRevision, prework); handled {
+			return report, resumeErr
+		}
 		resume, err := execution.repositories.LoadReviewedPlanningResume(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
 		if err == nil {
 			switch resume.NextPhase {
@@ -484,24 +515,90 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 				return execution.runAdaptivePlanningBehaviorPhase(ctx, scope, graphID, resume.Graph)
 			case planning.PhaseVerification:
 				return execution.runAdaptivePlanningVerificationPhase(ctx, scope, graphID, resume.Graph)
+			case planning.PhaseExecution:
+				sealed, loadErr := execution.repositories.LoadSealedVerificationExecutionResume(ctx, graphID, scope.taskID, runID)
+				if loadErr != nil {
+					acceptanceID, propertyID, candidateErr := planningVerificationCandidateIDs(resume.Graph)
+					if candidateErr != nil {
+						return "", candidateErr
+					}
+					sealed, candidateErr = execution.repositories.SealPlanningVerificationFrontier(ctx, graphID, resume.Graph.Revision, requirementRevision, acceptanceID, propertyID)
+					if candidateErr != nil {
+						return "", fmt.Errorf("seal reviewed verification frontier: %w", candidateErr)
+					}
+				}
+				return execution.runAdaptivePlanningExecutionPhaseWith(ctx, scope, graphID, sealed, executionRunOptions{Attempt: 1, Prework: prework})
 			default:
 				return "", fmt.Errorf("adaptive planning resume phase %q is not implemented", resume.NextPhase)
 			}
 		}
 		repair, repairErr := execution.repositories.LoadBlockedPlanningRepair(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
 		if repairErr == nil {
-			projection := blockedReviewProjection(repair)
+			projection, projectionErr := execution.blockedPlanningRepairProjection(ctx, scope, runID, repair, prework)
+			if projectionErr != nil {
+				return "", fmt.Errorf("plan blocked planning repair: %w", projectionErr)
+			}
+			rejectedProjection := ""
+			if recovery, recoveryErr := execution.repositories.LoadRecoverablePlanningTurn(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision); recoveryErr == nil &&
+				recovery.State == storage.PlanningRecoveryRejectedRetry && recovery.Turn.RepairReviewID == repair.ReviewID {
+				if err := authenticatePlanningTurnEvidence(recovery.Turn); err != nil {
+					return "", err
+				}
+				rejectedProjection, err = rejectedPlanningTurnProjection(recovery.Turn)
+				if err != nil {
+					return "", err
+				}
+			}
+			manager, canonical := execution.planningRepairManager.(transactionalPlanningRepairManager)
+			if !canonical {
+				return "", errors.New("blocked planning repair is not backed by the canonical transactional manager")
+			}
+			var durableProjection planningRepairDispatchProjection
+			if err := json.Unmarshal(projection, &durableProjection); err != nil {
+				return "", fmt.Errorf("decode canonical planning repair projection: %w", err)
+			}
+			if durableProjection.ActiveGroup == nil && durableProjection.EpochID != "" {
+				epochID, err := domain.ParseRepairEpochID(durableProjection.EpochID)
+				if err != nil {
+					return "", err
+				}
+				recovery, recoveryErr := execution.repositories.LoadRecoverablePlanningTurn(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
+				if recoveryErr != nil || recovery.Turn.RepairReviewID == "" {
+					return "", fmt.Errorf("resume canonical planning repair barrier: %w", storage.ErrConflict)
+				}
+				return execution.reviewAndPromoteCanonicalPlanningRepair(ctx, scope, manager, epochID, repair.Phase, recovery.Turn.SchemaRedactedJSON, prework)
+			}
+			binding, bindErr := manager.BindDispatch(ctx, scope.projectID, string(projection), uint64(repair.Attempt))
+			if bindErr != nil {
+				return "", fmt.Errorf("bind canonical planning repair: %w", bindErr)
+			}
+			repair.Graph = binding.BaseGraph
+			projection = []byte(binding.ProjectionWithContract)
+			if recovery, recoveryErr := execution.repositories.LoadRecoverablePlanningTurn(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision); recoveryErr == nil &&
+				recovery.State == storage.PlanningRecoveryResponded && recovery.Turn.RepairReviewID == repair.ReviewID {
+				bindings, bindingErr := execution.repositories.ListRepairPlanningTurnBindings(ctx, scope.projectID, binding.EpochID)
+				if bindingErr != nil {
+					return "", bindingErr
+				}
+				for _, retained := range bindings {
+					if retained.TurnID == recovery.Turn.ID && retained.AttemptID == binding.AttemptID {
+						return execution.recoverCanonicalPlanningRepairResponse(ctx, scope, binding, recovery.Turn)
+					}
+				}
+			}
 			switch repair.Phase {
 			case planning.PhaseInterface:
-				return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, repair.Graph, interfaceRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection), Prework: prework})
+				return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, repair.Graph, interfaceRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection), RejectedProjection: rejectedProjection, Prework: prework, RepairBinding: &binding})
 			case planning.PhaseSemantics:
-				return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, repair.Graph, semanticsRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection)})
+				return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, repair.Graph, semanticsRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection), Prework: prework, RepairBinding: &binding})
 			case planning.PhaseArchitecture:
-				return execution.runAdaptivePlanningArchitecturePhaseWith(ctx, scope, graphID, repair.Graph, architectureRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection)})
+				return execution.runAdaptivePlanningArchitecturePhaseWith(ctx, scope, graphID, repair.Graph, architectureRunOptions{RepairReviewID: repair.ReviewID, Attempt: repair.Attempt, ReviewProjection: string(projection), Prework: prework, RepairBinding: &binding})
+			case planning.PhaseBehavior:
+				return execution.runAdaptivePlanningBehaviorRepair(ctx, scope, graphID, repair.Graph, repair.ReviewID, repair.Attempt, binding)
 			case planning.PhaseVerification:
-				return execution.runAdaptivePlanningVerificationRepair(ctx, graphID, repair.Graph, repair.ReviewID, repair.Attempt)
+				return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, repair.Graph, verificationRunOptions{Attempt: repair.Attempt, RepairReviewID: repair.ReviewID, ReviewProjection: string(projection), RejectedProjection: rejectedProjection, Prework: prework, RepairBinding: &binding})
 			case planning.PhaseExecution:
-				return execution.runAdaptivePlanningExecutionRepair(ctx, graphID, repair.Graph, repair.ReviewID, repair.Attempt)
+				return execution.runAdaptivePlanningExecutionRepair(ctx, scope, graphID, repair.Graph, repair.ReviewID, repair.Attempt, binding)
 			default:
 				return "", fmt.Errorf("adaptive planning blocked repair phase %q is not implemented", repair.Phase)
 			}
@@ -524,6 +621,10 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 				return execution.recoverAdaptivePlanningArchitectureResponse(ctx, recovery.Graph, recovery.Turn)
 			case planning.PhaseBehavior:
 				return execution.recoverAdaptivePlanningBehaviorResponse(ctx, recovery.Graph, recovery.Turn, false)
+			case planning.PhaseVerification:
+				return execution.recoverAdaptivePlanningVerificationResponse(ctx, recovery.Graph, recovery.Turn)
+			case planning.PhaseExecution:
+				return execution.recoverAdaptivePlanningExecutionResponse(ctx, recovery.Graph, recovery.Turn)
 			default:
 				return "", fmt.Errorf("response recovery for phase %q is not implemented", recovery.Turn.Phase)
 			}
@@ -537,18 +638,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 				// legitimate repairs unrecoverable whenever diagnostics improve.
 				// The reply and event bodies remain hash-authenticated above; retain
 				// the historical diagnostic as feedback, never as requirement authority.
-				diagnostic := strings.TrimSpace(recovery.Turn.RejectionRedacted)
-				if diagnostic == "" {
-					return "", errors.New("retained interface rejection has no diagnostic")
+				rejected, err := rejectedPlanningTurnProjection(recovery.Turn)
+				if err != nil {
+					return "", err
 				}
-				rejected, _ := json.Marshal(map[string]string{
-					"turn_id":      recovery.Turn.ID,
-					"reply_sha256": recovery.Turn.ReplySHA256,
-					"reply":        recovery.Turn.ReplyRedacted,
-					"rejection":    diagnostic,
-				})
 				return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, recovery.Graph, interfaceRunOptions{
-					Attempt: recovery.Attempt, RejectedProjection: string(rejected),
+					Attempt: recovery.Attempt, RejectedProjection: rejected,
 					Prework: prework,
 				})
 			}
@@ -564,7 +659,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 						}
 					}
 				}
-				options := architectureRunOptions{Attempt: recovery.Attempt, RepairReviewID: recovery.Turn.RepairReviewID}
+				options := architectureRunOptions{Attempt: recovery.Attempt, RepairReviewID: recovery.Turn.RepairReviewID, Prework: prework}
 				rejected, _ := json.Marshal(map[string]string{"turn_id": recovery.Turn.ID, "reply_sha256": recovery.Turn.ReplySHA256, "reply": recovery.Turn.ReplyRedacted, "rejection": diagnostic})
 				options.RejectedProjection = string(rejected)
 				if options.RepairReviewID != "" {
@@ -572,10 +667,30 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 					if repairErr != nil || repair.ReviewID != options.RepairReviewID {
 						return "", fmt.Errorf("load rejected architecture repair context: %w", storage.ErrConflict)
 					}
-					projection := blockedReviewProjection(repair)
+					projection, projectionErr := execution.blockedPlanningRepairProjection(ctx, scope, runID, repair, prework)
+					if projectionErr != nil {
+						return "", fmt.Errorf("plan rejected architecture repair: %w", projectionErr)
+					}
 					options.ReviewProjection = string(projection)
 				}
 				return execution.runAdaptivePlanningArchitecturePhaseWith(ctx, scope, graphID, recovery.Graph, options)
+			}
+			if recovery.Turn.Phase == planning.PhaseExecution {
+				if err := authenticatePlanningTurnEvidence(recovery.Turn); err != nil {
+					return "", err
+				}
+				rejected, err := rejectedPlanningTurnProjection(recovery.Turn)
+				if err != nil {
+					return "", err
+				}
+				return execution.runAdaptivePlanningExecutionPhaseWith(ctx, scope, graphID, recovery.Graph, executionRunOptions{Attempt: recovery.Attempt, RejectedProjection: rejected, Prework: prework})
+			}
+			if recovery.Turn.Phase == planning.PhaseVerification {
+				rejected, err := rejectedPlanningTurnProjection(recovery.Turn)
+				if err != nil {
+					return "", err
+				}
+				return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, recovery.Graph, verificationRunOptions{Attempt: recovery.Attempt, RejectedProjection: rejected, Prework: prework})
 			}
 			if recovery.Turn.Phase != planning.PhaseSemantics {
 				return "", fmt.Errorf("rejected retry for phase %q is not implemented", recovery.Turn.Phase)
@@ -589,13 +704,16 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 				}
 			}
 			rejected, _ := json.Marshal(map[string]string{"turn_id": recovery.Turn.ID, "reply_sha256": recovery.Turn.ReplySHA256, "reply": recovery.Turn.ReplyRedacted, "rejection": diagnostic})
-			options := semanticsRunOptions{Attempt: recovery.Attempt, RepairReviewID: recovery.Turn.RepairReviewID, RejectedProjection: string(rejected)}
+			options := semanticsRunOptions{Attempt: recovery.Attempt, RepairReviewID: recovery.Turn.RepairReviewID, RejectedProjection: string(rejected), Prework: prework}
 			if options.RepairReviewID != "" {
 				repair, repairErr := execution.repositories.LoadBlockedPlanningRepair(ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
 				if repairErr != nil || repair.ReviewID != options.RepairReviewID {
 					return "", fmt.Errorf("load rejected planning repair context: %w", storage.ErrConflict)
 				}
-				projection := blockedReviewProjection(repair)
+				projection, projectionErr := execution.blockedPlanningRepairProjection(ctx, scope, runID, repair, prework)
+				if projectionErr != nil {
+					return "", fmt.Errorf("plan rejected planning repair: %w", projectionErr)
+				}
 				options.ReviewProjection = string(projection)
 			}
 			return execution.runAdaptivePlanningSemanticsPhaseWith(ctx, scope, graphID, recovery.Graph, options)
@@ -622,8 +740,26 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 	return execution.runAdaptivePlanningInterfacePhaseWith(ctx, scope, graphID, frontier, interfaceRunOptions{Attempt: 1, Prework: prework})
 }
 
+func rejectedPlanningTurnProjection(turn storage.PlanningPhaseTurn) (string, error) {
+	diagnostic := strings.TrimSpace(turn.RejectionRedacted)
+	if diagnostic == "" {
+		return "", errors.New("retained planning rejection has no diagnostic")
+	}
+	rejected, err := json.Marshal(map[string]string{
+		"turn_id":      turn.ID,
+		"reply_sha256": turn.ReplySHA256,
+		"reply":        turn.ReplyRedacted,
+		"rejection":    diagnostic,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode retained planning rejection: %w", err)
+	}
+	return string(rejected), nil
+}
+
 type interfaceRunOptions struct {
-	Attempt uint32
+	Attempt       uint32
+	RepairBinding *planningRepairDispatchBinding
 	// RejectedProjection is a proposal the VALIDATOR refused: a schema or
 	// grounding defect diagnosed without a model.
 	RejectedProjection string
@@ -647,6 +783,41 @@ type interfaceRunOptions struct {
 	// already held verified implementations for, and every adaptive run paid
 	// full build cost.
 	Prework []agentloop.RepositoryContextItem
+}
+
+// canonicalPlanningRepairDispatchSuffix makes the durable repair group part of
+// provider-turn identity. Attempt ordinals are group-local, so review+attempt
+// alone collides as soon as a sealed review decomposes into multiple groups.
+func canonicalPlanningRepairDispatchSuffix(reviewID string, attempt uint32, binding *planningRepairDispatchBinding) string {
+	if binding == nil || binding.GroupID.IsZero() {
+		return fmt.Sprintf("-repair-%s-a%d", reviewID, attempt)
+	}
+	return fmt.Sprintf("-repair-%s-group-%s-a%d", reviewID, binding.GroupID, attempt)
+}
+
+func canonicalPlanningRepairDispatchIDs(binding *planningRepairDispatchBinding) (domain.RepairEpochID, domain.RepairGroupID, domain.RepairAttemptID) {
+	if binding == nil {
+		return domain.RepairEpochID{}, domain.RepairGroupID{}, domain.RepairAttemptID{}
+	}
+	return binding.EpochID, binding.GroupID, binding.AttemptID
+}
+
+func interfaceRejectedAttemptInstruction(atomicRepair bool) string {
+	if atomicRepair {
+		return "The previous atomic patch was rejected as one transaction and is negative evidence only: none of its operations is accepted or GOOD. Rebuild the smallest operation list from active_group_base_candidate, remove every operation implicated by the diagnostic, and copy no rejected value merely because another operation failed first. Every replacement must satisfy the exact candidate-bound artifact, field, JSON type, and value vocabulary."
+	}
+	return "The previous interface proposal was durably rejected. Correct the exact diagnosed defect while preserving every grounded part of the proposal. A green response must satisfy the same general schema and evidence rules."
+}
+
+// planningPromptPrework prevents a canonical repair prompt from carrying the
+// same memory twice. Durable repair projections already contain the exact
+// typed, hash-bound memory snapshot; ordinary phase generation still receives
+// the original prework list directly.
+func planningPromptPrework(prework []agentloop.RepositoryContextItem, canonicalRepair bool) []agentloop.RepositoryContextItem {
+	if canonicalRepair {
+		return nil
+	}
+	return prework
 }
 
 func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, options interfaceRunOptions) (string, error) {
@@ -674,6 +845,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	if err != nil {
 		return "", err
 	}
+	route, producerRank = planningPhaseSynthesisRoute(execution.settings, route, producerRank, planning.PhaseInterface, options.Attempt)
 	// NO PLANNER, NO CASCADE. execution.escalate is nil whenever no model is
 	// configured, and calling a nil func value panics rather than erroring.
 	// That was unreachable while the cascade was opt-in; making it the default
@@ -686,26 +858,38 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	if err != nil {
 		return "", err
 	}
+	interfaceContract := interfacePhaseInstruction()
+	structuredOutput := interfacePhaseSchema()
+	if options.RepairBinding != nil {
+		interfaceContract = interfaceRepairInstruction()
+		structuredOutput, err = interfaceRepairPhaseSchemaForCandidate(options.RepairBinding.BaseGraph, options.RepairBinding.ScheduledSurfaces)
+		if err != nil {
+			return "", fmt.Errorf("bind interface repair output schema: %w", err)
+		}
+	}
 	contextItems := []agentloop.RepositoryContextItem{
-		agentContextItem("planning/interface-contract", interfacePhaseInstruction()),
+		agentContextItem("planning/interface-contract", interfaceContract),
 		agentContextItem("planning/interface-neutral-tuples", "When evidence states only a counted tuple of the same domain, preserve physical position with neutral ordinal names such as first value and second value. Do not invent source/target roles. Retain semantic interpretation as an implementation choice constrained by exact acceptance for later independent review."),
+	}
+	if options.RepairBinding != nil {
+		contextItems = append(contextItems, agentContextItem("planning/interface-input-policy-authority", interfaceInputPolicyAuthority()))
 	}
 	if options.ReviewProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/blocked-hostile-review",
 			"An independent reviewer blocked the accepted interface proposal. Its "+
 				"findings name the exact defect, the invariant each one violates, and "+
-				"a counterexample. Correct every confirmed blocking finding while "+
-				"preserving every grounded part of the proposal.\n"+options.ReviewProjection))
+				"a counterexample. This response is a PATCH DELTA, not a replacement phase: emit only interfaces that own active_group.scheduled_surfaces; omit every other interface so the host preserves it exactly. Within a scheduled interface, copy every untargeted child and every known-good framing, terminator, evidence, unresolved policy, grammar, acceptance binding, output, status, and deferred semantic unchanged from active_group_base_candidate. Do not clean up, normalize, or reconsider omitted/unscheduled artifacts. Correct every confirmed blocking finding without modifying anything else.\n"+options.ReviewProjection))
 	}
 	if options.RejectedProjection != "" {
+		rejectedInstruction := interfaceRejectedAttemptInstruction(options.RepairBinding != nil)
 		contextItems = append(contextItems, agentContextItem("planning/interface-rejected-attempt",
-			"The previous interface proposal was durably rejected. Correct the exact diagnosed defect while preserving every grounded part of the proposal. A green response must satisfy the same general schema and evidence rules. For a counted tuple whose evidence does not name semantic roles, use neutral ordinal input names (first/second value) and leave semantic interpretation unresolved; do not relabel physical slots as source/target.\n"+options.RejectedProjection))
+			rejectedInstruction+" For a counted tuple whose evidence does not name semantic roles, use neutral ordinal input names (first/second value) and leave semantic interpretation unresolved; do not relabel physical slots as source/target.\n"+options.RejectedProjection))
 	}
 	// Prework rides behind the phase contract so the instruction stays the
 	// prompt's opening authority; the preflight informs the inventory, it
 	// does not govern it.
-	contextItems = append(contextItems, options.Prework...)
-	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: interfacePhaseSchema()}
+	contextItems = append(contextItems, planningPromptPrework(options.Prework, options.RepairBinding != nil)...)
+	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: structuredOutput}
 	preparer, ok := planner.(agentloop.ModelPromptPreparer)
 	if !ok {
 		return "", errors.New("adaptive interface planner cannot expose exact dispatch evidence")
@@ -744,32 +928,74 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		// The review id is the discriminator because it is what makes this
 		// repair distinct: a second block of the same frontier is a different
 		// review and a different dispatch. Same shape the semantics phase uses.
-		suffix := fmt.Sprintf("-repair-%s-a%d", options.RepairReviewID, options.Attempt)
+		suffix := canonicalPlanningRepairDispatchSuffix(options.RepairReviewID, options.Attempt, options.RepairBinding)
 		turnID += suffix
 		dispatchKey += suffix
 	case options.Attempt > 1:
 		turnID += "-a" + fmt.Sprint(options.Attempt)
 		dispatchKey += "-a" + fmt.Sprint(options.Attempt)
 	}
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "external interaction inventory", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: producerRank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	dispatchPredecessor := frontier.Revision
+	if options.RepairBinding != nil {
+		dispatchPredecessor = options.RepairBinding.FrontierRevision
+	}
+	repairEpochID, repairGroupID, repairAttemptID := canonicalPlanningRepairDispatchIDs(options.RepairBinding)
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: dispatchPredecessor, Phase: phase, Subject: "external interaction inventory", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, RepairEpochID: repairEpochID, RepairGroupID: repairGroupID, RepairAttemptID: repairAttemptID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: producerRank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+		return "", err
+	}
+	if err := execution.bindCanonicalPlanningRepairTurn(ctx, scope, options.RepairBinding, turnID); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
 	if err != nil {
+		classification := canonicalPlanningProviderFailureClass(err)
+		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, options.RepairBinding, classification, err); failErr != nil {
+			return "", failErr
+		}
+		if options.RepairBinding != nil && classification == domain.RepairFailureBlocked {
+			return "", fmt.Errorf("canonical interface repair provider request is invalid and cannot be retried unchanged: %w", err)
+		}
+		if options.RepairBinding != nil {
+			return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Canonical interface repair attempt %d failed at the provider boundary and was durably released for retry: %s", options.Attempt, withUnderlyingCause(err))}
+		}
 		return "", err
 	}
 	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
 		return "", err
 	}
-	answer, decodeErr := decodeInterfacePhaseAnswer(turn.PromptEvidence.ReplyRedacted)
+	answer, decodeErr := interfacePhaseAnswer{}, error(nil)
+	if options.RepairBinding != nil {
+		answer, decodeErr = applyAtomicInterfaceRepair(frontier, turn.PromptEvidence.ReplyRedacted)
+	} else {
+		answer, decodeErr = decodeInterfacePhaseAnswer(turn.PromptEvidence.ReplyRedacted)
+	}
 	evidenceErr := error(nil)
 	if decodeErr == nil {
-		answer = normalizeInterfaceUncertainty(scope.requirement, answer)
+		if options.RepairReviewID != "" && options.RepairBinding == nil {
+			answer, decodeErr = mergeInterfaceRepairDelta(frontier, answer)
+		}
+	}
+	if decodeErr == nil {
+		// Initial generations are host-normalized before admission. Atomic repairs,
+		// however, are already based on an accepted normalized candidate. Running
+		// the whole candidate through normalization again can rewrite unrelated
+		// artifacts and violate the repair lease even when the model emitted a
+		// perfectly scoped operation.
+		if options.RepairBinding == nil {
+			answer = normalizeInterfaceUncertainty(scope.requirement, answer)
+		} else {
+			answer = normalizeAtomicInterfaceEvidence(scope.requirement, answer)
+		}
 		evidenceErr = validateInterfaceEvidence(scope.requirement, answer)
 	}
 	proposed, semanticErr := planning.Graph{}, evidenceErr
 	if decodeErr == nil && evidenceErr == nil {
 		proposed, semanticErr = applyInterfacePhaseAnswer(frontier, answer)
+		if semanticErr == nil && options.RepairBinding != nil {
+			if _, scopeErr := observePlanningRepairScope(frontier, proposed, planningRepairObservedSurfaces(*options.RepairBinding)); errors.Is(scopeErr, errPlanningRepairNoObservableChange) {
+				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base; use the exact candidate field vocabulary and do not encode an HTTP outcome inside missing_policy or malformed_policy")
+			}
+		}
 	}
 	decodeAccepted := decodeErr == nil
 	semanticAccepted := decodeAccepted && semanticErr == nil
@@ -793,7 +1019,17 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		if err := execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turnID, ReasonRedacted: reason}); err != nil {
 			return "", err
 		}
+		classification := domain.RepairFailureSemantic
+		if decodeErr != nil {
+			classification = domain.RepairFailureDecode
+		}
+		if err := execution.failCanonicalPlanningRepairAttempt(ctx, scope, options.RepairBinding, classification, errors.New(reason)); err != nil {
+			return "", err
+		}
 		return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Adaptive planning interface attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason)}
+	}
+	if options.RepairBinding != nil {
+		return execution.finishCanonicalPlanningRepairTurn(ctx, scope, *options.RepairBinding, turnID, phase, prepared.SchemaRedactedJSON, textSHA(turn.PromptEvidence.ReplyRedacted), proposed)
 	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
 		return "", err
@@ -810,6 +1046,7 @@ type semanticsRunOptions struct {
 	Attempt            uint32
 	ReviewProjection   string
 	RejectedProjection string
+	RepairBinding      *planningRepairDispatchBinding
 	// Prework carries the run's memory preflight, for the same reason the
 	// interface phase carries it. Measured against a real run: memory reached
 	// exactly one of the three model-bearing planning phases, so semantics --
@@ -836,21 +1073,26 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	if err != nil {
 		return "", err
 	}
+	route, rank = planningPhaseSynthesisRoute(execution.settings, route, rank, planning.PhaseSemantics, options.Attempt)
 	planner, err := execution.escalate(route.Rung)
 	if err != nil {
 		return "", err
 	}
 	contextItems := []agentloop.RepositoryContextItem{agentContextItem("planning/program-semantics-contract", semanticsPhaseInstruction()), agentContextItem("planning/accepted-interface-projection", projection)}
 	if options.ReviewProjection != "" {
-		contextItems = append(contextItems, agentContextItem("planning/blocked-hostile-review", options.ReviewProjection))
+		contextItems = append(contextItems, agentContextItem("planning/blocked-hostile-review", semanticsRepairInstruction()+"\n"+options.ReviewProjection))
 	}
 	if options.RejectedProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/semantics-rejected-attempt", "The previous typed semantics DAG was durably rejected. Correct the exact diagnosed role/dependency defect while preserving valid relations and authenticated source IDs.\n"+options.RejectedProjection))
 	}
 	// Behind the phase contract, so the instruction stays the prompt's opening
 	// authority and the preflight informs the proposal without governing it.
-	contextItems = append(contextItems, options.Prework...)
-	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: semanticsPhaseSchema()}
+	contextItems = append(contextItems, planningPromptPrework(options.Prework, options.RepairBinding != nil)...)
+	structuredOutput := semanticsPhaseSchema()
+	if options.RepairReviewID != "" {
+		structuredOutput = semanticsRepairPhaseSchema()
+	}
+	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: structuredOutput}
 	preparer, ok := planner.(agentloop.ModelPromptPreparer)
 	if !ok {
 		return "", errors.New("adaptive semantics planner cannot expose exact dispatch evidence")
@@ -880,25 +1122,54 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	}
 	suffix := fmt.Sprintf("-a%d", options.Attempt)
 	if options.RepairReviewID != "" {
-		suffix = fmt.Sprintf("-repair-%s-a%d", options.RepairReviewID, options.Attempt)
+		suffix = canonicalPlanningRepairDispatchSuffix(options.RepairReviewID, options.Attempt, options.RepairBinding)
 	}
 	turnID := graphID + "-semantics-r" + fmt.Sprint(frontier.Revision) + suffix
 	dispatchKey := "semantics-at-frontier-" + fmt.Sprint(frontier.Revision) + suffix
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "program semantics", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	dispatchPredecessor := frontier.Revision
+	if options.RepairBinding != nil {
+		dispatchPredecessor = options.RepairBinding.FrontierRevision
+	}
+	repairEpochID, repairGroupID, repairAttemptID := canonicalPlanningRepairDispatchIDs(options.RepairBinding)
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: dispatchPredecessor, Phase: phase, Subject: "program semantics", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, RepairEpochID: repairEpochID, RepairGroupID: repairGroupID, RepairAttemptID: repairAttemptID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+		return "", err
+	}
+	if err := execution.bindCanonicalPlanningRepairTurn(ctx, scope, options.RepairBinding, turnID); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
 	if err != nil {
+		classification := canonicalPlanningProviderFailureClass(err)
+		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, options.RepairBinding, classification, err); failErr != nil {
+			return "", failErr
+		}
+		if options.RepairBinding != nil && classification == domain.RepairFailureBlocked {
+			return "", fmt.Errorf("canonical semantics repair provider request is invalid and cannot be retried unchanged: %w", err)
+		}
+		if options.RepairBinding != nil {
+			return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Canonical semantics repair attempt %d failed at the provider boundary and was durably released for retry: %s", options.Attempt, withUnderlyingCause(err))}
+		}
 		return "", err
 	}
 	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
 		return "", err
 	}
-	answer, decodeErr := decodeSemanticsPhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
+	var answer semanticsPhaseAnswer
+	var decodeErr error
+	if options.RepairReviewID != "" {
+		answer, decodeErr = applyAtomicSemanticsRepair(frontier, turn.PromptEvidence.ReplyRedacted, allowed)
+	} else {
+		answer, decodeErr = decodeSemanticsPhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
+	}
 	var proposed planning.Graph
 	var semanticErr error
 	if options.RepairReviewID != "" {
-		proposed, semanticErr = applySemanticsPhaseRepair(frontier, answer)
+		if decodeErr == nil {
+			semanticErr = validateSemanticsRepairPreservation(frontier, answer, options.ReviewProjection)
+		}
+		if semanticErr == nil {
+			proposed, semanticErr = applySemanticsPhaseRepair(frontier, answer)
+		}
 	} else {
 		proposed, semanticErr = applySemanticsPhaseAnswer(frontier, answer)
 	}
@@ -922,7 +1193,17 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 		if err := execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turnID, ReasonRedacted: reason}); err != nil {
 			return "", err
 		}
+		classification := domain.RepairFailureSemantic
+		if decodeErr != nil {
+			classification = domain.RepairFailureDecode
+		}
+		if err := execution.failCanonicalPlanningRepairAttempt(ctx, scope, options.RepairBinding, classification, errors.New(reason)); err != nil {
+			return "", err
+		}
 		return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Adaptive planning semantics attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason)}
+	}
+	if options.RepairBinding != nil {
+		return execution.finishCanonicalPlanningRepairTurn(ctx, scope, *options.RepairBinding, turnID, phase, prepared.SchemaRedactedJSON, textSHA(turn.PromptEvidence.ReplyRedacted), proposed)
 	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
 		return "", err
@@ -1023,52 +1304,41 @@ func authenticatedBehaviorDerivationTurn(turn storage.PlanningPhaseTurn) bool {
 	return turn.Phase == planning.PhaseBehavior && turn.TurnSource == "coordinator-derivation" && turn.DerivationRuleID == "behavior-from-architecture" && turn.DerivationRuleVersion == "v1" && turn.ModelIdentifier == "codeflux-coordinator" && turn.ProducerProvider == "deterministic-local" && turn.ProducerLineage == "behavior-from-architecture-v1" && turn.ProducerRank == 1 && turn.ModelEffort == "deterministic"
 }
 
-func (execution *AgentExecution) runAdaptivePlanningVerificationPhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph) (string, error) {
-	phase, _, ok := frontier.NextRequiredWork()
-	if !ok || phase != planning.PhaseVerification {
-		return "", fmt.Errorf("expected verification work, got %q", phase)
-	}
-	proposed, prompt, schema, reply, eventBody, err := deterministicVerificationEvidence(frontier)
-	if err != nil {
-		return "", err
-	}
-	turnID := graphID + "-verification-r" + fmt.Sprint(frontier.Revision) + "-derived"
-	dispatchKey := "verification-at-frontier-" + fmt.Sprint(frontier.Revision) + "-derived"
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "verification graph", DispatchKey: dispatchKey, ModelIdentifier: "codeflux-coordinator", ProducerProvider: "deterministic-local", ProducerLineage: "verification-from-behavior-v3", ProducerRank: 1, ModelEffort: "deterministic", RouteBasisRedacted: "trusted planned verification obligations from cleared behavior and semantics", ProviderPromptSHA256: textSHA(prompt), ProviderPromptRedacted: prompt, ReplayPromptSHA256: textSHA(prompt), ReplayPromptRedacted: prompt, SchemaSHA256: textSHA(schema), SchemaRedactedJSON: schema, TurnSource: "coordinator-derivation", DerivationRuleID: "verification-from-behavior", DerivationRuleVersion: "v3"}); err != nil {
-		return "", err
-	}
-	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(reply), ReplyRedacted: reply, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: `{}`, DecodeAccepted: true, SemanticAccepted: true}); err != nil {
-		return "", err
-	}
-	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("verification revision %d; exact acceptance plus independent feasibility/optimality property coverage. Paused before execution planning for hostile review.", proposed.Revision), nil
-}
-
-func (execution *AgentExecution) runAdaptivePlanningVerificationRepair(ctx context.Context, graphID string, frontier planning.Graph, reviewID string, attempt uint32) (string, error) {
+func (execution *AgentExecution) runAdaptivePlanningBehaviorRepair(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, reviewID string, attempt uint32, binding planningRepairDispatchBinding) (string, error) {
 	base := frontier
 	for index := range base.Nodes {
-		if base.Nodes[index].Phase == planning.PhaseVerification && base.Nodes[index].State == planning.NodeAccepted {
+		if base.Nodes[index].Phase == planning.PhaseBehavior && base.Nodes[index].State == planning.NodeAccepted {
 			base.Nodes[index].State = planning.NodeInvalidated
 		}
 	}
-	proposed, prompt, schema, reply, eventBody, err := deterministicVerificationEvidence(base)
+	proposed, prompt, schema, reply, eventBody, err := deterministicBehaviorEvidence(base)
 	if err != nil {
+		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, &binding, domain.RepairFailurePatchInvalid, err); failErr != nil {
+			return "", failErr
+		}
 		return "", err
 	}
-	turnID := fmt.Sprintf("%s-verification-repair-r%d-a%d", graphID, frontier.Revision, attempt)
-	dispatchKey := fmt.Sprintf("verification-repair-%s-r%d-a%d", reviewID, frontier.Revision, attempt)
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: planning.PhaseVerification, Subject: "verification graph correction", DispatchKey: dispatchKey, RepairReviewID: reviewID, ModelIdentifier: "codeflux-coordinator", ProducerProvider: "deterministic-local", ProducerLineage: "verification-from-behavior-v3", ProducerRank: 1, ModelEffort: "deterministic", RouteBasisRedacted: "typed planned verification candidates after hostile review", ProviderPromptSHA256: textSHA(prompt), ProviderPromptRedacted: prompt, ReplayPromptSHA256: textSHA(prompt), ReplayPromptRedacted: prompt, SchemaSHA256: textSHA(schema), SchemaRedactedJSON: schema, TurnSource: "coordinator-derivation", DerivationRuleID: "verification-from-behavior", DerivationRuleVersion: "v3"}); err != nil {
+	suffix := canonicalPlanningRepairDispatchSuffix(reviewID, attempt, &binding)
+	turnID := fmt.Sprintf("%s-behavior-r%d%s-derived", graphID, frontier.Revision, suffix)
+	dispatchKey := fmt.Sprintf("behavior-at-frontier-%d%s", frontier.Revision, suffix)
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: binding.FrontierRevision, Phase: planning.PhaseBehavior, Subject: "behavior decomposition correction", DispatchKey: dispatchKey, RepairReviewID: reviewID, RepairEpochID: binding.EpochID, RepairGroupID: binding.GroupID, RepairAttemptID: binding.AttemptID, ModelIdentifier: "codeflux-coordinator", ProducerProvider: "deterministic-local", ProducerLineage: "behavior-from-architecture-v1", ProducerRank: 1, ModelEffort: "deterministic", RouteBasisRedacted: "typed behavior correction after hostile review", ProviderPromptSHA256: textSHA(prompt), ProviderPromptRedacted: prompt, ReplayPromptSHA256: textSHA(prompt), ReplayPromptRedacted: prompt, SchemaSHA256: textSHA(schema), SchemaRedactedJSON: schema, TurnSource: "coordinator-derivation", DerivationRuleID: "behavior-from-architecture", DerivationRuleVersion: "v1"}); err != nil {
+		return "", err
+	}
+	if err := execution.bindCanonicalPlanningRepairTurn(ctx, scope, &binding, turnID); err != nil {
 		return "", err
 	}
 	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(reply), ReplyRedacted: reply, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: `{}`, DecodeAccepted: true, SemanticAccepted: true}); err != nil {
 		return "", err
 	}
-	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("verification correction revision %d; planned candidates retained without claiming oracle execution", proposed.Revision), nil
+	return execution.finishCanonicalPlanningRepairTurn(ctx, scope, binding, turnID, planning.PhaseBehavior, schema, textSHA(reply), proposed)
+}
+
+func (execution *AgentExecution) runAdaptivePlanningVerificationPhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph) (string, error) {
+	return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, frontier, verificationRunOptions{Attempt: 1})
+}
+
+func (execution *AgentExecution) runAdaptivePlanningVerificationRepair(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, reviewID string, attempt uint32, binding planningRepairDispatchBinding) (string, error) {
+	return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, frontier, verificationRunOptions{Attempt: attempt, RepairReviewID: reviewID, ReviewProjection: binding.ProjectionWithContract, RepairBinding: &binding})
 }
 
 func (execution *AgentExecution) runAdaptivePlanningExecutionPhase(ctx context.Context, graphID string, frontier planning.Graph) (string, error) {
@@ -1076,28 +1346,44 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhase(ctx context.C
 	if err != nil {
 		return "", err
 	}
-	return execution.persistAdaptivePlanningExecution(ctx, graphID, frontier, proposed, "", 1, "v2")
+	return execution.persistAdaptivePlanningExecution(ctx, agentScope{}, graphID, frontier, proposed, "", 1, "v2", nil)
 }
 
-func (execution *AgentExecution) runAdaptivePlanningExecutionRepair(ctx context.Context, graphID string, frontier planning.Graph, reviewID string, attempt uint32) (string, error) {
+func (execution *AgentExecution) runAdaptivePlanningExecutionRepair(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, reviewID string, attempt uint32, binding planningRepairDispatchBinding) (string, error) {
 	proposed, err := applyDeterministicExecutionRepair(frontier, execution.settings.ModelLadder)
+	if err != nil {
+		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, &binding, domain.RepairFailurePatchInvalid, err); failErr != nil {
+			return "", failErr
+		}
+		return "", err
+	}
+	return execution.persistAdaptivePlanningExecution(ctx, scope, graphID, frontier, proposed, reviewID, attempt, "v2", &binding)
+}
+
+func (execution *AgentExecution) persistAdaptivePlanningExecution(ctx context.Context, scope agentScope, graphID string, frontier, proposed planning.Graph, reviewID string, attempt uint32, version string, binding *planningRepairDispatchBinding) (string, error) {
+	prompt := "Compile one executable implementation unit from the independently reviewed adaptive planning graph. Own every active obligation, bind every implementation choice to the execution unit and independent verification oracle, and preserve all upstream authority."
+	schema := fmt.Sprintf(`{"kind":"codeflux-deterministic-execution-derivation","version":%q}`, version)
+	reply, err := adaptivePlanningExecutionDerivationReply(frontier, proposed)
 	if err != nil {
 		return "", err
 	}
-	return execution.persistAdaptivePlanningExecution(ctx, graphID, frontier, proposed, reviewID, attempt, "v2")
-}
-
-func (execution *AgentExecution) persistAdaptivePlanningExecution(ctx context.Context, graphID string, frontier, proposed planning.Graph, reviewID string, attempt uint32, version string) (string, error) {
-	prompt := "Compile one executable implementation unit from the independently reviewed adaptive planning graph. Own every active obligation, bind every implementation choice to the execution unit and independent verification oracle, and preserve all upstream authority."
-	schema := fmt.Sprintf(`{"kind":"codeflux-deterministic-execution-derivation","version":%q}`, version)
-	replyBytes, _ := proposed.CanonicalJSON()
-	reply, eventBody := string(replyBytes), fmt.Sprintf(`{"source":"codeflux-coordinator","rule":"execution-from-reviewed-plan-%s"}`, version)
+	eventBody := fmt.Sprintf(`{"source":"codeflux-coordinator","rule":"execution-from-reviewed-plan-%s"}`, version)
 	turnID := fmt.Sprintf("%s-execution-r%d-a%d-derived", graphID, frontier.Revision, attempt)
 	dispatchKey := fmt.Sprintf("execution-at-frontier-%d-a%d-derived", frontier.Revision, attempt)
 	if reviewID != "" {
-		dispatchKey = fmt.Sprintf("execution-repair-%s-r%d-a%d", reviewID, frontier.Revision, attempt)
+		suffix := canonicalPlanningRepairDispatchSuffix(reviewID, attempt, binding)
+		turnID = fmt.Sprintf("%s-execution-r%d%s-derived", graphID, frontier.Revision, suffix)
+		dispatchKey = fmt.Sprintf("execution-at-frontier-%d%s-derived", frontier.Revision, suffix)
 	}
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: planning.PhaseExecution, Subject: "compiled execution graph", DispatchKey: dispatchKey, RepairReviewID: reviewID, ModelIdentifier: "codeflux-coordinator", ProducerProvider: "deterministic-local", ProducerLineage: "execution-from-reviewed-plan-" + version, ProducerRank: 1, ModelEffort: "deterministic", RouteBasisRedacted: "trusted compilation from sealed verification frontier and final hostile review", ProviderPromptSHA256: textSHA(prompt), ProviderPromptRedacted: prompt, ReplayPromptSHA256: textSHA(prompt), ReplayPromptRedacted: prompt, SchemaSHA256: textSHA(schema), SchemaRedactedJSON: schema, TurnSource: "coordinator-derivation", DerivationRuleID: "execution-from-reviewed-plan", DerivationRuleVersion: version}); err != nil {
+	dispatchPredecessor := frontier.Revision
+	if binding != nil {
+		dispatchPredecessor = binding.FrontierRevision
+	}
+	repairEpochID, repairGroupID, repairAttemptID := canonicalPlanningRepairDispatchIDs(binding)
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: dispatchPredecessor, Phase: planning.PhaseExecution, Subject: "compiled execution graph", DispatchKey: dispatchKey, RepairReviewID: reviewID, RepairEpochID: repairEpochID, RepairGroupID: repairGroupID, RepairAttemptID: repairAttemptID, ModelIdentifier: "codeflux-coordinator", ProducerProvider: "deterministic-local", ProducerLineage: "execution-from-reviewed-plan-" + version, ProducerRank: 1, ModelEffort: "deterministic", RouteBasisRedacted: "trusted compilation from sealed verification frontier and final hostile review", ProviderPromptSHA256: textSHA(prompt), ProviderPromptRedacted: prompt, ReplayPromptSHA256: textSHA(prompt), ReplayPromptRedacted: prompt, SchemaSHA256: textSHA(schema), SchemaRedactedJSON: schema, TurnSource: "coordinator-derivation", DerivationRuleID: "execution-from-reviewed-plan", DerivationRuleVersion: version}); err != nil {
+		return "", err
+	}
+	if err := execution.bindCanonicalPlanningRepairTurn(ctx, scope, binding, turnID); err != nil {
 		return "", err
 	}
 	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(reply), ReplyRedacted: reply, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: `{}`, DecodeAccepted: true, SemanticAccepted: true}); err != nil {
@@ -1115,10 +1401,35 @@ func (execution *AgentExecution) persistAdaptivePlanningExecution(ctx context.Co
 		return "", errors.New("execution route floor exceeds ladder")
 	}
 	options := planning.CompileOptions{RepositoryRevision: frontier.RepositoryRevision, AvailableTools: []string{"apply-patch"}, RouteRanks: ranks, RoutePolicyID: "adaptive-execution-v1", MinimumRouteFloor: execution.settings.ModelLadder[floorIndex]}
+	if binding != nil {
+		return execution.finishCanonicalPlanningRepairTurn(ctx, scope, *binding, turnID, planning.PhaseExecution, schema, textSHA(reply), proposed)
+	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, &options); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("compiled execution plan revision %d awaiting final hostile review", proposed.Revision), nil
+}
+
+func adaptivePlanningExecutionDerivationReply(frontier, proposed planning.Graph) (string, error) {
+	retained := make(map[string]bool, len(frontier.Nodes))
+	for _, node := range frontier.Nodes {
+		retained[node.ID] = true
+	}
+	created := make([]planning.Node, 0, 3)
+	for _, node := range proposed.Nodes {
+		if !retained[node.ID] && node.Phase == planning.PhaseExecution {
+			created = append(created, node)
+		}
+	}
+	if len(created) == 0 {
+		return "", errors.New("execution derivation produced no new execution nodes")
+	}
+	slices.SortFunc(created, func(a, b planning.Node) int { return strings.Compare(a.ID, b.ID) })
+	encoded, err := json.Marshal(created)
+	if err != nil {
+		return "", fmt.Errorf("encode execution derivation evidence: %w", err)
+	}
+	return string(encoded), nil
 }
 
 func applyDeterministicExecutionPhase(frontier planning.Graph, ladder []string) (planning.Graph, error) {
@@ -1142,6 +1453,9 @@ func deriveDeterministicExecutionPhase(frontier planning.Graph, ladder []string)
 	obligations, verificationIDs := []string{}, []string{}
 	for _, obligation := range frontier.Obligations {
 		if obligation.State == planning.ObligationActive {
+			if strings.TrimSpace(obligation.OracleProvenanceID) == "" {
+				return planning.Graph{}, fmt.Errorf("active obligation %q lacks promoted verification authority", obligation.ID)
+			}
 			obligations = append(obligations, obligation.ID)
 			verificationIDs = append(verificationIDs, obligation.OracleProvenanceID)
 		}
@@ -1200,6 +1514,33 @@ func deriveDeterministicExecutionPhase(frontier planning.Graph, ladder []string)
 	}
 	result.InterfaceResolutions = append(result.InterfaceResolutions, resolutions...)
 	return result, nil
+}
+
+func planningVerificationCandidateIDs(graph planning.Graph) (string, string, error) {
+	acceptanceID, propertyID := "", ""
+	for _, node := range graph.Nodes {
+		if node.Phase != planning.PhaseVerification || node.State != planning.NodeAccepted || node.Verification == nil ||
+			node.Verification.OracleClass != planning.OracleImplementationCandidate {
+			continue
+		}
+		target := (*string)(nil)
+		switch node.Verification.Strategy {
+		case "exact-acceptance":
+			target = &acceptanceID
+		case "property-feasibility-optimality":
+			target = &propertyID
+		default:
+			continue
+		}
+		if *target != "" && *target != node.ID {
+			return "", "", errors.New("reviewed verification frontier has duplicate promotion candidates")
+		}
+		*target = node.ID
+	}
+	if acceptanceID == "" || propertyID == "" {
+		return "", "", errors.New("reviewed verification frontier lacks exact promotion candidates")
+	}
+	return acceptanceID, propertyID, nil
 }
 
 func applyDeterministicExecutionRepair(frontier planning.Graph, ladder []string) (planning.Graph, error) {
@@ -1475,6 +1816,7 @@ type architectureRunOptions struct {
 	Attempt            uint32
 	ReviewProjection   string
 	RejectedProjection string
+	RepairBinding      *planningRepairDispatchBinding
 	// Prework carries the run's memory preflight. Architecture draws the
 	// boundaries a later decomposition is bound by, so a verified reusable atom
 	// the registry already holds is exactly the fact that should shape a
@@ -1497,6 +1839,7 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 	if err != nil {
 		return "", err
 	}
+	route, rank = planningPhaseSynthesisRoute(execution.settings, route, rank, planning.PhaseArchitecture, options.Attempt)
 	planner, err := execution.escalate(route.Rung)
 	if err != nil {
 		return "", err
@@ -1506,12 +1849,12 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 		agentContextItem("planning/accepted-semantics-projection", projection),
 	}
 	if options.ReviewProjection != "" {
-		contextItems = append(contextItems, agentContextItem("planning/blocked-hostile-review", options.ReviewProjection))
+		contextItems = append(contextItems, agentContextItem("planning/blocked-hostile-review", "Repair only the assigned hostile-review group as a bounded component delta. active_group_base_candidate contains the exact accepted components; emit only new or replacement components needed for active_group.finding_ids. Omitted components are host-preserved and immutable. Do not recreate the full architecture phase or alter unrelated components.\n"+options.ReviewProjection))
 	}
 	if options.RejectedProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/rejected-architecture-attempt", options.RejectedProjection))
 	}
-	contextItems = append(contextItems, options.Prework...)
+	contextItems = append(contextItems, planningPromptPrework(options.Prework, options.RepairBinding != nil)...)
 	input := agentloop.ModelInput{TaskGoal: strings.TrimSpace(scope.requirement), RepositoryContext: contextItems, StructuredOutput: architecturePhaseSchema()}
 	preparer, ok := planner.(agentloop.ModelPromptPreparer)
 	if !ok {
@@ -1542,21 +1885,45 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 	}
 	suffix := fmt.Sprintf("-a%d", options.Attempt)
 	if options.RepairReviewID != "" {
-		suffix = fmt.Sprintf("-repair-%s-a%d", options.RepairReviewID, options.Attempt)
+		suffix = canonicalPlanningRepairDispatchSuffix(options.RepairReviewID, options.Attempt, options.RepairBinding)
 	}
 	turnID := graphID + "-architecture-r" + fmt.Sprint(frontier.Revision) + suffix
 	dispatchKey := "architecture-at-frontier-" + fmt.Sprint(frontier.Revision) + suffix
-	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: phase, Subject: "architecture boundaries", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+	dispatchPredecessor := frontier.Revision
+	if options.RepairBinding != nil {
+		dispatchPredecessor = options.RepairBinding.FrontierRevision
+	}
+	repairEpochID, repairGroupID, repairAttemptID := canonicalPlanningRepairDispatchIDs(options.RepairBinding)
+	if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: turnID, GraphID: graphID, PredecessorRevision: dispatchPredecessor, Phase: phase, Subject: "architecture boundaries", DispatchKey: dispatchKey, RepairReviewID: options.RepairReviewID, RepairEpochID: repairEpochID, RepairGroupID: repairGroupID, RepairAttemptID: repairAttemptID, ModelIdentifier: providerRung.Model, ProducerProvider: provider, ProducerLineage: lineage, ProducerRank: rank, ModelEffort: providerRung.Effort, RouteBasisRedacted: route.Basis, ProviderPromptSHA256: textSHA(prepared.ProviderPromptRedacted), ProviderPromptRedacted: prepared.ProviderPromptRedacted, ReplayPromptSHA256: textSHA(prepared.ReplayPromptRedacted), ReplayPromptRedacted: prepared.ReplayPromptRedacted, SchemaSHA256: textSHA(prepared.SchemaRedactedJSON), SchemaRedactedJSON: prepared.SchemaRedactedJSON}); err != nil {
+		return "", err
+	}
+	if err := execution.bindCanonicalPlanningRepairTurn(ctx, scope, options.RepairBinding, turnID); err != nil {
 		return "", err
 	}
 	turn, err := planner.ObserveThink(ctx, input)
 	if err != nil {
+		classification := canonicalPlanningProviderFailureClass(err)
+		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, options.RepairBinding, classification, err); failErr != nil {
+			return "", failErr
+		}
+		if options.RepairBinding != nil && classification == domain.RepairFailureBlocked {
+			return "", fmt.Errorf("canonical architecture repair provider request is invalid and cannot be retried unchanged: %w", err)
+		}
+		if options.RepairBinding != nil {
+			return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Canonical architecture repair attempt %d failed at the provider boundary and was durably released for retry: %s", options.Attempt, withUnderlyingCause(err))}
+		}
 		return "", err
 	}
 	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
 		return "", err
 	}
-	answer, decodeErr := decodeArchitecturePhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
+	var answer architecturePhaseAnswer
+	var decodeErr error
+	if options.RepairReviewID != "" {
+		answer, decodeErr = decodeArchitecturePhaseRepairDelta(turn.PromptEvidence.ReplyRedacted, allowed)
+	} else {
+		answer, decodeErr = decodeArchitecturePhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
+	}
 	var proposed planning.Graph
 	var semanticErr error
 	if options.RepairReviewID != "" {
@@ -1584,7 +1951,17 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 		if err := execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turnID, ReasonRedacted: reason}); err != nil {
 			return "", err
 		}
+		classification := domain.RepairFailureSemantic
+		if decodeErr != nil {
+			classification = domain.RepairFailureDecode
+		}
+		if err := execution.failCanonicalPlanningRepairAttempt(ctx, scope, options.RepairBinding, classification, errors.New(reason)); err != nil {
+			return "", err
+		}
 		return "", &adaptivePlanningRetryError{report: fmt.Sprintf("Adaptive planning architecture attempt %d was rejected and retained for a bounded retry: %s", options.Attempt, reason)}
+	}
+	if options.RepairBinding != nil {
+		return execution.finishCanonicalPlanningRepairTurn(ctx, scope, *options.RepairBinding, turnID, phase, prepared.SchemaRedactedJSON, textSHA(turn.PromptEvidence.ReplyRedacted), proposed)
 	}
 	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
 		return "", err
@@ -1600,7 +1977,13 @@ func (execution *AgentExecution) recoverAdaptivePlanningArchitectureResponse(ctx
 	if err != nil {
 		return "", err
 	}
-	answer, decodeErr := decodeArchitecturePhaseAnswer(turn.ReplyRedacted, allowed)
+	var answer architecturePhaseAnswer
+	var decodeErr error
+	if turn.RepairReviewID != "" {
+		answer, decodeErr = decodeArchitecturePhaseRepairDelta(turn.ReplyRedacted, allowed)
+	} else {
+		answer, decodeErr = decodeArchitecturePhaseAnswer(turn.ReplyRedacted, allowed)
+	}
 	if decodeErr != nil {
 		_ = execution.repositories.RejectPlanningPhase(ctx, storage.RejectPlanningPhase{ID: turn.ID, ReasonRedacted: "recovered architecture response rejected: " + decodeErr.Error()})
 		return "", decodeErr
@@ -1768,6 +2151,12 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 				}
 			}
 		}
+		for outputIndex := range surface.Outputs {
+			output := &surface.Outputs[outputIndex]
+			if output.TerminatorPolicy != "unspecified" && !outputTerminatorPolicyGrounded(output.TerminatorPolicy, requirementProse(requirement)) {
+				output.TerminatorPolicy = "unspecified"
+			}
+		}
 		canonicalizeInterfacePolicyScopes(surface)
 		if len(prohibitedTerminator) > 0 {
 			filtered := surface.Unresolved[:0]
@@ -1789,6 +2178,13 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		}
 		for inputIndex := range surface.Inputs {
 			input := &surface.Inputs[inputIndex]
+			if input.Literal != "" && !slices.ContainsFunc(input.Evidence, func(fragment string) bool {
+				return interfaceLiteralGrounded(input.Literal, trimEvidenceQuotes(fragment))
+			}) {
+				if fragment, ok := exactRequirementLiteralEvidence(requirementProse(requirement), input.Literal); ok {
+					input.Evidence = append(input.Evidence, fragment)
+				}
+			}
 			if input.MissingPolicy != "unspecified" && !evidenceMentions(input.Evidence, "missing", "absent") {
 				input.MissingPolicy = "unspecified"
 			}
@@ -1871,6 +2267,36 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 			continue
 		}
 		answer.Interfaces[index].Unresolved = canonical
+	}
+	return answer
+}
+
+// normalizeAtomicInterfaceEvidence performs only admission-safe authentication
+// on an atomic repair result. The model remains responsible for choosing the
+// repair and its literals. The host may attach an exact surrounding requirement
+// span for a chosen literal, and it removes policy claims that the model did not
+// ground. It deliberately does not synthesize unresolved leaves or otherwise
+// normalize the full accepted candidate, because doing so could mutate artifacts
+// outside the repair lease.
+func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	prose := requirementProse(requirement)
+	for surfaceIndex := range answer.Interfaces {
+		for inputIndex := range answer.Interfaces[surfaceIndex].Inputs {
+			input := &answer.Interfaces[surfaceIndex].Inputs[inputIndex]
+			if input.Literal != "" && !slices.ContainsFunc(input.Evidence, func(fragment string) bool {
+				return interfaceLiteralGrounded(input.Literal, trimEvidenceQuotes(fragment))
+			}) {
+				if fragment, ok := exactRequirementLiteralEvidence(prose, input.Literal); ok {
+					input.Evidence = append(input.Evidence, fragment)
+				}
+			}
+			if input.MissingPolicy != "unspecified" && !evidenceMentions(input.Evidence, "missing", "absent") {
+				input.MissingPolicy = "unspecified"
+			}
+			if input.MalformedPolicy != "unspecified" && !evidenceMentions(input.Evidence, "malformed", "invalid", "parse") {
+				input.MalformedPolicy = "unspecified"
+			}
+		}
 	}
 	return answer
 }
@@ -2378,7 +2804,7 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			for _, output := range surface.Outputs {
 				if output.TerminatorPolicy != "unspecified" {
 					unauthorized = append(unauthorized,
-						fmt.Sprintf("%q (declared %q)", output.ID, output.TerminatorPolicy))
+						fmt.Sprintf("output %q terminator_policy %q", output.ID, output.TerminatorPolicy))
 				}
 			}
 		}
@@ -2390,8 +2816,8 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 					"Saying the program prints a line fixes that there IS a terminator, "+
 					"not which bytes it is -- LF and CRLF are both lines -- so the "+
 					"requirement would have to say \"newline\" or \"line break\" to "+
-					"authorise one. Set terminator_policy=\"unspecified\" on each. The "+
-					"framing field is where you record that the output is one line.",
+					"authorise one; set terminator_policy=unspecified on each. The "+
+					"framing field is where you record that the output is one line",
 				len(unauthorized), strings.Join(unauthorized, ", "))
 		}
 	}
@@ -2687,6 +3113,27 @@ func finalTerminatorGrounded(policy, evidence string) bool {
 	}
 }
 
+func outputTerminatorPolicyGrounded(policy, requirement string) bool {
+	lower := strings.ToLower(requirement)
+	switch policy {
+	case "newline":
+		return (strings.Contains(lower, "newline") &&
+			!strings.Contains(lower, "no newline") &&
+			!strings.Contains(lower, "without newline")) ||
+			strings.Contains(lower, "line break")
+	case "no-newline":
+		return strings.Contains(lower, "no newline") ||
+			strings.Contains(lower, "without newline") ||
+			strings.Contains(lower, "must not end with a newline")
+	case "other-explicit":
+		return strings.Contains(lower, "terminator")
+	case "unspecified":
+		return true
+	default:
+		return false
+	}
+}
+
 func occurrenceGrounded(policy, evidence string) bool {
 	switch policy {
 	case "exactly-one":
@@ -2797,6 +3244,42 @@ func evidenceMentions(values []string, terms ...string) bool {
 	}
 	return false
 }
+
+func exactRequirementLiteralEvidence(requirement, literal string) (string, bool) {
+	if literal == "" {
+		return "", false
+	}
+	lowerRequirement, lowerLiteral := strings.ToLower(requirement), strings.ToLower(literal)
+	best := ""
+	for offset := 0; offset < len(lowerRequirement); {
+		relative := strings.Index(lowerRequirement[offset:], lowerLiteral)
+		if relative < 0 {
+			break
+		}
+		index := offset + relative
+		offset = index + 1
+		start := index
+		for start > 0 && !strings.ContainsRune(".!?;\n\r", rune(requirement[start-1])) {
+			start--
+		}
+		end := index + len(literal)
+		for end < len(requirement) && !strings.ContainsRune(".!?;\n\r", rune(requirement[end])) {
+			end++
+		}
+		if end < len(requirement) {
+			end++
+		}
+		candidate := strings.TrimSpace(requirement[start:end])
+		if len(candidate) == 0 || len(candidate) > 1000 || !planning.InterfaceLiteralGrounded(literal, candidate) {
+			continue
+		}
+		if best == "" || len(candidate) < len(best) {
+			best = candidate
+		}
+	}
+	return best, best != ""
+}
+
 func cliCategoryCovered(surface interfaceAnswer, category string) bool {
 	for _, u := range surface.Unresolved {
 		if strings.Contains(strings.ToLower(u.Field), category) {
@@ -2899,7 +3382,7 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 	}
 	spec := planning.InterfaceSpecification{ID: nodeID, Kind: "inventory"}
 	evidenceIndex := map[string]string{}
-	registerEvidence := func(raw string) string {
+	registerEvidence := func(raw, scopeID string) string {
 		fragment := trimEvidenceQuotes(strings.TrimSpace(raw))
 		if strings.Contains(fragment, `\n`) {
 			decoded := strings.ReplaceAll(fragment, `\n`, "\n")
@@ -2907,13 +3390,14 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 				fragment = decoded
 			}
 		}
-		if id := evidenceIndex[fragment]; id != "" {
+		key := scopeID + "\x00" + fragment
+		if id := evidenceIndex[key]; id != "" {
 			return id
 		}
 		start := strings.Index(strings.ToLower(origin.Subject), strings.ToLower(fragment))
-		id := fmt.Sprintf("requirement-evidence-%d", len(spec.EvidenceRecords)+1)
-		spec.EvidenceRecords = append(spec.EvidenceRecords, planning.InterfaceEvidence{ID: id, Fragment: fragment, Start: int32(start), End: int32(start + len(fragment))})
-		evidenceIndex[fragment] = id
+		id := "requirement-evidence-" + textSHA(key)[:24]
+		spec.EvidenceRecords = append(spec.EvidenceRecords, planning.InterfaceEvidence{ID: id, ScopeID: scopeID, Fragment: fragment, Start: int32(start), End: int32(start + len(fragment))})
+		evidenceIndex[key] = id
 		return id
 	}
 	for index, example := range parseAcceptanceExamples(origin.Subject) {
@@ -2939,34 +3423,34 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 		for _, v := range item.Inputs {
 			ids := []string{}
 			for _, fragment := range v.Evidence {
-				ids = append(ids, registerEvidence(fragment))
+				ids = append(ids, registerEvidence(fragment, item.ID))
 			}
 			surface.Inputs = append(surface.Inputs, planning.InterfaceInput{ID: v.ID, Name: v.Name, Transport: planning.InputTransport(v.Transport), Position: v.Position, Key: v.Key, Cardinality: planning.InputCardinality(v.Cardinality), Domain: planning.InputDomain(v.Domain), Constraints: v.Constraints, Literal: v.Literal, MissingPolicy: planning.BoundaryPolicy(v.MissingPolicy), MalformedPolicy: planning.BoundaryPolicy(v.MalformedPolicy), EvidenceIDs: ids})
 		}
 		for _, v := range item.Outputs {
 			ids := []string{}
 			for _, fragment := range v.Evidence {
-				ids = append(ids, registerEvidence(fragment))
+				ids = append(ids, registerEvidence(fragment, item.ID))
 			}
 			surface.Outputs = append(surface.Outputs, planning.InterfaceOutput{ID: v.ID, Channel: v.Channel, Domain: planning.InputDomain(v.Domain), Cardinality: planning.InputCardinality(v.Cardinality), Framing: v.Framing, Condition: v.Condition, AdditionalOutputPolicy: planning.BoundaryPolicy(v.AdditionalOutputPolicy), TerminatorPolicy: v.TerminatorPolicy, Constraints: v.Constraints, EvidenceIDs: ids})
 		}
 		for _, v := range item.Statuses {
 			ids := []string{}
 			for _, fragment := range v.Evidence {
-				ids = append(ids, registerEvidence(fragment))
+				ids = append(ids, registerEvidence(fragment, item.ID))
 			}
 			surface.Statuses = append(surface.Statuses, planning.InterfaceStatus{ID: v.ID, Condition: v.Condition, Policy: v.Policy, EvidenceIDs: ids})
 		}
 		for _, grammar := range item.Grammars {
 			grammarEvidence := []string{}
 			for _, fragment := range grammar.Evidence {
-				grammarEvidence = append(grammarEvidence, registerEvidence(fragment))
+				grammarEvidence = append(grammarEvidence, registerEvidence(fragment, item.ID))
 			}
 			converted := planning.InterfaceGrammar{ID: grammar.ID, Transport: planning.InputTransport(grammar.Transport), Framing: grammar.Framing, LineEndingPolicy: grammar.LineEndingPolicy, FinalTerminatorPolicy: grammar.FinalTerminatorPolicy, EvidenceIDs: grammarEvidence}
 			for _, segment := range grammar.Segments {
 				segmentEvidence := []string{}
 				for _, fragment := range segment.Evidence {
-					segmentEvidence = append(segmentEvidence, registerEvidence(fragment))
+					segmentEvidence = append(segmentEvidence, registerEvidence(fragment, item.ID))
 				}
 				packing := segment.Packing
 				if packing == "" {
@@ -2979,13 +3463,13 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 		for _, deferred := range item.DeferredSemantics {
 			ids := make([]string, 0, len(deferred.Evidence))
 			for _, fragment := range deferred.Evidence {
-				ids = append(ids, registerEvidence(fragment))
+				ids = append(ids, registerEvidence(fragment, item.ID))
 			}
 			authoritative := make([]string, 0, len(deferred.Evidence))
 			for _, fragment := range deferred.Evidence {
 				authoritative = append(authoritative, trimEvidenceQuotes(strings.TrimSpace(fragment)))
 			}
-			spec.DeferredSemantics = append(spec.DeferredSemantics, planning.InterfaceDeferredSemantic{ID: deferred.ID, Statement: strings.Join(authoritative, " "), EvidenceIDs: ids})
+			spec.DeferredSemantics = append(spec.DeferredSemantics, planning.InterfaceDeferredSemantic{ID: deferred.ID, ScopeID: item.ID, Statement: strings.Join(authoritative, " "), EvidenceIDs: ids})
 		}
 		spec.Surfaces = append(spec.Surfaces, surface)
 	}
@@ -2998,6 +3482,9 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 	result.Edges = append(result.Edges, planning.Edge{From: origin.ID, To: nodeID, Kind: planning.EdgeRefines}, planning.Edge{From: origin.ID, To: nodeID, Kind: planning.EdgeGroundedIn})
 	result.Obligations = append(result.Obligations, planning.Obligation{ID: obligationID, Claim: planning.ClaimInterface, Statement: subject, Authority: planning.AuthorityModel, SourceNodeID: nodeID, State: planning.ObligationActive})
 	result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: inputID, Kind: disposition, OutputObligationIDs: []string{obligationID}, Evidence: answer.Evidence})
+	for _, replacedID := range consumed[1:] {
+		result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: replacedID, Kind: planning.DispositionSuperseded, OutputObligationIDs: []string{obligationID}, Evidence: answer.Evidence})
+	}
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseInterface); err != nil {
 		return planning.Graph{}, err
 	}
@@ -3562,6 +4049,14 @@ func architectureProjection(frontier planning.Graph) (string, map[string]bool, e
 }
 
 func decodeArchitecturePhaseAnswer(raw string, allowed map[string]bool) (architecturePhaseAnswer, error) {
+	return decodeArchitecturePhaseAnswerWithCompleteness(raw, allowed, true)
+}
+
+func decodeArchitecturePhaseRepairDelta(raw string, allowed map[string]bool) (architecturePhaseAnswer, error) {
+	return decodeArchitecturePhaseAnswerWithCompleteness(raw, allowed, false)
+}
+
+func decodeArchitecturePhaseAnswerWithCompleteness(raw string, allowed map[string]bool, requireComplete bool) (architecturePhaseAnswer, error) {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var answer architecturePhaseAnswer
@@ -3584,8 +4079,17 @@ func decodeArchitecturePhaseAnswer(raw string, allowed map[string]bool) (archite
 			covered[relationID] = true
 		}
 	}
-	if len(covered) != len(allowed) {
-		return answer, errors.New("architecture components do not exactly partition semantic relations")
+	if requireComplete && len(covered) != len(allowed) {
+		missing := []string{}
+		for relationID := range allowed {
+			if !covered[relationID] {
+				missing = append(missing, fmt.Sprintf("%q", relationID))
+			}
+		}
+		slices.Sort(missing)
+		return answer, fmt.Errorf(
+			"architecture components do not exactly partition semantic relations; missing relation_ids: %s",
+			strings.Join(missing, ", "))
 	}
 	return answer, nil
 }
@@ -3661,6 +4165,11 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 		}
 	}
 	slices.SortFunc(spec.Components, func(a, b planning.ArchitectureComponent) int { return strings.Compare(a.ID, b.ID) })
+	if violations := architectureCoLocationViolations(relations, relationComponent); len(violations) > 0 {
+		return planning.ArchitectureSpecification{}, fmt.Errorf(
+			"architecture co-location violations; repair every listed violation in the same response: %s",
+			strings.Join(violations, "; "))
+	}
 	edges := map[string]bool{}
 	for _, relation := range relations {
 		if relation.Kind == "acceptance-oracle" {
@@ -3720,6 +4229,75 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 	return spec, nil
 }
 
+// architectureCoLocationViolations reports the complete deterministic set of
+// grouping constraints before deriving the quotient. Returning the first cut
+// made repairs alternate between one same-class edge and one acceptance-oracle
+// producer set even though both were visible in the same proposed partition.
+func architectureCoLocationViolations(
+	relations map[string]planning.SemanticRelation,
+	relationComponent map[string]string,
+) []string {
+	violations := map[string]bool{}
+	for _, relation := range relations {
+		if relation.Kind == "acceptance-oracle" {
+			components := map[string]bool{}
+			producers := []string{}
+			for _, dependencyID := range relation.RelationIDs {
+				dependency, ok := relations[dependencyID]
+				if !ok || dependency.Kind != "output-binding" {
+					continue
+				}
+				producers = append(producers, dependencyID)
+				components[relationComponent[dependencyID]] = true
+			}
+			if len(components) > 1 {
+				slices.Sort(producers)
+				quoted := make([]string, 0, len(producers))
+				for _, producer := range producers {
+					quoted = append(quoted, fmt.Sprintf("%q", producer))
+				}
+				violations[fmt.Sprintf(
+					"verification relation %q output producers %s must be co-located",
+					relation.ID, strings.Join(quoted, ", "))] = true
+			}
+			continue
+		}
+		for _, prerequisiteID := range relation.RelationIDs {
+			prerequisite, ok := relations[prerequisiteID]
+			if !ok || coordinatorArchitectureRelationClass(prerequisite.Kind) !=
+				coordinatorArchitectureRelationClass(relation.Kind) ||
+				relationComponent[prerequisiteID] == relationComponent[relation.ID] {
+				continue
+			}
+			left, right := prerequisiteID, relation.ID
+			if right < left {
+				left, right = right, left
+			}
+			violations[fmt.Sprintf(
+				"same-class relations %q and %q must be co-located", left, right)] = true
+		}
+	}
+	result := make([]string, 0, len(violations))
+	for violation := range violations {
+		result = append(result, violation)
+	}
+	slices.Sort(result)
+	return result
+}
+
+func coordinatorArchitectureRelationClass(kind string) string {
+	if slices.Contains([]string{"constraint", "feasibility", "objective"}, kind) {
+		return "domain"
+	}
+	if slices.Contains([]string{"coupled-record", "output-binding", "state-flow"}, kind) {
+		return "interaction"
+	}
+	if kind == "acceptance-oracle" {
+		return "verification"
+	}
+	return "unknown"
+}
+
 func architectureSpecificationCycle(dependencies []planning.ArchitectureDependency) bool {
 	adjacent := map[string][]string{}
 	for _, dependency := range dependencies {
@@ -3771,6 +4349,13 @@ func applyArchitecturePhaseRepair(frontier planning.Graph, answer architecturePh
 	if oldNodeID == "" {
 		return planning.Graph{}, errors.New("architecture repair has no accepted source")
 	}
+	var current []planning.ArchitectureComponent
+	for _, node := range frontier.Nodes {
+		if node.ID == oldNodeID && node.Architecture != nil {
+			current = node.Architecture.Components
+		}
+	}
+	answer.Components = mergeArchitectureRepairDelta(current, answer.Components)
 	spec, err := deriveArchitectureSpecification(frontier, answer)
 	if err != nil {
 		return planning.Graph{}, err
@@ -3935,7 +4520,7 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 		Effects:       append([]planning.SemanticEffect(nil), oldNode.Semantics.Effects...),
 		Invariants:    append([]planning.SemanticInvariant(nil), oldNode.Semantics.Invariants...),
 	}
-	for _, relation := range answer.Relations {
+	for _, relation := range mergeSemanticsRepairDelta(oldNode.Semantics.Relations, answer.Relations) {
 		sources := append([]string(nil), relation.SourceIDs...)
 		replacement.Semantics.Relations = append(replacement.Semantics.Relations,
 			planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
@@ -4066,32 +4651,31 @@ func supersedeInterfaceArtifact(graph planning.Graph, replacedBy string) (planni
 	}
 	graph.Nodes = nodes
 
-	// THE REFUSED OBLIGATION STAYS ACTIVE, AND IS CONSUMED INSTEAD.
+	// THE REFUSED OBLIGATION IS SUPERSEDED AND EXPLICITLY DISPOSITIONED.
 	//
-	// Superseding it here was the obvious move and it is refused by a rule one
-	// layer down: an accepted node may not consume an inactive obligation
-	// (graph.go), while validatePhaseConservation simultaneously requires every
-	// previously active obligation to be consumed exactly once. Doing both is
-	// impossible, and rung 151 hit each half in turn -- "dispositions prior
-	// obligation ... 0 times", then "consumes inactive obligation".
-	//
-	// Taken together the two rules say what a correction actually is:
-	// consumption IS the discharge. The corrected node takes the refused
-	// proposal's obligation as an input and produces a new one in its place;
-	// nothing needs to mark the old one superseded, because a consumed
-	// obligation is no longer outstanding. validateCorrectionInvalidation only
-	// governs obligations that DO move to superseded, so it stays satisfied by
-	// never entering that state.
+	// The accepted correction still consumes this prior obligation, satisfying
+	// phase conservation, but its disposition must be DispositionSuperseded.
+	// validateNodeObligationBindings deliberately permits that one disposition
+	// to consume an inactive obligation. Leaving the obligation active while
+	// invalidating its source made the whole proposed graph invalid before that
+	// exception could apply ("has no active source").
 	replaced := make([]string, 0, len(superseded))
-	for id := range superseded {
-		replaced = append(replaced, id)
+	obligations := make([]planning.Obligation, 0, len(graph.Obligations))
+	for _, obligation := range graph.Obligations {
+		if superseded[obligation.ID] {
+			obligation.State = planning.ObligationSuperseded
+			obligation.SupersededByID = replacedBy
+			replaced = append(replaced, obligation.ID)
+		}
+		obligations = append(obligations, obligation)
 	}
+	graph.Obligations = obligations
 	sort.Strings(replaced)
 	return graph, replaced
 }
 
-// blockedReviewProjection renders a blocked hostile review for the prompt that
-// must repair it: the verdict and its findings, and NOT the graph.
+// blockedReviewProjection renders only the confirmed blocking findings that
+// authorize a repair, and NOT the graph or the review's narrative report.
 //
 // It used to be json.Marshal of the whole BlockedPlanningRepair, whose first
 // field is the graph -- the same graph the phase runner is separately given
@@ -4120,16 +4704,16 @@ func blockedReviewProjection(repair storage.BlockedPlanningRepair) []byte {
 		Regression     string `json:"regression"`
 	}
 	projection := struct {
-		ReviewID string    `json:"review_id"`
-		Phase    string    `json:"phase"`
-		Subject  string    `json:"subject"`
-		Report   string    `json:"report"`
-		Findings []finding `json:"findings"`
+		ReviewID  string    `json:"review_id"`
+		Phase     string    `json:"phase"`
+		Subject   string    `json:"subject"`
+		Authority string    `json:"authority"`
+		Findings  []finding `json:"findings"`
 	}{
-		ReviewID: repair.ReviewID,
-		Phase:    string(repair.Phase),
-		Subject:  repair.Subject,
-		Report:   repair.Report,
+		ReviewID:  repair.ReviewID,
+		Phase:     string(repair.Phase),
+		Subject:   repair.Subject,
+		Authority: "Only the structured confirmed blocking findings below authorize repair changes. Preserve every other grounded contract; narrative and non-blocking observations are not repair instructions.",
 	}
 	for _, found := range repair.Findings {
 		projection.Findings = append(projection.Findings, finding{
@@ -4146,7 +4730,7 @@ func blockedReviewProjection(repair storage.BlockedPlanningRepair) []byte {
 		// The findings are the whole value here, so a failure to render them
 		// is worth saying rather than sending an empty object the model will
 		// read as "no findings".
-		return []byte(`{"report":"the blocked review could not be rendered"}`)
+		return []byte(`{"authority":"the confirmed blocking findings could not be rendered"}`)
 	}
 	return encoded
 }

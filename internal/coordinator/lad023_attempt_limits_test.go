@@ -27,8 +27,8 @@ func TestLAD023_OneAttemptLeavesRoomForConvergence(t *testing.T) {
 	convergingAllowance := settings.MaximumAttempts + settings.MaximumAttempts/2
 	needed := got.MaximumWallClock*time.Duration(convergingAllowance) +
 		finalisationReserve
-	if needed >= agentRunTimeout {
+	if needed >= defaultAgentRunTimeout {
 		t.Fatalf("the converging allowance consumes task deadline: %s >= %s",
-			needed, agentRunTimeout)
+			needed, defaultAgentRunTimeout)
 	}
 }

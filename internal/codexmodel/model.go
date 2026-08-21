@@ -218,16 +218,19 @@ func (model *Model) ObserveThink(
 			// An incomplete turn from a CLI that exited nonzero is the
 			// provider failing, not the model: a stream disconnect, a
 			// server-side "error occurred while processing your request", a
-			// killed subprocess. Typed as ErrTransport so the coordinator's
+			// killed subprocess. Transient failures are typed as ErrTransport so
+			// the coordinator's
 			// infrastructure path (refund, circuit, rung step-down) rules on
 			// it — untyped, it fell to the unrecognized-loop-error path,
 			// which charged an attempt per disconnect and had a bounded
 			// tolerance; rung 144's window 12 burned attempts on exactly
-			// this while OpenAI's stream flapped.
+			// this while OpenAI's stream flapped. Invalid structured-output
+			// requests are non-retryable: resending an identical rejected schema
+			// cannot succeed and must not create an attempt loop.
 			if failure != "" {
 				return agent.ModelTurn{}, fmt.Errorf(
 					"%w: Codex CLI ended before a completed structured turn: %v: %s",
-					providers.ErrTransport, runErr, failure)
+					codexFailureCause(failure), runErr, failure)
 			}
 			return agent.ModelTurn{}, fmt.Errorf(
 				"%w: Codex CLI ended before a completed structured turn: %v",
@@ -683,6 +686,15 @@ func failureFromJSONL(output []byte) string {
 		}
 	}
 	return ""
+}
+
+func codexFailureCause(message string) error {
+	normalized := strings.ToLower(strings.TrimSpace(message))
+	if strings.Contains(normalized, "invalid_request_error") ||
+		strings.Contains(normalized, "invalid_json_schema") {
+		return providers.ErrInvalidRequest
+	}
+	return providers.ErrTransport
 }
 
 func environmentWithoutAPIKeys(environment []string) []string {

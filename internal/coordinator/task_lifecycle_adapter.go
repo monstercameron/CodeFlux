@@ -41,6 +41,9 @@ type TaskLifecycleAdapter struct {
 	// it must stay non-blocking, matching the pump's buffer-of-one signal
 	// channel, so an approval is never delayed by it.
 	notifyDispatch func()
+	// agentRunTimeout bounds only the detached background agent. It defaults to
+	// the product limit and may be widened by an explicit paid-fixture option.
+	agentRunTimeout time.Duration
 }
 
 // TaskAgent performs the work one started task asks for.
@@ -181,7 +184,20 @@ func NewTaskLifecycleAdapter(
 			"a run launcher is required; without one, starting a task would record a run " +
 				"and execute nothing")
 	}
-	return &TaskLifecycleAdapter{preflight: preflight, store: store, launcher: launcher}, nil
+	return &TaskLifecycleAdapter{
+		preflight: preflight, store: store, launcher: launcher,
+		agentRunTimeout: defaultAgentRunTimeout,
+	}, nil
+}
+
+func (adapter *TaskLifecycleAdapter) setAgentRunTimeout(timeout time.Duration) error {
+	if timeout < 0 {
+		return errors.New("pipeline tuning run timeout must not be negative")
+	}
+	if timeout > 0 {
+		adapter.agentRunTimeout = timeout
+	}
+	return nil
 }
 
 // CreateTaskFromRequirement turns a submitted requirement into a forecasted
@@ -306,7 +322,7 @@ func (adapter *TaskLifecycleAdapter) StartPreparedTask(
 		agent, taskID, agentRun := adapter.agent, command.TaskID, runID
 		go func() {
 			runContext, cancel := context.WithTimeout(
-				context.Background(), agentRunTimeout)
+				context.Background(), adapter.agentRunTimeout)
 			defer cancel()
 			if err := agent.Run(runContext, taskID, agentRun); err != nil {
 				adapter.abandonRunThatCouldNotProceed(taskID, err)
@@ -351,8 +367,8 @@ func (adapter *TaskLifecycleAdapter) providerKeyForPolicy(
 	return key, nil
 }
 
-// agentRunTimeout bounds one run.
+// defaultAgentRunTimeout bounds one ordinary product run.
 //
 // It is generous because real work takes minutes, and bounded because a
 // goroutine with no deadline outlives the thing it was started for.
-const agentRunTimeout = 30 * time.Minute
+const defaultAgentRunTimeout = 30 * time.Minute
