@@ -50,8 +50,49 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-008
+Change-ID: CL-20260822-009
 Commit: pending
+Date: 2026-08-22
+Type: Land twenty-four schema migrations and their generated catalog ahead of
+  the repositories that read them
+Request-or-TODO: The August 2026 backlog -- MEM, PIPE-072, PIPE-084, PIPE-090,
+  PIPE-147/148 and AUDIT-019/022 among them
+Outcome: Migrations 000079 through 000102 and the regenerated
+  `migrations/catalog_gen.go` entry for each. In order: strict atom
+  implementations and lesson observations; planning gate annotations; worker
+  lease diagnostics; a widening of pipeline stage records for renumbering;
+  adversarial review findings; memory lesson arm pairs; run provider waits;
+  pipeline stage evidence level; gate failure obligations; run rung ladder
+  progressions; unit difficulty tier outcomes; the semantic unit graph;
+  provider invocation capabilities; pre-synthesis acceptance oracle baselines;
+  pipeline epoch kinds; semantic checkpoint frontiers; prompt audit boundaries;
+  planning frontier revision origins; planning response provenance; provider
+  recovery decisions; planning frontier records; worker tool execution
+  attributions; planning review graph consistency; and repair memory influence
+  links.
+Affected-behavior: A database migrated to this revision gains twenty-four
+  tables and their indices and writes nothing to them -- every repository that
+  reads or writes them lands in CL-20260822-010. `planning_gate_annotations`
+  (000080) is the table CL-20260822-001's host-correction annotations are
+  recorded in.
+Compatibility-or-migration: Forward-only, as every migration in this catalog
+  is. 000082 is the only one touching an existing table: it widens
+  `pipeline_stage_records` so the stage renumbering has room, and widening is
+  not a rewrite. The other twenty-three are pure additions, so a database at
+  000078 migrates without a table rebuild and nothing already stored is read
+  differently.
+Verification: `go run ./cmd/codeflux-dev lint` runs `checkMigrationNames` over
+  the directory and is clean: every file matches
+  `NNNNNN_lower_snake_case.sql`, no number is duplicated, and the sequence has
+  no gap. `catalog_gen.go` is generated output, not hand-edited. The full-schema
+  replay that actually applies all 102 in order is
+  `internal/storage/migrate_test.go`, which is behind the `integration` build
+  tag -- CL-20260822-003 is what makes CI compile and run it at all, and this
+  is the first migration batch that tag will cover.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-008
+Commit: ab3a0e1
 Date: 2026-08-22
 Type: Add the composer's explicit, attributable task overrides to the product
   API contract
