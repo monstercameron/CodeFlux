@@ -50,8 +50,44 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-003
+Change-ID: CL-20260822-004
 Commit: pending
+Date: 2026-08-22
+Type: Add a scheduled browser pass so the frontend rule that a change must be
+  driven in a real browser is enforced somewhere automatic
+Request-or-TODO: PIPE-147r
+Outcome: New workflow `.github/workflows/browser-pass.yml`, scheduled weekday
+  mornings at 05:00 UTC and manually dispatchable against any ref. It installs
+  the Playwright driver at the version read out of `go.mod` -- not restated in
+  the workflow, because a second copy of a version is a second thing to forget
+  -- installs Chromium, and runs the whole `internal/frontendtest` package with
+  `CODEFLUX_RUN_PRODUCTION_CONSOLE`, `CODEFLUX_RUN_MOUNTED_RENDER_ISOLATION`
+  and `CODEFLUX_CAPTURE_BROWSER_SCREENSHOTS` set. Every Playwright suite in the
+  repository is gated behind one of the first two variables and no runner set
+  either, so the suites skipped themselves in silence while the checks reported
+  green.
+Affected-behavior: The run refuses itself if it drove nothing: it greps its own
+  transcript for `--- SKIP` and fails, and fails again if
+  `TestTheProductionConsoleServesAndMounts` did not report a pass. It reads the
+  log the test step already wrote rather than re-running anything, because a
+  guard that doubles a minutes-long bill is a guard people delete. Screenshots
+  are uploaded as an artifact with 14-day retention and are the point of the
+  workflow, not a debugging leftover -- AGENTS.md rule 5 says a passing
+  assertion cannot establish UI quality. It is deliberately NOT on the merge
+  gate: the console suite builds the WebAssembly client, compiles and starts
+  the executable and drives Chromium, and putting that on every pull request
+  buys flake rather than confidence.
+Compatibility-or-migration: None. A new workflow; no existing job changes. It
+  runs the whole package rather than a name pattern, so a twelfth gated suite
+  is picked up without editing the workflow.
+Verification: Not exercisable locally -- it needs a GitHub runner with Chromium.
+  The first scheduled or dispatched run is its verification. The gate variable
+  names were read out of `internal/frontendtest` rather than recalled, and the
+  self-refusal step exists precisely because that correspondence can rot.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-003
+Commit: cc5fca6
 Date: 2026-08-22
 Type: Run the integration-tagged suite in CI for the first time, and correct
   the pre-commit hook's claim that no file carries the tag

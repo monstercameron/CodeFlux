@@ -1,0 +1,155 @@
+name: Browser pass
+
+# PIPE-147r. The repository's own rule is that a frontend change must be driven
+# through a real browser before it is reported as done (AGENTS.md, "Frontend
+# changes must be driven in a browser"). Until this workflow existed that rule
+# was enforced nowhere automatic: every Playwright suite is gated behind an
+# environment variable -- CODEFLUX_RUN_PRODUCTION_CONSOLE and
+# CODEFLUX_RUN_MOUNTED_RENDER_ISOLATION -- and no runner set either, so the
+# suites skipped themselves in silence and the checks reported green.
+#
+# It is scheduled and manually dispatchable rather than part of the merge gate,
+# deliberately. The console suite builds the WebAssembly client, compiles the
+# executable, starts it, and drives Chromium; that is minutes of work whose
+# failure modes include a slow headless renderer, which AGENTS.md rule 7 names
+# explicitly. Putting it on the critical path of every pull request would buy
+# flake, not confidence. Putting it nowhere bought silence, which is worse.
+#
+# THE UPLOADED SCREENSHOTS ARE THE POINT, not a debugging leftover.
+# AGENTS.md rule 5 says a passing assertion cannot establish UI quality and a
+# screenshot nobody opened is not evidence. So the run sets
+# CODEFLUX_CAPTURE_BROWSER_SCREENSHOTS, which writes one full-page image per
+# viewport even when everything passed, and uploads them. A green run here is
+# not the deliverable; the images a person then opens and judges are.
+
+on:
+  schedule:
+    # Early UTC on weekdays: after a day's merges have landed, before the next
+    # day's work starts from them.
+    - cron: "0 5 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or SHA to drive the browser against"
+        required: false
+        default: "dev"
+
+permissions:
+  contents: read
+
+concurrency:
+  # One browser pass at a time. They are long, and a superseded run's
+  # screenshots are of a tree nobody is looking at any more.
+  group: browser-pass-${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  ANTHROPIC_API_KEY: ""
+  CODEFLUX_LIVE_PROVIDER: ""
+  GOTOOLCHAIN: local
+  OPENAI_API_KEY: ""
+  # The three gates. Every Playwright suite in the repository reads one of
+  # these and skips itself when it is unset.
+  CODEFLUX_RUN_PRODUCTION_CONSOLE: "1"
+  CODEFLUX_RUN_MOUNTED_RENDER_ISOLATION: "1"
+  CODEFLUX_CAPTURE_BROWSER_SCREENSHOTS: "1"
+
+jobs:
+  browser:
+    name: Browser pass (Ubuntu 24.04 AMD64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out source without persisted credentials
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.5
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The driver version must match the module, or playwright-go refuses to
+      # start against it. It is read from go.mod rather than restated here,
+      # because a second copy of a version is a second thing to forget.
+      - name: Install the Playwright driver and Chromium
+        run: |
+          version="$(go list -m -f '{{.Version}}' github.com/mxschmitt/playwright-go)"
+          echo "playwright-go $version"
+          go run "github.com/mxschmitt/playwright-go/cmd/playwright@${version}" install --with-deps chromium
+
+      # The whole package, not a name pattern. Eleven suites across seven files
+      # read one of the two gates, and a pattern is a list that goes stale the
+      # first time somebody adds a twelfth. With both gates set, running the
+      # package runs them all.
+      - name: Drive every mounted browser suite
+        id: suites
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p .artifacts/browser
+          go test ./internal/frontendtest/ -count=1 -timeout=45m -v 2>&1 \
+            | tee .artifacts/browser/suite.log
+
+      # A skip is the exact failure this workflow exists to end: the suites
+      # were skipping themselves silently while the checks reported green. If a
+      # gate constant is renamed and the env block above is not updated, that
+      # is what happens again -- so the run reads its own transcript and
+      # refuses rather than passing with nothing driven.
+      #
+      # It reads the log the previous step already wrote instead of re-running
+      # anything: these suites cost minutes each, and a guard that doubles the
+      # bill is a guard people delete.
+      - name: Refuse a run that drove no browser
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if grep -q -- "--- SKIP" .artifacts/browser/suite.log; then
+            echo "A gated browser suite skipped itself; the environment gates set by this"
+            echo "workflow no longer match the constants in internal/frontendtest."
+            grep -- "--- SKIP" -A 2 .artifacts/browser/suite.log
+            exit 1
+          fi
+          if ! grep -q -- "--- PASS: TestTheProductionConsoleServesAndMounts" .artifacts/browser/suite.log; then
+            echo "The production console suite did not report a pass; nothing was driven end to end."
+            exit 1
+          fi
+
+      - name: Check artifact boundary
+        if: ${{ !cancelled() }}
+        run: go run ./cmd/codeflux-dev artifact-check
+
+      - name: Report what ran and what it left to look at
+        if: always()
+        run: |
+          {
+            echo "### Browser pass"
+            echo ""
+            echo "| Suite | Result |"
+            echo "| --- | --- |"
+            echo "| internal/frontendtest (all gated suites) | ${{ steps.suites.outcome }} |"
+            echo ""
+            echo "**A green run is not the verification.** Open the uploaded"
+            echo "screenshots and judge them against the six frontend rules in"
+            echo "AGENTS.md: legibility at rendered scale, overlap, clipping,"
+            echo "spacing, focus rings inside the viewport, reduced motion."
+            echo ""
+            echo "Images written:"
+            echo ""
+            find .artifacts -name '*.png' -print 2>/dev/null | sed 's/^/- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-pass-screenshots
+          path: .artifacts/**/*.png
+          # A run that produced no image is a run whose evidence nobody can
+          # judge, so it is reported rather than passed over quietly.
+          if-no-files-found: warn
+          retention-days: 14
