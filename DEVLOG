@@ -25,6 +25,74 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260822-002
+Date: 2026-08-22
+Status: Complete -- nine commits, eight extracted and one labelled checkpoint.
+Change-ID: CL-20260822-002 through CL-20260822-010
+Commit: None -- this entry records the split, and rides in the first of the
+  nine commits it plans.
+Request-or-TODO: Operator instruction 2026-08-22: commit the CodeFlux working
+  tree and update the change log. Asked how to shape it against AGENTS.md's
+  feature-atomic rule, the operator chose "split what splits cleanly, then one
+  checkpoint for the interleaved remainder".
+Goal: Get the 2026-08-21/22 tree committed without either of the two dishonest
+  options: collapsing 585 paths into one unlabelled commit, or inventing
+  eleven feature-atomic commits whose boundaries were guessed at and whose
+  intermediate revisions would not build.
+Assumptions: A commit is separable when its files are touched by exactly one
+  concern AND the packages it changes sit below everything else that changed,
+  so its own revision compiles. That is checkable from the import graph without
+  building each revision, and it is what selected the eight: `internal/domain`
+  imports no other internal package; `api/gen` imports only protobuf;
+  `migrations` is SQL plus a generated catalog; and four of the eight touch no
+  Go at all. Everything else fails the first half of the test: 150 tracked Go
+  files carry PIPE-147, PIPE-148 and PIPE-149 edits in the same hunks, and
+  splitting those would be guessing.
+Decisions: Order the eight by dependency so no commit references code that does
+  not exist yet -- documents, then CI, then domain, then the API contract, then
+  the schema, then the checkpoint. Put the architecture-map swap FIRST, ahead of
+  every Go commit: `checkGeneratedHeaders` reads each tracked file, the deleted
+  `docs/pipeline-architecture-map.html` is still tracked at HEAD, and until the
+  deletion is committed `codeflux-dev lint` dies on the missing file, which
+  would block the pre-commit hook on every Go commit behind it. That commit
+  stages no Go file, so the hook skips its Go gates and the ordering costs
+  nothing. Give each of the nine its own CHANGELOG entry, because the change
+  ledger is per-commit by construction. Do NOT give each its own DEVLOG entry:
+  the chronology of this work is already recorded in DL-20260821-002 through
+  DL-20260821-011 and DL-20260822-001, written while it happened, and minting
+  eight retroactive entries to satisfy the pairing rule would be fabricating a
+  record. This entry is the one piece of work actually done today, so the eight
+  extracted commits cite it, and the checkpoint cites it alongside the eleven
+  entries that describe what it carries.
+Files-or-schemas: No source changed for this entry. It plans, in order:
+  docs/pipeline-architecture-map.{html,md}; .github/workflows/dev-pass.yml with
+  .githooks/pre-commit; .github/workflows/browser-pass.yml; AGENTS.md;
+  docs/plan.md; internal/domain/; api/proto/ with api/gen/; migrations/; then
+  everything else.
+Validation: Before the first commit, on the whole tree: `go build ./...` clean,
+  `go vet ./...` clean, `go run ./cmd/codeflux-dev generate-check` clean,
+  `artifact-check` clean. `gofmt -l` names sixteen files and every one is the
+  CRLF artifact this checkout produces -- `gofmt file | tr -d '\r'` equals
+  `tr -d '\r' < file` for all sixteen, so none is really unformatted.
+  `codeflux-dev lint` failed before the first commit and passes after it, on
+  the tracked-but-deleted HTML map described above.
+Failures-or-discarded-approaches: A full eleven-way split along the DEVLOG
+  entries was considered and rejected: the tracked Go edits interleave the
+  three ticket families inside single hunks, so the boundaries would be
+  invented rather than found, and AGENTS.md prefers a compiling intermediate to
+  a tidy final state reached through broken ones. A single checkpoint for
+  everything was rejected because eight commits genuinely do separate and a
+  checkpoint should carry only what cannot be split.
+Known-limitations: The checkpoint is 545 paths and is not independently
+  reviewable; that is the cost the operator accepted, and CL-20260822-010 names
+  what is failing at that revision rather than implying green. The full
+  `internal/storage` and `internal/coordinator` suites were not re-run against
+  the merged tree before committing -- roughly 35 and 40 minutes respectively
+  -- so the merged state is verified at build, vet, lint and generate level
+  only. Nothing was pushed; the pre-push coverage gate has not run.
+Next-safe-step: Run `internal/storage` and `internal/coordinator` in full
+  against the committed tree, with `-timeout=45m`, before pushing `dev`.
+
 Dev-Log: DL-20260820-004
 Date: 2026-08-20
 Status: Canonical sequential repair manager complete and wired; ninth rebuilt rung 151 exposed pre-repair whole-interface retry churn, PIPE-146 repair in progress
