@@ -161,6 +161,17 @@ var taskTransitions = transitions(
 	[2]TaskState{TaskStateRecoveryRequired, TaskStateFailed},
 	[2]TaskState{TaskStateRecoveryRequired, TaskStateCancelled},
 	[2]TaskState{TaskStateRecoveryRequired, TaskStateRolledBack},
+	// R36-SPINE-009: recovery-required may reconcile directly into
+	// awaiting-review, but ONLY through the guarded reconciliation in
+	// internal/storage (ReconcileRecoveryRequiredToAwaitingReview), which
+	// requires an exact verified tree and the full hard-gate set before ever
+	// applying this structurally-legal transition. This table entry alone
+	// grants no authority -- it says the topology permits the move, exactly
+	// as TaskStateAwaitingAuthority -> TaskStateRunning is topologically
+	// legal but still gated by ValidateTaskTransition's Approval check below.
+	// The guard here is evidence-shaped rather than an ApprovalRequestState,
+	// so it lives in the caller (storage), not in ValidateTaskTransition.
+	[2]TaskState{TaskStateRecoveryRequired, TaskStateAwaitingReview},
 )
 
 // AllTaskStates returns the complete declared task-state set.
@@ -274,6 +285,13 @@ var runTransitions = transitions(
 	[2]RunState{RunStateRecoveryRequired, RunStatePaused},
 	[2]RunState{RunStateRecoveryRequired, RunStateFailed},
 	[2]RunState{RunStateRecoveryRequired, RunStateCancelled},
+	// R36-SPINE-009: mirrors RunStateValidating -> RunStateCompleted. A run
+	// whose own work was already fully validated before the crash that put
+	// it into recovery-required has nothing left for the run itself to do;
+	// only the task's human review remains. Gated the same way as the task
+	// transition above -- topologically legal here, actually granted only by
+	// the guarded storage reconciliation.
+	[2]RunState{RunStateRecoveryRequired, RunStateCompleted},
 )
 
 // AllRunStates returns the complete declared run-state set.

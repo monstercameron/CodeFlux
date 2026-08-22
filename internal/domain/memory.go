@@ -519,6 +519,32 @@ type RevisionBinding struct {
 	ExactRevision      string `json:"exact_revision"`
 	ValidFromRevision  string `json:"valid_from_revision"`
 	ValidUntilRevision string `json:"valid_until_revision"`
+	// ToolchainBindingHash and DependencyVersionHash are MEM-011's other two
+	// invalidation triggers, alongside ExactRevision (the revision trigger).
+	// Both are optional digests of whatever toolchain/dependency state the
+	// extracting caller observed -- this type does not define how that digest
+	// is computed, only that a caller who captured one carries it here so a
+	// later extraction observing a DIFFERENT digest at the SAME revision can
+	// still be told apart from a reconfirmation.
+	//
+	// No dedicated invalidation code exists for these two fields, deliberately:
+	// they are ordinary fields on a struct internal/storage's
+	// UpsertExtractedMemoryFact already hashes in full
+	// (canonicalMemoryArtifactContent marshals the whole MemoryArtifactContent,
+	// RevisionBinding included) and compares byte-for-byte against the live
+	// artifact sharing the same normalized identity. A changed
+	// ToolchainBindingHash or DependencyVersionHash changes ContentSHA256
+	// exactly the way a changed ExactRevision or a changed reviewed-command
+	// Argv already does, so it invalidates and re-mints through the SAME
+	// M21-048 path -- see TestChangedTestRunnerInvalidatesItsStoredCommand and
+	// its toolchain/dependency-binding counterparts.
+	//
+	// Empty means "not captured for this fact": a caller that never observed
+	// a toolchain or dependency binding leaves the field empty on every
+	// extraction, which compares equal to itself and therefore never
+	// triggers invalidation on its own -- silence is not a moving value.
+	ToolchainBindingHash  string `json:"toolchain_binding_hash,omitempty"`
+	DependencyVersionHash string `json:"dependency_version_hash,omitempty"`
 }
 
 // MaximumRevisionFieldBytes bounds every free-form revision-identifier
@@ -535,6 +561,18 @@ const MaximumRevisionFieldBytes = 512
 // Validate checks internal consistency of the known/unknown binding and
 // bounds every free-form string field at MaximumRevisionFieldBytes.
 func (value RevisionBinding) Validate() error {
+	// MEM-011: ToolchainBindingHash/DependencyVersionHash are bounded
+	// regardless of Known -- they name a toolchain or dependency observation,
+	// which is a different axis from whether the REVISION itself is known,
+	// so an unknown-revision binding may still legitimately carry one (a
+	// repository whose exact commit was never captured can still have had
+	// its toolchain observed).
+	switch {
+	case len(value.ToolchainBindingHash) > MaximumRevisionFieldBytes:
+		return valueError("memory.revision_binding.toolchain_binding_hash", "must not exceed 512 bytes")
+	case len(value.DependencyVersionHash) > MaximumRevisionFieldBytes:
+		return valueError("memory.revision_binding.dependency_version_hash", "must not exceed 512 bytes")
+	}
 	if !value.Known {
 		if strings.TrimSpace(value.UnknownReason) == "" {
 			return valueError("memory.revision_binding.unknown_reason", "must explain why the binding is unknown")
@@ -632,6 +670,16 @@ const (
 	RepositoryFactCategoryGeneratedFilePolicy    RepositoryFactCategory = "generated-file-policy"
 	RepositoryFactCategoryEnvironmentRequirement RepositoryFactCategory = "environment-requirement"
 	RepositoryFactCategoryFailureSignature       RepositoryFactCategory = "failure-signature"
+	// RepositoryFactCategoryRegressionOracle is MEM-010: the base-revision
+	// whole-suite result (build failed or not, and exactly which tests were
+	// failing) PIPE-136 captures once per revision, bound to that revision so
+	// the regression stage's oracle (internal/pipeline's
+	// JudgePreChangeSuiteUnchanged) is established once rather than
+	// recomputed per run. One identity slot per (repository, this category)
+	// -- see NormalizedMemoryFactIdentity below -- so a later revision's
+	// different result invalidates the prior one through the same M21-048
+	// mechanism a changed test runner already does.
+	RepositoryFactCategoryRegressionOracle RepositoryFactCategory = "regression-oracle"
 )
 
 // IsValid reports whether the fact category is declared.
@@ -644,7 +692,8 @@ func (value RepositoryFactCategory) IsValid() bool {
 		RepositoryFactCategoryDependency,
 		RepositoryFactCategoryGeneratedFilePolicy,
 		RepositoryFactCategoryEnvironmentRequirement,
-		RepositoryFactCategoryFailureSignature:
+		RepositoryFactCategoryFailureSignature,
+		RepositoryFactCategoryRegressionOracle:
 		return true
 	default:
 		return false

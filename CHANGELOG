@@ -50,8 +50,52 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-006
+Change-ID: CL-20260822-007
 Commit: pending
+Date: 2026-08-22
+Type: Land the leaf domain vocabulary the August backlog added, ahead of the
+  storage and coordinator code that consumes it
+Request-or-TODO: PIPE-072, PIPE-084, PIPE-090, PIPE-139cl, PIPE-139cm,
+  PIPE-144, MEM-010, MEM-011, R36-SPINE-010
+Outcome: `internal/domain` -- the one package in the tree that imports no other
+  internal package -- gains six typed vocabularies and four additive field or
+  constant extensions. EvidenceLevel (PIPE-144) distinguishes the four
+  guarantee provenances §10 already named, plus whether a level was recorded at
+  all, so a "satisfied" stage stops meaning four different things.
+  PipelineEpochKind (R36-SPINE-010) closes the vocabulary over the five
+  mechanisms that each mint their own epoch record. PromptBoundary and its
+  adversarial review (PIPE-139cl, PIPE-139cm) type Rung 33's prompt-audit lane
+  and its eight review axes. RunProviderWait (PIPE-072) overlays RunState with
+  a second small state machine for provider backpressure, rather than
+  rebuilding a `runs` table too many foreign keys point at.
+  RungLadderProgression (PIPE-084) and TierOutcome (PIPE-090) are the two
+  calibration rows the ladder needs to be judged against what runs actually
+  needed. RevisionBinding gains ToolchainBindingHash and DependencyVersionHash
+  (MEM-011) and RepositoryFactCategory gains `regression-oracle` (MEM-010).
+Affected-behavior: Nothing at this revision. Every change is additive -- new
+  files, new constants, two new struct fields with `omitempty` tags -- and no
+  existing signature, constant value or validation rule changed, so packages
+  compiled against the previous `internal/domain` still compile. The two new
+  RevisionBinding fields are bounded at MaximumRevisionFieldBytes regardless of
+  `Known`, because a toolchain observation is a different axis from whether the
+  revision itself is known.
+Compatibility-or-migration: The two new RevisionBinding fields are serialized
+  with `omitempty`, so an artifact that never captured them is byte-identical
+  to one written before they existed and does not invalidate itself. Their
+  invalidation path is the existing one: they are hashed into
+  ContentSHA256 by canonicalMemoryArtifactContent like every other field, so a
+  changed digest re-mints through M21-048 with no dedicated code.
+Verification: `go build ./internal/domain` and `go vet ./internal/domain`
+  clean. Their unit suites -- `evidence_level_test.go`,
+  `pipeline_epoch_kind_test.go`, `prompt_boundary_test.go`,
+  `run_provider_wait_test.go` -- land with the package. The consumers in
+  `internal/storage`, `internal/pipeline` and `internal/coordinator`, and the
+  migrations that persist these rows, land in CL-20260822-009 and
+  CL-20260822-010, so this revision compiles but exercises none of it.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-006
+Commit: e4ebace
 Date: 2026-08-22
 Type: Write the tier-to-rung seeding table into docs/plan.md so the rubric and
   the cost it selects cannot drift apart

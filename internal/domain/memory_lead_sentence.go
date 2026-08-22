@@ -61,6 +61,14 @@ func MemoryLeadSentence(content MemoryArtifactContent) string {
 	case content.ObservationHypothesis != nil:
 		return ensureSentence(content.ObservationHypothesis.Statement)
 
+	case content.MechanicalRule != nil:
+		// MEM-015: a mechanical rule is a prohibition (§31 Mechanical-Rule
+		// Governance -- "A mechanical rule is a prohibition and can block
+		// correct programs"), so it leads with "must" like a repository
+		// convention or an accepted regression case's expected outcome,
+		// never with "use": this is what it forbids, not a suggestion.
+		return mustPhrase(content.MechanicalRule.StatementRedacted)
+
 	default:
 		// A content value populating no payload is a malformed memory. The
 		// empty lead is how a caller detects that -- see Q3.

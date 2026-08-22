@@ -357,6 +357,34 @@ func (value AssuranceLevel) IsValid() bool {
 	}
 }
 
+// rank orders the four positive assurance levels from weakest to strongest,
+// matching the sequence M02-030 and this const block both declare them in:
+// runtime-only, contract-checked, model-verified, fully-evaluated. It backs
+// EvidenceLevel.AtLeast (PIPE-144), which §22's CI rule uses to decide
+// whether a stage's recorded evidence has dropped below a policy's required
+// floor.
+//
+// AssuranceLevelInvalidated is not a positive claim -- it is the record that
+// a claim once held and no longer does -- so it ranks below every
+// established level and satisfies no floor above it. The zero value and any
+// unrecognized level have no rank at all, reported by the second result.
+func (value AssuranceLevel) rank() (int, bool) {
+	switch value {
+	case AssuranceLevelInvalidated:
+		return 0, true
+	case AssuranceLevelRuntimeOnly:
+		return 1, true
+	case AssuranceLevelContractChecked:
+		return 2, true
+	case AssuranceLevelModelVerified:
+		return 3, true
+	case AssuranceLevelFullyEvaluated:
+		return 4, true
+	default:
+		return 0, false
+	}
+}
+
 // ValidationSeverity is independent from diagnostic log severity.
 type ValidationSeverity string
 
