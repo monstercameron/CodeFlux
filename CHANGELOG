@@ -50,8 +50,41 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-002
+Change-ID: CL-20260822-003
 Commit: pending
+Date: 2026-08-22
+Type: Run the integration-tagged suite in CI for the first time, and correct
+  the pre-commit hook's claim that no file carries the tag
+Request-or-TODO: PIPE-147q and PIPE-147t
+Outcome: The dev pass gains a `Run integration-tagged tests` step invoking
+  `go run ./cmd/codeflux-dev test-integration`, and reports its outcome in the
+  step summary beside the other checks. Nineteen test files carry
+  `//go:build integration` and until this step existed no workflow anywhere
+  compiled that tag, so the deepest migration, recovery and harness suites --
+  including the full-schema `internal/storage/migrate_test.go` -- were never
+  executed by CI. `test-fast` cannot cover them: the M22 gate meta-test
+  requires the default suite to stay a plain `./...`, which by construction
+  excludes every tagged file. The hook's comment block said the opposite --
+  that no file carried the tag and the separation was declared but not real --
+  and now says what is true.
+Affected-behavior: The dev-pass job's timeout rises from 40 to 60 minutes.
+  `test-integration` is `go test -tags=integration ./...` and the tag ADDS
+  files rather than selecting them, so the job now runs the default suite twice
+  plus the tagged files. That is the existing command's contract and this is
+  not the place to change it; the headroom is the honest cost of finally
+  compiling the tag. The new step runs as its own step rather than replacing
+  `test-fast`, so a tagged failure can be read separately. The pre-commit hook
+  itself is unchanged in behavior -- only its comment moved.
+Compatibility-or-migration: None. No new command, no new flag; the workflow
+  calls a subcommand that already existed.
+Verification: `go run ./cmd/codeflux-dev lint` clean. The workflow change is
+  not exercised locally -- it runs on GitHub, and the first dev-pass run after
+  this lands is its verification. The nineteen-file count was taken by grepping
+  `//go:build integration` across the tree.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-002
+Commit: b418b02
 Date: 2026-08-22
 Type: Replace the hand-maintained pipeline architecture map with the generated
   one and delete the tracked HTML it was written in

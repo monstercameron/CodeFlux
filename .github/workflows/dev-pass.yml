@@ -40,7 +40,13 @@ jobs:
   quick:
     name: Dev pass (Ubuntu 24.04 AMD64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Raised from 40 with the PIPE-147q step. `test-integration` is
+    # `go test -tags=integration ./...`, and the tag ADDS files rather than
+    # selecting them, so the job now runs the default suite twice plus the
+    # twenty tagged files. That is the existing command's contract and this is
+    # not the place to change it; the headroom is the honest cost of finally
+    # compiling the tag.
+    timeout-minutes: 60
     steps:
       - name: Check out source without persisted credentials
         uses: actions/checkout@v6
@@ -76,6 +82,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: go run ./cmd/codeflux-dev test-fast
 
+      # PIPE-147q. Twenty test files carry `//go:build integration`, and until
+      # this step existed no workflow ever compiled that tag -- so the deepest
+      # migration, recovery, and harness suites, including the full-schema
+      # internal/storage/migrate_test.go, were never executed by CI anywhere.
+      # test-fast above cannot cover them: the M22 gate meta-test requires the
+      # default suite to stay a plain `./...`, which by construction excludes
+      # every tagged file.
+      #
+      # It runs as its own step rather than replacing test-fast because the two
+      # answer different questions, and a tagged suite that only ever runs
+      # bundled into another one cannot be read separately when it fails.
+      - name: Run integration-tagged tests
+        id: integration
+        if: ${{ !cancelled() }}
+        run: go run ./cmd/codeflux-dev test-integration
+
       - name: Build
         id: build
         if: ${{ !cancelled() }}
@@ -98,6 +120,7 @@ jobs:
             echo "| Lint | ${{ steps.lint.outcome }} |"
             echo "| Generate check | ${{ steps.generate.outcome }} |"
             echo "| Unit tests | ${{ steps.tests.outcome }} |"
+            echo "| Integration-tagged tests | ${{ steps.integration.outcome }} |"
             echo "| Build | ${{ steps.build.outcome }} |"
             echo ""
             echo "The full seven-check matrix runs on the pull request into \`main\`."
