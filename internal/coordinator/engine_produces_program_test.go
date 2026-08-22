@@ -5817,6 +5817,35 @@ func validateRetainedLadderRoot(base, named string) (string, error) {
 // waits, which the rung's own deadline still contains.
 const ladderModelRequestTimeout = providers.DefaultRequestTimeout
 
+// ladderCodexRequestTimeout is the per-turn bound when the ladder runs on the
+// Codex login instead of the metered Responses API (PIPE-149u).
+//
+// The comment above explains why ninety seconds was the wrong bound for a
+// reasoning model: it was not a conservatively tighter limit, it was a
+// different experiment, and the client killed requests that were working.
+// codex-exec is that same mistake one transport over. Every turn spawns a
+// fresh `codex exec --ephemeral` process, and the measured turns on rung 151
+// run 60 to 116 seconds where the API transport runs 45 to 115 -- comparable
+// per call, but the big final hostile review is the one that does not fit.
+// Rung 151's 2026-08-22 pass 15 accepted ALL SIX cascade phases with zero
+// rejections and then lost the frontier to `codex model turn exceeded 5m0s:
+// context deadline exceeded` on that review, degrading to the requirement
+// planner with a complete plan already in hand.
+//
+// The cost of being wrong in this direction stays bounded and visible, exactly
+// as it is for the API bound: a transport that accepts the work and says
+// nothing costs one longer wait, which the rung's own deadline still contains.
+const ladderCodexRequestTimeout = 10 * time.Minute
+
+// ladderRequestTimeout picks the bound the configured transport can actually
+// meet, rather than judging one transport by the other's latency.
+func ladderRequestTimeout() time.Duration {
+	if usesCodexExecTransport() {
+		return ladderCodexRequestTimeout
+	}
+	return ladderModelRequestTimeout
+}
+
 func (run *ladder) models() func(string) (agentloop.FixedModel, error) {
 	return run.modelsWith(newDefaultAgentModelWithTimeoutAndAudit)
 }
@@ -5831,7 +5860,7 @@ func (run *ladder) modelsWith(
 	style := pipeline.DefaultSettings().CodeStyle
 	return func(named string) (agentloop.FixedModel, error) {
 		return build(
-			run.key, named, style, ladderModelRequestTimeout, run.promptAudit)
+			run.key, named, style, ladderRequestTimeout(), run.promptAudit)
 	}
 }
 
@@ -5849,7 +5878,7 @@ func TestLadderModelFactoryCarriesTheSharedPromptAuditBoundary(t *testing.T) {
 			t.Fatalf("ladder factory lost audit boundary: key=%q model=%q audit=%p",
 				key, named, got)
 		}
-		if timeout != ladderModelRequestTimeout || style == "" {
+		if timeout != ladderRequestTimeout() || style == "" {
 			t.Fatalf("ladder factory changed ordinary model settings: %s, %q",
 				timeout, style)
 		}

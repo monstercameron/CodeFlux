@@ -216,6 +216,26 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	verificationChecked, verificationHeld, verifiedAtoms, mutationFailed := reVerificationHeldThisAttempt(ctx, execution, scope)
 	decisions = admitReuseDecisions(decisions, verificationChecked, verificationHeld, verifiedAtoms)
 
+	// PIPE-056: record influence through the existing retrieval.RecordInfluence
+	// path for every decision above that has a corresponding registry
+	// admission -- accepted when reused, rejected when the registry held a
+	// candidate this run did not use. See pipe056_recall_influence.go.
+	execution.recordRecalledAtomInfluence(ctx, scope, wanted, decisions, registry)
+
+	// PIPE-050: a `reuse` decision must name the registered atom, its
+	// evidence, and its verified revision wherever the registry already has
+	// a row for the contract hash bindRecallDecisions matched. A registry
+	// row that matches but cannot itself supply all three refuses the whole
+	// stage rather than silently reporting a reuse decision it cannot
+	// substantiate; see bindRegistryEvidenceForReuse's own doc comment for
+	// why a *missing* registry row is not itself a refusal.
+	registryBackedReuse, registryEvidenceErr := bindRegistryEvidenceForReuse(decisions, registry)
+	if registryEvidenceErr != nil {
+		return broke(registryEvidenceErr.Error(), map[string]any{
+			"functions_needed": len(wanted),
+		}), registration
+	}
+
 	// PIPE-048/PIPE-049: this run's own produced work is registered now that
 	// it has been examined by every earlier stage, so a later run's recall
 	// has a populated registry — not merely stored source text — to search.
@@ -329,6 +349,7 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 		"atom_identity_detail":                 closure.Detail(),
 		"functions_needed":                     len(wanted),
 		"decisions":                            decisions,
+		"registry_backed_reuse":                registryBackedReuse,
 		"already_in_project":                   reused,
 		"artifacts_searched":                   prepared.artifacts,
 		"unparseable_artifacts":                prepared.unparseable,
@@ -500,9 +521,9 @@ func bindRecallDecisions(
 		}
 		sort.Strings(missing)
 		return nil, fmt.Errorf(
-			"recall is not binding: %d contract(s) needed, %d decision(s) "+
+			"%w: %d contract(s) needed, %d decision(s) "+
 				"recorded; missing a decision for %s",
-			len(wanted), len(decisions), strings.Join(missing, ", "))
+			ErrRecallNotBinding, len(wanted), len(decisions), strings.Join(missing, ", "))
 	}
 	return decisions, nil
 }

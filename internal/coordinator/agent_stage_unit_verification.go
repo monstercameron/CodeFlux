@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"codeflux.dev/codeflux/internal/providers"
 )
 
 // testsNaming maps each produced function to the tests that exercise it.
@@ -133,11 +135,26 @@ func verifyEachUnit(
 	worktree string,
 	units []producedFunction,
 ) []unitVerdict {
-	naming, err := testsNaming(worktree)
+	// PIPE-126: files is fetched here, rather than through testsNaming, so
+	// the same file list that discovered each unit's named tests also
+	// resolves the package scope those tests actually run in below.
+	// testsNamingInFiles only ever finds a test name by parsing one of
+	// these files, so every discovered test provably lives in one of their
+	// packages (see stage_test_selection.go's file doc comment) --
+	// narrowing runNamedTests to exactly those packages cannot drop a test
+	// this stage's own evidence depends on.
+	files, err := producedGoFiles(worktree)
 	if err != nil {
 		return nil
 	}
-	verdicts := make([]unitVerdict, 0, len(units))
+	naming, err := testsNamingInFiles(worktree, files)
+	if err != nil {
+		return nil
+	}
+	packages, _ := narrowTestSelection(worktree, files)
+
+	var verdicts []unitVerdict
+	var jobs []unitVerificationJob
 	for _, unit := range units {
 		// Only what the flow holds to account. A stub declared in a test file
 		// is the checking apparatus, not the program, and demanding a test for
@@ -160,25 +177,84 @@ func verifyEachUnit(
 			})
 			continue
 		}
-		passed, detail := runNamedTests(ctx, worktree, tests)
-		verdicts = append(verdicts, unitVerdict{
-			Name: unit.Name, Tests: tests, Passed: passed, Detail: detail,
-		})
+		jobs = append(jobs, unitVerificationJob{Name: unit.Name, Tests: tests})
 	}
+	// PIPE-062: every job below runs its own unit's named tests, read-only
+	// (runNamedTests never writes to worktree) and independent of every
+	// other job's outcome, so they fan out concurrently, bounded by
+	// unitVerificationParallelism (pipe062_platform_and_unit_fanout.go),
+	// instead of the one-`go test`-process-per-unit serial loop this used to
+	// be. Order does not matter here: summariseUnits' own evidence is a
+	// count plus a sorted "unproven" list, never a positional list.
+	verdicts = append(verdicts, verifyUnitJobsConcurrently(ctx, worktree, packages, jobs)...)
 	return verdicts
 }
 
+// unitVerificationJob is one unit's own named tests -- everything
+// runNamedTests needs beyond the worktree and package scope every job in one
+// verifyEachUnit call shares.
+type unitVerificationJob struct {
+	Name  string
+	Tests []string
+}
+
+// verifyUnitJobsConcurrently runs every job's runNamedTests call concurrently
+// through boundedFanOut, bounded by unitVerificationParallelism, falling back
+// to the original one-at-a-time evaluation only in the practically
+// unreachable case admission construction itself fails (see
+// newPlatformFanOutAdmission's identical documented fallback).
+func verifyUnitJobsConcurrently(
+	ctx context.Context, worktree string, packages []string, jobs []unitVerificationJob,
+) []unitVerdict {
+	if len(jobs) == 0 {
+		return nil
+	}
+	admission, admissionErr := providers.NewAdmissionController(unitVerificationParallelism)
+	if admissionErr != nil {
+		verdicts := make([]unitVerdict, 0, len(jobs))
+		for _, job := range jobs {
+			passed, detail := runNamedTests(ctx, worktree, job.Tests, packages)
+			verdicts = append(verdicts, unitVerdict{
+				Name: job.Name, Tests: job.Tests, Passed: passed, Detail: detail,
+			})
+		}
+		return verdicts
+	}
+	return boundedFanOut(ctx, jobs, admission,
+		func(evalCtx context.Context, job unitVerificationJob) unitVerdict {
+			passed, detail := runNamedTests(evalCtx, worktree, job.Tests, packages)
+			return unitVerdict{Name: job.Name, Tests: job.Tests, Passed: passed, Detail: detail}
+		},
+		func(job unitVerificationJob, acquireErr error) unitVerdict {
+			return unitVerdict{
+				Name: job.Name, Tests: job.Tests,
+				Detail: "verification could not be admitted: " + acquireErr.Error(),
+			}
+		})
+}
+
 // runNamedTests runs exactly the tests given and reports what happened.
+//
+// packages narrows the search from "./..." to exactly the packages
+// containing this run's own produced files (PIPE-126) when narrowTestSelection
+// could establish it; nil or empty falls back to the whole repository, which
+// is the only safe default when the caller could not prove every named
+// test's package.
 func runNamedTests(
 	ctx context.Context,
 	worktree string,
 	tests []string,
+	packages []string,
 ) (bool, string) {
 	// An anchored alternation, so a test named TestParse does not drag in
 	// TestParseRejectsGarbage and report its failure against the wrong unit.
 	pattern := "^(" + strings.Join(tests, "|") + ")$"
-	command := exec.CommandContext(ctx,
-		"go", "test", suiteTimeout, "-count=1", "-run", pattern, "./...")
+	scope := []string{"./..."}
+	if len(packages) > 0 {
+		scope = packages
+	}
+	arguments := append([]string{"test", suiteTimeout, "-count=1", "-run", pattern}, scope...)
+	command := exec.CommandContext(ctx, "go", arguments...)
 	command.Dir = worktree
 	output, err := command.CombinedOutput()
 	if err == nil {
@@ -280,11 +356,33 @@ func checkFunctionCoverage(
 	ctx context.Context, worktree string, attribution changeAttribution,
 ) stageOutcome {
 	profile := filepath.Join(worktree, ".codeflux-coverage.out")
-	command := exec.CommandContext(ctx,
-		"go", "test", suiteTimeout, "-count=1", "-coverprofile="+profile, "./...")
+	// PIPE-126: narrowed to exactly the changed files' own packages when
+	// attribution is established. What follows only ever reads coverage of
+	// attribution.Ranges -- files this run itself changed -- and `go
+	// test`'s own default -coverpkg is the package under test alone
+	// (`go help testflag`), so a package this run did not touch never
+	// contributed to that measurement whether or not it was in the
+	// invocation: narrowing costs nothing here. Attribution not
+	// established keeps "./...", unchanged, because wholeModuleFunctionCoverage
+	// below genuinely needs every function in the module, not only the
+	// changed ones (see its own doc comment, PIPE-115's fail-toward-inclusion rule).
+	scope := []string{"./..."}
+	narrowed := false
+	if attribution.Established {
+		if packages, ok := narrowTestSelection(worktree, attributionFiles(attribution)); ok {
+			scope = packages
+			narrowed = true
+		}
+	}
+	arguments := append([]string{"test", suiteTimeout, "-count=1", "-coverprofile=" + profile}, scope...)
+	command := exec.CommandContext(ctx, "go", arguments...)
 	command.Dir = worktree
 	if output, err := command.CombinedOutput(); err != nil {
-		return broke("coverage could not be measured because the suite did "+
+		suiteLabel := "suite"
+		if narrowed {
+			suiteLabel = "changed package(s)' tests"
+		}
+		return broke("coverage could not be measured because the "+suiteLabel+" did "+
 			"not pass: "+failingLineOf(string(output)), nil)
 	}
 
@@ -296,7 +394,20 @@ func checkFunctionCoverage(
 	if err != nil {
 		return broke("the coverage profile could not be read: "+err.Error(), nil)
 	}
-	blocks := parseCoverageProfile(string(content))
+	return evaluateCoverageProfileContent(worktree, attribution, string(content))
+}
+
+// evaluateCoverageProfileContent is checkFunctionCoverage's changed-line
+// verdict, factored out so it can be driven either by a profile this call
+// just generated (checkFunctionCoverage above) or by one a shared
+// instrumented suite run already produced (PIPE-060's
+// checkFunctionCoverageFromRun, pipe060_shared_instrumented_run.go) --
+// exactly the same logic either way, never a second copy that could drift
+// from this one.
+func evaluateCoverageProfileContent(
+	worktree string, attribution changeAttribution, profileContent string,
+) stageOutcome {
+	blocks := parseCoverageProfile(profileContent)
 
 	// A DISPROVED CLAIM FAILS BEFORE ANYTHING IS MEASURED. The marker asserts
 	// no test executes the code it describes; the profile just recorded a test
@@ -385,14 +496,24 @@ func wholeModuleFunctionCoverage(
 	report := exec.CommandContext(ctx, "go", "tool", "cover", "-func="+profile)
 	report.Dir = worktree
 	output, err := report.CombinedOutput()
-	if err != nil {
+	return evaluateWholeModuleCoverageReport(string(output), err != nil)
+}
+
+// evaluateWholeModuleCoverageReport is wholeModuleFunctionCoverage's parse of
+// an already-captured `go tool cover -func=...` report, factored out the same
+// way evaluateCoverageProfileContent is above: PIPE-060's
+// checkFunctionCoverageFromRun captures this report once, at instrumented-run
+// time, and hands its text here directly rather than re-running the command
+// or duplicating the parse.
+func evaluateWholeModuleCoverageReport(output string, commandFailed bool) stageOutcome {
+	if commandFailed {
 		return broke("the coverage profile could not be read: "+
-			failingLineOf(string(output)), nil)
+			failingLineOf(output), nil)
 	}
 	perFunction := map[string]any{}
 	var untouched []string
 	lowest := 100.0
-	for _, line := range strings.Split(string(output), "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 3 || !strings.HasSuffix(fields[len(fields)-1], "%") {
 			continue

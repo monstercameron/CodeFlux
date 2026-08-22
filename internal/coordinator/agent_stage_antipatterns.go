@@ -319,16 +319,23 @@ func findSwallowedErrors(
 	// the canonical listener-shutdown idiom (`if acceptErr != nil { return }`
 	// in a `go func()`), could neither return the error nor print it (the
 	// requirement forbade stderr), and burned rounds on an unfixable finding.
+	//
+	// The program entrypoint is the one void function the exemption does not
+	// cover: main's bare `return` IS exit zero, which is the swallowed error
+	// this detector exists to catch, not an idiom that cannot do better.
 	type functionRange struct {
 		start, end token.Pos
 		void       bool
+		entrypoint bool
 	}
 	var functionRanges []functionRange
 	ast.Inspect(tree, func(node ast.Node) bool {
 		var functionType *ast.FuncType
+		var entrypoint bool
 		switch typed := node.(type) {
 		case *ast.FuncDecl:
 			functionType = typed.Type
+			entrypoint = typed.Name != nil && typed.Name.Name == "main"
 		case *ast.FuncLit:
 			functionType = typed.Type
 		default:
@@ -338,12 +345,14 @@ func findSwallowedErrors(
 			start: node.Pos(), end: node.End(),
 			void: functionType.Results == nil ||
 				len(functionType.Results.List) == 0,
+			entrypoint: entrypoint,
 		})
 		return true
 	})
 	// Only the innermost enclosing function decides: a void closure inside
 	// an error-returning function still cannot return past its own boundary.
-	insideVoidFunction := func(position token.Pos) bool {
+	// A bare return inside the entrypoint never counts as exempt.
+	insideExemptVoidFunction := func(position token.Pos) bool {
 		found := false
 		var innermost functionRange
 		for _, candidate := range functionRanges {
@@ -354,7 +363,7 @@ func findSwallowedErrors(
 				found, innermost = true, candidate
 			}
 		}
-		return found && innermost.void
+		return found && innermost.void && !innermost.entrypoint
 	}
 	var found []antiPattern
 	ast.Inspect(tree, func(node ast.Node) bool {
@@ -369,7 +378,7 @@ func findSwallowedErrors(
 					Why: "the failure is detected and then discarded, which is " +
 						"worse than not checking: the code looks careful",
 				})
-			case isBareReturn(branch.Body.List) && !insideVoidFunction(branch.Pos()):
+			case isBareReturn(branch.Body.List) && !insideExemptVoidFunction(branch.Pos()):
 				location := at(branch)
 				found = append(found, antiPattern{
 					Where: location.Where, File: location.File, Line: location.Line,

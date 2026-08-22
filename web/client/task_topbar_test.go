@@ -55,3 +55,47 @@ func TestTaskControlsTopBarPreservesAuthoritativeKnownAndUnknownFacts(t *testing
 		}
 	}
 }
+
+// TestREPO041b_TaskTitleSurvivesTaskControlsResourceNotReady reproduces the
+// selection-lost-on-resize defect at the view-model level. A viewport change
+// does not touch the selected thread or its transcript, both of which are
+// read from their own resources, but it can leave `useSelectedTaskControls`'s
+// `fetch.UseResource` reporting not-ready for a render or two -- a refetch
+// mid-flight, or a loader call made while `projectionReady` had not yet
+// caught up. Before this fix, TaskTitle was written only inside the
+// `controls != nil` branch of the top bar composition, so any such render
+// reverted the header to the empty string -- which the shell renders as
+// "No task yet" -- even though a real thread stayed selected throughout and
+// the transcript kept rendering it. composeTaskTopBar must set TaskTitle from
+// the thread unconditionally so the header cannot desync from the resource
+// the transcript already trusts.
+func TestREPO041b_TaskTitleSurvivesTaskControlsResourceNotReady(t *testing.T) {
+	const threadTitle = "Fix the pricing snapshot regression"
+	ready := taskcontrols.Props{TaskState: domain.TaskStateRunning}
+
+	t.Run("controls ready", func(t *testing.T) {
+		got := composeTaskTopBar(frontendstate.TopBarView{}, threadTitle, &ready)
+		if got.TaskTitle != threadTitle {
+			t.Fatalf("TaskTitle = %q, want %q", got.TaskTitle, threadTitle)
+		}
+	})
+
+	t.Run("controls resource not ready mid-resize", func(t *testing.T) {
+		// This is the exact shape of a render caught between a resize-driven
+		// re-render and the task-controls resource resolving: the thread
+		// selection (and so the transcript) is fully populated, but the
+		// resource this render composed the rest of the top bar from has not
+		// answered yet, so the caller has nothing to pass but nil.
+		got := composeTaskTopBar(frontendstate.TopBarView{}, threadTitle, nil)
+		if got.TaskTitle != threadTitle {
+			t.Fatalf("TaskTitle = %q, want %q (selection and transcript were never lost)", got.TaskTitle, threadTitle)
+		}
+	})
+
+	t.Run("nothing selected still reads as no task yet", func(t *testing.T) {
+		got := composeTaskTopBar(frontendstate.TopBarView{}, "", nil)
+		if got.TaskTitle != "" {
+			t.Fatalf("TaskTitle = %q, want empty so the shell's fallback renders \"No task yet\"", got.TaskTitle)
+		}
+	})
+}

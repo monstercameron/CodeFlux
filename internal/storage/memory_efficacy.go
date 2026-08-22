@@ -182,6 +182,16 @@ const (
 )
 
 // MemoryEfficacyReading is one measured quantity with its uncertainty.
+// MemoryEfficacyReading is a REPORTED STATISTIC, not authoritative currency
+// (PIPE-148k).
+//
+// Its fields are float64 deliberately. The repository's no-float rule governs
+// money that is charged, reserved, or compared against a limit; exact money is
+// ExactMinorCost, an integer numerator over an integer denominator, and that is
+// what the budget ledger admits and refuses against.
+//
+// Nothing may charge, reserve, gate, or refuse against a value of this type.
+// A caller that wants to make a decision about money reads the budget ledger.
 type MemoryEfficacyReading struct {
 	// Scale decides which actionability rule applies.
 	Scale MemoryEfficacyScale
@@ -408,6 +418,34 @@ func MeasureMemoryEfficacyCohort(
 			attemptDeltas = append(attemptDeltas,
 				float64(pair.Exposed.AttemptsToAccept-pair.Clean.AttemptsToAccept))
 		}
+		// PIPE-148k. THE FLOAT BOUNDARY, DECIDED AND RECORDED.
+		//
+		// The repository forbids binary floating point for currency, and this
+		// is a mean of currency deltas held as float64. The decision is that it
+		// stays a float, and the reason is what the rule is actually for.
+		//
+		// The no-float rule protects money that is CHARGED, RESERVED, or
+		// COMPARED against a limit: those are decisions, and a decision made on
+		// a rounded number is a decision that can be wrong in someone's favour.
+		// Exact money lives in ExactMinorCost, is stored as an integer
+		// numerator over an integer denominator, and is what the budget ledger
+		// admits and refuses against.
+		//
+		// This value is none of those things. It is the arithmetic mean of a
+		// difference between two arms of an experiment, reported next to a 95%
+		// interval that is itself a float and is far wider than any rounding
+		// here. Converting the mean to exact integer arithmetic would move a
+		// rounding error of one part in 2^53 inside a number whose stated
+		// uncertainty is orders of magnitude larger -- precision theatre, and
+		// it would leave the interval, the yield, the block rate and the
+		// half-life as floats regardless, so the report would not become exact,
+		// only inconsistent.
+		//
+		// The boundary is therefore: MemoryEfficacyReading is a non-authoritative
+		// display value. Nothing may charge, reserve, gate, or refuse against it.
+		// That is not merely asserted here --
+		// TestPIPE148k_NoAuthoritativePathConsumesAnEfficacyReading walks the
+		// tree and fails if a budget or authority path starts reading one.
 		costDeltas = append(costDeltas,
 			float64(pair.Exposed.CostMicros-pair.Clean.CostMicros))
 	}

@@ -14,6 +14,7 @@ import (
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/codexmodel"
+	"codeflux.dev/codeflux/internal/discovery"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/events"
 	"codeflux.dev/codeflux/internal/executor"
@@ -51,6 +52,15 @@ type AgentExecution struct {
 	// coordinator was built without one, in which case a resumed run sees no
 	// memory -- exactly the behaviour that existed before.
 	retrieval *retrieval.Service
+	// managedWorkspaceRoot is the disposable root this coordinator owns
+	// (PIPE-147j). A run whose repository lives inside it is operating on the
+	// coordinator's own workspace and may deliver without a person; anything
+	// else is somebody's repository and never may.
+	//
+	// It is empty when the coordinator was constructed without one, and empty
+	// means user-owned: a coordinator that cannot say what it owns owns
+	// nothing, so automatic delivery is off rather than on by default.
+	managedWorkspaceRoot string
 	// settings are every choice the flow leaves to the person running it.
 	// They were constants scattered through this package, each a reasonable
 	// default and none of them visible; gathering them into one declared value
@@ -78,6 +88,14 @@ type AgentExecution struct {
 	// nil for ordinary product runs while the durable epoch integration remains
 	// incomplete; the paid rung fixture enables the explicit bridge.
 	planningRepairManager planningRepairProjectionManager
+	// mutationResultsStore backs PIPE-107's shared mutation result: the
+	// critic's blind-spot finder and the structural gate's atom-mutation
+	// stage both ask checkMutations the same question when they land on the
+	// identical tree, and this makes them share the one whole-suite
+	// execution that answers it rather than each paying for their own. Lazily
+	// created by mutationResults() in pipe107_shared_mutation_result.go, so a
+	// zero-value AgentExecution (most fixtures) never allocates it.
+	mutationResultsStore *sharedMutationResultStore
 }
 
 // WithSettings replaces every choice the flow leaves open.
@@ -362,41 +380,170 @@ func (execution *AgentExecution) Run(
 	if planningMemory.stopReason != "" {
 		execution.say(ctx, scope, events.KindMessageFinal, planningMemory.summary()+".")
 	}
+	// PIPE-147h. The attempt's rounds are partitioned before any of them is
+	// spent, so coding and verification own a reservation planning cannot
+	// reach. It is created here rather than inside the adaptive-planning branch
+	// because the evidence it carries is recorded for every run, including one
+	// that loads an already-compiled plan and does no planning at all -- a
+	// ledger that only exists when planning ran cannot show that planning was
+	// the reason coding never started.
+	attemptBudget := newAttemptBudgetLedger(maximumAdaptivePlanningPhases)
+	// PIPE-147f. The planning shape is chosen from the requirement before any
+	// of it runs, and the three numbers it was chosen from travel with the
+	// decision. It is computed unconditionally, including on a run that loads
+	// an already-compiled plan, so the report can always answer "which shape
+	// was this and why" rather than only when the fast path was taken.
+	planningProfile := selectPlanningProfile(
+		scope.requirement,
+		countRequirementSurfaces(scope.requirement),
+		countAcceptanceExamples(scope.requirement),
+	)
 	var compiledImplementation *storage.CompiledPlanningImplementation
+	// PIPE-149b: why the cascade stopped, when it stopped without producing a
+	// compiled plan. Empty means it either was never entered or completed.
+	// It is carried out of the loop rather than logged inside it because the
+	// planning stage's own evidence is where a reader looks to find out which
+	// planner produced the plan that reached coding.
+	cascadeDegradation := ""
 	if adaptivePlanningEnabled {
 		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
 		if compiled, loadErr := execution.repositories.LoadCompiledPlanningImplementation(ctx, graphID, taskID, runID, scope.revision); loadErr == nil {
 			compiledImplementation = &compiled
 			encoded, _ := json.Marshal(compiled.Plan)
 			preworkContext = append(preworkContext, agentContextItem("adaptive-planning/compiled-implementation.json", string(encoded)))
+		} else if planningProfile.FastPath && planningFastPathRoutingEnabled() {
+			// PIPE-147f. The threshold SELECTS; it does not merely observe.
+			//
+			// A requirement inside all three trivial bounds does not enter the
+			// six-phase cascade at all. Its planning is the requirement
+			// planner's -- instructions, clarification, and the acceptance
+			// oracle -- and it goes to coding from there.
+			//
+			// The compiled-plan load above still wins, so a resumed run that
+			// already has a reviewed plan uses it rather than re-planning more
+			// cheaply than it did the first time. Only a run with nothing to
+			// resume takes this branch.
+			//
+			// It is said out loud rather than inferred from a route name,
+			// because the difference between this and a hostile-reviewed
+			// adaptive plan is exactly what a reader of the run needs to know.
+			execution.say(ctx, scope, events.KindMessageFinal, planningProfile.Basis+
+				". The six-phase cascade is declined for this requirement; planning is "+
+				"the requirement planner's and is not hostile-reviewed.")
 		} else {
-			planningPhases := 0
+			// PIPE-147h. Every round through this loop is charged against
+			// planning's share of the attempt, and the share is a partition:
+			// what is left over belongs to coding and verification before
+			// planning starts, so planning cannot spend it however badly it is
+			// doing. The retained 2026-08-20 cascade ended "the run wrote no
+			// program" while still inside this loop, which is what an
+			// unpartitioned bound produces.
+			//
+			// Charging at the TOP also closes a hole the old counter had: the
+			// retry path below continued without incrementing anything, so a
+			// phase that failed and retried forever was bounded by nothing at
+			// all.
+			//
+			// PIPE-149c. Rounds are not the only thing planning can run out
+			// of. A round is one phase dispatch, and a high-effort phase plus
+			// its hostile review plus a repair epoch is minutes; the six-round
+			// floor is therefore satisfiable inside a budget that has already
+			// consumed the whole operational window an operator gave the run.
+			// The retained rung-151 passes are all of this shape -- stopped by
+			// a person at eight to fifteen minutes, still inside planning, with
+			// rounds to spare. A wall-clock partition alongside the round
+			// partition is the bound that actually matches the constraint.
+			planningDeadline := adaptivePlanningWallClockDeadline(time.Now())
+			// PIPE-149ab: the identical-rejection circuit breaker. The stage
+			// checks have had one for months ("the same check failed the same
+			// way 2 times in a row ... this is a ceiling rather than bad
+			// luck"); the planning retry loop did not, and the resumed rung-151
+			// run of 2026-08-22 spent SEVENTEEN paid verification-repair turns
+			// on the byte-identical rejection `verification repair added
+			// assertion "verify-module-path" outside scheduled authority`. An
+			// unchanged rejection is a diagnostic the model cannot act on, so
+			// after three in a row the cascade is abandoned to the degradation
+			// path instead of buying the same answer a fourth time. Attempt
+			// numbers are stripped before comparing, or no two reports would
+			// ever match.
+			lastRetryReason, identicalRetries := "", 0
 			for {
+				if admitted, diagnostic := attemptBudget.admitPlanningRound(); !admitted {
+					execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
+					// PIPE-147i: terminal for the adaptive movement, which is
+					// the fact the distribution needs. The run itself continues
+					// to the requirement planner.
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						"planning reached its share of the attempt", true)
+					break
+				}
+				// PIPE-149c: the wall-clock half of the same partition,
+				// checked immediately after the round charge so the round
+				// firewall stays the first thing every round does. A round
+				// charged and not spent is the honest accounting here: the
+				// cascade did reach for another phase and was refused.
+				if !planningDeadline.IsZero() && time.Now().After(planningDeadline) {
+					diagnostic := adaptivePlanningWallClockDiagnostic()
+					execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						diagnostic, true)
+					cascadeDegradation = diagnostic
+					break
+				}
 				report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
 					ctx, scope, runID, preworkContext)
 				var repairProgress *adaptivePlanningRepairProgressError
 				if errors.As(phaseErr, &repairProgress) {
 					execution.say(ctx, scope, events.KindMessageFinal, repairProgress.report)
-					planningPhases++
-					if planningPhases >= maximumAdaptivePlanningPhases {
-						phaseErr = fmt.Errorf("adaptive planning exceeded %d phase and repair rounds", maximumAdaptivePlanningPhases)
-					} else {
-						continue
-					}
+					continue
 				}
 				var retry *adaptivePlanningRetryError
 				if errors.As(phaseErr, &retry) {
 					execution.say(ctx, scope, events.KindMessageFinal, retry.report)
+					// PIPE-147i: non-terminal. A phase that dies ten times and
+					// converges is not the same fact as one that dies once and
+					// ends the run, and the two are counted separately.
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						retry.report, false)
+					if reason := digitFreePlanningRejection(retry.report); reason == lastRetryReason {
+						identicalRetries++
+					} else {
+						lastRetryReason, identicalRetries = reason, 1
+					}
+					if identicalRetries >= 3 {
+						diagnostic := fmt.Sprintf(
+							"Adaptive planning was rejected identically %d times in a row; "+
+								"an unchanged rejection is a diagnostic the model cannot act on, "+
+								"so the cascade is abandoned rather than retried a fourth time: %s",
+							identicalRetries, retry.report)
+						execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
+						execution.recordAttemptDeath(ctx, scope,
+							attemptBudget.planningSpent, "adaptive-planning", diagnostic, true)
+						cascadeDegradation = diagnostic
+						break
+					}
 					continue
 				}
 				var exhausted *adaptivePlanningRetryExhaustedError
 				if errors.As(phaseErr, &exhausted) {
 					execution.say(ctx, scope, events.KindMessageFinal, exhausted.report)
-					if pauseErr := execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
-						"Adaptive planning is durably paused because the bounded retry budget is exhausted. Resume only after operator direction; no hostile-review clearance is implied.", "", 0, ""); pauseErr != nil {
-						return pauseErr
-					}
-					return nil
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						exhausted.report, true)
+					// PIPE-149b. This used to pause the run and keep the
+					// worktree for a person, which means the run ends having
+					// written no program. That is the same trade PIPE-147h
+					// already decided the other way for the round cap: refusing
+					// to use a working planner turns a partial planning failure
+					// into a total run failure. A cascade that exhausted its
+					// bounded retries has failed at planning, not at delivery,
+					// and the requirement planner below is the path every rung
+					// through 143 was delivered on.
+					cascadeDegradation = exhausted.report
+					break
 				}
 				if phaseErr != nil {
 					// A DURABLE ENDING, NOT A BARE RETURN. Returning the error
@@ -415,15 +562,22 @@ func (execution *AgentExecution) Run(
 					// model failed: transport" for two consecutive rung-151
 					// deaths -- naming the bucket that every unrecognised error
 					// falls into and nothing about which socket closed.
+					//
+					// PIPE-149b: the ending is still durable and still names
+					// the cause, but it is no longer the end of the RUN. Every
+					// retained rung-151 pause of this shape -- a scope
+					// violation, an unimplemented repair path, a strict-schema
+					// refusal -- was a defect in the cascade, and pausing threw
+					// away a delivery reservation that had not been touched. The
+					// cascade is abandoned for this attempt and the requirement
+					// planner takes the task to coding.
 					cause := withUnderlyingCause(phaseErr)
 					execution.say(ctx, scope, events.KindMessageFinal,
 						"Adaptive planning stopped: "+cause)
-					if pauseErr := execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
-						"Adaptive planning stopped and the worktree is kept for a person: "+
-							cause, "", 0, ""); pauseErr != nil {
-						return phaseErr
-					}
-					return nil
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning", cause, true)
+					cascadeDegradation = "adaptive planning stopped: " + cause
+					break
 				}
 				execution.say(ctx, scope, events.KindMessageFinal, report)
 
@@ -456,15 +610,22 @@ func (execution *AgentExecution) Run(
 				cleared, reviewed, reviewErr := execution.reviewCurrentPlanningFrontier(
 					ctx, scope, runID)
 				if reviewErr != nil || !reviewed {
+					// PIPE-149b: an unavailable reviewer is a reason not to
+					// TRUST the cascade's frontier, not a reason to write no
+					// program. The frontier is abandoned rather than promoted
+					// -- an unreviewed adaptive plan never reaches coding --
+					// and the requirement planner supplies the plan instead, so
+					// the run's delivery reservation is spent on delivery.
+					unreviewed := "the planning frontier could not be independently reviewed, so it was abandoned unpromoted"
 					if reviewErr != nil {
-						execution.say(ctx, scope, events.KindMessageFinal,
-							"The planning frontier could not be independently "+
-								"reviewed, so it is left for a person: "+reviewErr.Error())
+						unreviewed += ": " + reviewErr.Error()
 					}
-					if pauseErr := execution.pauseForAdaptivePlanningReview(ctx, scope, taskID, runID); pauseErr != nil {
-						return pauseErr
-					}
-					return nil
+					execution.say(ctx, scope, events.KindMessageFinal, unreviewed)
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						unreviewed, true)
+					cascadeDegradation = unreviewed
+					break
 				}
 				if cleared {
 					// The final phase's clearance promotes the compiled plan, so
@@ -479,30 +640,21 @@ func (execution *AgentExecution) Run(
 						break
 					}
 				}
-				// A bound, because every other exit from this loop depends on
-				// the graph advancing and a cascade that stopped advancing would
-				// otherwise spin against a paid reviewer.
-				planningPhases++
-				if planningPhases > maximumAdaptivePlanningPhases {
-					// The SAME durable pause the phase-error path takes, not
-					// pauseForAdaptivePlanningReview. That one authorises a
-					// pause at an accepted, unreviewed frontier; a run that
-					// exhausted its phase budget is sitting at a BLOCKED one, so
-					// it refused, the error was returned, and the task ended
-					// recovery-required with "this run returned without
-					// recording an ending" -- true, and silent about the loop
-					// that caused it.
-					budget := fmt.Sprintf(
-						"Adaptive planning did not converge within its budget of "+
-							"%d phase(s), so the worktree is kept for a person.",
-						maximumAdaptivePlanningPhases)
-					execution.say(ctx, scope, events.KindMessageFinal, budget)
-					if pauseErr := execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
-						budget, "", 0, ""); pauseErr != nil {
-						return pauseErr
-					}
-					return nil
-				}
+				// The bound lives at the top of the loop now (PIPE-147h). It
+				// used to live here and it used to pause the run: a cascade
+				// that stopped advancing would otherwise spin against a paid
+				// reviewer, which is true, and pausing was the right answer
+				// while "out of planning budget" and "this loop is stuck" were
+				// the same event.
+				//
+				// The partition separates them. Reaching planning's share is
+				// not a stuck loop; it is planning having had its turn, with a
+				// reservation for coding and verification still untouched. The
+				// run continues to the requirement planner rather than keeping
+				// the worktree for a person, because refusing to use a working
+				// planner turns a partial planning failure into a total run
+				// failure -- and that total failure is the whole of what the
+				// retained August runs produced.
 			}
 		}
 	}
@@ -516,6 +668,58 @@ func (execution *AgentExecution) Run(
 		selectedPlanningRoute = planningRoute{Rung: "deterministic-compiled-handoff", ConfiguredRung: "deterministic-compiled-handoff", PolicyVersion: compiledImplementation.Plan.CompilePolicyID, Basis: "sealed-adaptive-planning-frontier", SemanticCompleteness: "typed-reviewed", TaskIntentConsistency: "reviewed", StructuralGrounding: "checked", Accepted: true}
 	} else {
 		steps, planningNote, selectedPlanningRoute = execution.planFromRequirement(ctx, scope.worktree, scope.requirement, preworkContext)
+		if cascadeDegradation != "" {
+			// PIPE-149b. Said in the same voice PIPE-147h uses for the round
+			// cap, and for the same reason: a weaker plan reported as a weaker
+			// plan is the whole difference between a firewall and a skipped
+			// gate. The run delivers, and the record says the delivery was
+			// planned by the requirement planner because the cascade failed.
+			//
+			// PIPE-149j: the abandonment must not also cost the run the
+			// cascade's FILE LAYOUT. When the retained frontier carries an
+			// accepted execution decomposition, its paths replace the
+			// requirement planner's two-file default — the layout is the one
+			// thing a structural check fails a degraded run on, and the one
+			// thing the coding loop can carry without any planning authority
+			// attached. Everything else about the degradation is unchanged.
+			layout := execution.recoverAbandonedCascadeLayout(ctx, scope, runID)
+			layoutOrigin := "recovered from the abandoned cascade's accepted execution decomposition"
+			if len(layout) == 0 {
+				// The cascade died before an execution decomposition existed
+				// (pass 23: interface repair). The requirement's own structure
+				// prose is the next-best authority on the layout — better than
+				// a hardcoded two-file default that fails a multi-package
+				// requirement before any generated line is judged.
+				layout = layoutFromRequirementStructure(scope.requirement)
+				layoutOrigin = "derived from the requirement's own package structure prose"
+			}
+			if len(layout) > 0 {
+				steps = agentPlanStepsForFiles(scope.worktree, scope.requirement, layout)
+				planningNote += fmt.Sprintf(" (file layout %s: %d file(s))",
+					layoutOrigin, len(layout))
+			}
+			planningNote += " (the six-phase cascade was abandoned unpromoted and " +
+				"this plan is the requirement planner's, not a hostile-reviewed " +
+				"adaptive frontier: " + cascadeDegradation + ")"
+			selectedPlanningRoute.Basis = "requirement-planner-after-cascade-degradation"
+			selectedPlanningRoute.SemanticCompleteness = "unknown-not-measured"
+			selectedPlanningRoute.TaskIntentConsistency = "unknown-not-measured"
+			execution.say(ctx, scope, events.KindMessageFinal, planningNote)
+		}
+		if attemptBudget.planningCapReached() {
+			// PIPE-147h. The plan reaching coding is the requirement planner's,
+			// not a reviewed adaptive plan, and the difference is stated rather
+			// than left for a reader to infer from a route name. A weaker plan
+			// reported as a weaker plan is the whole difference between a
+			// firewall and a skipped gate.
+			planningNote += " (adaptive planning reached its share of the attempt " +
+				"and this plan is the requirement planner's, not a hostile-reviewed " +
+				"adaptive frontier)"
+			selectedPlanningRoute.Basis = "requirement-planner-after-planning-cap"
+			selectedPlanningRoute.SemanticCompleteness = "unknown-not-measured"
+			selectedPlanningRoute.TaskIntentConsistency = "unknown-not-measured"
+			execution.say(ctx, scope, events.KindMessageFinal, planningNote)
+		}
 	}
 	steps = initialTaskPlanSteps(steps)
 	if !selectedPlanningRoute.Accepted {
@@ -545,6 +749,14 @@ func (execution *AgentExecution) Run(
 		"planning_usage":             selectedPlanningRoute.PlanningUsage,
 		"planning_accepted":          selectedPlanningRoute.Accepted,
 		"steps":                      len(steps),
+		// PIPE-147h: the partition and its consumption, with reserved-unspent
+		// kept separate from spent. Collapsed into one figure, a run that
+		// finished and a run whose coding never started read the same.
+		"attempt_round_budget": attemptBudget.evidence(),
+		// PIPE-147f: which planning shape this run took, and the three numbers
+		// that chose it. Present on both branches so a slow run can be asked
+		// why it took the full cascade.
+		"planning_profile_selection": planningProfile.provenance(),
 		"prework_reuse":              preflight.evidence(),
 		"verified_memory":            verifiedMemory.evidence(),
 		"preventive_lessons":         preventiveLessons.evidenceForSurface(memorySurfacePlanning, scope.requirement),
@@ -601,6 +813,37 @@ func (execution *AgentExecution) Run(
 	// operation named a step the stored plan had never heard of, and the store
 	// refused each of them.
 	steps = adoptDurablePlanSteps(steps, plan)
+	// R36-SPINE-008: the pre-synthesis acceptance-oracle baseline is captured
+	// and durably recorded here, immediately before materializePlannedLayout
+	// below makes this run's first change to the worktree -- the worktree is
+	// still exactly at scope.revision with nothing uncommitted on top of it,
+	// which is what CaptureBaseRevisionSuiteResult (PIPE-136) requires and
+	// checks for itself. Recovery reads this back through
+	// RecoveredPreSynthesisAcceptanceOracleSuite rather than re-deriving it
+	// from a compiled plan or a worktree a crash may have already moved past
+	// this revision.
+	//
+	// Best effort: a run's own regression oracle (PIPE-039) already falls
+	// back honestly to "nothing to compare against" when no baseline was
+	// recorded, so a capture failure here — a base revision that itself does
+	// not build, a worktree this check finds already dirty — is traced and
+	// the run continues rather than failing outright over an oracle a normal
+	// run does not strictly require to make progress.
+	if requirementAnalysis, analysisErr := storage.AnalyzeTaskRequirement(
+		scope.requirement,
+	); analysisErr == nil {
+		if requirementRevision, revisionErr := execution.ensureTaskRequirement(
+			ctx, scope, requirementAnalysis,
+		); revisionErr == nil {
+			if _, baselineErr := CaptureAndRecordPreSynthesisAcceptanceOracleBaseline(
+				ctx, execution.repositories, execution.mediatedVerificationStageRunner,
+				scope.worktree, scope.revision, taskID, runID, requirementRevision,
+			); baselineErr != nil {
+				tracef("baseline", "pre-synthesis acceptance-oracle baseline "+
+					"could not be captured: %v", baselineErr)
+			}
+		}
+	}
 	// The files this run writes, decided once.
 	//
 	// Every later attempt rebuilds its steps so the step kinds can follow the
@@ -1345,8 +1588,16 @@ func (execution *AgentExecution) Run(
 			// genuinely cannot reach the cases the gate names — nil and empty
 			// slices do not exist on a command line — so the gate was right
 			// each time and the run never once did the thing being asked.
-			context = append(context, agentContextItem(
-				"work-this-attempt-must-do", failure))
+			// MEM-017: labelled by evidence strength/kind rather than under
+			// the one shared "work-this-attempt-must-do" name every gate used
+			// to write under -- a compiler diagnostic, a missing test, an
+			// acceptance mismatch, and an adversarial finding are different
+			// facts and now carry different, gate-derived labels
+			// (RepairContextItemForGate, mem017_repair_evidence_classification.go).
+			// activeRepairGate is the gate the last sendBack actually fired
+			// for; empty on the first attempt, which RepairContextItemForGate
+			// classifies as RepairEvidenceUnclassified rather than guessing.
+			context = append(context, RepairContextItemForGate(activeRepairGate, failure))
 		}
 		attemptTreeBefore := producedTreeDigest(scope.worktree)
 		attemptOutcome, runErr := loop.Run(ctx, agentloop.LoopInput{
@@ -1851,11 +2102,25 @@ func (execution *AgentExecution) Run(
 		// risk-selected checks already do exactly that -- but it may not
 		// delete the critic outright the way this flag used to.
 		if !progress.lastAttempt() && !reviewed {
-			findings, reviewErr := execution.reviewAdversariallyForRisk(
+			// PIPE-094: the five static finders' return value is evidence, not
+			// the critic's judgement over it -- judgeAdversarialEvidence
+			// (pipe094_critic_evidence.go) is where §21's judgement actually
+			// happens, deciding what the finders raised is worth requiring of
+			// the next attempt versus merely seen. A demonstrated defect
+			// (a measured mutation survivor) is never demoted; a lone
+			// hygiene-only anti-pattern finding against routine-risk work,
+			// with nothing else corroborating it, is.
+			verdict, reviewErr := execution.reviewAdversariallyForRiskJudged(
 				ctx, scope.worktree, scope.riskLevel)
 			if reviewErr != nil {
-				findings = nil
+				verdict = adversarialVerdict{}
 			}
+			findings := verdict.Findings
+			// Seen, not silently dropped (plan.md §10 provenance): a finding
+			// the critic examined and declined to require is exactly what
+			// carriedAdvisories already exists to hold, distinct from one
+			// nothing ever raised at all.
+			carriedAdvisories = append(carriedAdvisories, verdict.Advisory...)
 			// The working set: what is still worth an attempt, bounded to a
 			// small related group, with the rest left open for the next
 			// round.
@@ -1881,6 +2146,18 @@ func (execution *AgentExecution) Run(
 			}
 			reviewLedger.record(selected)
 			findings = selected
+			// PIPE-098: persist this attempt's review findings and reconcile
+			// disposition against every earlier attempt's still-open findings,
+			// so the pipeline ledger and evidence bundle can say what the
+			// critic found and whether the next attempt fixed it, rather than
+			// that living for only as long as the prompt string below. Best
+			// effort: a durable-record failure must not stop the review it is
+			// recording from reaching the model.
+			if _, _, findingErr := ledger.recordAdversarialFindings(
+				ctx, findings,
+			); findingErr != nil {
+				tracef("review", "findings could not be persisted: %v", findingErr)
+			}
 			if len(findings) > 0 {
 				reviewRounds++
 				defects := 0
@@ -2151,6 +2428,44 @@ func (execution *AgentExecution) Run(
 		outcome.Kind = agentloop.OutcomeAwaitingDirection
 	}
 
+	// PIPE-050: recall runs ahead of the adversarial probe here, matching the
+	// declared flow order in internal/pipeline/stages.go (StageRecall = 6,
+	// StageAdversarial = 31) rather than the reverse order this call site used
+	// to run them in. This does not do the full ticket -- deriving contracts
+	// from the plan before the attempt loop starts is a larger restructuring
+	// of Run and examineStructure that stays open -- it only corrects the
+	// order between these two adjacent calls so a reader of the flow does not
+	// see recall reported after the stage the declared order puts it six
+	// stages ahead of.
+	if compiles {
+		recallStarted := time.Now()
+		recalled, registration := execution.recallKnownAtomsWithCandidates(
+			ctx, scope, scope.worktree, <-recallCandidates)
+		if recalled.Evidence == nil {
+			recalled.Evidence = map[string]any{}
+		}
+		recalled.Evidence["final_binding_elapsed_micros"] =
+			time.Since(recallStarted).Microseconds()
+		recalled.Evidence["prework_reuse"] = preflight.evidence()
+		recalled.Evidence["verified_memory"] = verifiedMemory.evidence()
+		recalled.Evidence["preventive_lessons"] = preventiveLessons.evidence()
+		// MEM-036: the regret distribution is the direct empirical answer to
+		// LAD-002 -- recall-miss says the search surface is the defect,
+		// registry-gap says capture is -- and until now it lived only in this
+		// per-run evidence blob, where no reader could aggregate it.
+		execution.recordReuseRegrets(ctx, scope, runID, recalled.Evidence)
+		ledger.decide(ctx, pipeline.StageRecall, recalled)
+		// Recorded through the ledger like every other stage. These two used to
+		// write their own rows directly and the ledger separately declared them
+		// not-implemented, so one run's records said both that registration had
+		// run and that no part of this build performs it.
+		ledger.decide(ctx, pipeline.StageAtomRegistration, registration.atom)
+		ledger.decide(ctx, pipeline.StageMoleculeRegistration, registration.molecule)
+	} else {
+		ledger.blocked(ctx, pipeline.StageRecall,
+			"nothing was produced, so nothing could have been reused instead")
+	}
+
 	// The program is run, not merely built. Every command the run produced is
 	// executed against input nobody intended, because a program is not correct
 	// because it handles the example — it is correct when it also refuses,
@@ -2187,34 +2502,6 @@ func (execution *AgentExecution) Run(
 		execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 			"Atom influence: %d explicit action(s) recorded, %d left retrieved-only.",
 			recorded, refused))
-	}
-	if compiles {
-		recallStarted := time.Now()
-		recalled, registration := execution.recallKnownAtomsWithCandidates(
-			ctx, scope, scope.worktree, <-recallCandidates)
-		if recalled.Evidence == nil {
-			recalled.Evidence = map[string]any{}
-		}
-		recalled.Evidence["final_binding_elapsed_micros"] =
-			time.Since(recallStarted).Microseconds()
-		recalled.Evidence["prework_reuse"] = preflight.evidence()
-		recalled.Evidence["verified_memory"] = verifiedMemory.evidence()
-		recalled.Evidence["preventive_lessons"] = preventiveLessons.evidence()
-		// MEM-036: the regret distribution is the direct empirical answer to
-		// LAD-002 -- recall-miss says the search surface is the defect,
-		// registry-gap says capture is -- and until now it lived only in this
-		// per-run evidence blob, where no reader could aggregate it.
-		execution.recordReuseRegrets(ctx, scope, runID, recalled.Evidence)
-		ledger.decide(ctx, pipeline.StageRecall, recalled)
-		// Recorded through the ledger like every other stage. These two used to
-		// write their own rows directly and the ledger separately declared them
-		// not-implemented, so one run's records said both that registration had
-		// run and that no part of this build performs it.
-		ledger.decide(ctx, pipeline.StageAtomRegistration, registration.atom)
-		ledger.decide(ctx, pipeline.StageMoleculeRegistration, registration.molecule)
-	} else {
-		ledger.blocked(ctx, pipeline.StageRecall,
-			"nothing was produced, so nothing could have been reused instead")
 	}
 
 	// The evidence is assembled last and always, because a reader deciding
@@ -2280,6 +2567,7 @@ func (execution *AgentExecution) Run(
 		}
 		acceptance, delivery := reviewableWorkDeliveryDecision(
 			compiledImplementation != nil, spend,
+			execution.deliveryWorkspaceOwnershipFor(ctx, scope),
 		)
 		ledger.record(ctx, pipeline.StageHumanAcceptance, acceptance.State,
 			acceptance.Detail, nil)
@@ -2316,8 +2604,24 @@ func (execution *AgentExecution) Run(
 	// all written and before close() sweeps the flow. Left to the sweep it would
 	// record not-implemented for itself, which is the one verdict it exists to
 	// make impossible to reach by accident (PIPE-042).
-	skipAudit := checkSkipAudit(
-		ctx, execution.repositories, scope.taskID, ledger.currentAttempt())
+	//
+	// PIPE-046a: audited under the same declared profile examineStructure
+	// already resolves its stage declines from (declaredRunProfileFor), rather
+	// than checkSkipAudit's own hardcoded pipeline.ProfileDefault. A stage the
+	// profile declined in advance now audits as declined-by-profile instead of
+	// being folded into unimplemented, consistent with what examineStructure
+	// actually did with it. declaredRunProfileFor stays gated behind
+	// planningFastPathRoutingEnabled (off by default): selectPlanningProfile's
+	// own selection is unconditional, so threading THAT directly here would
+	// silently reclassify every small-requirement fixture's recorded
+	// platform-matrix/etc. outcome the moment this landed, with no failing
+	// assertion to say so -- the same risk declaredRunProfileFor's doc comment
+	// already declined to take for examineStructure. With the toggle at its
+	// default this resolves to exactly pipeline.ProfileDefault, so this call's
+	// behavior is unchanged unless the toggle is set.
+	skipAudit := checkSkipAuditWithProfile(
+		ctx, execution.repositories, scope.taskID, ledger.currentAttempt(),
+		declaredRunProfileFor(scope))
 	ledger.decide(ctx, pipeline.StageSkipAudit,
 		validateSkipAuditApplicability(scope.worktree, skipAudit))
 
@@ -2663,23 +2967,45 @@ func (execution *AgentExecution) requirementOf(
 
 // agentPermissionPolicy is what a run is allowed to do.
 //
-// Writes inside the task's own worktree are automatic; a subprocess is not, and
-// only the project's own test command is named. Everything else reaches the
-// approval path rather than running.
+// Writes inside the task's own worktree are automatic; a subprocess is not.
+// PIPE-122: the approved command is discovered from the project's own build
+// tooling (internal/discovery.DiscoverGoCommands,
+// executor.ApprovedCommandPatternsFromDiscoveredGoCommands) rather than
+// assumed to always be `go test ./...` — a module that lives below the
+// worktree root, or one whose suite needs build tags to run anything at
+// all, previously had its actual command silently replaced by one that
+// exercised nothing.
+//
+// A worktree discovery cannot yet find a module in — most notably a brand
+// new project's worktree before its first `go.mod` is written — keeps the
+// previous hardcoded invocation as its fallback rather than approving no
+// command at all: that specific case is exactly first-write-of-a-Go-project,
+// which this run must still be able to test once it exists. A discovered
+// command that fails its own validation is treated the same way, so a
+// malformed candidate never silently ships as an approved pattern. Everything
+// else reaches the approval path rather than running.
 func agentPermissionPolicy(
 	taskID domain.TaskID,
 	worktree string,
 ) executor.PermissionPolicy {
+	approved := []executor.ActionPattern{{
+		TaskID: taskID, Tool: executor.ToolTest,
+		Arguments:        []string{"go", "test", "./..."},
+		WorkingDirectory: filepath.Clean(worktree),
+		Effects: []executor.SideEffect{
+			executor.EffectRepositoryRead, executor.EffectSubprocess,
+		},
+	}}
+	if discovered, discoverErr := discovery.DiscoverGoCommands(worktree); discoverErr == nil {
+		if patterns, patternErr := executor.ApprovedCommandPatternsFromDiscoveredGoCommands(
+			taskID, worktree, discovered,
+		); patternErr == nil && len(patterns) > 0 {
+			approved = patterns
+		}
+	}
 	return executor.PermissionPolicy{
 		TaskID: taskID, WorktreePath: worktree, TaskActive: true,
-		ApprovedCommands: []executor.ActionPattern{{
-			TaskID: taskID, Tool: executor.ToolTest,
-			Arguments:        []string{"go", "test", "./..."},
-			WorkingDirectory: filepath.Clean(worktree),
-			Effects: []executor.SideEffect{
-				executor.EffectRepositoryRead, executor.EffectSubprocess,
-			},
-		}},
+		ApprovedCommands: approved,
 	}
 }
 
@@ -2783,6 +3109,12 @@ func buildAgentExecution(
 		return nil, err
 	}
 	execution.escalate = buildNamed
+	// PIPE-147j. The coordinator's own disposable root, taken from the option
+	// that already declares it. A coordinator started without one owns nothing,
+	// and owning nothing means no run delivers itself -- which is the safe
+	// direction: the cost is that a ladder run waits for a person, and the cost
+	// of the other direction is somebody's repository handed over without them.
+	execution.managedWorkspaceRoot = options.WorktreeRoot
 	execution.pipelineTuningAutoApprove = options.PipelineTuningAutoApprove
 	if options.PipelineTuningTransactionalRepair {
 		execution.planningRepairManager = newTransactionalPlanningRepairManager(repositories)

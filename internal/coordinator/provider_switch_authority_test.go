@@ -38,52 +38,55 @@ func TestAUDIT019_ModelChangesAreNarratedAndApprovalGated(t *testing.T) {
 	}
 }
 
-// TestAUDIT019_ProviderSwitchValidationIsStillUnwired states the gap plainly
-// rather than leaving it to be rediscovered.
+// TestAUDIT019_ProviderRecoveryDecisionServiceCallsBothPreviouslyUnwiredSymbols
+// closes the half of AUDIT-019's finding that was about production callers.
 //
-// When ValidateProviderSwitch or ProviderRecoveryService gains a production
-// caller this test fails, which is the point: it is the reminder to close
-// AUDIT-019 rather than a rule against wiring them.
-func TestAUDIT019_ProviderSwitchValidationIsStillUnwired(t *testing.T) {
-	unwired := map[string]bool{
-		"ValidateProviderSwitch":     true,
-		"NewProviderRecoveryService": true,
+// The prior state of this test (before AUDIT-019's ProviderRecoveryDecisionService
+// existed) pinned that ValidateProviderSwitch and NewProviderRecoveryService
+// had zero production callers anywhere in internal/ or cmd/. That is no
+// longer true: provider_recovery_decision.go's ProviderRecoveryDecisionService
+// constructs a *ProviderRecoveryService (OfferRecovery) and calls
+// providers.ValidateProviderSwitch (SwitchProvider) as the gate before ever
+// persisting a switch decision. This test asserts that call site exists by
+// name, so a future refactor that quietly drops either call is caught here
+// rather than silently reopening the finding.
+func TestAUDIT019_ProviderRecoveryDecisionServiceCallsBothPreviouslyUnwiredSymbols(t *testing.T) {
+	source := readCoordinatorSource(t, "provider_recovery_decision.go")
+	if !strings.Contains(source, "NewProviderRecoveryService(store)") {
+		t.Error("ProviderRecoveryDecisionService no longer constructs a " +
+			"ProviderRecoveryService; OfferRecovery would have nothing to delegate to")
 	}
-	root := repositoryRootForCoordinatorTest(t)
-
-	for _, directory := range []string{"internal", "cmd"} {
-		_ = filepath.WalkDir(filepath.Join(root, directory),
-			func(path string, entry os.DirEntry, err error) error {
-				if err != nil || entry.IsDir() ||
-					!strings.HasSuffix(path, ".go") ||
-					strings.HasSuffix(path, "_test.go") {
-					return nil
-				}
-				content, readErr := os.ReadFile(path)
-				if readErr != nil {
-					return nil
-				}
-				body := string(content)
-				for symbol := range unwired {
-					// Skip the file that declares it.
-					if strings.Contains(body, "func "+symbol+"(") {
-						continue
-					}
-					if strings.Contains(body, symbol+"(") {
-						unwired[symbol] = false
-					}
-				}
-				return nil
-			})
+	if !strings.Contains(source, "providers.ValidateProviderSwitch(") {
+		t.Error("ProviderRecoveryDecisionService no longer calls " +
+			"ValidateProviderSwitch; a switch could be recorded without an authority gate")
 	}
+}
 
-	for symbol, stillUnwired := range unwired {
-		if !stillUnwired {
-			t.Errorf("%s now has a production caller. AUDIT-019 can be closed: "+
-				"confirm the from/to identities are persisted and the retry, "+
-				"resume, and explicit-switch commands are exposed, then delete "+
-				"this assertion.", symbol)
-		}
+// TestAUDIT019_LiveExhaustionPathDoesNotYetCallRecoveryDecisions states the
+// gap that remains, plainly, rather than leaving it to be rediscovered.
+//
+// ProviderRecoveryDecisionService (provider_recovery_decision.go) makes
+// retry, resume, and explicit-switch expressible and durably authority-bound,
+// but agent_execution.go's live attempt loop -- the code that actually
+// observes providers.ErrRetryBudgetExhausted during a run -- does not call
+// it. That file is reserved for a single wiring packet outside this one's
+// scope (see TODOS.md's fan-out rules); today it narrates the retry
+// exhaustion and moves on to the next attempt, exactly as
+// TestAUDIT019_ModelChangesAreNarratedAndApprovalGated above pins for the
+// escalation ladder. When this assertion starts failing, it means the live
+// loop has been wired to call OfferRecovery, and this comment (and AUDIT-019)
+// can be closed.
+func TestAUDIT019_LiveExhaustionPathDoesNotYetCallRecoveryDecisions(t *testing.T) {
+	source := readCoordinatorSource(t, "agent_execution.go")
+	if strings.Contains(source, "ProviderRecoveryDecisionService") ||
+		strings.Contains(source, ".OfferRecovery(") {
+		t.Error("agent_execution.go now references the recovery decision " +
+			"service. AUDIT-019's live-wiring gap is closed: update this test " +
+			"and the ticket rather than deleting the assertion.")
+	}
+	if !strings.Contains(source, "errors.Is(runErr, providers.ErrRetryBudgetExhausted)") {
+		t.Fatal("the retry-exhaustion absorption site has moved; " +
+			"re-check what the live loop actually does on exhaustion")
 	}
 }
 

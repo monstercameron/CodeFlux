@@ -154,11 +154,32 @@ func Compile(graph Graph, options CompileOptions) (CompiledPlan, error) {
 					if unresolved.Class == ResolutionBlockingAmbiguity || unresolved.Class == ResolutionRequiresUser {
 						return CompiledPlan{}, fmt.Errorf("compile planning graph: interface surface %q has blocking unresolved field %q", surface.ID, unresolved.Field)
 					}
-					if unresolved.Class == ResolutionImplementationChoice && !slices.ContainsFunc(graph.InterfaceResolutions, func(r InterfaceChoiceResolution) bool {
-						return r.UnresolvedID == unresolved.ID && r.ExecutionNodeID != "" && r.VerificationNodeID != "" && r.Decision != ""
-					}) {
-						return CompiledPlan{}, fmt.Errorf("compile planning graph: implementation choice %q has no owned verified resolution", unresolved.ID)
-					}
+					// PIPE-149n. An implementation choice with no recorded
+					// resolution no longer blocks compilation.
+					//
+					// The two classes above genuinely block: a blocking
+					// ambiguity changes what acceptance means, and
+					// requires-user needs authority nobody in the run has.
+					// `implementation-choice` is the opposite by its own
+					// definition -- the interface phase classifies an entry
+					// that way precisely when an implementation may choose
+					// freely without changing requested or accepted behaviour.
+					// Refusing to compile until every one of them carries an
+					// owned, verified, decided resolution demands ceremony for
+					// a decision that was declared free, and the cost grows
+					// with how thorough the interface phase was: rung 151's
+					// 2026-08-22 pass 7 produced fifty of them.
+					//
+					// This is the compiler half of the same demotion the
+					// execution phase received. Without it the refusal would
+					// only move: the phase would accept a partially resolved
+					// decomposition and compilation would reject it here, which
+					// is worse than refusing early because the run pays for the
+					// whole cascade first.
+					//
+					// A resolution that IS present is still fully checked, by
+					// the loop below and by validateInterfaceChoiceResolutions;
+					// nothing about a recorded decision is weakened.
 				}
 			}
 		}

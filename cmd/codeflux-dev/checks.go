@@ -126,7 +126,13 @@ func checkGeneratedHeaders(root string, tracked []string) error {
 			return err
 		}
 		firstLine, _, _ := bytes.Cut(content, []byte{'\n'})
-		hasGeneratedHeader := bytes.HasPrefix(firstLine, []byte("// Code generated ")) &&
+		// A generated artifact declares itself in the comment syntax of its own
+		// language. Markdown has only the HTML comment form, and PIPE-148n's
+		// architecture map uses it: requiring the Go form there would put the
+		// words "Code generated ... DO NOT EDIT." into the rendered document,
+		// which is how a marker ends up deleted by whoever reads it as a typo.
+		hasGeneratedHeader := (bytes.HasPrefix(firstLine, []byte("// Code generated ")) ||
+			bytes.HasPrefix(firstLine, []byte("<!-- Code generated "))) &&
 			bytes.Contains(firstLine, []byte(" DO NOT EDIT."))
 		hasGeneratedSuffix := strings.HasSuffix(base, ".pb.go") || strings.HasSuffix(base, "_gen.go")
 		if !hasGeneratedHeader && !hasGeneratedSuffix {
@@ -147,7 +153,8 @@ func isDeclaredGeneratedPath(path string) bool {
 		return true
 	}
 	switch path {
-	case "internal/buildinfo/versions_gen.go",
+	case "docs/pipeline-architecture-map.md",
+		"internal/buildinfo/versions_gen.go",
 		"internal/events/registry_gen.go",
 		"migrations/catalog_gen.go",
 		"web/assets/manifest_gen.go":

@@ -67,7 +67,7 @@ func startRequestedTask(
 	}
 	key := string(command.Key)
 
-	created, err := client.CreateTask(ctx, &codefluxv1.CreateTaskRequest{
+	createRequest := &codefluxv1.CreateTaskRequest{
 		Control:  &codefluxv1.MutationControl{IdempotencyKey: "create:" + key},
 		ThreadId: threadIdentity(command.ThreadID),
 		SourceMessageId: &codefluxv1.StableIdentity{
@@ -79,7 +79,35 @@ func startRequestedTask(
 		// The base revision, toolchain, validation profile, and baseline model
 		// are left unstated on purpose. They are facts about the coordinator's
 		// machine, and a browser supplying them would be guessing.
-	})
+	}
+	// AUDIT-022 (M17-081..M17-084). Each override is carried onto the wire
+	// only when the composer draft actually named one -- an unset override
+	// leaves the request field absent, never a zero value that would read on
+	// the server as an explicit but empty choice.
+	if policyOverride, ok := command.Draft.PolicyOverride(); ok {
+		preset := string(policyOverride)
+		createRequest.PolicyPreset = &preset
+	}
+	if budgetOverride, ok := command.Draft.BudgetOverride(); ok {
+		createRequest.HardBudgetOverride = &codefluxv1.Money{
+			CurrencyCode: string(budgetOverride.Currency), MinorUnits: budgetOverride.MinorUnits,
+			DecimalPlaces: 0,
+		}
+	}
+	if modelOverride, ok := command.Draft.ModelOverride(); ok {
+		createRequest.ModelOverride = &codefluxv1.ModelOverrideInput{
+			ProviderId: &codefluxv1.StableIdentity{
+				Kind:  codefluxv1.StableIdentityKind_STABLE_IDENTITY_KIND_PROVIDER,
+				Value: modelOverride.ProviderID().String(),
+			},
+			Model: modelOverride.Model(), Revision: modelOverride.Revision(),
+		}
+	}
+	if effortOverride, ok := command.Draft.EffortOverride(); ok {
+		effort := string(effortOverride)
+		createRequest.ReasoningEffortOverride = &effort
+	}
+	created, err := client.CreateTask(ctx, createRequest)
 	if err != nil {
 		return domain.TaskID{}, err
 	}

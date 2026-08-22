@@ -25,6 +25,14 @@ const (
 	// is weaker than a written example — it cannot say the refactor achieved
 	// anything — and it is the strongest claim available for a change whose
 	// whole point is that nothing observable moves.
+	//
+	// "Passing unchanged" is stated exactly, not assumed (PIPE-119): see
+	// JudgePreChangeSuiteUnchanged in pre_change_suite_oracle.go, which is
+	// the one function a refactor and a dependency change are both judged
+	// against. It compares a PreChangeSuiteResult captured at the base
+	// revision -- the seam PIPE-136 fills -- against one captured at the
+	// candidate revision, and refuses with a typed *SuiteBehaviourChangedError
+	// naming exactly what changed rather than reporting a bare pass/fail.
 	FormPreChangeSuite AcceptanceForm = "pre-change-suite"
 	// FormDocumentationExample is a Go Example function with an Output
 	// comment.

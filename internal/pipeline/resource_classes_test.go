@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"sort"
 	"strings"
 	"testing"
 )
@@ -34,24 +35,37 @@ func TestPIPE059_TheRealTableIsValid(t *testing.T) {
 	}
 }
 
-// TestPIPE059_ExactlyOneStageIsExclusiveMutating discriminates the one
-// classification this ticket cares most about getting right: checkMutations
-// is the sole checker in the flow that writes a produced source file in
-// place, so StageAtomMutation must be the sole exclusive-mutating entry.
+// TestPIPE059_ExclusiveMutatingStagesAreExactlyKnown discriminates the
+// classification PIPE-059 cares most about getting right: writing a produced
+// source file in place is rare and dangerous enough that every stage doing
+// it must be named here explicitly, not merely counted.
 //
-// This is not a tautology against the table's own data: it fails if a
-// second entry is marked exclusive-mutating, or if StageAtomMutation itself
-// is not.
-func TestPIPE059_ExactlyOneStageIsExclusiveMutating(t *testing.T) {
+// checkMutations (StageAtomMutation) was the sole such checker until
+// PIPE-028's checkMoleculeMutation, which plants a composition mutant the
+// same write-build-test-restore way over a disjoint candidate set (see
+// StageMoleculeMutation's own doc comment in stages.go). This is not a
+// tautology against the table's own data: it fails if a third entry is
+// marked exclusive-mutating with nobody having updated this list, or if
+// either named stage is missing or not marked exclusive.
+func TestPIPE059_ExclusiveMutatingStagesAreExactlyKnown(t *testing.T) {
 	var exclusive []Number
 	for _, entry := range ResourceClasses {
 		if entry.Class.Exclusive() {
 			exclusive = append(exclusive, entry.Stage)
 		}
 	}
-	if len(exclusive) != 1 || exclusive[0] != StageAtomMutation {
-		t.Fatalf("exclusive-mutating stages = %v, want exactly [%d] "+
-			"(atom-mutation)", exclusive, StageAtomMutation)
+	sort.Slice(exclusive, func(first, second int) bool {
+		return exclusive[first] < exclusive[second]
+	})
+	want := []Number{StageAtomMutation, StageMoleculeMutation}
+	sort.Slice(want, func(first, second int) bool { return want[first] < want[second] })
+	if len(exclusive) != len(want) {
+		t.Fatalf("exclusive-mutating stages = %v, want exactly %v", exclusive, want)
+	}
+	for index, stage := range want {
+		if exclusive[index] != stage {
+			t.Fatalf("exclusive-mutating stages = %v, want exactly %v", exclusive, want)
+		}
 	}
 }
 

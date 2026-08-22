@@ -39,6 +39,25 @@ type CreateTaskCommand struct {
 	AffectedPackages         []string
 	AffectedSymbols          []string
 	IdempotencyKey           string
+
+	// AUDIT-022 (M17-081..M17-084). Explicit, attributable overrides a
+	// person chose in the composer before this task existed. nil/empty
+	// means no override was requested; a default is never substituted here
+	// in its place.
+	PolicyPreset            *string
+	HardBudgetOverride      *domain.Money
+	ModelOverride           *CreateTaskModelOverride
+	ReasoningEffortOverride *string
+}
+
+// CreateTaskModelOverride is the model choice a person can express without
+// knowing adapter-internal facts: which provider, which model, which
+// revision. See coordinator.ComposerModelOverride for how it is resolved
+// into the full policy override identity.
+type CreateTaskModelOverride struct {
+	ProviderID domain.ProviderID
+	Model      string
+	Revision   string
 }
 
 // CreatedTaskView is the created task plus the immutable policy, forecast,
@@ -159,6 +178,51 @@ func (service *TaskService) CreateTask(
 			return nil, err
 		}
 		command.RequestMessageID = &parsed
+	}
+	// AUDIT-022 (M17-081..M17-084). Every override stays presence-distinguished
+	// through this parse: an absent proto field leaves the command field nil,
+	// never a zero value that would read as a chosen override of "".
+	if request.PolicyPreset != nil {
+		preset := request.GetPolicyPreset()
+		command.PolicyPreset = &preset
+	}
+	if hardBudget := request.GetHardBudgetOverride(); hardBudget != nil {
+		if err := validateMoney(hardBudget, "hard_budget_override"); err != nil {
+			return nil, err
+		}
+		if hardBudget.GetDecimalPlaces() != 0 {
+			return nil, &RequestValidationError{
+				Field:  "hard_budget_override.decimal_places",
+				Reason: "must be zero because task budgets use exact currency minor units",
+			}
+		}
+		currency, err := domain.ParseCurrencyCode(hardBudget.GetCurrencyCode())
+		if err != nil {
+			return nil, &RequestValidationError{Field: "hard_budget_override.currency_code", Reason: "is invalid"}
+		}
+		money, err := domain.NewMoney(currency, hardBudget.GetMinorUnits())
+		if err != nil {
+			return nil, &RequestValidationError{Field: "hard_budget_override", Reason: "is invalid"}
+		}
+		command.HardBudgetOverride = &money
+	}
+	if modelOverride := request.GetModelOverride(); modelOverride != nil {
+		providerID, err := ProviderIDFromProto(modelOverride.GetProviderId())
+		if err != nil {
+			return nil, err
+		}
+		if modelOverride.GetModel() == "" || modelOverride.GetRevision() == "" {
+			return nil, &RequestValidationError{
+				Field: "model_override", Reason: "model and revision are required",
+			}
+		}
+		command.ModelOverride = &CreateTaskModelOverride{
+			ProviderID: providerID, Model: modelOverride.GetModel(), Revision: modelOverride.GetRevision(),
+		}
+	}
+	if request.ReasoningEffortOverride != nil {
+		effort := request.GetReasoningEffortOverride()
+		command.ReasoningEffortOverride = &effort
 	}
 	view, err := service.lifecycle.CreateTaskFromRequirement(ctx, command)
 	if err != nil {

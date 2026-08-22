@@ -16,6 +16,14 @@ const (
 	frontendURLEnvironment        = "CODEFLUX_FRONTEND_URL"
 	chromiumExecutableEnvironment = "CODEFLUX_CHROMIUM_EXECUTABLE"
 	playwrightDriverEnvironment   = "PLAYWRIGHT_DRIVER_PATH"
+
+	// captureScreenshotsEnvironment opts into a screenshot per viewport even
+	// on a passing run (PIPE-147r).
+	//
+	// The scheduled browser workflow sets it, because a run that uploads
+	// nothing leaves nobody anything to judge against AGENTS.md rule 5. A
+	// local invocation stays failure-only.
+	captureScreenshotsEnvironment = "CODEFLUX_CAPTURE_BROWSER_SCREENSHOTS"
 )
 
 var runFrontendSuite = frontendtest.Run
@@ -55,6 +63,8 @@ func runBrowserTests(
 		DriverDirectory: os.Getenv(playwrightDriverEnvironment),
 		ExecutablePath:  os.Getenv(chromiumExecutableEnvironment),
 		Timeout:         10 * time.Second,
+
+		CaptureEveryViewport: os.Getenv(captureScreenshotsEnvironment) != "",
 	})
 	if invocation.JSON {
 		if err := json.NewEncoder(stdout).Encode(result); err != nil {
@@ -85,6 +95,14 @@ func runBrowserTests(
 			len(result.Checks),
 			result.BaseURL,
 		)
+		// Name the images. AGENTS.md rule 5 is that a screenshot nobody opened
+		// is not evidence, and a screenshot nobody was told about cannot be
+		// opened. On a failing run reportBrowserFailures already names them
+		// per check; this is the passing case, which is the one the scheduled
+		// browser workflow exists to produce.
+		for _, screenshot := range result.Screenshots {
+			fmt.Fprintf(stdout, "codeflux-dev test-browser: screenshot %s\n", screenshot)
+		}
 	}
 	return exitSuccess
 }

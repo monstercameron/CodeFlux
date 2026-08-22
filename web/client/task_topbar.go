@@ -9,6 +9,31 @@ import (
 	"codeflux.dev/codeflux/web/frontend/taskcontrols"
 )
 
+// composeTaskTopBar builds one render's top bar task presentation.
+//
+// TaskTitle is set from the selected thread directly and unconditionally,
+// never gated behind the authoritative task-controls resource. It used to be
+// set only inside the `controls != nil` branch below, which reproduced
+// REPO-041b: `useSelectedTaskControls` is its own `fetch.UseResource`, keyed
+// on a dependency string that includes the live session connection state and
+// the task projection's revision counters; whenever a re-render made that
+// resource report not-ready for even one pass (a refetch that had not
+// resolved yet, or one whose loader briefly rejected on a stale
+// `projectionReady`), `controls` was nil for that pass and the whole
+// `TopBarChanged` reduce — including TaskTitle — was skipped outright. The
+// selected thread and its transcript follow their own, independent resource
+// and stayed populated throughout, so the header alone reverted to
+// `fallback(TaskTitle, "No task yet")` while the conversation kept
+// rendering. `threadTitle` is empty only for the zero-value Thread (nothing
+// selected), which is the one case "No task yet" is actually correct.
+func composeTaskTopBar(current frontendstate.TopBarView, threadTitle string, controls *taskcontrols.Props) frontendstate.TopBarView {
+	current.TaskTitle = threadTitle
+	if controls != nil {
+		current = taskControlsTopBar(current, *controls)
+	}
+	return current
+}
+
 func taskControlsTopBar(current frontendstate.TopBarView, controls taskcontrols.Props) frontendstate.TopBarView {
 	current.TaskSummary = controls.TaskSummary
 	current.TaskState = string(controls.TaskState)

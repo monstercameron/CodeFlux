@@ -1060,8 +1060,38 @@ func (repositories *Repositories) AcceptPlanningPhase(
 	graph planning.Graph,
 	compileOptions *planning.CompileOptions,
 ) error {
+	return repositories.AcceptPlanningPhaseWithAnnotations(
+		ctx, turnID, expectedRevision, graph, compileOptions, nil,
+	)
+}
+
+// AcceptPlanningPhaseWithAnnotations accepts a phase and, in the same
+// transaction, retains the gate annotations that admitting the candidate
+// produced (PIPE-147b).
+//
+// It is a separate entry point rather than a sixth parameter on
+// AcceptPlanningPhase because exactly one of the twelve acceptance sites
+// produces annotations, and widening the shared signature would put an
+// always-nil argument at the other eleven.
+//
+// The atomicity is the point. Writing the annotations after acceptance would
+// admit a crash window in which an accepted revision exists with no record of
+// what the host changed to accept it -- which is indistinguishable from a
+// candidate that needed no correction, and is exactly the silence these records
+// exist to prevent.
+func (repositories *Repositories) AcceptPlanningPhaseWithAnnotations(
+	ctx context.Context,
+	turnID string,
+	expectedRevision uint64,
+	graph planning.Graph,
+	compileOptions *planning.CompileOptions,
+	annotations []RecordPlanningGateAnnotation,
+) error {
 	if repositories == nil || repositories.database == nil {
 		return errors.New("accept planning phase: repository is unavailable")
+	}
+	if err := validatePlanningGateAnnotations(annotations); err != nil {
+		return fmt.Errorf("accept planning phase: %w", err)
 	}
 	if cleanStorageID(turnID) == "" || graph.Revision != expectedRevision+1 {
 		return errors.New("accept planning phase: turn or revision is invalid")
@@ -1151,7 +1181,11 @@ func (repositories *Repositories) AcceptPlanningPhase(
 		if changed, _ := turn.RowsAffected(); changed != 1 {
 			return fmt.Errorf("accept planning phase turn: %w", ErrConflict)
 		}
-		return nil
+		// After the turn's accepted_revision is set, so the trigger binding an
+		// annotation to the turn that accepted its revision can see it.
+		return insertPlanningGateAnnotations(
+			ctx, transaction, graph.ID, graph.Revision, turnID, micros, annotations,
+		)
 	})
 }
 
@@ -1517,6 +1551,34 @@ func (repositories *Repositories) applyTrustedPlanningMutation(ctx context.Conte
 		var previous planning.Graph
 		if err := json.Unmarshal([]byte(encodedPrevious), &previous); err != nil {
 			return err
+		}
+		// PIPE-148h. THE ROW AND ITS PAYLOAD HAVE TO AGREE ABOUT THE REVISION.
+		//
+		// The compare-and-swap above guards on graph.current_revision -- a
+		// column. The successor below is computed as previous.Revision+1 --
+		// a number embedded in graph_redacted_json. Nothing checked that the
+		// two were the same, so a row whose payload had drifted would be
+		// guarded on one revision and advanced from another, and the CAS would
+		// report success for a write it did not actually serialise.
+		//
+		// THE TRACE, since the ticket asks whether drift is reachable: it is
+		// not, through any current write path. The only writers of
+		// graph_redacted_json are AcceptPlanningPhase and this function, and
+		// both set the column and the payload from the same value in the same
+		// statement, so they cannot diverge without a hand-edited database or a
+		// future writer that sets them independently.
+		//
+		// It is checked anyway, because the cost is one comparison and the
+		// failure mode is a silently mis-serialised planning frontier -- the
+		// kind of corruption that surfaces as an unexplainable graph three
+		// phases later. A guard that is only correct because of what today's
+		// writers happen to do is one new writer away from being wrong.
+		if previous.Revision != expectedRevision {
+			return typedError(ErrConflict, "trusted planning mutation",
+				fmt.Errorf(
+					"frontier row is at revision %d but its stored graph claims %d; "+
+						"the compare-and-swap and the successor would disagree",
+					expectedRevision, previous.Revision))
 		}
 		proposed, err := mutate(transaction, previous)
 		if err != nil {

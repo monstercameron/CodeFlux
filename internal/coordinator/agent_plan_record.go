@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -264,13 +265,70 @@ func pairStepIdentities(
 			"%d, so %d will have no durable identity",
 			len(durable), len(steps), len(steps)-len(durable))
 	}
+	// Paired by declared file scope first, not by array position.
+	//
+	// Position is only correct when the run's freshly built steps are the
+	// exact list, in the exact order, that produced the durable plan being
+	// reused -- true on an ordinary first write (draft.Steps is built from
+	// steps in the same call, in the same loop), but not guaranteed on the
+	// reuse branch above, which pairs THIS attempt's steps against a plan
+	// recorded on an earlier attempt. A requirement whose wording changes
+	// what a later attempt plans -- one more or fewer behaviour, a step
+	// reordered -- must not be able to silently rebind step N's identity to
+	// a durable row that was never about step N (LAD-003): that produces
+	// either "step does not belong to run plan" for the steps position could
+	// not reach, or worse, a durable identity that resolves but names the
+	// wrong work.
+	//
+	// ExpectedFiles is what LAD-001 made independent of a requirement's
+	// prose -- the layout a decomposition names, not the words used to ask
+	// for it -- so pairing on it survives exactly the class of wording edit
+	// LAD-003 was opened for. A file scope shared by more than one step, or
+	// matching none, is not disambiguated by content alone and falls back to
+	// position, which is this function's entire prior behaviour and remains
+	// correct for the ordinary same-shape case both branches above rely on.
 	paired := make(map[string]string, len(steps))
+	durableByFiles := map[string][]int{}
+	for index, candidate := range durable {
+		key := stepFileScopeKey(candidate.ExpectedFiles)
+		durableByFiles[key] = append(durableByFiles[key], index)
+	}
+	claimed := make([]bool, len(durable))
+	for _, step := range steps {
+		key := stepFileScopeKey(step.ExpectedFiles)
+		if key == "" {
+			continue
+		}
+		candidates := durableByFiles[key]
+		if len(candidates) != 1 || claimed[candidates[0]] {
+			continue
+		}
+		paired[step.ID] = durable[candidates[0]].ID
+		claimed[candidates[0]] = true
+	}
 	for index, step := range steps {
-		if index < len(durable) {
+		if _, done := paired[step.ID]; done {
+			continue
+		}
+		if index < len(durable) && !claimed[index] {
 			paired[step.ID] = durable[index].ID
+			claimed[index] = true
 		}
 	}
 	return paired
+}
+
+// stepFileScopeKey renders a step's declared file scope as a stable,
+// order-independent identity for pairStepIdentities. Empty for a step that
+// names no file, which content pairing cannot disambiguate any better than
+// position already does.
+func stepFileScopeKey(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	sorted := append([]string(nil), files...)
+	sort.Strings(sorted)
+	return strings.Join(sorted, "\x00")
 }
 
 // durablePlanStepKind maps a loop step onto the plan vocabulary.

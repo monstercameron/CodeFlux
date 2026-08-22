@@ -7,9 +7,10 @@ import (
 )
 
 func TestRepairMetricProjectionKeepsUnknownDistinctFromZero(t *testing.T) {
+	zero := uint64(0)
 	metrics := projectRepairMetrics(repairEpochMeasurements{
-		UndeclaredWritesAccepted: 0,
-		FailedGOODPromotions:     0,
+		UndeclaredWritesAccepted: &zero,
+		FailedGOODPromotions:     &zero,
 		WholeArtifactGenerations: 0,
 	})
 	metric := func(name string) repairMetric {
@@ -33,14 +34,30 @@ func TestRepairMetricProjectionKeepsUnknownDistinctFromZero(t *testing.T) {
 }
 
 func TestRepairCorrectnessMetricsGateAtZero(t *testing.T) {
-	input := repairEpochMeasurements{ClosedFindings: 3, AcceptedPatches: 4}
+	zero := uint64(0)
+	input := repairEpochMeasurements{ClosedFindings: 3, AcceptedPatches: 4, UndeclaredWritesAccepted: &zero, FailedGOODPromotions: &zero}
 	if err := validateRepairCorrectnessMetrics(projectRepairMetrics(input)); err != nil {
 		t.Fatalf("zero correctness observations failed: %v", err)
 	}
-	input.UndeclaredWritesAccepted = 1
+	one := uint64(1)
+	input.UndeclaredWritesAccepted = &one
 	err := validateRepairCorrectnessMetrics(projectRepairMetrics(input))
 	if err == nil || !strings.Contains(err.Error(), "undeclared_write_acceptance") {
 		t.Fatalf("undeclared write did not fail the gate: %v", err)
+	}
+}
+
+func TestRepairCorrectnessMetricsGateFailsClosedWhenUnmeasured(t *testing.T) {
+	// A correctness-floor metric with no data source at all (nil, never
+	// queried) must fail the gate exactly like a measured violation --
+	// never pass as if it were a measured, compliant zero. This is the
+	// PIPE-145aj discrimination: a metric reporting 0 because nothing
+	// measured it is worse than one reporting unmeasured.
+	zero := uint64(0)
+	input := repairEpochMeasurements{ClosedFindings: 3, UndeclaredWritesAccepted: &zero, FailedGOODPromotions: nil}
+	err := validateRepairCorrectnessMetrics(projectRepairMetrics(input))
+	if err == nil || !strings.Contains(err.Error(), "failed_good_promotions is unknown") {
+		t.Fatalf("unmeasured failed_good_promotions did not fail closed: %v", err)
 	}
 }
 

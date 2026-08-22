@@ -174,8 +174,9 @@ func (repositories *Repositories) RecordEpisodeAttemptTransition(
 			return err
 		}
 		if found {
-			if existing.ID != input.ID || existing.Attempt != input.Attempt || existing.Outcome != input.Outcome {
-				return typedError(ErrConflict, "record episode attempt transition", errors.New("idempotency key belongs to a different attempt transition"))
+			if divergence := episodeAttemptTransitionDivergence(existing, input, progressJSON); divergence != "" {
+				return typedError(ErrConflict, "record episode attempt transition",
+					fmt.Errorf("idempotency key belongs to a different attempt transition: %s", divergence))
 			}
 			record = existing
 			return nil
@@ -306,4 +307,71 @@ func scanEpisodeAttemptTransitions(rows *sql.Rows) ([]EpisodeAttemptTransition, 
 		return nil, classify("list episode attempt transitions", err)
 	}
 	return records, nil
+}
+
+// episodeAttemptTransitionDivergence reports the first field on which a
+// redelivered attempt transition disagrees with the row already stored under
+// its idempotency key, or "" when the two describe the same event (PIPE-148b).
+//
+// WHY THE WHOLE PAYLOAD AND NOT THREE FIELDS.
+//
+// This comparison used to check ID, Attempt and Outcome, which are the fields
+// that make two transitions obviously different. The fields it did not check
+// are the ones that carry the MEANING: Gate says which check sent the attempt
+// back, Rung says what it was running on, NormalizedFailure says why, NextRung
+// says where it went, and the progress vector says how far it got.
+//
+// A redelivery that agrees on the three checked fields and disagrees on any of
+// the rest was silently accepted, returning the OLD row -- so the caller
+// believed its record had been stored, and MEM-002's telemetry kept the earlier
+// story. That is worse than a lost write: the attempt-death and routing
+// analyses built on this table would be answering questions from data that
+// looks complete and is not.
+//
+// Idempotency means "this exact event, again". Anything else is a conflict, and
+// the sibling boundaries already treat it that way -- FailRepairGroupAttempt
+// conflicts on full divergence.
+//
+// The comparison names the field it tripped on. A bare "conflict" against a
+// fourteen-field record leaves the caller to diff it by hand.
+func episodeAttemptTransitionDivergence(
+	existing EpisodeAttemptTransition,
+	input RecordEpisodeAttemptTransition,
+	progressJSON []byte,
+) string {
+	normalizedFailure := ""
+	if input.NormalizedFailure != nil {
+		normalizedFailure = *input.NormalizedFailure
+	}
+	existingFailure := ""
+	if existing.NormalizedFailure != nil {
+		existingFailure = *existing.NormalizedFailure
+	}
+	for _, field := range []struct {
+		name                string
+		stored, redelivered string
+	}{
+		{"id", existing.ID, input.ID},
+		{"gate", existing.Gate, input.Gate},
+		{"rung", existing.Rung, input.Rung},
+		{"outcome", string(existing.Outcome), string(input.Outcome)},
+		{"normalized_failure", existingFailure, normalizedFailure},
+		{"next_rung", existing.NextRung, input.NextRung},
+		{"routing_actor", existing.RoutingActor, input.RoutingActor},
+		{"routing_rationale", existing.RoutingRationaleRedacted, input.RoutingRationaleRedacted},
+		{"progress_vector", existing.ProgressVectorJSON, string(progressJSON)},
+	} {
+		if field.stored != field.redelivered {
+			return fmt.Sprintf("%s stored %q, redelivered %q",
+				field.name, field.stored, field.redelivered)
+		}
+	}
+	if existing.Attempt != input.Attempt {
+		return fmt.Sprintf("attempt stored %d, redelivered %d", existing.Attempt, input.Attempt)
+	}
+	if existing.TelemetrySchemaVersion != input.TelemetrySchemaVersion {
+		return fmt.Sprintf("telemetry_schema_version stored %d, redelivered %d",
+			existing.TelemetrySchemaVersion, input.TelemetrySchemaVersion)
+	}
+	return ""
 }

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/events"
 )
 
@@ -42,19 +43,68 @@ type ApprovalProjection struct {
 	Reason string
 }
 
+// RunProviderWaitProjection updates in place for one run's provider
+// backpressure wait (PIPE-072). State is always one of
+// domain.RunProviderWaitState's declared values, kept as a string here so
+// this package's Item stays free of a domain import beyond events' own use of
+// it -- the timeline reads it through RunTimelineStatus, below, which is
+// exactly the boundary a distinct render state belongs at: distinct from a
+// run simply "working" and distinct from "blocked".
+type RunProviderWaitProjection struct {
+	RunID  string
+	State  string
+	Reason string
+}
+
+// RunTimelineStatus is what a run's timeline renders for one moment.
+type RunTimelineStatus string
+
+const (
+	// RunTimelineWorking is the ordinary rendering: no open provider wait.
+	RunTimelineWorking RunTimelineStatus = "working"
+	// RunTimelineWaitingOnProvider is PIPE-072's own state: a throttled run
+	// reads as waiting, not as working (which would look stalled) and not as
+	// blocked (which means something upstream did not happen -- a different
+	// fact).
+	RunTimelineWaitingOnProvider RunTimelineStatus = "waiting-on-provider"
+)
+
+// Status reports this item's run-timeline status. An item with no recorded
+// provider-wait projection at all -- including every item grouped from
+// events recorded before this state existed -- reads as RunTimelineWorking,
+// exactly as it always has.
+func (item Item) RunTimelineStatus() RunTimelineStatus {
+	if item.RunProviderWait != nil && item.RunProviderWait.State == string(domain.RunProviderWaitStateWaiting) {
+		return RunTimelineWaitingOnProvider
+	}
+	return RunTimelineWorking
+}
+
+// Label is the short, distinct text the timeline shows for this status. It
+// never doubles as the label used for an ordinary "running" tool state or a
+// pipeline-ledger "blocked" stage -- those are separate vocabularies -- so a
+// throttled run cannot be rendered with either by accident.
+func (status RunTimelineStatus) Label() string {
+	if status == RunTimelineWaitingOnProvider {
+		return "Waiting on provider"
+	}
+	return "Working"
+}
+
 // Item groups related events without changing the order established by the
 // first durable sequence.
 type Item struct {
-	Key           ItemKey
-	FirstSequence uint64
-	LastSequence  uint64
-	Timestamp     time.Time
-	Kinds         []events.Kind
-	Sequences     []uint64
-	Message       *MessageProjection
-	Tool          *ToolProjection
-	Approval      *ApprovalProjection
-	Events        []events.SessionEvent
+	Key             ItemKey
+	FirstSequence   uint64
+	LastSequence    uint64
+	Timestamp       time.Time
+	Kinds           []events.Kind
+	Sequences       []uint64
+	Message         *MessageProjection
+	Tool            *ToolProjection
+	Approval        *ApprovalProjection
+	RunProviderWait *RunProviderWaitProjection
+	Events          []events.SessionEvent
 }
 
 // SequenceGap is one unresolved inclusive sequence range.
@@ -202,6 +252,8 @@ func presentationKey(event events.SessionEvent) ItemKey {
 		return ItemKey("tool:" + event.Payload.Tool.ExecutionID)
 	case events.KindApprovalRequested, events.KindApprovalResolved:
 		return ItemKey("approval:" + event.Payload.Approval.ApprovalID.String())
+	case events.KindRunProviderWaitChanged:
+		return ItemKey("run-provider-wait:" + event.Payload.RunProviderWaitChanged.RunID.String())
 	case events.KindForecastUpdated:
 		return ItemKey("forecast:current")
 	case events.KindUsageUpdated:
@@ -246,6 +298,11 @@ func applyProjection(item *Item, event events.SessionEvent) {
 		item.Approval = &ApprovalProjection{
 			ID: payload.ApprovalID.String(), State: string(payload.State),
 			Scope: payload.Scope, Reason: payload.RedactedReason,
+		}
+	case events.KindRunProviderWaitChanged:
+		payload := event.Payload.RunProviderWaitChanged
+		item.RunProviderWait = &RunProviderWaitProjection{
+			RunID: payload.RunID.String(), State: string(payload.To), Reason: payload.Reason,
 		}
 	}
 }

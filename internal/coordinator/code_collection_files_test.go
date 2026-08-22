@@ -4,15 +4,56 @@ import (
 	"strings"
 	"testing"
 
+	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/transport"
 )
 
-// TestTheFileListingIsTheRepositoryRatherThanItsPackages: a listing built from
-// packages drops everything the Go loader ignores — the module file, generated
-// output, testdata — and a tree missing those is not the repository a person
-// is looking at in their editor.
-func TestTheFileListingIsTheRepositoryRatherThanItsPackages(t *testing.T) {
+// recordProducedFixtureFiles records the fixture module's files as the
+// project's produced artifacts, which is what ListCodeFiles and ReadCodeFile
+// have read since CL-20260809-006: the surface answers for what a project's
+// runs wrote, not for the checkout those runs started from. The bare-checkout
+// fixtures these tests used before left both surfaces reading an empty
+// artifact set and failing on every platform.
+func recordProducedFixtureFiles(
+	t *testing.T,
+	application *codeCollectionApplication,
+	repositoryID domain.RepositoryID,
+) {
+	t.Helper()
+	repository, err := application.repositories.GetRepository(t.Context(), repositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"go.mod":           "module codeflux.test/collection\n\ngo 1.26.0\n",
+		"main.go":          "package main\n\nfunc main() {}\n",
+		"reserve/funds.go": collectedFixtureSource,
+	}
+	for path, content := range files {
+		if _, err := application.repositories.RecordProducedArtifact(
+			t.Context(), storage.RecordArtifact{
+				ProjectID:    repository.ProjectID,
+				RepositoryID: &repository.ID,
+				Type:         "generated-source",
+				Path:         path,
+				MediaType:    "text/x-go",
+				StorageClass: storage.ArtifactPermanentSemantic,
+				Content:      []byte(content),
+			},
+		); err != nil {
+			t.Fatalf("record %s: %v", path, err)
+		}
+	}
+}
+
+// TestTheFileListingIsTheProducedTreeRatherThanItsPackages: a listing built
+// from packages drops everything the Go loader ignores -- the module file,
+// generated output, testdata -- and a tree missing those is not the tree of
+// produced work a person is looking at.
+func TestTheFileListingIsTheProducedTreeRatherThanItsPackages(t *testing.T) {
 	application, repositoryID := newCollectedFixture(t)
+	recordProducedFixtureFiles(t, application, repositoryID)
 
 	page, err := application.ListCodeFiles(t.Context(), transport.CodeCollectionQuery{
 		RepositoryID: repositoryID,
@@ -39,11 +80,28 @@ func TestTheFileListingIsTheRepositoryRatherThanItsPackages(t *testing.T) {
 	if source.SymbolCount < 3 {
 		t.Fatalf("the file's declaration count = %d, want its three", source.SymbolCount)
 	}
-	if !strings.HasSuffix(source.ImportPath, "/reserve") {
+	// The import path is the file's directory, not a resolved module path:
+	// produced files were never assembled into a checkout, and inventing a
+	// module-qualified path would be inventing a fact.
+	if source.ImportPath != "reserve" {
 		t.Fatalf("the file lost the package it belongs to: %+v", source)
 	}
 	if page.TotalFiles < uint32(len(page.Files)) {
 		t.Fatalf("total %d is under the %d listed", page.TotalFiles, len(page.Files))
+	}
+	// The revision names the produced content, not a git ref these files were
+	// never committed at. A second identical recording must not move it.
+	before := page.Revision.Revision
+	recordProducedFixtureFiles(t, application, repositoryID)
+	reread, err := application.ListCodeFiles(t.Context(), transport.CodeCollectionQuery{
+		RepositoryID: repositoryID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reread.Revision.Revision != before {
+		t.Fatalf("re-recording identical content moved the revision from %q to %q",
+			before, reread.Revision.Revision)
 	}
 }
 
@@ -52,6 +110,7 @@ func TestTheFileListingIsTheRepositoryRatherThanItsPackages(t *testing.T) {
 // sends a reader somewhere else in the file.
 func TestReadingAFileReturnsTheSourceAndItsDeclarationsInOrder(t *testing.T) {
 	application, repositoryID := newCollectedFixture(t)
+	recordProducedFixtureFiles(t, application, repositoryID)
 
 	read, err := application.ReadCodeFile(t.Context(), transport.CodeFileRead{
 		RepositoryID: repositoryID, Path: "reserve/funds.go",
@@ -95,11 +154,14 @@ func TestReadingAFileReturnsTheSourceAndItsDeclarationsInOrder(t *testing.T) {
 	}
 }
 
-// TestAPathTheMapNeverRecordedIsRefused keeps the reader inside the repository
-// it named. The listing is the whole set of readable paths, so a request for
-// anything else is not a file this surface can be asked for.
+// TestAPathTheMapNeverRecordedIsRefused keeps the reader inside the produced
+// set it named. The listing is the whole set of readable paths, so a request
+// for anything else is not a file this surface can be asked for. The set here
+// is populated, so a refusal means the boundary held rather than that there
+// was nothing to find.
 func TestAPathTheMapNeverRecordedIsRefused(t *testing.T) {
 	application, repositoryID := newCollectedFixture(t)
+	recordProducedFixtureFiles(t, application, repositoryID)
 
 	for _, path := range []string{
 		"../../../etc/passwd",

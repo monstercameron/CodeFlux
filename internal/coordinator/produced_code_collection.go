@@ -2,6 +2,8 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -32,6 +34,14 @@ type producedCodeSet struct {
 	files      []transport.CodeFileRecord
 	fileByPath map[string]producedCodeFile
 	totalAtoms uint32
+	// revision is the produced set's own content identity: a digest over each
+	// path's recorded content hash, in path order. These files were never
+	// committed at a git revision, so naming HEAD here would attach a git
+	// identity to content git has never seen; leaving the revision empty made
+	// the listing describe nothing in particular. A digest over the set is
+	// the honest middle: it moves exactly when the produced content moves and
+	// claims nothing about git.
+	revision string
 }
 
 // producedCodeFile is one produced path at its newest recorded content.
@@ -104,7 +114,12 @@ func (application *codeCollectionApplication) producedCode(
 func buildProducedCodeSet(artifacts []storage.Artifact) *producedCodeSet {
 	set := &producedCodeSet{fileByPath: make(map[string]producedCodeFile)}
 	for _, artifact := range artifacts {
-		relative := strings.TrimSpace(artifact.Path)
+		// Artifact paths are recorded by whichever writer had them, so on
+		// Windows they can carry backslashes. The listing and the reader must
+		// agree on one form: a reader asks with forward slashes, so that is
+		// what the map is keyed on. Without this the listing showed
+		// reserve/funds.go while ReadCodeFile refused it.
+		relative := strings.TrimSpace(strings.ReplaceAll(artifact.Path, "\\", "/"))
 		if relative == "" {
 			continue
 		}
@@ -132,7 +147,38 @@ func buildProducedCodeSet(artifacts []storage.Artifact) *producedCodeSet {
 	sort.Slice(set.files, func(first, second int) bool {
 		return set.files[first].Path < set.files[second].Path
 	})
+	set.revision = producedSetRevision(artifacts)
 	return set
+}
+
+// producedSetRevision digests the set's content identity from the artifacts'
+// own recorded hashes, newest-wins per path matching how the set collapsed
+// them. Sorted by path so the same tree always digests the same way.
+func producedSetRevision(artifacts []storage.Artifact) string {
+	newest := map[string]string{}
+	for _, artifact := range artifacts {
+		relative := strings.TrimSpace(artifact.Path)
+		if relative == "" {
+			continue
+		}
+		if _, seen := newest[relative]; seen {
+			continue
+		}
+		newest[relative] = artifact.ContentHash
+	}
+	paths := make([]string, 0, len(newest))
+	for relative := range newest {
+		paths = append(paths, relative)
+	}
+	sort.Strings(paths)
+	digest := sha256.New()
+	for _, relative := range paths {
+		digest.Write([]byte(relative))
+		digest.Write([]byte{0})
+		digest.Write([]byte(newest[relative]))
+		digest.Write([]byte{0})
+	}
+	return "produced-" + hex.EncodeToString(digest.Sum(nil))
 }
 
 // producedFileKind names what a produced file is, in the mapper's vocabulary.

@@ -568,20 +568,26 @@ func Power(base int, exponent int) int {
 }
 
 // TestAMutantInsideAnExemptedBranchLeavesTheDenominator pins the two gates to
-// one claim. The coverage gate honors a reasoned codeflux:unreachable
-// directive; the mutation stage planted mutants in the condition of exactly
-// such a branch — rung 145's shutdown-error propagation — and demanded tests
-// for the operand state the directive says cannot occur. A candidate under
-// the directive now carries an equivalence reason and leaves the denominator
-// the same way mechanically proven equivalents do.
+// one claim. The coverage gate honors a codeflux:unreachable directive that
+// the language itself proves -- a statement after os.Exit cannot run -- and
+// the mutation stage planted mutants in the condition of exactly such a
+// branch: no test can drive the operand state past an unconditional
+// terminator, so those candidates leave the denominator the way mechanically
+// proven equivalents do. A reasoned-but-unproven directive exempts nothing,
+// which is unreachable_proof.go's own contract.
 func TestAMutantInsideAnExemptedBranchLeavesTheDenominator(t *testing.T) {
 	worktree, base := newAttributionFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/attribution\n\ngo 1.26.0\n",
 	})
 	source := "package lib\n\n" +
+		"import \"os\"\n\n" +
 		"func Finish(primary error, cleanup func() error) error {\n" +
 		"\tcleanupErr := cleanup()\n" +
-		"\t//codeflux:unreachable cleanup on a healthy fixture cannot fail through this function's public inputs.\n" +
+		"\tif primary != nil {\n" +
+		"\t\treturn primary\n" +
+		"\t}\n" +
+		"\tos.Exit(0)\n" +
+		"\t//codeflux:unreachable control cannot arrive here: os.Exit above does not return.\n" +
 		"\tif primary == nil && cleanupErr != nil {\n" +
 		"\t\treturn cleanupErr\n" +
 		"\t}\n" +

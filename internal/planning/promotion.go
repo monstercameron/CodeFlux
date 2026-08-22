@@ -29,6 +29,22 @@ func PromoteVerification(graph Graph, evidence TrustedEvidence) (Graph, error) {
 	if err := graph.Validate(); err != nil {
 		return Graph{}, err
 	}
+	// PIPE-148d. The digest is sliced to twelve characters below to build the
+	// promoted node's identity. Nothing here checked its length, so a short
+	// stored value panicked with an out-of-range slice -- and this runs inside
+	// a storage transaction, which turns a bad row into a crashed run rather
+	// than into a typed refusal somebody can act on.
+	//
+	// Today's callers pass values already checked by validPlanningSHA, so this
+	// is latent rather than live. That is the reason to fix it now and not the
+	// reason to leave it: a boundary that is safe only because of what its
+	// current callers happen to do is one new caller away from a panic, and the
+	// check costs nothing.
+	if !validPromotionDigest(evidence.SHA256) {
+		return Graph{}, fmt.Errorf(
+			"verification promotion evidence digest %q is not a 64-character hex sha256",
+			evidence.SHA256)
+	}
 	sourceIndex := slices.IndexFunc(graph.Nodes, func(node Node) bool { return node.ID == evidence.SourceNodeID })
 	if sourceIndex < 0 {
 		return Graph{}, errors.New("verification promotion source is missing")
@@ -71,4 +87,25 @@ func PromoteVerification(graph Graph, evidence TrustedEvidence) (Graph, error) {
 		}
 	}
 	return promoted, promoted.Validate()
+}
+
+// validPromotionDigest reports whether a digest is a full lowercase hex
+// sha256, which is what the identity derivation assumes (PIPE-148d).
+//
+// It checks the whole string rather than only the length it slices. A
+// 64-character value that is not hex would survive a length check and produce
+// a node identity containing whatever the caller supplied, which is a worse
+// outcome than the panic this replaces: the panic stops; a malformed identity
+// propagates.
+func validPromotionDigest(digest string) bool {
+	if len(digest) != 64 {
+		return false
+	}
+	for index := 0; index < len(digest); index++ {
+		character := digest[index]
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
 }

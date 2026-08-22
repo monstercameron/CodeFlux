@@ -242,6 +242,29 @@ type planningObservedScope struct {
 
 var errPlanningRepairNoObservableChange = errors.New("planning repair produced no observable artifact change")
 
+// errPlanningRepairUnscheduledArtifact marks a repair that changed something
+// outside its lease (PIPE-149g).
+//
+// The check itself is unchanged and still fails the patch: a repair group is
+// authorized over exactly the artifacts the reviewer scheduled, and letting an
+// unscheduled mutation through would make the lease decorative. What the
+// sentinel changes is what happens NEXT. The failure used to travel as an
+// anonymous error, reach the cascade loop as a hard phase error, and end the
+// adaptive movement for the whole run -- the frontier abandoned over one
+// collateral edit the model can simply not make again.
+//
+// It is the most frequent way the cascade dies. The retained 2026-08-21
+// journal records it as Repairman41, 44, 45 and 46, and rung 151's 2026-08-22
+// pass 3 died the same way on `relation-login-status-objective` after
+// interface and semantics had both been accepted and promoted.
+//
+// Named, it can be classified as a semantic attempt failure instead: the
+// attempt is recorded, the group is released, and the repair is retried with a
+// diagnostic that says which artifact was out of bounds. That is a fact the
+// model can act on, which is the test for whether a refusal should retry or
+// terminate.
+var errPlanningRepairUnscheduledArtifact = errors.New("planning repair changed unscheduled artifact")
+
 func observePlanningRepairScope(before, after planning.Graph, scheduled []repair.Surface) (planningObservedScope, error) {
 	oldIndex, err := indexPlanningArtifacts(before)
 	if err != nil {
@@ -405,13 +428,36 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 		// assertion is still byte-identical and model-inert. Treat only that
 		// provenance/reference churn as host-owned; a semantic field change alters
 		// intrinsicHashes and continues to fail closed.
-		stableDerivedAssertionEnvelope := strings.HasPrefix(baseID, "assert-relation-") && oldIndex.intrinsicHashes[id] != "" && oldIndex.intrinsicHashes[id] == newIndex.intrinsicHashes[id]
-		// Relation assertions are host-derived, not model-authored. When the
-		// hostile reviewer explicitly schedules the verification aggregate, its
-		// deterministic re-derivation is part of that aggregate write. Exact leaf
-		// repairs do not receive this closure.
-		scheduledVerificationDerivation := verificationAggregateScheduled && strings.HasPrefix(baseID, "assert-relation-")
-		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || executionRepairArtifacts[baseID] || stableDerivedAssertionEnvelope || scheduledVerificationDerivation || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
+		// Relation assertions are host-derived, not model-authored, and this is
+		// unconditional (PIPE-149k).
+		//
+		// applyModelVerificationPhase's coordinator derivation builds every one
+		// of them from a semantic relation -- the ID is literally
+		// "assert-"+relationID, and the kind, operands and dependencies are all
+		// computed from that relation. The verification repair schema returns
+		// `requirement_assertions`, whose IDs are `verify-*`. A model CANNOT
+		// author, name or edit an `assert-relation-*` artifact, so a change in
+		// one is always the host re-deriving after a relation moved, and never
+		// a breach of the model's lease.
+		//
+		// Two narrower closures used to live here: one for an assertion whose
+		// intrinsic hash was unchanged, and one for when the reviewer had
+		// scheduled the whole verification aggregate. Both were special cases of
+		// this same fact, and between them they left the ordinary case open --
+		// an exact leaf repair that legitimately changes a relation, whose
+		// assertion the host then re-derives with a DIFFERENT intrinsic hash.
+		// Rung 151's 2026-08-22 pass 5 is that case: it cleared all six phases
+		// with zero rejections, then spent its verification repair epoch
+		// retrying `assert-relation-step-order` and
+		// `assert-relation-step-feasibility` under PIPE-149g's bounded retry.
+		// The retry is futile by construction, which is the test for whether a
+		// refusal should retry or be excused.
+		//
+		// What still fails closed: everything the model does author. A
+		// `verify-*` requirement assertion, an interface artifact, a semantic
+		// relation and every other leaf remain inside the lease.
+		hostDerivedRelationAssertion := strings.HasPrefix(baseID, "assert-relation-")
+		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || executionRepairArtifacts[baseID] || hostDerivedRelationAssertion || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
 			continue
 		}
 		parent := newIndex.parent[id]
@@ -426,7 +472,8 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 			parent = next
 		}
 		if parent == "" {
-			return planningObservedScope{}, fmt.Errorf("planning repair changed unscheduled artifact %q", id)
+			return planningObservedScope{}, fmt.Errorf("%w %q",
+				errPlanningRepairUnscheduledArtifact, id)
 		}
 	}
 	slices.Sort(changed)

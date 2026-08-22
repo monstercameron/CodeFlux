@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	codefluxv1 "codeflux.dev/codeflux/api/gen/codeflux/v1"
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/transport"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -72,16 +73,33 @@ func TestAUDIT016_TheWorkspaceSurfacesAnswerOverTheGeneratedClient(t *testing.T)
 			len(empty.GetRepositories()))
 	}
 
-	// OpenWorkspace is a deliberate refusal, not an unimplemented stub: it
-	// declines rather than granting a coordinator authority over a
-	// caller-supplied path that nobody durably approved. Pinning it here means
-	// the day it starts answering, this test says so.
+	// OpenWorkspace refuses an unapproved directory, and the refusal is the
+	// AUDIT-016a contract, not the older always-refuse one this test first
+	// pinned: a live grant narrows it. Two layers are checked here. A request
+	// naming no project is invalid input before approval is even asked about;
+	// a well-formed request without a grant is refused as unapproved, with
+	// the message that says who can approve.
+	unapprovedProject, err := domain.NewProjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unapprovedIdentity, err := transport.ProjectIDToProto(unapprovedProject)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := client.OpenWorkspace(ctx, &codefluxv1.OpenWorkspaceRequest{
 		Control:      &codefluxv1.MutationControl{IdempotencyKey: "audit016-open"},
 		SelectedPath: repository,
-	}); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("OpenWorkspace = %v, want a FailedPrecondition refusal", err)
-	} else if !strings.Contains(err.Error(), "durable repository approval") {
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("OpenWorkspace without a project = %v, want InvalidArgument", err)
+	}
+	if _, err := client.OpenWorkspace(ctx, &codefluxv1.OpenWorkspaceRequest{
+		Control:      &codefluxv1.MutationControl{IdempotencyKey: "audit016-open"},
+		ProjectId:    unapprovedIdentity,
+		SelectedPath: repository,
+	}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("OpenWorkspace = %v, want a PermissionDenied refusal", err)
+	} else if !strings.Contains(err.Error(), "approve-repository") {
 		t.Errorf("the refusal does not say what is missing: %v", err)
 	}
 

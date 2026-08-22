@@ -40,6 +40,42 @@ type Service struct {
 	random      io.Reader
 	events      EditEventRecorder
 	checkpoints CheckpointRepository
+	// faults is nil in production; set only by SetFaultInjector.
+	faults FaultInjector
+}
+
+// FaultInjector reports an injected fault at one named boundary.
+//
+// A nil injector never faults, which is what makes wiring this into a
+// production path safe: the check is a nil comparison unless a test armed
+// one. Declared narrow and local rather than imported from a test package,
+// matching internal/executor.FaultInjector and internal/storage.FaultInjector
+// (AUDIT-027).
+type FaultInjector interface {
+	// Check returns a non-nil error when a fault is armed at the point.
+	Check(point string) error
+}
+
+// FaultPointWorktreeMissingOrCorrupt fires at the start of
+// VerifyTaskWorktree -- the single choke-point every worktree-consuming
+// operation in this package passes through (acceptance, checkpoint,
+// checkpoint restore, diff, and edit application all call it first) -- so a
+// test can simulate the real incident this point is named for without
+// depending on a specific way to actually corrupt a worktree on disk.
+const FaultPointWorktreeMissingOrCorrupt = "worktree-missing-or-corrupt"
+
+// checkFault consults the injector when one is present.
+func checkFault(faults FaultInjector, point string) error {
+	if faults == nil {
+		return nil
+	}
+	return faults.Check(point)
+}
+
+// SetFaultInjector arms this service's worktree-boundary fault points
+// (AUDIT-027). Production code never calls this; only tests do.
+func (service *Service) SetFaultInjector(injector FaultInjector) {
+	service.faults = injector
 }
 
 // CreateWorktreeInput identifies the exact task and base Git revision.
@@ -343,6 +379,17 @@ func (service *Service) VerifyTaskWorktree(
 		return WorktreeVerification{}, err
 	}
 	report := WorktreeVerification{Binding: binding}
+	// The durable binding was read successfully; nothing on disk has been
+	// touched yet. A fault here reproduces "the worktree is missing or
+	// corrupt" as every caller of this method actually observes it --
+	// RecoveryNeeded true and no other field of the report populated --
+	// without needing a way to actually sever or corrupt a real worktree on
+	// this host (AUDIT-027: the browser/partition boundaries in the sibling
+	// packet found no honest way to do that for their own seam either).
+	if err := checkFault(service.faults, FaultPointWorktreeMissingOrCorrupt); err != nil {
+		report.RecoveryNeeded = true
+		return report, err
+	}
 	info, err := os.Stat(binding.WorktreePath)
 	if errors.Is(err, os.ErrNotExist) {
 		report.RecoveryNeeded = true

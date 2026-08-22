@@ -253,15 +253,67 @@ func (manager transactionalPlanningRepairManager) rebaseCompletedPlanningRepairS
 			patchByGroup[*revision.OriginGroupID] = revision
 		}
 	}
+	// PIPE-149t. One integration per SUCCESSOR, carrying every one of its hard
+	// predecessors -- not one per dependency edge carrying a single patch.
+	//
+	// RebasePendingRepairGroup refuses unless every predecessor of the group
+	// has completed AND that predecessor's patch is an input of the exact
+	// integration being rebased onto. Rebasing edge by edge built an
+	// integration whose InputRevisionIDs held only the current predecessor's
+	// patch, so the moment a successor had TWO hard predecessors the guard
+	// could never be satisfied by either edge and the rebase failed with
+	// `rebase repair group predecessor evidence: database write conflict`.
+	// Rung 151's 2026-08-22 pass 14 died there at revision 5, and the cascade
+	// degraded to the requirement planner.
+	//
+	// Note this is not the `hard == 0` branch of that guard: the loop only ever
+	// visits a successor that has at least one dependency row, so the count is
+	// never zero. It is the unmet-evidence branch.
+	//
+	// A successor is rebased only when ALL of its hard predecessors are
+	// complete, which is the condition the guard is written to express; a
+	// successor still waiting on one is skipped and will be rebased on a later
+	// pass, exactly as before.
+	hardPredecessors := map[domain.RepairGroupID][]domain.RepairGroupID{}
+	successorOrder := []domain.RepairGroupID{}
 	for _, dependency := range dependencies {
-		predecessor, successor := byID[dependency.PredecessorID], byID[dependency.SuccessorID]
-		if dependency.Strength != domain.DependencyStrengthHard || predecessor.Group.State != domain.RepairGroupComplete || successor.Group.State == domain.RepairGroupComplete {
+		if dependency.Strength != domain.DependencyStrengthHard {
 			continue
 		}
-		patch, ok := patchByGroup[predecessor.Group.ID]
-		if !ok {
-			return errors.New("rebase planning repair successor: completed predecessor has no patch")
+		if _, seen := hardPredecessors[dependency.SuccessorID]; !seen {
+			successorOrder = append(successorOrder, dependency.SuccessorID)
 		}
+		hardPredecessors[dependency.SuccessorID] = append(
+			hardPredecessors[dependency.SuccessorID], dependency.PredecessorID)
+	}
+	for _, successorID := range successorOrder {
+		successor := byID[successorID]
+		if successor.Group.State == domain.RepairGroupComplete {
+			continue
+		}
+		ready := true
+		patches := make([]domain.CanonicalRepairRevision, 0, len(hardPredecessors[successorID]))
+		for _, predecessorID := range hardPredecessors[successorID] {
+			if byID[predecessorID].Group.State != domain.RepairGroupComplete {
+				ready = false
+				break
+			}
+			patch, ok := patchByGroup[predecessorID]
+			if !ok {
+				return errors.New("rebase planning repair successor: completed predecessor has no patch")
+			}
+			patches = append(patches, patch)
+		}
+		if !ready || len(patches) == 0 {
+			continue
+		}
+		// The last predecessor's patch is the content the successor rebases
+		// onto; the others are recorded as inputs so the guard can see that
+		// their evidence is present.
+		slices.SortFunc(patches, func(a, b domain.CanonicalRepairRevision) int {
+			return strings.Compare(a.ID.String(), b.ID.String())
+		})
+		patch := patches[len(patches)-1]
 		if successor.BaseRevisionID == patch.ID || successor.Group.BaseCandidateHash == patch.CandidateHash {
 			continue
 		}
@@ -289,7 +341,7 @@ func (manager transactionalPlanningRepairManager) rebaseCompletedPlanningRepairS
 			return err
 		}
 		ordering := planningHash(patch.ID.String())
-		if _, err := manager.repositories.RecordOrLoadRepairIntegration(ctx, projectID, domain.RepairIntegration{ID: integrationRecordID, EpochID: epochID, OutputRevisionID: integration.ID, InputRevisionIDs: []domain.StagedRevisionID{patch.ID}, OrderingHash: ordering, ProvenanceHash: planningHash("planning-sequential-group-order\x00" + ordering.String())}); err != nil {
+		if _, err := manager.repositories.RecordOrLoadRepairIntegration(ctx, projectID, domain.RepairIntegration{ID: integrationRecordID, EpochID: epochID, OutputRevisionID: integration.ID, InputRevisionIDs: rebaseInputRevisionIDs(patches), OrderingHash: ordering, ProvenanceHash: planningHash("planning-sequential-group-order\x00" + ordering.String())}); err != nil {
 			return err
 		}
 		if successor.Group.CurrentAttemptID != nil && successor.Group.State == domain.RepairGroupRunning {
@@ -316,4 +368,17 @@ func (manager transactionalPlanningRepairManager) repairGroupState(ctx context.C
 		}
 	}
 	return "", storage.ErrNotFound
+}
+
+// rebaseInputRevisionIDs is every predecessor patch the rebase integration
+// records, in the order the patches were sorted (PIPE-149t). The guard in
+// RebasePendingRepairGroup looks for each predecessor's patch among these, so
+// naming only one of several is what made a multi-predecessor successor
+// unrebasable.
+func rebaseInputRevisionIDs(patches []domain.CanonicalRepairRevision) []domain.StagedRevisionID {
+	ids := make([]domain.StagedRevisionID, 0, len(patches))
+	for _, patch := range patches {
+		ids = append(ids, patch.ID)
+	}
+	return ids
 }

@@ -135,10 +135,6 @@ func (service *Service) RestoreCheckpoint(
 	if err != nil || pinned != checkpoint.RepositoryRevision {
 		return storage.WorktreeBinding{}, errors.New("checkpoint revision is not pinned to its durable record")
 	}
-	untracked, err := service.untrackedPaths(ctx, binding.WorktreePath)
-	if err != nil {
-		return storage.WorktreeBinding{}, err
-	}
 	if _, err := service.runner.Run(
 		ctx,
 		binding.WorktreePath,
@@ -149,14 +145,30 @@ func (service *Service) RestoreCheckpoint(
 	); err != nil {
 		return storage.WorktreeBinding{}, fmt.Errorf("restore checkpoint revision: %w", err)
 	}
+	// PIPE-148m. THE SET IS CAPTURED AFTER THE RESET, NOT BEFORE IT.
+	//
+	// It used to be listed before `git reset --hard` and consumed afterwards,
+	// which left a window: a file created between the two survived the restore
+	// and leaked across the rollback, because it was not in the set the loop
+	// was working from. The binding gates concurrent writers so the window is
+	// narrow, but narrow is not closed, and the failure is silent -- a restored
+	// worktree that quietly is not the checkpoint.
+	//
+	// Capturing afterwards is strictly more correct rather than merely
+	// differently timed: `git reset --hard` does not create untracked files and
+	// does not remove them, so the after-set is the before-set plus exactly
+	// whatever arrived in the window. Nothing legitimate is lost by moving it.
+	untracked, err := service.untrackedPaths(ctx, binding.WorktreePath)
+	if err != nil {
+		return storage.WorktreeBinding{}, err
+	}
 	for _, untrackedPath := range untracked {
 		resolved, resolveErr := ResolveTaskPath(binding, untrackedPath)
 		if resolveErr != nil {
 			return storage.WorktreeBinding{}, resolveErr
 		}
-		if removeErr := os.Remove(resolved.Absolute); removeErr != nil &&
-			!errors.Is(removeErr, os.ErrNotExist) {
-			return storage.WorktreeBinding{}, fmt.Errorf("remove post-checkpoint file: %w", removeErr)
+		if removeErr := removeRestoredPath(resolved.Absolute); removeErr != nil {
+			return storage.WorktreeBinding{}, removeErr
 		}
 		removeEmptyParents(binding.WorktreePath, filepath.Dir(resolved.Absolute))
 	}
@@ -199,4 +211,37 @@ func removeEmptyParents(root, directory string) {
 		}
 		directory = filepath.Dir(directory)
 	}
+}
+
+// removeRestoredPath deletes one post-checkpoint file, naming the path when it
+// cannot (PIPE-148m).
+//
+// THE CASE THIS EXISTS FOR is a path git listed as an untracked FILE that is a
+// DIRECTORY by the time the restore reaches it. os.Remove refuses a non-empty
+// directory, the error is neither nil nor ErrNotExist, and the whole restore
+// aborted on it with a message that named the syscall and not the path -- so
+// the operator learned that a restore failed and not which file to look at.
+//
+// A directory is removed with its contents. That is the same authority the
+// caller already exercises over the file it believed was there: git reported
+// the path as post-checkpoint state, so it is post-checkpoint state whatever
+// shape it has taken, and leaving it behind would silently produce a worktree
+// that is not the checkpoint. What must NOT happen is the wrong thing
+// silently, which is why the failure below names the path.
+func removeRestoredPath(absolute string) error {
+	removeErr := os.Remove(absolute)
+	if removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
+		return nil
+	}
+	information, statErr := os.Stat(absolute)
+	if statErr == nil && information.IsDir() {
+		if directoryErr := os.RemoveAll(absolute); directoryErr != nil {
+			return fmt.Errorf(
+				"remove post-checkpoint path %q: it was recorded as a file and is now a "+
+					"directory, and its contents could not be removed: %w",
+				absolute, directoryErr)
+		}
+		return nil
+	}
+	return fmt.Errorf("remove post-checkpoint file %q: %w", absolute, removeErr)
 }

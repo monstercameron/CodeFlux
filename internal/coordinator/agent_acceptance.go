@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"codeflux.dev/codeflux/internal/discovery"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 )
@@ -291,9 +292,16 @@ func (execution *AgentExecution) checkAcceptanceOracle(
 	if evidence == nil {
 		evidence = map[string]any{}
 	}
+	// PIPE-120: which claim this run's oracle is entitled to make is
+	// computed from the worktree's own actual content, not assumed from the
+	// task's declared class, so a repository task and a greenfield task are
+	// told apart on purpose rather than by accident.
+	scope := classifyAcceptanceOracleScope(worktree)
 	evidence["acceptance_examples"] = len(examples)
 	evidence["named_test_examples"] = len(parseNamedTestExamples(requirement))
 	evidence["oracle_phase"] = "pre-synthesis repository baseline"
+	evidence["oracle_scope"] = string(scope)
+	evidence["oracle_baseline_description"] = scope.baselineDescription()
 	evidence["checker_shared_with_end_to_end"] = true
 	switch {
 	case outcome.Skipped:
@@ -377,44 +385,26 @@ func acceptanceBuildTags(examples []acceptanceExample) string {
 // "the run produced no runnable command" or "the program does not build on
 // its own" for a reason that had nothing to do with the run's own work.
 //
-// The worktree root is checked first, since it is the overwhelmingly common
-// case and needs no directory walk. When it holds no go.mod, the tree below
-// it is searched breadth-first for the shallowest go.mod, so a repository
-// nesting an unrelated, deeper module -- a vendored tool, an example -- does
-// not shadow the module the run's own commands actually belong to. The walk
-// does not descend into a directory beginning with ".", which excludes .git
-// and this pipeline's own .codeflux-* scratch directories without having to
-// name each one.
+// This used to be its own hand-rolled, unbounded breadth-first walk --
+// exactly the second implementation of "find the nearest go.mod" the wave-1
+// review flagged for consolidation against internal/discovery.FindModuleDir,
+// which does the same walk once, under a bounded entry count (AGENTS.md
+// forbids an unbounded scan), with a wider, named skip list (.git, vendor,
+// node_modules, ...) instead of only "starts with .". Delegating here keeps
+// there being exactly one module-discovery mechanism in the codebase.
 func moduleRootIn(worktree string) (string, error) {
-	if _, err := os.Stat(filepath.Join(worktree, "go.mod")); err == nil {
+	moduleDir, found, err := discovery.FindModuleDir(worktree)
+	if err != nil {
+		return "", fmt.Errorf("locate go module beneath %q: %w", worktree, err)
+	}
+	if !found {
+		return "", fmt.Errorf(
+			"no go.mod was found at %s or in any directory beneath it", worktree)
+	}
+	if moduleDir == "." || moduleDir == "" {
 		return worktree, nil
 	}
-	queue := []string{worktree}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		entries, err := os.ReadDir(current)
-		if err != nil {
-			continue
-		}
-		var subdirectories []string
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			if strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			subdirectory := filepath.Join(current, entry.Name())
-			if _, err := os.Stat(filepath.Join(subdirectory, "go.mod")); err == nil {
-				return subdirectory, nil
-			}
-			subdirectories = append(subdirectories, subdirectory)
-		}
-		queue = append(queue, subdirectories...)
-	}
-	return "", fmt.Errorf(
-		"no go.mod was found at %s or in any directory beneath it", worktree)
+	return filepath.Join(worktree, filepath.FromSlash(moduleDir)), nil
 }
 
 // checkAcceptance runs the built program against everything it was promised to

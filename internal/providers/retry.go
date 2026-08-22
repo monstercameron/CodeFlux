@@ -260,12 +260,32 @@ func (executor *RetryExecutor) Execute(
 		// the provider call itself, not the backoff sleep that may follow, so a
 		// request backing off does not hold capacity another logical request
 		// could use.
-		release, admitErr := executor.admission.Acquire(ctx)
+		// PIPE-148f. The release is deferred inside a closure rather than
+		// called after the attempt returns.
+		//
+		// A panic in the attempt -- from a supervisor layer that recovers it
+		// higher up, so the process survives -- skipped the release entirely
+		// and leaked the slot permanently. The ceiling then ratchets downward
+		// through Narrow's drain debt (admission.go), so a single recovered
+		// panic can walk the executor's capacity toward one while every later
+		// request queues behind a slot nobody holds.
+		//
+		// The closure is what makes this correct rather than a function-level
+		// defer: the slot must be released before the backoff sleep that may
+		// follow, not at the end of the retry loop. Holding it across the sleep
+		// would be the opposite bug -- capacity reserved by a request that is
+		// doing nothing with it.
+		outcome, admitErr := func() (AttemptOutcome, error) {
+			release, admitErr := executor.admission.Acquire(ctx)
+			if admitErr != nil {
+				return AttemptOutcome{}, admitErr
+			}
+			defer release()
+			return attempt(ctx, physical), nil
+		}()
 		if admitErr != nil {
 			return result, fmt.Errorf("admit physical provider attempt: %w", admitErr)
 		}
-		outcome := attempt(ctx, physical)
-		release()
 		outcome = normalizeAttemptOutcome(outcome)
 		finishedAt := executor.policy.Now().UTC()
 		result.Attempts = number

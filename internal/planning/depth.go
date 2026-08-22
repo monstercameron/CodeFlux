@@ -47,6 +47,28 @@ var allRiskDimensions = []RiskDimension{
 	RiskBlastRadius, RiskReuse, RiskRequirementSize, RiskAcceptance,
 }
 
+// architectureTriggerDimensions are the risk dimensions whose presence, or
+// whose unresolved uncertainty, makes PhaseArchitecture mandatory. This is
+// the PIPE-139co Plan Depth Controller's minimality boundary: these
+// dimensions are exactly the ones a task can carry without ever needing an
+// architecture phase to resolve them (RiskAmbiguity, novel-algorithm risk,
+// and similar dimensions stay inside the always-mandatory core phases), so
+// this list is deliberately narrower than allRiskDimensions.
+var architectureTriggerDimensions = []RiskDimension{
+	RiskState, RiskPersistence, RiskEffects, RiskSecurity, RiskConcurrency,
+	RiskDependencies, RiskMigration, RiskCrossPackage, RiskBlastRadius,
+}
+
+// ErrPlanningProfileOmitsResolvingPhase is returned by PlanningProfile.Validate
+// when a material risk dimension is Present or still Unknown but the profile's
+// RequiredPhases does not include the phase that would establish or resolve
+// it. This is the minimality safety property PIPE-139co names explicitly: a
+// controller may select fewer phases than the maximum, but it may never
+// select so few that a known or unresolved material risk has no phase left
+// to discover it in -- whether BuildPlanningProfile produced the profile or
+// something else assembled or mutated one afterward.
+var ErrPlanningProfileOmitsResolvingPhase = errors.New("planning: profile omits the phase that resolves a material risk")
+
 type FeatureEvidence struct {
 	Dimension      RiskDimension
 	State          EvidenceState
@@ -93,10 +115,8 @@ func BuildPlanningProfile(features []FeatureEvidence) (PlanningProfile, error) {
 				profile.Screenings = append(profile.Screenings, feature.Dimension)
 			}
 		}
-		if feature.State == EvidencePresent && slices.Contains([]RiskDimension{
-			RiskState, RiskPersistence, RiskEffects, RiskSecurity, RiskConcurrency,
-			RiskDependencies, RiskMigration, RiskCrossPackage, RiskBlastRadius,
-		}, feature.Dimension) && !slices.Contains(profile.RequiredPhases, PhaseArchitecture) {
+		if feature.State == EvidencePresent && slices.Contains(architectureTriggerDimensions, feature.Dimension) &&
+			!slices.Contains(profile.RequiredPhases, PhaseArchitecture) {
 			profile.RequiredPhases = insertPhase(profile.RequiredPhases, PhaseArchitecture)
 		}
 	}
@@ -104,10 +124,8 @@ func BuildPlanningProfile(features []FeatureEvidence) (PlanningProfile, error) {
 	// listed for later screening. Trusted screening may later reduce uncertainty
 	// but cannot make the initial graph skip architecture for unknown risk.
 	for _, feature := range profile.Features {
-		if feature.State == EvidenceUnknown && slices.Contains([]RiskDimension{
-			RiskState, RiskPersistence, RiskEffects, RiskSecurity, RiskConcurrency,
-			RiskDependencies, RiskMigration, RiskCrossPackage, RiskBlastRadius,
-		}, feature.Dimension) && !slices.Contains(profile.RequiredPhases, PhaseArchitecture) {
+		if feature.State == EvidenceUnknown && slices.Contains(architectureTriggerDimensions, feature.Dimension) &&
+			!slices.Contains(profile.RequiredPhases, PhaseArchitecture) {
 			profile.RequiredPhases = insertPhase(profile.RequiredPhases, PhaseArchitecture)
 		}
 	}
@@ -167,6 +185,16 @@ func (profile PlanningProfile) Validate() error {
 		}
 		if (feature.State != EvidenceUnknown || feature.Screened) && seenScreening[feature.Dimension] {
 			return fmt.Errorf("known risk %q has a spurious screening", feature.Dimension)
+		}
+		// Minimality safety property (PIPE-139co): a material risk that is
+		// established (Present) or still unresolved (Unknown) always has a
+		// phase left in RequiredPhases capable of discovering or resolving
+		// it. This holds regardless of how the profile was assembled, so a
+		// hand-built or hand-mutated profile is held to the same rule as one
+		// BuildPlanningProfile produced.
+		if feature.State != EvidenceAbsent && slices.Contains(architectureTriggerDimensions, feature.Dimension) &&
+			!slices.Contains(profile.RequiredPhases, PhaseArchitecture) {
+			return fmt.Errorf("%w: %q", ErrPlanningProfileOmitsResolvingPhase, feature.Dimension)
 		}
 	}
 	if int(profile.PhaseNodeBudget) < len(profile.RequiredPhases)+len(profile.Screenings) {

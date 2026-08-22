@@ -296,7 +296,6 @@ func TestModelExecutionRejectsOwnershipPathDependencyAndChoiceDefects(t *testing
 		{"missing-obligation", func(answer *executionPhaseAnswer) { answer.Units[2].ObligationIDs = nil }},
 		{"duplicate-path", func(answer *executionPhaseAnswer) { answer.Units[1].Path = answer.Units[0].Path }},
 		{"forward-dependency", func(answer *executionPhaseAnswer) { answer.Units[0].DependencyUnitIDs = []string{"unit-store"} }},
-		{"missing-choice", func(answer *executionPhaseAnswer) { answer.ImplementationChoices = nil }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -306,5 +305,31 @@ func TestModelExecutionRejectsOwnershipPathDependencyAndChoiceDefects(t *testing
 				t.Fatal("invalid execution decomposition passed")
 			}
 		})
+	}
+}
+
+// TestModelExecutionAllowsUnansweredImplementationChoices pins PIPE-149n's
+// deliberate relaxation. An unresolved implementation choice is by definition
+// a decision an implementation may make freely without changing accepted
+// behavior, so leaving one unanswered leaves it where it already was: the
+// execution phase accepts a decomposition that answers none of them, emits no
+// implementation-choice assertion node, and does not refuse. Demanding every
+// enumerated choice be resolved made a thorough interface phase make the
+// execution phase unsatisfiable -- rung 151 lost its repair to exactly that.
+func TestModelExecutionAllowsUnansweredImplementationChoices(t *testing.T) {
+	frontier := modelExecutionFrontier(t)
+	ladder := []string{"r1", "r2", "r3", "r4", "r5", "r6"}
+	answer := validModelExecutionAnswer(t, frontier)
+	answer.ImplementationChoices = nil
+	result, err := applyModelExecutionPhase(frontier, answer, ladder, false)
+	if err != nil {
+		t.Fatalf("an unanswered choice set was refused: %v", err)
+	}
+	for _, node := range result.Nodes {
+		if node.Verification != nil &&
+			strings.Contains(node.Verification.Strategy, "implementation-choice") {
+			t.Fatal("a decomposition answering no choices still emitted an " +
+				"implementation-choice assertion node")
+		}
 	}
 }

@@ -126,17 +126,19 @@ var examineStructureVerifiedGatedStages = []pipeline.Number{
 }
 
 // examineStructure performs every stage that can be decided from what the run
-// actually produced, under the flow's own default profile.
+// actually produced, under the run's declared profile.
 //
-// No production caller declares anything but pipeline.ProfileDefault today:
-// task intake carries no field a profile could be read from, and adding one
-// is a separate concern from consulting the profile the flow already
-// declares (PIPE-046a; see docs/plan.md's "Integration status" note under
-// "Declared Run Profiles"). This wrapper is what keeps that gap named rather
-// than silently closed by a caller-supplied default: examineStructureWithProfile
-// is the one real implementation, and this calls it with ProfileDefault, which
-// ValidateProfiles requires to decline nothing — so this method's behavior is
-// unchanged from before PIPE-046a landed.
+// task intake still carries no field a profile could be read from, so the
+// profile is resolved by declaredRunProfileFor (PIPE-046a, this package's
+// pipe046a_declared_profile.go), which recomputes the same deterministic
+// selection PIPE-147f's selectPlanningProfile already derives from this run's
+// own requirement elsewhere, gated behind the same
+// planningFastPathRoutingEnabled toggle that gates ACTING on that selection
+// at all — see that function's own doc comment for why an unconditional
+// wiring would be unsafe. With the toggle at its default (off), this resolves
+// to exactly pipeline.ProfileDefault, which ValidateProfiles requires to
+// decline nothing, so this method's behavior is unchanged from before
+// PIPE-046a landed unless the toggle is set.
 func (execution *AgentExecution) examineStructure(
 	ctx context.Context,
 	ledger *pipelineLedger,
@@ -144,7 +146,9 @@ func (execution *AgentExecution) examineStructure(
 	compiles bool,
 	verified bool,
 ) {
-	execution.examineStructureWithCorrection(ctx, ledger, scope, compiles, verified, pipeline.ProfileDefault, nil, nil)
+	execution.examineStructureWithCorrection(
+		ctx, ledger, scope, compiles, verified,
+		declaredRunProfileFor(scope), nil, nil)
 }
 
 // examineStructureWithProfile is examineStructure, extended with the run's
@@ -313,11 +317,26 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 			return outcomeParts(checkPlatformMatrix(
 				runCtx, worktree, execution.platformTargets()))
 		case pipeline.StageAtomVerification:
-			return outcomeParts(checkAtomVerification(runCtx, worktree))
+			// PIPE-060: shared with molecule-verification and path-coverage
+			// below, and with agent_stage_correction.go's structure-correction
+			// recheck of an unchanged tree, rather than each spawning its own
+			// whole-module `go test` pass -- see
+			// pipe060_shared_instrumented_run.go's file doc comment for why
+			// non-functional stays unmerged.
+			// PIPE-131 follow-up: this pass over the worktree builds and runs
+			// the produced tree's own `go test` binary -- a TestMain, a
+			// package init, or any produced test is arbitrary model-authored
+			// code, not the coordinator's own fixed-argument tooling -- so
+			// it is routed through the mediated boundary exactly like every
+			// other stage that runs produced code.
+			run := instrumentedSuiteShared(runCtx, worktree, attribution, execution.mediatedVerificationStageRunner)
+			return outcomeParts(checkAtomVerificationFromRun(worktree, run))
 		case pipeline.StageMoleculeVerification:
-			return outcomeParts(dischargeMoleculeVerification(runCtx, worktree, obligations))
+			run := instrumentedSuiteShared(runCtx, worktree, attribution, execution.mediatedVerificationStageRunner)
+			return outcomeParts(dischargeMoleculeVerificationFromRun(runCtx, worktree, obligations, run))
 		case pipeline.StagePathCoverage:
-			return outcomeParts(checkFunctionCoverage(runCtx, worktree, attribution))
+			run := instrumentedSuiteShared(runCtx, worktree, attribution, execution.mediatedVerificationStageRunner)
+			return outcomeParts(checkFunctionCoverageFromRun(worktree, attribution, run))
 		default:
 			return pipeline.StateFailed, fmt.Sprintf(
 				"stage %d has no check wired into examineStructure's "+
@@ -403,7 +422,14 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 				RepositoryRevision: scope.revision,
 			}, execution.mediatedVerificationStageRunner))
 		case pipeline.StageAtomMutation:
-			return outcomeParts(execution.checkMutations(runCtx, worktree, attribution))
+			// PIPE-107: shared with the critic's blind-spot finder
+			// (agent_adversarial_review.go's findUnkilledMutants) rather than
+			// calling checkMutations directly, so the two do not each pay
+			// for an independent whole-suite mutation pass over the
+			// identical tree.
+			sharedOutcome, _ := execution.checkMutationsShared(
+				runCtx, worktree, attribution, mutationResultConsumerLedger)
+			return outcomeParts(sharedOutcome)
 		case pipeline.StageAtomOptimization:
 			return outcomeParts(checkSimplification(worktree, attribution))
 		case pipeline.StageAtomComplexity:

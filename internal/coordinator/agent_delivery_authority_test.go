@@ -9,13 +9,15 @@ import (
 	"codeflux.dev/codeflux/internal/storage"
 )
 
-// Delivery authority: a person is in the path for SPEND and nothing else.
+// Delivery authority: a person is in the path for OWNERSHIP first, and then for
+// SPEND.
 //
-// These tests replace two that asserted the opposite -- that verified work
-// always waits for a person. That rule is what left every ladder run
-// terminating paused, so the tests that pinned it had to change with it. What
-// they pin now is the boundary: cheap verified work delivers itself, expensive
-// or unmeasured work does not.
+// These tests pin the spend boundary, and they now say which workspace they are
+// pinning it in. PIPE-147j made ownership a necessary condition ahead of price:
+// every case below passes workspaceCoordinatorOwned explicitly, because in a
+// user-owned workspace none of them would reach the spend rule at all. The
+// ownership half is pinned in delivery_workspace_ownership_test.go, including
+// the cross-case that a cheap run in somebody's repository still waits.
 
 func cheapSpend() deliverySpendAuthority {
 	return deliverySpendAuthority{ChargedMinorUnits: 12, Currency: "USD"}
@@ -23,7 +25,7 @@ func cheapSpend() deliverySpendAuthority {
 
 // TestVerifiedWorkBelowTheSpendThresholdDeliversItself.
 func TestVerifiedWorkBelowTheSpendThresholdDeliversItself(t *testing.T) {
-	acceptance, delivery := reviewableWorkDeliveryDecision(false, cheapSpend())
+	acceptance, delivery := reviewableWorkDeliveryDecision(false, cheapSpend(), workspaceCoordinatorOwned)
 	// SKIPPED, not satisfied: `satisfied` on a stage named `human-acceptance`
 	// asserts a person accepted the work. Nobody did. The ledger's own
 	// vocabulary says `skipped` means "this run had no need of the stage",
@@ -60,7 +62,7 @@ func TestExpensiveWorkStillWaitsForAPerson(t *testing.T) {
 	expensive := deliverySpendAuthority{
 		ChargedMinorUnits: HighValueDeliveryMinorUnits + 1, Currency: "USD",
 	}
-	acceptance, delivery := reviewableWorkDeliveryDecision(false, expensive)
+	acceptance, delivery := reviewableWorkDeliveryDecision(false, expensive, workspaceCoordinatorOwned)
 	if acceptance.State != pipeline.StateBlocked || delivery.State != pipeline.StateBlocked {
 		t.Fatalf("an expensive run granted itself authority: acceptance=%s delivery=%s",
 			acceptance.State, delivery.State)
@@ -74,7 +76,7 @@ func TestExpensiveWorkStillWaitsForAPerson(t *testing.T) {
 	atLine := deliverySpendAuthority{
 		ChargedMinorUnits: HighValueDeliveryMinorUnits, Currency: "USD",
 	}
-	if accepted, _ := reviewableWorkDeliveryDecision(false, atLine); accepted.State != pipeline.StateSkipped {
+	if accepted, _ := reviewableWorkDeliveryDecision(false, atLine, workspaceCoordinatorOwned); accepted.State != pipeline.StateSkipped {
 		t.Fatalf("a run exactly at the threshold was held: %s", accepted.State)
 	}
 }
@@ -87,7 +89,7 @@ func TestExpensiveWorkStillWaitsForAPerson(t *testing.T) {
 // cost looked like zero.
 func TestUnmeasuredSpendIsTreatedAsHighSpend(t *testing.T) {
 	unknown := deliverySpendAuthority{AccountingUnknown: true}
-	acceptance, delivery := reviewableWorkDeliveryDecision(false, unknown)
+	acceptance, delivery := reviewableWorkDeliveryDecision(false, unknown, workspaceCoordinatorOwned)
 	if acceptance.State != pipeline.StateBlocked || delivery.State != pipeline.StateBlocked {
 		t.Fatal("a run that cannot say what it spent delivered itself")
 	}
@@ -105,7 +107,7 @@ func TestSealedPlanReviewStillDoesNotImpersonateUserAcceptance(t *testing.T) {
 		"cheap":     cheapSpend(),
 		"expensive": {ChargedMinorUnits: HighValueDeliveryMinorUnits + 1, Currency: "USD"},
 	} {
-		acceptance, _ := reviewableWorkDeliveryDecision(true, spend)
+		acceptance, _ := reviewableWorkDeliveryDecision(true, spend, workspaceCoordinatorOwned)
 		if !strings.Contains(acceptance.Detail, "cleared the plan") ||
 			!strings.Contains(acceptance.Detail, "not the final implementation") {
 			t.Errorf("%s: authority distinction is absent: %q", name, acceptance.Detail)

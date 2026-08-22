@@ -111,6 +111,46 @@ func mergePlanningPresence(base any, baseExists bool, left any, leftExists bool,
 		merged, err := mergePlanningJSON(base, left, right, path)
 		return merged, true, err
 	}
+	// PIPE-149w. Two sides that both ADDED the same element, with nothing in
+	// the base, are merged element by element rather than refused whole.
+	//
+	// This is not an add/remove conflict at all -- nothing was removed. It is
+	// two additions of one identity, and it happens because several planning
+	// nodes are coordinator-derived and deterministically named from the
+	// revision: applyModelVerificationPhase builds
+	// `verification-acceptance-r<N>` and `verification-properties-r<N>` on
+	// every patch, so any two repair groups in one batch necessarily both
+	// contain them, differing only where their graphs differ. Refusing the
+	// whole node discarded the entire integration over content the two sides
+	// mostly agreed on. Rung 151's 2026-08-22 pass 18 died exactly there:
+	// `planning integration add/remove conflict at
+	// $/Nodes[verification-acceptance-r9]`, and the retained journal records
+	// the same class against `$/Nodes[if-inventory-r4]` earlier.
+	//
+	// Merging with an absent base is strictly sharper than refusing: every key
+	// the two additions agree on resolves, and disagreement still conflicts --
+	// at the exact leaf that differs, named in the path, instead of at the node.
+	// A genuine add/remove, where one side has the element and the other does
+	// not, still falls through to the refusal below.
+	// The empty base has to MATCH THE SHAPE, or the recursion does not descend.
+	// mergePlanningJSON switches on the base's type, so handing it a nil base
+	// falls straight through to its final refusal and the whole element is
+	// still reported at the node -- no sharper than the message it replaced.
+	// That was the first version of this fix, and its own test caught it.
+	if !baseExists && leftExists && rightExists {
+		if _, leftMap := left.(map[string]any); leftMap {
+			if _, rightMap := right.(map[string]any); rightMap {
+				merged, err := mergePlanningJSON(map[string]any{}, left, right, path)
+				return merged, true, err
+			}
+		}
+		if _, leftList := left.([]any); leftList {
+			if _, rightList := right.([]any); rightList {
+				merged, err := mergePlanningJSON([]any{}, left, right, path)
+				return merged, true, err
+			}
+		}
+	}
 	return nil, false, fmt.Errorf("planning integration add/remove conflict at %s", path)
 }
 
@@ -122,8 +162,59 @@ func planningObjectID(value any) string {
 	if id, _ := object["id"].(string); id != "" {
 		return id
 	}
-	id, _ := object["ID"].(string)
-	return id
+	if id, _ := object["ID"].(string); id != "" {
+		return id
+	}
+	return planningCompositeObjectID(object)
+}
+
+// planningCompositeObjectID names the planning records whose identity is a
+// composite key rather than an `id` field (PIPE-149m).
+//
+// WHY THIS IS NOT A LOOSENING. mergePlanningJSON merges an identified
+// collection element by element and conflicts only when two groups changed the
+// SAME element. That is the behaviour every identified collection already
+// gets. planning.Disposition simply has no field called `id` -- its identity
+// is (PhaseNodeID, InputObligationID), which is exactly as stable and exactly
+// as unique. Without this, planningListHasStableIDs saw an unidentified list,
+// the merge fell through to its last case, and two repair groups that touched
+// two DIFFERENT dispositions were reported as an overlapping write to the
+// whole collection.
+//
+// Rung 151's 2026-08-22 pass 6 died that way at 87 seconds with "planning
+// integration overlapping write at $/Dispositions", having cleared interface
+// and begun its repair epoch. Two groups writing the same disposition still
+// conflict, which is the property that matters.
+func planningCompositeObjectID(object map[string]any) string {
+	read := func(names ...string) string {
+		for _, name := range names {
+			if value, _ := object[name].(string); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	phaseNode := read("phase_node_id", "PhaseNodeID")
+	inputObligation := read("input_obligation_id", "InputObligationID")
+	if phaseNode != "" && inputObligation != "" {
+		return "disposition\x00" + phaseNode + "\x00" + inputObligation
+	}
+	// planning.Edge is {From, To, Kind} and nothing else, so the whole value IS
+	// its identity (PIPE-149p). Two repair groups can therefore only ADD or
+	// REMOVE an edge, never disagree about its content, which makes an
+	// identified merge total for this collection: an element present in both
+	// sides is unchanged, and one present in exactly one side is that side's
+	// addition. Without a key the merger saw an unkeyed list and reported two
+	// groups that added two DIFFERENT edges as one overlapping write, which is
+	// how rung 151's 2026-08-22 pass 9 died at 253s with "planning integration
+	// overlapping write at $/Edges".
+	from := read("from", "From")
+	to := read("to", "To")
+	kind := read("kind", "Kind")
+	if from != "" && to != "" && kind != "" && len(object) == 3 {
+		return "edge\x00" + from + "\x00" + to + "\x00" + kind
+	}
+	return ""
 }
 
 func planningListHasStableIDs(values []any) bool {

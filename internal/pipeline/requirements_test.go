@@ -233,9 +233,13 @@ func TestPIPE058_EveryStageIsReachableFromTheRoot(t *testing.T) {
 // It levels the declared graph by earliest possible round — a stage's level
 // is one past the deepest level among what it requires, and a root sits at
 // level zero — which is the same leveling a round-based concurrent scheduler
-// would compute. The real table's widest level names the five stages that
-// become ready the moment the program is built: integration-tests,
-// end-to-end-tests, global-invariants, adversarial, and platform-matrix.
+// would compute. The real table's widest level is the level one past
+// StageProgram's own: every stage whose only real precondition is a built
+// artifact becomes ready in the same round. The test derives that
+// expectation from Requirements directly — which level is widest, and which
+// stages populate it — rather than pinning a specific count or name list, so
+// appending another stage whose sole (or Program-anchored) dependency is
+// StageProgram widens this frontier without staling the test out.
 func TestPIPE058_TheWidestFrontierIsWiderThanOne(t *testing.T) {
 	level := make(map[Number]int, len(Requirements))
 	for _, stage := range Flow {
@@ -269,27 +273,48 @@ func TestPIPE058_TheWidestFrontierIsWiderThanOne(t *testing.T) {
 		t.Fatalf("the widest frontier is %d stage(s); a table that only "+
 			"restates the total order would score exactly 1", widest)
 	}
-	if widest != 5 {
-		t.Errorf("expected the widest frontier to be 5 stages, got %d at "+
-			"level %d: %v", widest, widestLevel, byLevel[widestLevel])
+
+	// Derive the expected widest level from the table itself, rather than
+	// pinning a level number: it is one past StageProgram's own level,
+	// because every stage whose real precondition is only a built artifact
+	// becomes ready in that same round, and nothing sits any deeper by
+	// requiring one of those program-anchored stages in turn.
+	programLevel, found := level[StageProgram]
+	if !found {
+		t.Fatal("StageProgram has no computed level")
+	}
+	wantLevel := programLevel + 1
+	if widestLevel != wantLevel {
+		t.Errorf("the widest frontier is at level %d (%v), want level %d, "+
+			"one past StageProgram's own level %d", widestLevel,
+			byLevel[widestLevel], wantLevel, programLevel)
 	}
 
-	want := map[string]bool{
-		"integration-tests": true, "end-to-end-tests": true,
-		"global-invariants": true, "adversarial": true, "platform-matrix": true,
-	}
-	got := map[string]bool{}
+	// Every stage occupying the widest frontier must directly require
+	// StageProgram — that is the structural reason this level is the widest
+	// one, derived from Requirements rather than asserted by a fixed name
+	// list, so a newly appended stage that also depends only on the built
+	// program (as every PIPE-032/034/035/036/037/038/041/043-style
+	// verification-phase stage in this flow does) widens this same,
+	// still-passing check instead of breaking it.
 	for _, name := range byLevel[widestLevel] {
-		got[name] = true
-	}
-	for name := range want {
-		if !got[name] {
-			t.Errorf("expected %q at the widest level %d, found %v", name, widestLevel, byLevel[widestLevel])
+		stage, ok := StageByName(name)
+		if !ok {
+			t.Fatalf("stage %q in the widest frontier has no Flow entry", name)
 		}
-	}
-	for name := range got {
-		if !want[name] {
-			t.Errorf("unexpected stage %q at the widest level %d", name, widestLevel)
+		requirement, ok := RequirementFor(stage.Number)
+		if !ok {
+			t.Fatalf("stage %q in the widest frontier has no Requirements entry", name)
+		}
+		requiresProgram := false
+		for _, dependency := range requirement.Requires {
+			if dependency == StageProgram {
+				requiresProgram = true
+			}
+		}
+		if !requiresProgram {
+			t.Errorf("stage %q sits at the widest frontier (level %d) but "+
+				"does not directly require StageProgram", name, widestLevel)
 		}
 	}
 

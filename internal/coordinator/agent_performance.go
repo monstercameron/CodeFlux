@@ -683,9 +683,14 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 	}
 	labels := map[string]string{}
 	bases := map[string]string{}
+	qualifications := map[string]string{}
 	for _, atom := range atoms {
 		labels[atom.Name] = atom.TimeComplexity
 		bases[atom.Name] = atom.ComplexityBasis
+		// PIPE-135: per-atom, not only the blanket label_limits sentence
+		// below -- a reader of one atom's row should not have to infer
+		// whether ITS label happens to be one of the qualified ones.
+		qualifications[atom.Name] = atom.ComplexityQualification
 	}
 	evidence := map[string]any{
 		"policy": performancePolicyVersion,
@@ -695,6 +700,7 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		"scalable_atoms": len(atoms), "scalable_cores": len(atoms),
 		"time_labels": labels, "growth_measured": false,
 		"complexity_bases":             bases,
+		"complexity_qualifications":    qualifications,
 		"label_source":                 "explicit control structure plus recognized opaque standard-library growth",
 		"label_limits":                 "recursion and opaque library work require explicit measurement; structural labels alone are not accepted",
 		"static_bound_kind":            "source-backed upper-bound hypothesis",
@@ -763,6 +769,13 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 	measurements := map[string]any{}
 	disagreements := make([]string, 0)
 	requiredSizes := map[string][]int{}
+	// R36-SPINE-012: every scalable atom gets its own three-valued resource
+	// report -- input dimensions, time, peak allocation, and explicit input
+	// limits, reported separately -- whether or not its benchmark sweep was
+	// complete enough to be scored below. A function that ends up in
+	// `missing` must not simply have no representation in the evidence at
+	// all; its dimensions read as explicitly unmeasured instead.
+	resourceReports := map[string]any{}
 	for _, atom := range atoms {
 		var own []benchmarkSample
 		atomPackage := filepath.ToSlash(filepath.Dir(atom.File))
@@ -788,6 +801,9 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 				completeSizes++
 			}
 		}
+		resourceReports[atom.Name] = classifyAtomResourceMeasurement(
+			worktree, atom, len(own), completeSizes, len(required), minimum,
+			timeExponent, spaceExponent)
 		if completeSizes < len(required) || minimum == 0 {
 			missing = append(missing, atom.Name)
 			continue
@@ -805,7 +821,10 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		}
 		if timeExponent > structuralExponent+0.75 {
 			return broke(fmt.Sprintf("%s measured time growth %.2f exceeds its structural %s expectation",
-				atom.Name, timeExponent, atom.TimeComplexity), map[string]any{"policy": performancePolicyVersion, "measurements": measurements})
+				atom.Name, timeExponent, atom.TimeComplexity), map[string]any{
+				"policy": performancePolicyVersion, "measurements": measurements,
+				"resource_measurement_reports": resourceReports,
+			})
 		}
 		if structuralExponent-timeExponent > 0.75 {
 			disagreements = append(disagreements, fmt.Sprintf(
@@ -814,6 +833,7 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 		}
 	}
 	evidence["measurements"] = measurements
+	evidence["resource_measurement_reports"] = resourceReports
 	evidence["required_sizes"] = requiredSizes
 	if len(missing) > 0 {
 		sort.Strings(missing)

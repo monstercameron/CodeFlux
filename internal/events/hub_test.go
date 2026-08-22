@@ -154,14 +154,29 @@ func TestHubCoalescesEphemeralProgressButPreservesMaterialOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertNextSequence(t, subscription, 2)
+	// PIPE-148r CHANGED THIS ORDER, DELIBERATELY.
+	//
+	// The queue was [delta-1, material-2] at capacity when delta-3 arrived.
+	// Coalescing used to remove delta-1 and append delta-3 at the TAIL, so the
+	// material event was delivered first and a stale-text delta arrived AFTER
+	// the commit that finalised the very message it belongs to. Whether that
+	// corrupts a rendered transcript depended on the reducer's tolerance for
+	// post-commit deltas, which nothing pinned.
+	//
+	// The replacement now takes the superseded delta's slot, so the delta stays
+	// before the commit it preceded. A pre-commit delta is ignorable by any
+	// reducer; a post-commit one is the case that needs an opinion. Material
+	// events still keep their order relative to each other, which is what this
+	// test's name has always been about.
 	got, err := subscription.Next(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Sequence != 3 || got.Payload.MessageDelta.RedactedDelta != "b" {
-		t.Fatalf("coalesced delta = %#v", got)
+		t.Fatalf("coalesced delta = %#v; the replacement should occupy the "+
+			"superseded delta's slot, ahead of the commit", got)
 	}
+	assertNextSequence(t, subscription, 2)
 	if metrics := hub.GlobalMetrics(); metrics.EphemeralCoalesced != 1 {
 		t.Fatalf("coalesced metrics = %#v", metrics)
 	}
@@ -370,5 +385,111 @@ func assertNextSequence(t *testing.T, subscription *Subscription, want uint64) {
 	}
 	if event.Sequence != want {
 		t.Fatalf("next sequence = %d, want %d", event.Sequence, want)
+	}
+}
+
+// TestPIPE148r_ACoalescedDeltaNeverOvertakesTheCommitThatFinalisesIt is the
+// ticket's own scenario, stated as its own test so the property survives even
+// if the coalescing test above is rewritten for another reason.
+//
+// A subscriber must never see a delta for a message AFTER the commit that
+// finalised it. That is the ordering a reducer cannot be expected to defend
+// against without an opinion nothing has written down.
+func TestPIPE148r_ACoalescedDeltaNeverOvertakesTheCommitThatFinalisesIt(t *testing.T) {
+	ids := newEventTestIDs(t)
+	journal := &memoryJournal{}
+	hub, err := NewHub(journal, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscription, err := hub.Subscribe(
+		context.Background(), SubscriptionQuery{SessionID: ids.session},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// [delta-A, commit] fills the queue; a second delta-A then coalesces.
+	for _, event := range []SessionEvent{
+		hubMessageDelta(t, ids, 1, "partial"),
+		hubMessageFinal(t, ids, 2, "final"),
+		hubMessageDelta(t, ids, 3, "superseding"),
+	} {
+		journal.commit(event)
+		if err := hub.PublishCommitted(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	delivered := make([]SessionEvent, 0, 2)
+	for round := 0; round < 2; round++ {
+		event, err := subscription.Next(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		delivered = append(delivered, event)
+	}
+
+	commitIndex, deltaIndex := -1, -1
+	for index, event := range delivered {
+		switch event.Kind {
+		case KindMessageFinal:
+			commitIndex = index
+		case KindMessageDelta:
+			deltaIndex = index
+		}
+	}
+	if commitIndex < 0 || deltaIndex < 0 {
+		t.Fatalf("expected one delta and one commit, got %#v", delivered)
+	}
+	if deltaIndex > commitIndex {
+		t.Fatal("a coalesced delta was delivered after the commit that finalised its " +
+			"message; a reducer would have to un-finalise a committed message to " +
+			"render this correctly")
+	}
+	// The surviving delta is the newer one: coalescing still supersedes.
+	if delivered[deltaIndex].Payload.MessageDelta.RedactedDelta != "superseding" {
+		t.Fatalf("the superseded delta was delivered instead of its replacement: %#v",
+			delivered[deltaIndex])
+	}
+}
+
+// TestPIPE148r_CoalescingStillUsesOneSlotAndReportsItself. Position-preserving
+// replacement must not turn one queue slot into two, or a full queue would grow
+// under exactly the pressure the coalescing exists to relieve.
+func TestPIPE148r_CoalescingStillUsesOneSlotAndReportsItself(t *testing.T) {
+	ids := newEventTestIDs(t)
+	journal := &memoryJournal{}
+	hub, err := NewHub(journal, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscription, err := hub.Subscribe(
+		context.Background(), SubscriptionQuery{SessionID: ids.session},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []SessionEvent{
+		hubMessageDelta(t, ids, 1, "one"),
+		hubMessageFinal(t, ids, 2, "final"),
+	}
+	for sequence := 3; sequence <= 8; sequence++ {
+		events = append(events, hubMessageDelta(t, ids, uint64(sequence), "more"))
+	}
+	for _, event := range events {
+		journal.commit(event)
+		if err := hub.PublishCommitted(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Six coalesces into one slot: the queue holds two events, not eight.
+	if metrics := hub.GlobalMetrics(); metrics.EphemeralCoalesced != 6 {
+		t.Fatalf("coalesced = %d, want 6", metrics.EphemeralCoalesced)
+	}
+	for round := 0; round < 2; round++ {
+		if _, err := subscription.Next(context.Background()); err != nil {
+			t.Fatalf("delivery %d: %v", round, err)
+		}
 	}
 }

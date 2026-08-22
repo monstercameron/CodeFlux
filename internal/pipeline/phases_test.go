@@ -71,11 +71,22 @@ func TestPhasesRunInFlowOrderWithoutInterleaving(t *testing.T) {
 // TestStagesOutsideTheFlowAreUnattributedRatherThanDefaulted proves an
 // out-of-range stage is refused instead of being filed under a phase.
 func TestStagesOutsideTheFlowAreUnattributedRatherThanDefaulted(t *testing.T) {
-	// StageMoleculeRegistration is, as of PIPE-048/PIPE-049, the flow's
-	// highest-numbered stage; +1 is the first number genuinely outside it.
-	// This probe used to read StageSkipAudit+1 for the same reason, before
-	// those two stages were appended past it.
-	for _, stage := range []Number{-1, 0, StageMoleculeRegistration + 1, 1000} {
+	// The first number genuinely outside the flow is derived from Flow
+	// itself — one past the highest Number any stage actually carries —
+	// rather than pinned to a stage constant. A fixed constant here has
+	// gone stale on every wave that appended a stage past the one before
+	// it (StageDifficultyRating, then StageMoleculeRegistration, then
+	// StageSkipAudit, then StageMoleculePropertyTests, each superseded by
+	// the next append); deriving it from the table's own maximum cannot go
+	// stale the same way, because it is recomputed from whatever Flow
+	// actually holds each time this test runs.
+	highest := Flow[0].Number
+	for _, stage := range Flow {
+		if stage.Number > highest {
+			highest = stage.Number
+		}
+	}
+	for _, stage := range []Number{-1, 0, highest + 1, 1000} {
 		if phase, found := PhaseOf(stage); found {
 			t.Errorf("stage %d was attributed to phase %q", stage, phase)
 		}

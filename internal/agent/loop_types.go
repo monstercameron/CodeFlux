@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -512,6 +513,93 @@ type LoopOutcome struct {
 	Cost                      providers.ExactAmount
 	Plan                      PlanProjection
 	ValidationRequired        bool
+	// MaterialWriteAttempts counts material-edit tool calls this attempt
+	// proposed, whether they succeeded or were transactionally rejected.
+	// MaterialWriteSuccesses counts the ones that succeeded.
+	//
+	// Together they let a caller tell apart two attempts that otherwise look
+	// identical -- both end OutcomeLimitReached with an untouched worktree.
+	// One tried a material write and had every one of them rejected: it
+	// learned nothing about the task, only that its syntax was wrong, and the
+	// rejection is worth retrying with as feedback. The other never tried a
+	// material write at all -- a plan with nothing left to write, or a model
+	// that spent the whole attempt reading -- and retrying it the same way
+	// would not be retrying with anything new. See NoValidMutationAttempt.
+	MaterialWriteAttempts  uint32
+	MaterialWriteSuccesses uint32
+}
+
+// NoValidMutationAttempt reports whether this attempt is the case LAD-027
+// names: it ran out of rounds having tried at least one material write and
+// having every one of them transactionally rejected, so the worktree it
+// leaves behind is exactly the one it started with.
+//
+// An attempt that never tried a material write at all is deliberately not
+// this case, even though it too ends OutcomeLimitReached with an unchanged
+// worktree: retrying it would not be retrying with the rejection as
+// feedback, because there is no rejection to feed back. Confusing the two
+// is what let a clean replay submit two invalid writes, both rejected, and
+// end the whole task paused instead of starting a second attempt with the
+// tool failures in hand.
+func NoValidMutationAttempt(outcome LoopOutcome) bool {
+	return outcome.Kind == OutcomeLimitReached &&
+		outcome.MaterialWriteAttempts > 0 &&
+		outcome.MaterialWriteSuccesses == 0
+}
+
+// DefaultNoValidMutationRetryCeiling bounds how many consecutive attempts in
+// a row may end with every material write rejected before a run stops
+// retrying this way.
+//
+// Three, the same bound this package already gives the other bounded
+// attempt-costing retries in this file (maximumOutOfScopeRetries,
+// maximumBatchingRetries): a rejection whose exact syntax problem was
+// described in the tool result and has not been corrected after three
+// attempts is not a run that is about to correct it on the fourth.
+// AGENTS.md forbids an unbounded retry; this is the explicit ceiling it asks
+// for, and NoValidMutationRetryDecision is what records having reached it.
+const DefaultNoValidMutationRetryCeiling = 3
+
+// NoValidMutationRetryDecision decides whether a run whose latest attempt
+// made no valid worktree mutation should retry, and records why.
+//
+// consecutiveNoValidMutationAttempts is how many attempts immediately before
+// this one -- not counting this one -- already matched NoValidMutationAttempt
+// in a row; a caller resets it to zero the moment an attempt lands a material
+// write or ends for any other reason. A ceiling of zero takes
+// DefaultNoValidMutationRetryCeiling.
+//
+// retry is false both when this attempt is not the case at all (nothing to
+// retry with feedback about, so the caller's ordinary handling applies) and
+// when the ceiling is reached (retrying further is the unbounded loop
+// AGENTS.md forbids). recorded is always non-empty when retry is false for
+// the ceiling reason, so the ceiling being hit is never silent.
+func NoValidMutationRetryDecision(
+	outcome LoopOutcome,
+	consecutiveNoValidMutationAttempts uint32,
+	ceiling uint32,
+) (retry bool, recorded string) {
+	if !NoValidMutationAttempt(outcome) {
+		return false, ""
+	}
+	if ceiling == 0 {
+		ceiling = DefaultNoValidMutationRetryCeiling
+	}
+	if consecutiveNoValidMutationAttempts >= ceiling {
+		return false, fmt.Sprintf(
+			"%d consecutive attempts made no valid worktree mutation "+
+				"(every material write was transactionally rejected); "+
+				"the retry ceiling of %d is reached, so this is a "+
+				"ceiling rather than a provider hiccup",
+			consecutiveNoValidMutationAttempts, ceiling,
+		)
+	}
+	return true, fmt.Sprintf(
+		"attempt made no valid worktree mutation (every material write was "+
+			"transactionally rejected); retrying with the rejection as "+
+			"feedback (%d of %d before the ceiling)",
+		consecutiveNoValidMutationAttempts+1, ceiling,
+	)
 }
 
 // LoopDependencies are explicit ports to fixed-provider, authority, durable

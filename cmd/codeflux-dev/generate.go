@@ -17,6 +17,7 @@ var eventDirectivePattern = regexp.MustCompile(`(?m)^//codeflux:event ([a-z][a-z
 
 var generatedRepositoryPaths = []string{
 	"api/gen",
+	"docs/pipeline-architecture-map.md",
 	"internal/buildinfo/versions_gen.go",
 	"internal/events/registry_gen.go",
 	"migrations/catalog_gen.go",
@@ -34,6 +35,18 @@ func generateRepositorySource(sourceRoot, outputRoot string) error {
 	}
 	events, err := eventKindNames(sourceRoot)
 	if err != nil {
+		return err
+	}
+	// PIPE-148n. The architecture map is generated from the same declarations
+	// the scheduler and the planning cascade run on, so it cannot describe a
+	// flow the code does not have. It is written before the Go outputs because
+	// its failure mode is a changed declaration the reader still has to see,
+	// not a compile error.
+	architectureMap, err := renderPipelineArchitectureMap(sourceRoot)
+	if err != nil {
+		return err
+	}
+	if err := writeGeneratedTextFile(outputRoot, architectureMapPath, architectureMap); err != nil {
 		return err
 	}
 	outputs := map[string]string{

@@ -29,11 +29,15 @@ type LaunchOptions struct {
 
 // Process owns one task worker and its process-tree cancellation.
 type Process struct {
-	command  *exec.Cmd
-	done     chan struct{}
-	waitMu   sync.Mutex
-	waitErr  error
-	stopOnce sync.Once
+	command *exec.Cmd
+	done    chan struct{}
+	waitMu  sync.Mutex
+	waitErr error
+	// diagnostics retains the tail of what this worker wrote to stdout and
+	// stderr (PIPE-148p). Both used to go to io.Discard, so a worker that died
+	// by panic or OOM kill took its only explanation with it.
+	diagnostics diagnosticTail
+	stopOnce    sync.Once
 }
 
 // Launch starts one credential-free worker in its exact task worktree. Startup
@@ -56,8 +60,14 @@ func Launch(ctx context.Context, options LaunchOptions) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	command.Stdout = io.Discard
-	command.Stderr = io.Discard
+	// PIPE-148p: captured into a bounded tail rather than discarded. Both
+	// streams share one buffer because a crash explanation is frequently split
+	// across them -- a Go panic goes to stderr, whatever the worker last
+	// logged goes to stdout, and interleaving them in write order is what makes
+	// the sequence readable.
+	process := &Process{command: command, done: make(chan struct{})}
+	command.Stdout = &process.diagnostics
+	command.Stderr = &process.diagnostics
 	prepareProcessTree(command)
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -78,7 +88,6 @@ func Launch(ctx context.Context, options LaunchOptions) (*Process, error) {
 		_ = command.Wait()
 		return nil, err
 	}
-	process := &Process{command: command, done: make(chan struct{})}
 	go func() {
 		err := command.Wait()
 		process.waitMu.Lock()

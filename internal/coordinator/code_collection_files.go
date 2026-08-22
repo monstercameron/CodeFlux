@@ -38,9 +38,12 @@ func (application *codeCollectionApplication) ListCodeFiles(
 	limit := boundedCodeFileLimit(query.Limit)
 	search := strings.ToLower(strings.TrimSpace(query.Search))
 	page := transport.CodeFilePage{
-		// No revision: these files were never committed at one, and reporting
-		// the checkout's revision would attach a git identity to content git
-		// has never seen.
+		// The revision is the produced set's own content digest, not a git
+		// ref: these files were never committed at one, and reporting the
+		// checkout's revision would attach a git identity to content git has
+		// never seen. An empty revision described nothing in particular, so
+		// the set names itself instead.
+		Revision:   transport.CodeCollectionRevision{Revision: produced.revision},
 		TotalFiles: uint32(len(produced.files)),
 	}
 	for _, file := range produced.files {
@@ -88,8 +91,9 @@ func (application *codeCollectionApplication) ReadCodeFile(
 	normalized := strings.ReplaceAll(string(file.content), "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	content := transport.CodeFileContent{
-		File:  file.record,
-		Lines: uint32(len(lines)),
+		Revision: transport.CodeCollectionRevision{Revision: produced.revision},
+		File:     file.record,
+		Lines:    uint32(len(lines)),
 	}
 	if len(lines) > maximumFileLines {
 		lines = lines[:maximumFileLines]

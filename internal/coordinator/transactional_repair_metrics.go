@@ -19,13 +19,23 @@ func knownRepairMetric(value float64) repairMetricValue {
 
 // repairEpochMeasurements is the lossless input to the stable PIPE-145aj
 // projection. Optional measurements remain unknown in the projection.
+//
+// UndeclaredWritesAccepted and FailedGOODPromotions are *uint64, not uint64,
+// even though both carry a CorrectnessFloor in projectRepairMetrics. That is
+// deliberate: every other correctness-floor field defaulted to a Go zero
+// value whenever no caller populated it, which the projection could not
+// distinguish from a real "measured, and the count is zero" -- exactly the
+// "0 because nothing measured it" failure this ticket exists to close.
+// Making them pointers forces every caller (assembleRepairEpochMeasurements
+// included) to say explicitly which one it means: nil is "no data source",
+// a pointer to 0 is "queried real data and it was genuinely empty".
 type repairEpochMeasurements struct {
 	ClosedFindings             uint64
 	RecurringClosedFindings    uint64
 	AcceptedPatches            uint64
-	UndeclaredWritesAccepted   uint64
+	UndeclaredWritesAccepted   *uint64
 	Promotions                 uint64
-	FailedGOODPromotions       uint64
+	FailedGOODPromotions       *uint64
 	Patches                    uint64
 	AdversarialReviews         uint64
 	Phases                     uint64
@@ -61,8 +71,8 @@ func projectRepairMetrics(input repairEpochMeasurements) []repairMetric {
 	zero := 0.0
 	metrics := []repairMetric{
 		{Name: "closed_finding_recurrence", Unit: "ratio", Value: repairRatio(input.RecurringClosedFindings, input.ClosedFindings), CorrectnessFloor: &zero},
-		{Name: "undeclared_write_acceptance", Unit: "count", Value: knownRepairMetric(float64(input.UndeclaredWritesAccepted)), CorrectnessFloor: &zero},
-		{Name: "failed_good_promotions", Unit: "count", Value: knownRepairMetric(float64(input.FailedGOODPromotions)), CorrectnessFloor: &zero},
+		{Name: "undeclared_write_acceptance", Unit: "count", Value: optionalRepairMetric(input.UndeclaredWritesAccepted), CorrectnessFloor: &zero},
+		{Name: "failed_good_promotions", Unit: "count", Value: optionalRepairMetric(input.FailedGOODPromotions), CorrectnessFloor: &zero},
 		{Name: "patches_per_adversarial_review", Unit: "ratio", Value: repairRatio(input.Patches, input.AdversarialReviews)},
 		{Name: "adversarial_reviews_per_phase", Unit: "ratio", Value: repairRatio(input.AdversarialReviews, input.Phases)},
 		{Name: "whole_artifact_repair_generations", Unit: "count", Value: knownRepairMetric(float64(input.WholeArtifactGenerations)), CorrectnessFloor: &zero},

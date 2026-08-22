@@ -65,6 +65,15 @@ type producedFunction struct {
 	TimeComplexity       string
 	ComplexityBasis      string
 	ExpectedTimeExponent float64
+	// ComplexityQualification (PIPE-135) names a specific way TimeComplexity
+	// can be wrong rather than leaving it an unqualified claim: read from
+	// loop nesting, the label cannot see growth hidden behind a call it does
+	// not resolve, and recursion is the clearest case -- a recursive
+	// function with no visible loop reads exactly like a genuinely constant
+	// one. Empty means complexityOf found nothing to qualify; non-empty
+	// means the label is a structural claim with a stated limit, which is
+	// usable, rather than a bare "constant" claim, which is not.
+	ComplexityQualification string
 	// EncodedUnicodeSyntax says this function or a local function it composes
 	// mechanically exposes a Unicode escape path. It keeps grammar-specific
 	// cases such as \\uXXXX out of parsers whose language defines no escapes.
@@ -230,7 +239,7 @@ func parseProducedFunctions(
 		function.ControlDepth = controlDepthOf(item.body)
 		function.DispatchCases = largestDispatchCaseCount(item.body)
 		function.TimeComplexity, function.ComplexityBasis,
-			function.ExpectedTimeExponent = complexityOf(
+			function.ExpectedTimeExponent, function.ComplexityQualification = complexityOf(
 			item.body, fileImports[item.function.File], function.LoopDepth)
 		function.Parameters = fieldNames(item.body.Type.Params)
 		function.Results = fieldNames(item.body.Type.Results)
@@ -326,8 +335,8 @@ func parseProducedFunctions(
 	for changed := true; changed; {
 		changed = false
 		type complexityFact struct {
-			label, basis string
-			exponent     float64
+			label, basis, qualification string
+			exponent                    float64
 		}
 		facts := map[string]complexityFact{}
 		for _, function := range functions {
@@ -335,7 +344,14 @@ func parseProducedFunctions(
 			if function.ExpectedTimeExponent > fact.exponent {
 				facts[function.Name] = complexityFact{
 					label: function.TimeComplexity, basis: function.ComplexityBasis,
-					exponent: function.ExpectedTimeExponent,
+					// PIPE-135: a qualification the callee earned (recursion, an
+					// unrecognized opaque sort-like call) survives composition.
+					// Without this, a thin caller of a recursive leaf would show
+					// the leaf's stronger label but silently drop the caveat
+					// that made the leaf's own label unreliable in the first
+					// place.
+					qualification: function.ComplexityQualification,
+					exponent:      function.ExpectedTimeExponent,
 				}
 			}
 		}
@@ -349,6 +365,7 @@ func parseProducedFunctions(
 				functions[index].ComplexityBasis = "composes " + called +
 					": " + fact.basis
 				functions[index].ExpectedTimeExponent = fact.exponent
+				functions[index].ComplexityQualification = fact.qualification
 				changed = true
 			}
 		}
@@ -1519,6 +1536,18 @@ func producedFunctionCacheKey(files []string) string {
 // with what it reaches for; an atom with no declaration, or one that declares
 // an effect, is not judged here — there is nothing declared for it to
 // contradict.
+//
+// PIPE-124: a run that produced no function at all — atoms and molecules both
+// zero — is not entangled work, it is no work of this kind. A refactor, a
+// configuration change, and a dependency bump each legitimately touch no
+// function, and the old check could not tell that apart from a run that
+// produced only molecules calling one another with nothing standing alone:
+// both read as len(atoms) == 0 and both got the same "every piece of work is
+// entangled" accusation, which is true of the second case and false of the
+// first. This stage has nothing to examine when nothing was produced, so it
+// records skipped with the honest reason rather than a false failure; the
+// entangled-work failure is reserved for when molecules exist and no atom
+// does, which is the only case that claim actually describes.
 func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 	functions, err := cache.readProducedFunctions()
 	if err != nil {
@@ -1528,6 +1557,12 @@ func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 	evidence := map[string]any{
 		"atoms": len(atoms), "molecules": len(molecules),
 		"pure_atoms": countPure(atoms),
+	}
+	if len(atoms) == 0 && len(molecules) == 0 {
+		return skippedWith("the run produced no new or changed function: a "+
+			"refactor, a configuration change, and a dependency bump each "+
+			"legitimately produce none, so there is nothing for this stage to "+
+			"judge (PIPE-124)", evidence)
 	}
 	if len(atoms) == 0 {
 		return broke("the run produced no atomic function: every piece of work "+
@@ -1738,23 +1773,41 @@ func complexityLabel(depth int) string {
 // set of standard-library operations whose growth is hidden behind a call.
 // It is still a structural expectation rather than a proof, but it cannot
 // report O(n) for code that visibly traverses input and then sorts k results.
+//
+// qualification (PIPE-135) names a specific way the returned label can be
+// wrong rather than leaving it an unqualified claim. Every branch below
+// reads structure -- loop nesting, plus a curated set of recognized
+// standard-library calls -- and is blind to whatever a call it does not
+// resolve actually does. Recursion is the clearest case: nothing here
+// follows a function back to itself, so a recursive function with no
+// visible loop reads exactly like a genuinely constant one, and a call
+// whose name reads as a sort but is not one of the recognized standard-
+// library comparison sorts is the second, invisible to comparisonSortCall
+// and hasOpaqueLinearWork below. A label that is wrong in a NAMED way is
+// usable; an unqualified one is not (PIPE-011, PIPE-135) -- see
+// complexityQualificationFor in pipe135_complexity_qualification.go, applied
+// uniformly to every return below via the deferred assignment so no branch
+// can skip it.
 func complexityOf(
 	function *ast.FuncDecl,
 	imports map[string]string,
 	loopDepth int,
-) (label string, basis string, exponent float64) {
+) (label string, basis string, exponent float64, qualification string) {
+	defer func() {
+		qualification = complexityQualificationFor(function, imports, qualification)
+	}()
 	if shiftBoundedEnumeration(function.Body) {
 		// Eight is a policy sentinel for a growth class beyond the polynomial
 		// ladders, not a claim that the algorithm is O(n^8). It selects the
 		// bounded 1/2/4/8 measurement range while the label and basis retain the
 		// actual structural fact.
 		return "O(2^n * work-per-state)",
-			"loop bound is derived from a variable-width left shift", 8
+			"loop bound is derived from a variable-width left shift", 8, ""
 	}
 	if source, ok := adjacencyListDAGTraversal(function.Body); ok {
 		return "O(V + E)",
 			"adjacency-list DAG traversal at AST range " + source,
-			1
+			1, ""
 	}
 	label = complexityLabel(loopDepth)
 	basis = "deepest explicit loop nesting"
@@ -1796,10 +1849,10 @@ func complexityOf(
 	hasSort := len(sortCalls) > 0
 	if !hasSort {
 		if !hasOpaqueLinearWork {
-			return label, basis, exponent
+			return label, basis, exponent, ""
 		}
 		if loopDepth == 0 {
-			return "O(n)", "recognized opaque standard-library input traversal", 1
+			return "O(n)", "recognized opaque standard-library input traversal", 1, ""
 		}
 		// Opaque traversal without a sort must not fall through into the sort
 		// branch. Keep the visible loop label and cite the extra source fact;
@@ -1808,7 +1861,7 @@ func complexityOf(
 		// opaque inputs partition or multiply the loop's input domain.
 		return label,
 			"deepest explicit loop nesting plus recognized opaque standard-library input traversal",
-			exponent
+			exponent, ""
 	}
 	exponent = 1.25
 	sortBasis := "recognized standard-library comparison sort call " + strings.Join(sortCalls, ", ")
@@ -1818,16 +1871,16 @@ func complexityOf(
 		if hasOpaqueLinearWork {
 			return "O(n + n log n)",
 				"recognized opaque input traversal plus " + sortBasis,
-				exponent
+				exponent, ""
 		}
-		return "O(n log n)", sortBasis, exponent
+		return "O(n log n)", sortBasis, exponent, ""
 	case 1:
-		return "O(n + k log k)", basis, exponent
+		return "O(n + k log k)", basis, exponent, ""
 	default:
 		if float64(loopDepth) > exponent {
 			exponent = float64(loopDepth)
 		}
-		return fmt.Sprintf("O(n^%d + k log k)", loopDepth), basis, exponent
+		return fmt.Sprintf("O(n^%d + k log k)", loopDepth), basis, exponent, ""
 	}
 }
 

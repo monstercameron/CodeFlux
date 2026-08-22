@@ -464,6 +464,9 @@ func StartApplication(
 		if err != nil {
 			return nil, err
 		}
+		// PIPE-148p: without this the capture still happens and is dropped at
+		// the boundary, because unscrubbed worker output must not reach storage.
+		application.supervisor.SetWorkerDiagnosticRedactor(checkpointing.redactor)
 		application.runtime, err = NewWorkerRuntime(
 			application.scheduler, application.supervisor,
 		)

@@ -2,6 +2,8 @@ package repair
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"slices"
 	"strings"
 )
@@ -189,21 +191,30 @@ func RouteModel(kind FailureKind, estimates []ModelEstimate) (RoutingDecision, e
 	}
 	allowed := minimumClass(kind)
 	decision := RoutingDecision{Failure: kind}
-	best := int64(-1)
+	var bestExact *big.Rat
 	for _, estimate := range estimates {
 		if !slices.Contains(estimate.Supports, kind) || modelRank(estimate.Model) < modelRank(allowed) || estimate.ExpectedAttempts <= 0 || estimate.CostPerAttemptMicros < 0 || estimate.AcceptanceProbability <= 0 || estimate.AcceptanceProbability > 1 {
 			continue
 		}
-		expected := int64(float64(estimate.CostPerAttemptMicros) * estimate.ExpectedAttempts / estimate.AcceptanceProbability)
+		expected, ok := expectedCostToAcceptanceMicros(estimate)
+		if !ok {
+			continue
+		}
 		decision.Candidates = append(decision.Candidates, estimate)
-		if best < 0 || expected < best || (expected == best && modelRank(estimate.Model) < modelRank(decision.Model)) {
-			best, decision.Model = expected, estimate.Model
+		// The comparison is on the EXACT rational, not on the reported int64.
+		// Two candidates whose true expected costs differ by less than one
+		// micro must still order deterministically, and truncating first would
+		// make them tie and hand the decision to whichever came first in the
+		// slice.
+		if bestExact == nil || expected.Cmp(bestExact) < 0 ||
+			(expected.Cmp(bestExact) == 0 && modelRank(estimate.Model) < modelRank(decision.Model)) {
+			bestExact, decision.Model = expected, estimate.Model
 		}
 	}
-	if best < 0 {
+	if bestExact == nil {
 		return RoutingDecision{}, fmt.Errorf("%w: no governed model route", ErrInvalid)
 	}
-	decision.ExpectedCostToAcceptanceMicros = best
+	decision.ExpectedCostToAcceptanceMicros = truncateRatToMicros(bestExact)
 	return decision, nil
 }
 func minimumClass(kind FailureKind) ModelClass {
@@ -230,4 +241,77 @@ func modelRank(model ModelClass) int {
 		return 4
 	}
 	return 0
+}
+
+// expectedCostToAcceptanceMicros computes cost-per-attempt x expected-attempts
+// / acceptance-probability as an exact rational (PIPE-148i).
+//
+// WHY THIS IS NOT A FLOAT MULTIPLY.
+//
+// It used to be `int64(float64(cost) * attempts / probability)`, which breaks
+// the repository's own rule that binary floating point is never used for
+// currency -- and it broke it in the one place the rule most matters, a
+// comparison between candidates. Two models whose true expected costs differ by
+// less than the float rounding could compare equal, or compare in the wrong
+// order, and the routing decision flipped on a rounding artefact rather than on
+// cost. Line 199's rank tie-break exists precisely to make close comparisons
+// deterministic, and a float comparison quietly defeated it by deciding the tie
+// before the tie-break was reached.
+//
+// big.Rat.SetFloat64 represents each float64 input EXACTLY -- a float64 is a
+// rational -- so nothing is lost converting them, and the multiply and divide
+// are then exact. The remaining imprecision belongs to the inputs, where the
+// caller can see it, rather than being introduced here where nobody can.
+//
+// The second result is false for an input that cannot produce a finite cost:
+// NaN and the infinities are representable as float64 and are not
+// representable as rationals, so they are declined rather than silently
+// becoming zero. The caller already filters non-positive probabilities and
+// attempts; this is the case that filter cannot express.
+func expectedCostToAcceptanceMicros(estimate ModelEstimate) (*big.Rat, bool) {
+	// SetFloat64 returns nil for NaN and the infinities, which is the whole
+	// reason this returns an ok rather than a value: those are representable
+	// as float64 and are not representable as rationals, and treating a nil
+	// result as zero would make an infinite cost look free.
+	attempts := new(big.Rat).SetFloat64(estimate.ExpectedAttempts)
+	if attempts == nil {
+		return nil, false
+	}
+	probability := new(big.Rat).SetFloat64(estimate.AcceptanceProbability)
+	if probability == nil {
+		return nil, false
+	}
+	if probability.Sign() <= 0 {
+		return nil, false
+	}
+	expected := new(big.Rat).SetInt64(estimate.CostPerAttemptMicros)
+	expected.Mul(expected, attempts)
+	expected.Quo(expected, probability)
+	return expected, true
+}
+
+// truncateRatToMicros converts an exact expected cost to the reported int64.
+//
+// THE ROUNDING RULE, RECORDED because the ticket asks for it: truncation
+// toward zero, which is what the previous int64() conversion did. It is kept
+// deliberately rather than improved to nearest, because this value is REPORTED
+// and the comparison that matters already happened on the exact rational. A
+// reported figure that rounded up could exceed a budget line a reader then
+// checks it against, and every cost in this system is stated as "at least this
+// much" rather than "about this much".
+//
+// Costs here are non-negative -- RouteModel filters negatives -- so truncation
+// toward zero and flooring coincide.
+func truncateRatToMicros(value *big.Rat) int64 {
+	quotient := new(big.Int).Quo(value.Num(), value.Denom())
+	if !quotient.IsInt64() {
+		// A cost that cannot be represented is reported at the ceiling rather
+		// than wrapped. Wrapping would produce a small number for an enormous
+		// cost, which is the one answer that would route work TOWARD it.
+		if quotient.Sign() < 0 {
+			return math.MinInt64
+		}
+		return math.MaxInt64
+	}
+	return quotient.Int64()
 }

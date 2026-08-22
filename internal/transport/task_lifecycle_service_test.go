@@ -213,6 +213,132 @@ func TestCreateTaskRPCDelegatesTheDeclaredTaskShape(t *testing.T) {
 	_ = taskIdentity
 }
 
+// TestAUDIT022_CreateTaskRPCCarriesAllFourOverridesWhenPresent proves the
+// wire-contract half of AUDIT-022 (M17-081..M17-084): a CreateTaskRequest
+// naming a policy preset, an exact hard budget, a model override, and a
+// reasoning-effort override actually reaches the application command with
+// every one of them intact -- not one of the four is dropped at this
+// boundary.
+func TestAUDIT022_CreateTaskRPCCarriesAllFourOverridesWhenPresent(t *testing.T) {
+	taskID, _ := mustTaskIdentity(t)
+	stub := &lifecycleApplicationStub{createdView: CreatedTaskView{
+		TaskControlView: TaskControlView{
+			TaskID: taskID, State: domain.TaskStateDraft, Revision: 1, UpdatedAt: time.Now().UTC(),
+		},
+		PolicyRevision: 1, ForecastRevision: 1,
+	}}
+	service := mustLifecycleService(t, stub)
+
+	threadID, err := domain.NewThreadID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadIdentity, err := ThreadIDToProto(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerID, err := domain.NewProviderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerIdentity, err := ProviderIDToProto(providerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preset := "fast"
+	effort := "minimal"
+
+	if _, err := service.CreateTask(context.Background(), &codefluxv1.CreateTaskRequest{
+		Control:                  &codefluxv1.MutationControl{IdempotencyKey: "rpc-create-overrides"},
+		ThreadId:                 threadIdentity,
+		Requirement:              "Add a readiness probe.",
+		TaskClass:                "feature",
+		RepositoryRevision:       "cafebabe",
+		BaselineModelRevision:    "model-2026-08-01",
+		ToolConfigurationVersion: "tools-v1",
+		ValidationProfileVersion: "profile-v1",
+		PolicyPreset:             &preset,
+		HardBudgetOverride: &codefluxv1.Money{
+			CurrencyCode: "USD", MinorUnits: 12_345, DecimalPlaces: 0,
+		},
+		ModelOverride: &codefluxv1.ModelOverrideInput{
+			ProviderId: providerIdentity, Model: "gpt-fixture", Revision: "1",
+		},
+		ReasoningEffortOverride: &effort,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !stub.createCalled {
+		t.Fatal("CreateTask must delegate to the lifecycle application")
+	}
+	if stub.created.PolicyPreset == nil || *stub.created.PolicyPreset != "fast" {
+		t.Fatalf("policy preset override was dropped: %#v", stub.created.PolicyPreset)
+	}
+	if stub.created.HardBudgetOverride == nil ||
+		stub.created.HardBudgetOverride.MinorUnits != 12_345 ||
+		string(stub.created.HardBudgetOverride.Currency) != "USD" {
+		t.Fatalf("hard budget override was dropped or inexact: %#v", stub.created.HardBudgetOverride)
+	}
+	if stub.created.ModelOverride == nil ||
+		stub.created.ModelOverride.ProviderID != providerID ||
+		stub.created.ModelOverride.Model != "gpt-fixture" ||
+		stub.created.ModelOverride.Revision != "1" {
+		t.Fatalf("model override was dropped: %#v", stub.created.ModelOverride)
+	}
+	if stub.created.ReasoningEffortOverride == nil || *stub.created.ReasoningEffortOverride != "minimal" {
+		t.Fatalf("reasoning effort override was dropped: %#v", stub.created.ReasoningEffortOverride)
+	}
+}
+
+// TestAUDIT022_CreateTaskRPCLeavesOverridesUnsetWhenAbsent proves the
+// complementary half: a request that names none of the four overrides
+// produces a command where every override field is nil, never a
+// zero-valued "chosen" override manufactured in its place.
+func TestAUDIT022_CreateTaskRPCLeavesOverridesUnsetWhenAbsent(t *testing.T) {
+	taskID, _ := mustTaskIdentity(t)
+	stub := &lifecycleApplicationStub{createdView: CreatedTaskView{
+		TaskControlView: TaskControlView{
+			TaskID: taskID, State: domain.TaskStateDraft, Revision: 1, UpdatedAt: time.Now().UTC(),
+		},
+		PolicyRevision: 1, ForecastRevision: 1,
+	}}
+	service := mustLifecycleService(t, stub)
+
+	threadID, err := domain.NewThreadID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadIdentity, err := ThreadIDToProto(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.CreateTask(context.Background(), &codefluxv1.CreateTaskRequest{
+		Control:                  &codefluxv1.MutationControl{IdempotencyKey: "rpc-create-no-overrides"},
+		ThreadId:                 threadIdentity,
+		Requirement:              "Add a readiness probe.",
+		TaskClass:                "feature",
+		RepositoryRevision:       "cafebabe",
+		BaselineModelRevision:    "model-2026-08-01",
+		ToolConfigurationVersion: "tools-v1",
+		ValidationProfileVersion: "profile-v1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stub.created.PolicyPreset != nil {
+		t.Fatalf("policy preset = %v, want nil (unset)", *stub.created.PolicyPreset)
+	}
+	if stub.created.HardBudgetOverride != nil {
+		t.Fatalf("hard budget override = %#v, want nil (unset)", stub.created.HardBudgetOverride)
+	}
+	if stub.created.ModelOverride != nil {
+		t.Fatalf("model override = %#v, want nil (unset)", stub.created.ModelOverride)
+	}
+	if stub.created.ReasoningEffortOverride != nil {
+		t.Fatalf("reasoning effort override = %v, want nil (unset)", *stub.created.ReasoningEffortOverride)
+	}
+}
+
 // TestCreateTaskRPCReportsAnUnconfiguredLifecycleHonestly proves an
 // uninstalled application surfaces as an error rather than a false success.
 func TestCreateTaskRPCReportsAnUnconfiguredLifecycleHonestly(t *testing.T) {

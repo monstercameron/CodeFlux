@@ -150,41 +150,87 @@ func (execution *AgentExecution) probeOneCommand(
 		result, err := execution.runMediatedVerificationCommand(
 			ctx, worktree, worktree, "adversarial-probe", arguments,
 			hostile.stdin, adversarialProbeTimeout, nil)
-
-		switch {
-		case err != nil && couldNotStart(err):
-			// A binary that will not start has not survived anything. This was
-			// falling through to the silent-success arm, so a probe that never
-			// executed one instruction of the program reported that it
-			// "survived every hostile input" — the worst answer available,
-			// because it is a pass that no amount of reading the ledger can
-			// tell apart from a real one.
-			findings = append(findings, fmt.Sprintf(
-				"%s could not be started at all, so nothing was probed: %v",
-				name, err))
-		case err != nil:
-			findings = append(findings, fmt.Sprintf(
-				"%s given %s: could not be run: %v", name, hostile.name, err))
-		case result.TimedOut:
-			findings = append(findings, fmt.Sprintf(
-				"%s given %s: did not terminate within %s",
-				name, hostile.name, adversarialProbeTimeout))
-		case strings.Contains(result.Combined, "panic:"):
-			findings = append(findings, fmt.Sprintf(
-				"%s given %s: panicked", name, hostile.name))
-		case result.Succeeded && strings.TrimSpace(result.Combined) == "":
-			// Nothing printed and a zero exit. A caller cannot tell this apart
-			// from having done the job, which is the whole problem: the
-			// program's silence is indistinguishable from success.
-			findings = append(findings, fmt.Sprintf(
-				"%s given %s: accepted it, printed nothing, and exited 0",
-				name, hostile.name))
-		case result.Succeeded:
-			findings = append(findings,
-				outputGrammarFindings(name, hostile, result.Combined)...)
-		}
+		findings = append(findings,
+			classifyProbeResult(name, hostile, result, err)...)
 	}
 	return findings
+}
+
+// classifyProbeResult turns one hostile run's outcome into findings, or into
+// nothing when the outcome is what a correctly-behaving program should do.
+//
+// PIPE-109/PIPE-110: before this, the only signals read were timeout, the
+// literal string "panic:", and whether anything printed at all -- the exit
+// code itself was never read, so a program that refused a hostile input and
+// exited nonzero was classified identically to one that accepted it and ran
+// to completion (neither matched "Succeeded", so neither fell into any case,
+// and a refusal reported nothing at all either way). Reading the exit code
+// splits that single blind spot into the three outcomes §12's effect
+// discipline actually distinguishes:
+//
+//   - nonzero exit, something said: a legible refusal. The program looked at
+//     input it was never meant to accept, declined it, and said why. That is
+//     the correct response to a hostile input, not a defect.
+//   - nonzero exit, nothing said: a silent refusal. The caller has no way to
+//     tell "declined, no reason given" apart from a crash that ate its own
+//     diagnostic. §12 requires failure to be visible; this is a finding.
+//   - zero exit, nothing said: correct behaviour for input whose right answer
+//     is to do nothing (PIPE-110). Before this, this outcome was flagged
+//     unconditionally as "accepted it, printed nothing, and exited 0" — which
+//     punished a program for doing exactly what it was asked, since several
+//     of hostileRuns' own cases (blank stdin, in particular) have "produce
+//     nothing" as their correct answer. A zero exit paired with silence is
+//     indistinguishable from "there was nothing to say", which is a
+//     legitimate answer, not evidence of a defect.
+//
+// Timeout and a literal panic marker are read first and win regardless of
+// exit code: a killed process's exit code says nothing about why it was
+// killed, and a recovered panic can still leave a process to exit 0.
+func classifyProbeResult(
+	name string, hostile hostileRun, result verificationCommandResult, err error,
+) []string {
+	switch {
+	case err != nil && couldNotStart(err):
+		// A binary that will not start has not survived anything. This was
+		// falling through to the silent-success arm, so a probe that never
+		// executed one instruction of the program reported that it
+		// "survived every hostile input" — the worst answer available,
+		// because it is a pass that no amount of reading the ledger can
+		// tell apart from a real one.
+		return []string{fmt.Sprintf(
+			"%s could not be started at all, so nothing was probed: %v",
+			name, err)}
+	case err != nil:
+		return []string{fmt.Sprintf(
+			"%s given %s: could not be run: %v", name, hostile.name, err)}
+	case result.TimedOut:
+		return []string{fmt.Sprintf(
+			"%s given %s: did not terminate within %s",
+			name, hostile.name, adversarialProbeTimeout)}
+	case strings.Contains(result.Combined, "panic:"):
+		return []string{fmt.Sprintf(
+			"%s given %s: panicked", name, hostile.name)}
+	case !result.Succeeded && strings.TrimSpace(result.Combined) == "":
+		// PIPE-109: a nonzero exit that said nothing at all. Silent refusal
+		// is exactly as opaque to a caller as a silent crash; the exit code
+		// is the only thing that tells the two apart from a zero-exit
+		// silence, and this is the case that was previously unreachable.
+		return []string{fmt.Sprintf(
+			"%s given %s: exited %d with no diagnostic output",
+			name, hostile.name, result.ExitCode)}
+	case !result.Succeeded:
+		// PIPE-109: a nonzero exit with a diagnostic. The program declined
+		// the input and said why -- a legible refusal, which is the correct
+		// response to input it was never meant to accept, not a finding.
+		return nil
+	case strings.TrimSpace(result.Combined) == "":
+		// PIPE-110: zero exit, nothing printed. Correct behaviour for input
+		// whose right answer is to produce nothing, so this is no longer
+		// reported as a finding on its own.
+		return nil
+	default:
+		return outputGrammarFindings(name, hostile, result.Combined)
+	}
 }
 
 func outputGrammarFindings(command string, hostile hostileRun, output string) []string {

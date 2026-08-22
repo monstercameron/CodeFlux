@@ -975,6 +975,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			answer, decodeErr = mergeInterfaceRepairDelta(frontier, answer)
 		}
 	}
+	var gateAnnotations []interfaceGateAnnotation
 	if decodeErr == nil {
 		// Initial generations are host-normalized before admission. Atomic repairs,
 		// however, are already based on an accepted normalized candidate. Running
@@ -983,10 +984,29 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		// perfectly scoped operation.
 		if options.RepairBinding == nil {
 			answer = normalizeInterfaceUncertainty(scope.requirement, answer)
+			// PIPE-149a: the unresolved list is bookkeeping about absent
+			// authority, and it was fail-closed on six shape rules that threw
+			// the whole proposal away. It is normalized before the typed
+			// validator sees it, so a duplicate or dangling open question costs
+			// an annotation instead of a provider turn.
+			var normalized []interfaceGateAnnotation
+			answer, normalized = normalizeInterfaceUnresolved(answer)
+			gateAnnotations = append(gateAnnotations, normalized...)
+			var applied []interfaceGateAnnotation
+			answer, applied = applyMechanicalInterfaceCorrections(scope.requirement, answer)
+			gateAnnotations = append(gateAnnotations, applied...)
 		} else {
 			answer = normalizeAtomicInterfaceEvidence(scope.requirement, answer)
+			// PIPE-149h: only the unresolved entries this repair ADDED. The
+			// ones it inherited belong to artifacts nobody scheduled, and
+			// touching those is the collateral mutation PIPE-146e removed.
+			var repaired []interfaceGateAnnotation
+			answer, repaired = normalizeRepairAddedUnresolved(frontier, answer)
+			gateAnnotations = append(gateAnnotations, repaired...)
 		}
-		evidenceErr = validateInterfaceEvidence(scope.requirement, answer)
+		var recorded []interfaceGateAnnotation
+		recorded, evidenceErr = validateInterfaceEvidenceWithAnnotations(scope.requirement, answer)
+		gateAnnotations = append(gateAnnotations, recorded...)
 	}
 	proposed, semanticErr := planning.Graph{}, evidenceErr
 	if decodeErr == nil && evidenceErr == nil {
@@ -1031,10 +1051,21 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	if options.RepairBinding != nil {
 		return execution.finishCanonicalPlanningRepairTurn(ctx, scope, *options.RepairBinding, turnID, phase, prepared.SchemaRedactedJSON, textSHA(turn.PromptEvidence.ReplyRedacted), proposed)
 	}
-	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
+	// PIPE-147b: the annotations commit with the acceptance, not after it. A
+	// crash between the two would leave an accepted revision that reads as
+	// though it needed no correction, which is the silence the demotions were
+	// forbidden to create.
+	if err := execution.repositories.AcceptPlanningPhaseWithAnnotations(
+		ctx, turnID, frontier.Revision, proposed, nil,
+		durablePlanningGateAnnotations(turnID, string(phase), gateAnnotations),
+	); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Adaptive planning partial report: depth revision %d; interface revision %d; %d interface(s), %d unresolved field(s). Paused before program semantics for hostile review.", frontier.Revision, proposed.Revision, len(answer.Interfaces), countUnresolved(answer)), nil
+	report := fmt.Sprintf("Adaptive planning partial report: depth revision %d; interface revision %d; %d interface(s), %d unresolved field(s). Paused before program semantics for hostile review.", frontier.Revision, proposed.Revision, len(answer.Interfaces), countUnresolved(answer))
+	if summary := summarizeInterfaceGateAnnotations(gateAnnotations); summary != "" {
+		report += " " + summary
+	}
+	return report, nil
 }
 
 func (execution *AgentExecution) runAdaptivePlanningSemanticsPhase(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, prework []agentloop.RepositoryContextItem) (string, error) {
@@ -2263,7 +2294,15 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		}
 		canonical, ok := canonicalizeInterfaceUnresolved(answer.Interfaces[index].Unresolved)
 		if !ok {
-			answer.Interfaces[index].Unresolved = []interfaceUnresolvedAnswer{{ID: "unresolved-overflow", ScopeID: answer.Interfaces[index].ID, PolicyKind: "other", Field: "unresolved policy overflow", Class: "blocking-ambiguity", Constraint: "The interface has more independent unresolved policies than the bounded planning schema can retain."}}
+			// PIPE-147d: the previous fallback replaced the whole set with one
+			// blocking-ambiguity placeholder, which this run's own hostile
+			// reviewer then confirmed as a blocking finding -- the run
+			// manufactured its own blocker (finding opaque-unresolved-overflow,
+			// 2026-08-20). Collapse deterministically instead: first occurrence
+			// wins per scope+kind, the schema bound holds, and whatever did not
+			// fit is recorded in one non-blocking marker whose resolution
+			// belongs to hostile review.
+			answer.Interfaces[index].Unresolved = collapseInterfaceUnresolvedOverflow(answer.Interfaces[index].ID, answer.Interfaces[index].Unresolved)
 			continue
 		}
 		answer.Interfaces[index].Unresolved = canonical
@@ -2405,6 +2444,40 @@ func canonicalizeInterfaceUnresolved(values []interfaceUnresolvedAnswer) ([]inte
 	return result, true
 }
 
+// collapseInterfaceUnresolvedOverflow reduces an uncanonicalizable unresolved
+// set to a schema-bounded, first-wins form (PIPE-147d). It never emits the
+// blocking-ambiguity overflow placeholder: that marker made every later phase
+// block on a finding this run authored against itself. The single marker it
+// appends is an implementation-choice leaf naming the collapse, so hostile
+// review sees exactly what was folded and decides whether the surface is
+// safe to plan from.
+func collapseInterfaceUnresolvedOverflow(surfaceID string, values []interfaceUnresolvedAnswer) []interfaceUnresolvedAnswer {
+	const maximumLeaves = 128
+	result := make([]interfaceUnresolvedAnswer, 0, len(values)+1)
+	seen := map[string]bool{}
+	collapsed := 0
+	for _, value := range values {
+		key := strings.ToLower(strings.TrimSpace(value.ScopeID)) + "\x00" + strings.ToLower(strings.TrimSpace(value.PolicyKind))
+		if strings.Trim(key, "\x00") == "" {
+			continue
+		}
+		if seen[key] || len(result) >= maximumLeaves-1 {
+			collapsed++
+			continue
+		}
+		seen[key] = true
+		result = append(result, value)
+	}
+	if collapsed > 0 {
+		result = append(result, interfaceUnresolvedAnswer{
+			ID: "unresolved-collapsed-overflow", ScopeID: surfaceID, PolicyKind: "other",
+			Field: "collapsed unresolved policies", Class: "implementation-choice",
+			Constraint: fmt.Sprintf("The host collapsed %d conflicting or overflowing unresolved leaves by keeping the first claim per scope and policy; hostile review owns deciding whether any dropped claim changes what this surface must guarantee.", collapsed),
+		})
+	}
+	return result
+}
+
 func decodeInterfacePhaseAnswer(raw string) (interfacePhaseAnswer, error) {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -2494,6 +2567,17 @@ func validateInterfaceSchemaBounds(answer interfacePhaseAnswer) error {
 }
 
 func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) error {
+	_, err := validateInterfaceEvidenceWithAnnotations(requirement, answer)
+	return err
+}
+
+// validateInterfaceEvidenceWithAnnotations validates the interface evidence
+// and returns the annotations the policy-classified gates recorded
+// (PIPE-147a). Semantic-block gates still refuse through the error result;
+// advisory gates contribute annotations and accept. The error is the same one
+// validateInterfaceEvidence returns.
+func validateInterfaceEvidenceWithAnnotations(requirement string, answer interfacePhaseAnswer) ([]interfaceGateAnnotation, error) {
+	var annotations []interfaceGateAnnotation
 	lower := strings.ToLower(requirement)
 	check := func(evidence []string) error {
 		for _, fragment := range evidence {
@@ -2532,51 +2616,62 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 		positions := map[int32]bool{}
 		for _, input := range surface.Inputs {
 			if input.MissingPolicy != "unspecified" && !evidenceMentions(input.Evidence, "missing", "absent") {
-				return fmt.Errorf("input %q invents missing-input policy", input.ID)
+				return nil, fmt.Errorf("input %q invents missing-input policy", input.ID)
 			}
 			if input.MalformedPolicy != "unspecified" && !evidenceMentions(input.Evidence, "malformed", "invalid", "parse") {
-				return fmt.Errorf("input %q invents malformed-input policy", input.ID)
+				return nil, fmt.Errorf("input %q invents malformed-input policy", input.ID)
 			}
 			if input.Transport == "argv" {
 				if input.Position < 0 || positions[input.Position] || input.Key != "" {
-					return fmt.Errorf("interface input %q has invalid argv position/key", input.ID)
+					return nil, fmt.Errorf("interface input %q has invalid argv position/key", input.ID)
 				}
 				positions[input.Position] = true
 			} else if input.Position != -1 {
-				return fmt.Errorf("interface input %q has position on non-positional transport", input.ID)
+				return nil, fmt.Errorf("interface input %q has position on non-positional transport", input.ID)
 			}
 			if slices.Contains([]string{"api-field", "parameter", "event", "environment", "file", "http", "socket", "ui-control"}, input.Transport) && strings.TrimSpace(input.Key) == "" {
-				return fmt.Errorf("interface input %q requires a key", input.ID)
+				return nil, fmt.Errorf("interface input %q requires a key", input.ID)
 			}
 			if input.Cardinality == "optional-one" && input.MissingPolicy == "rejected" {
-				return fmt.Errorf("optional input %q rejects absence", input.ID)
+				return nil, fmt.Errorf("optional input %q rejects absence", input.ID)
 			}
 			if err := check(input.Evidence); err != nil {
-				return err
+				return annotations, err
 			}
 			if input.Literal != "" && !slices.ContainsFunc(input.Evidence, func(fragment string) bool {
 				return interfaceLiteralGrounded(input.Literal, trimEvidenceQuotes(fragment))
 			}) {
-				return fmt.Errorf(
-					"input %q literal is not grounded by exact evidence: cite a "+
-						"verbatim requirement fragment that contains the literal "+
-						"as a whole delimited token together with its surrounding "+
-						"words, not the bare literal alone", input.ID)
+				// PIPE-147c: advisory, not blocking. The grounding rule enforces
+				// prose shape -- how the literal was quoted -- not program
+				// meaning. normalizeInterfaceUncertainty already attaches the
+				// exact surrounding span when the requirement contains one;
+				// whatever survives here is recorded and left to hostile
+				// review, which is the enforcement the retained runs show
+				// finds real defects.
+				annotations = append(annotations, interfaceGateAnnotation{
+					Gate:     "literal-grounding",
+					Class:    interfaceGateAdvisoryAnnotate,
+					TargetID: input.ID,
+					Field:    "evidence",
+					Before:   input.Literal,
+					After:    input.Literal,
+					Note:     "literal is not grounded by an exact requirement fragment; hostile review decides whether it stands",
+				})
 			}
 		}
 		for _, output := range surface.Outputs {
 			if err := check(output.Evidence); err != nil {
-				return err
+				return annotations, err
 			}
 		}
 		for _, status := range surface.Statuses {
 			if err := check(status.Evidence); err != nil {
-				return err
+				return annotations, err
 			}
 		}
 		for _, grammar := range surface.Grammars {
 			if err := check(grammar.Evidence); err != nil {
-				return err
+				return annotations, err
 			}
 			inputNames := map[string]string{}
 			for _, input := range surface.Inputs {
@@ -2584,24 +2679,24 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			}
 			for _, segment := range grammar.Segments {
 				if err := check(segment.Evidence); err != nil {
-					return err
+					return annotations, err
 				}
 				structuralEvidence := interfaceSegmentStructuralEvidence(surface, grammar, segment)
 				localEvidence := interfaceSegmentLocalEvidence(surface, segment)
 				if strings.Contains(localEvidence, "first line") && segment.Order != 0 {
-					return fmt.Errorf("grammar segment %q contradicts first-line evidence", segment.ID)
+					return nil, fmt.Errorf("grammar segment %q contradicts first-line evidence", segment.ID)
 				}
 				if strings.Contains(localEvidence, "separated by a space") && segment.FieldDelimiter != "space" {
-					return fmt.Errorf("grammar segment %q contradicts space-delimiter evidence", segment.ID)
+					return nil, fmt.Errorf("grammar segment %q contradicts space-delimiter evidence", segment.ID)
 				}
 				if strings.Contains(structuralEvidence, "per line") && segment.RecordDelimiter != "line" {
-					return fmt.Errorf("grammar segment %q contradicts line-record evidence", segment.ID)
+					return nil, fmt.Errorf("grammar segment %q contradicts line-record evidence", segment.ID)
 				}
 				if segment.FieldDelimiter != "unspecified" && !delimiterGrounded(segment.FieldDelimiter, structuralEvidence) {
-					return fmt.Errorf("grammar segment %q invents field delimiter %q", segment.ID, segment.FieldDelimiter)
+					return nil, fmt.Errorf("grammar segment %q invents field delimiter %q", segment.ID, segment.FieldDelimiter)
 				}
 				if segment.RecordDelimiter != "unspecified" && !recordDelimiterGrounded(segment.RecordDelimiter, structuralEvidence) {
-					return fmt.Errorf("grammar segment %q invents record delimiter %q", segment.ID, segment.RecordDelimiter)
+					return nil, fmt.Errorf("grammar segment %q invents record delimiter %q", segment.ID, segment.RecordDelimiter)
 				}
 				if segment.Termination == "before-literal-input" {
 					literalFound := false
@@ -2611,46 +2706,46 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 						}
 					}
 					if !literalFound {
-						return fmt.Errorf("grammar segment %q has no authenticated literal terminator", segment.ID)
+						return nil, fmt.Errorf("grammar segment %q has no authenticated literal terminator", segment.ID)
 					}
 					next := int(segment.Order) + 1
 					if next >= len(grammar.Segments) || grammar.Segments[next].Order != int32(next) || len(grammar.Segments[next].InputIDs) != 1 || grammar.Segments[next].InputIDs[0] != segment.TerminatorInputID || grammar.Segments[next].FieldDelimiter != "none" || grammar.Segments[next].Termination != "fixed" {
-						return fmt.Errorf("grammar segment %q literal terminator is not consumed by the next fixed segment", segment.ID)
+						return nil, fmt.Errorf("grammar segment %q literal terminator is not consumed by the next fixed segment", segment.ID)
 					}
 				} else if segment.TerminatorInputID != "" {
-					return fmt.Errorf("grammar segment %q has a terminator input without literal termination", segment.ID)
+					return nil, fmt.Errorf("grammar segment %q has a terminator input without literal termination", segment.ID)
 				}
 				// Repetition is a segment-local claim. Grammar-wide evidence often
 				// describes a later repeated section (for example dependencies) and
 				// must not turn an earlier fixed header into a repeated record.
 				if strings.Contains(localEvidence, "one ") && strings.Contains(localEvidence, " per line") && segment.Cardinality != "repeated" {
-					return fmt.Errorf("grammar segment %q contradicts repeated-record evidence", segment.ID)
+					return nil, fmt.Errorf("grammar segment %q contradicts repeated-record evidence", segment.ID)
 				}
 				if !segmentOccurrenceGrounded(segment, structuralEvidence) {
-					return fmt.Errorf("grammar segment %q invents occurrence policy %q", segment.ID, segment.OccurrencePolicy)
+					return nil, fmt.Errorf("grammar segment %q invents occurrence policy %q", segment.ID, segment.OccurrencePolicy)
 				}
 				if !interfaceFieldOrderGrounded(segment.InputIDs, inputNames, structuralEvidence) {
-					return fmt.Errorf("grammar segment %q input order is not grounded: use evidence-named roles, or neutral ordinal names such as first/second value when the requirement states only a repeated-domain tuple", segment.ID)
+					return nil, fmt.Errorf("grammar segment %q input order is not grounded: use evidence-named roles, or neutral ordinal names such as first/second value when the requirement states only a repeated-domain tuple", segment.ID)
 				}
 			}
 			if !lineEndingPolicyGrounded(grammar.LineEndingPolicy, strings.ToLower(strings.Join(grammar.Evidence, " "))) {
-				return fmt.Errorf("grammar %q invents line-ending policy %q", grammar.ID, grammar.LineEndingPolicy)
+				return nil, fmt.Errorf("grammar %q invents line-ending policy %q", grammar.ID, grammar.LineEndingPolicy)
 			}
 			if grammar.FinalTerminatorPolicy != "unspecified" && !finalTerminatorGrounded(grammar.FinalTerminatorPolicy, strings.ToLower(strings.Join(grammar.Evidence, " "))) {
-				return fmt.Errorf("grammar %q invents final terminator policy", grammar.ID)
+				return nil, fmt.Errorf("grammar %q invents final terminator policy", grammar.ID)
 			}
 		}
 		for _, unresolved := range surface.Unresolved {
 			if !scopeIDs[unresolved.ScopeID] {
-				return fmt.Errorf("unresolved %q has unknown scope %q", unresolved.ID, unresolved.ScopeID)
+				return nil, fmt.Errorf("unresolved %q has unknown scope %q", unresolved.ID, unresolved.ScopeID)
 			}
 			if unresolved.Class == "explicitly-unconstrained" && !strings.Contains(lower, "unconstrained") {
-				return fmt.Errorf("unresolved %q invents explicit unconstrained authority", unresolved.ID)
+				return nil, fmt.Errorf("unresolved %q invents explicit unconstrained authority", unresolved.ID)
 			}
 		}
 		for _, deferred := range surface.DeferredSemantics {
 			if err := check(deferred.Evidence); err != nil {
-				return err
+				return annotations, err
 			}
 			semanticEvidence := false
 			for _, fragment := range deferred.Evidence {
@@ -2658,7 +2753,7 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 				semanticEvidence = semanticEvidence || (!strings.HasPrefix(trimmed, "stdin:") && !strings.HasPrefix(trimmed, "args:") && !strings.HasPrefix(trimmed, "expected:"))
 			}
 			if !semanticEvidence {
-				return fmt.Errorf("deferred semantic %q duplicates coordinator-owned acceptance evidence", deferred.ID)
+				return nil, fmt.Errorf("deferred semantic %q duplicates coordinator-owned acceptance evidence", deferred.ID)
 			}
 			// Statement is a non-authoritative navigation summary. applyInterfacePhaseAnswer
 			// compiles the authoritative semantic obligation only from these exact
@@ -2669,7 +2764,12 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 	// These are deterministic explicit-contract checks, not a general natural
 	// language oracle. They fail closed on the interaction forms the intake
 	// already recognizes and leave novel surfaces for hostile review.
+	//
+	// PIPE-147e: they collect rather than early-return, so one rejection names
+	// every violated contract. Rung 151 burned five attempts fixing one gate
+	// per turn while three more waited behind each refusal.
 
+	var refusals []error
 	if strings.Contains(lower, "first command-line argument") {
 		covered := false
 		for _, s := range answer.Interfaces {
@@ -2678,11 +2778,11 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			}
 		}
 		if !covered {
-			return errors.New(
-				"the requirement says \"first command-line argument\", so one input " +
-					"must carry transport \"argv\" with position 0, and none in this " +
-					"proposal does. Set transport=\"argv\" and position=0 on the input " +
-					"that reads it")
+			refusals = append(refusals, errors.New(
+				"the requirement says \"first command-line argument\", so one input "+
+					"must carry transport \"argv\" with position 0, and none in this "+
+					"proposal does. Set transport=\"argv\" and position=0 on the input "+
+					"that reads it"))
 		}
 	}
 	if strings.Contains(lower, "print only") {
@@ -2693,10 +2793,10 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			}
 		}
 		if !covered {
-			return errors.New(
-				"the requirement says \"print only\", so a stdout output must carry " +
-					"additional_output_policy \"rejected\", and none in this proposal " +
-					"does. Set additional_output_policy=\"rejected\" on the stdout output")
+			refusals = append(refusals, errors.New(
+				"the requirement says \"print only\", so a stdout output must carry "+
+					"additional_output_policy \"rejected\", and none in this proposal "+
+					"does. Set additional_output_policy=\"rejected\" on the stdout output"))
 		}
 	}
 	if strings.Contains(lower, "one line") {
@@ -2713,29 +2813,32 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			covered = covered || stdoutLineFields == len(s.Outputs) && stdoutLineFields > 1
 		}
 		if !covered {
-			return fmt.Errorf(
-				"the requirement says \"one line\", so at least one output's framing "+
-					"must state it, and none in this proposal does. Write the framing "+
-					"as a phrase containing \"one line\" -- for example \"one line per "+
-					"step\" -- on the stdout output that produces those lines. %s",
-				observedInterfaceShapes(answer, func(output interfaceOutputAnswer) string {
-					if strings.TrimSpace(output.Framing) == "" {
-						return fmt.Sprintf("%q with no framing", output.ID)
-					}
-					return fmt.Sprintf("%q framed %q", output.ID, output.Framing)
-				}))
+			// PIPE-147b/147c: mechanical correction has already run and could
+			// not satisfy the gate -- which now only happens when the answer
+			// declares no stdout output a line could belong to. Record that as
+			// an annotation instead of spending a provider retry on phrasing;
+			// hostile review judges whether the inventory actually covers the
+			// requirement's outputs.
+			annotations = append(annotations, interfaceGateAnnotation{
+				Gate:     "one-line-framing",
+				Class:    interfaceGateAdvisoryAnnotate,
+				TargetID: "",
+				Field:    "framing",
+				Before:   "",
+				After:    "",
+				Note:     "no output framing records the \"one line\" behavior the requirement states and no stdout output was available to annotate",
+			})
 		}
 	}
 	if records, recognized, err := requestedDistinctOutputRecords(requirement); err != nil {
-		return err
+		return annotations, err
 	} else if recognized {
 		matched, ok := uniqueAcceptanceCLI(requirement, answer)
 		if !ok {
-			return errors.New("explicit logical output inventory does not select exactly one CLI surface")
-		}
-		for _, surface := range []interfaceAnswer{matched} {
-			stdout := make([]interfaceOutputAnswer, 0, len(surface.Outputs))
-			for _, output := range surface.Outputs {
+			refusals = append(refusals, errors.New("explicit logical output inventory does not select exactly one CLI surface"))
+		} else {
+			stdout := make([]interfaceOutputAnswer, 0, len(matched.Outputs))
+			for _, output := range matched.Outputs {
 				if output.Channel == "stdout" {
 					stdout = append(stdout, output)
 				}
@@ -2743,25 +2846,32 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 			owned := make(map[int]int, len(stdout))
 			for _, record := range records {
 				owner := -1
+				claimed := false
 				for index, output := range stdout {
 					if acceptanceOutputRecordDiscriminatelyGrounded(record, records, output) {
 						if owner >= 0 {
-							return fmt.Errorf(
+							refusals = append(refusals, fmt.Errorf(
 								"acceptance record %q is claimed by both %q and %q; "+
 									"exactly one output's evidence may quote that "+
 									"record's line", record,
-								stdout[owner].ID, output.ID)
+								stdout[owner].ID, output.ID))
+							claimed = true
+							break
 						}
 						owner = index
 					}
 				}
+				if claimed {
+					continue
+				}
 				if owner < 0 || owned[owner] > 0 {
-					return fmt.Errorf(
+					refusals = append(refusals, fmt.Errorf(
 						"acceptance record %q is not separately evidence-bound: "+
 							"quote exactly this record's own line in the one owning "+
 							"output's evidence — a fragment reproducing the whole "+
 							"expected block matches every record and grounds none",
-						record)
+						record))
+					continue
 				}
 				owned[owner]++
 			}
@@ -2770,20 +2880,21 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 	if explicitlyForbidsStderr(requirementProse(requirement)) {
 		matched, ok := uniqueAcceptanceCLI(requirement, answer)
 		if !ok {
-			return errors.New("explicit no-stderr requirement does not select exactly one CLI surface")
-		}
-		covered := false
-		for _, output := range matched.Outputs {
-			if output.Channel != "stderr" || output.AdditionalOutputPolicy != "rejected" {
-				continue
+			refusals = append(refusals, errors.New("explicit no-stderr requirement does not select exactly one CLI surface"))
+		} else {
+			covered := false
+			for _, output := range matched.Outputs {
+				if output.Channel != "stderr" || output.AdditionalOutputPolicy != "rejected" {
+					continue
+				}
+				covered = covered || slices.ContainsFunc(output.Evidence, func(fragment string) bool {
+					fragment = strings.ToLower(trimEvidenceQuotes(strings.TrimSpace(fragment)))
+					return explicitlyForbidsStderr(fragment)
+				})
 			}
-			covered = covered || slices.ContainsFunc(output.Evidence, func(fragment string) bool {
-				fragment = strings.ToLower(trimEvidenceQuotes(strings.TrimSpace(fragment)))
-				return explicitlyForbidsStderr(fragment)
-			})
-		}
-		if !covered {
-			return errors.New("explicit no-stderr requirement is not represented by a rejected stderr output boundary")
+			if !covered {
+				refusals = append(refusals, errors.New("explicit no-stderr requirement is not represented by a rejected stderr output boundary"))
+			}
 		}
 	}
 	if !strings.Contains(lower, "newline") && !strings.Contains(lower, "line break") {
@@ -2810,7 +2921,7 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 		}
 		if len(unauthorized) > 0 {
 			sort.Strings(unauthorized)
-			return fmt.Errorf(
+			refusals = append(refusals, fmt.Errorf(
 				"%d output(s) declare a byte-level terminator the requirement never "+
 					"states, and every one must be corrected in the SAME response: %s. "+
 					"Saying the program prints a line fixes that there IS a terminator, "+
@@ -2818,7 +2929,7 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 					"requirement would have to say \"newline\" or \"line break\" to "+
 					"authorise one; set terminator_policy=unspecified on each. The "+
 					"framing field is where you record that the output is one line",
-				len(unauthorized), strings.Join(unauthorized, ", "))
+				len(unauthorized), strings.Join(unauthorized, ", ")))
 		}
 	}
 	for _, example := range parseAcceptanceExamples(requirement) {
@@ -2830,14 +2941,17 @@ func validateInterfaceEvidence(requirement string, answer interfacePhaseAnswer) 
 				}
 			}
 			if !covered {
-				return fmt.Errorf("acceptance argument %d=%q is not exactly bound", position, argument)
+				refusals = append(refusals, fmt.Errorf("acceptance argument %d=%q is not exactly bound", position, argument))
 			}
 		}
 		// Raw stdin acceptance is coordinator-owned and bound during graph
 		// construction. Requiring a model to duplicate it inside one logical
 		// field would destroy record structure and make split inputs impossible.
 	}
-	return nil
+	// PIPE-147e: the shared helper, not a local copy of the wording. Two
+	// validators phrasing the same instruction differently teaches a model that
+	// the instruction is decorative.
+	return annotations, batchedPlanningRefusal("interface contract", refusals)
 }
 
 func uniqueAcceptanceCLI(requirement string, answer interfacePhaseAnswer) (interfaceAnswer, bool) {
@@ -3976,26 +4090,38 @@ func decodeSemanticsPhaseAnswer(raw string, allowed map[string]bool) (semanticsP
 	if len(answer.Relations) == 0 {
 		return answer, errors.New("semantic relationships are required")
 	}
+	// PIPE-147e: collected, not early-returned. Every one of these violations
+	// is independently correctable, so refusing on the first made a candidate
+	// with three of them cost three provider turns to fix -- and the third
+	// diagnostic was information the host had from the beginning.
+	var refusals []error
 	for _, item := range answer.Relations {
 		if !regexp.MustCompile(`^relation-[a-z0-9-]+$`).MatchString(item.ID) || seen[item.ID] || !allowed[item.SubjectSourceID] ||
 			!slices.Contains([]string{"coupled-record", "constraint", "feasibility", "objective", "output-binding", "acceptance-oracle", "state-flow"}, item.Kind) {
-			return answer, fmt.Errorf("semantic relation %q is invalid", item.ID)
+			refusals = collectPlanningRefusal(refusals, "semantic relation %q is invalid", item.ID)
+			// The identity is still claimed, so a genuinely duplicated ID is
+			// reported once rather than once per later occurrence.
+			seen[item.ID] = true
+			continue
 		}
 		seen[item.ID] = true
 		seenSource := map[string]bool{}
 		for _, source := range item.SourceIDs {
 			if !allowed[source] || seenSource[source] {
-				return answer, fmt.Errorf("semantic relation %q names invalid source %q", item.ID, source)
+				refusals = collectPlanningRefusal(refusals,
+					"semantic relation %q names invalid source %q", item.ID, source)
+				continue
 			}
 			seenSource[source] = true
 		}
 		for _, relationID := range item.RelationIDs {
 			if relationID == item.ID {
-				return answer, fmt.Errorf("semantic relation %q depends on itself", item.ID)
+				refusals = collectPlanningRefusal(refusals,
+					"semantic relation %q depends on itself", item.ID)
 			}
 		}
 	}
-	return answer, nil
+	return answer, batchedPlanningRefusal("semantics contract", refusals)
 }
 
 func architectureProjection(frontier planning.Graph) (string, map[string]bool, error) {

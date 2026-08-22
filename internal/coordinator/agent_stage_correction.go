@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/pipeline"
@@ -165,11 +168,23 @@ func (execution *AgentExecution) evaluateStructureStage(
 	case pipeline.StagePlatformMatrix:
 		return checkPlatformMatrix(ctx, worktree, execution.platformTargets()), true
 	case pipeline.StageAtomVerification:
-		return checkAtomVerification(ctx, worktree), true
+		// PIPE-060: shared with the two cases below and with
+		// agent_stage_runner.go's own unconditional wave, so a correction
+		// recheck of an unchanged tree reuses that pass instead of paying for
+		// its own -- see pipe060_shared_instrumented_run.go.
+		//
+		// PIPE-131 follow-up: routed through the mediated boundary, not a
+		// direct exec.Command, because this run builds and executes the
+		// produced tree's own `go test` binary -- a TestMain, a package
+		// init, or any produced test is arbitrary model-authored code.
+		run := instrumentedSuiteShared(ctx, worktree, attribution, execution.mediatedVerificationStageRunner)
+		return checkAtomVerificationFromRun(worktree, run), true
 	case pipeline.StageMoleculeVerification:
-		return dischargeMoleculeVerification(ctx, worktree, obligations), true
+		run := instrumentedSuiteShared(ctx, worktree, attribution, execution.mediatedVerificationStageRunner)
+		return dischargeMoleculeVerificationFromRun(ctx, worktree, obligations, run), true
 	case pipeline.StagePathCoverage:
-		return checkFunctionCoverage(ctx, worktree, attribution), true
+		run := instrumentedSuiteShared(ctx, worktree, attribution, execution.mediatedVerificationStageRunner)
+		return checkFunctionCoverageFromRun(worktree, attribution, run), true
 	case pipeline.StageAtomFuzz:
 		return checkFuzzingWithRunner(ctx, worktree,
 			execution.mediatedVerificationStageRunner), true
@@ -206,6 +221,15 @@ func structureCorrectionRequirements() []pipeline.Requirement {
 
 func correctionManifest(scope agentScope, plan storage.PlanRevision) map[string]any {
 	profileBody, _ := json.Marshal(pipeline.ProfileDefault)
+	// PIPE-065: the same three facts that must invalidate a stage verdict
+	// recalled into a later run -- revision, toolchain, dependency versions --
+	// are folded into this within-run manifest too, rather than kept as a
+	// separate identity, so evaluateStageCorrection's one manifest hash is
+	// already sufficient to carry cross-run binding forward (composing with
+	// PIPE-065a's substrate instead of adding a second one). toolchain_sha256
+	// used to be a fixed string ("go-project-verifiers-v1") that could never
+	// invalidate anything; it now carries the real binding.
+	binding := computeStageEvaluationBinding(scope.worktree, scope.revision)
 	return map[string]any{
 		"requirement_revision":       plan.RequirementRevision,
 		"requirement_sha256":         correctionSHA(scope.requirement),
@@ -213,10 +237,82 @@ func correctionManifest(scope agentScope, plan storage.PlanRevision) map[string]
 		"run_profile_name":           pipeline.ProfileDefault.Name,
 		"run_profile_sha256":         correctionSHA(string(profileBody)),
 		"verification_policy_sha256": correctionSHA("structure-correction-v1"),
-		"toolchain_sha256":           correctionSHA("go-project-verifiers-v1"),
+		"toolchain_sha256":           binding.ToolchainSHA256,
 		"platform_sha256":            correctionSHA(fmt.Sprint(scope.revision)),
 		"config_sha256":              correctionSHA(fmt.Sprintf("%+v", scope.riskLevel)),
+		"revision_sha256":            binding.RevisionSHA256,
+		"dependency_versions_sha256": binding.DependencyVersionsSHA256,
 	}
+}
+
+// stageEvaluationBinding is the PIPE-065 cross-run identity: the three facts
+// a cached stage verdict must be bound to before it can be recalled into a
+// later run. A cached verdict is a claim about a specific program; "the
+// program nobody checked" is exactly what a run gets if the toolchain or
+// dependency set moved underneath an unchanged tree digest and the verdict
+// were carried forward anyway. Any one of the three moving invalidates
+// reuse -- see reuseRecalledStageEvaluation.
+type stageEvaluationBinding struct {
+	RevisionSHA256           string
+	ToolchainSHA256          string
+	DependencyVersionsSHA256 string
+}
+
+// validate requires every field to be a well-formed lowercase SHA-256 hex
+// digest, the same shape every other identity component in this package is
+// held to (see stage_correction_scheduler.go's manifest hash checks).
+func (binding stageEvaluationBinding) validate() error {
+	for name, value := range map[string]string{
+		"revision": binding.RevisionSHA256, "toolchain": binding.ToolchainSHA256,
+		"dependency versions": binding.DependencyVersionsSHA256,
+	} {
+		if len(value) != 64 {
+			return fmt.Errorf("stage evaluation binding %s hash must be 64 lowercase hex characters", name)
+		}
+		for _, character := range value {
+			if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
+				return fmt.Errorf("stage evaluation binding %s hash must be lowercase hex", name)
+			}
+		}
+	}
+	return nil
+}
+
+func (binding stageEvaluationBinding) equal(other stageEvaluationBinding) bool {
+	return binding.RevisionSHA256 == other.RevisionSHA256 &&
+		binding.ToolchainSHA256 == other.ToolchainSHA256 &&
+		binding.DependencyVersionsSHA256 == other.DependencyVersionsSHA256
+}
+
+// computeStageEvaluationBinding derives the current run's PIPE-065 binding:
+// the repository revision the worktree was produced from, the Go toolchain
+// that will build/vet/test it, and the dependency versions declared by the
+// module (go.sum, falling back to go.mod when go.sum is absent). An
+// unreadable dependency manifest does not fail binding computation -- it
+// only fails to distinguish a dependency change from no change, the same
+// "reuse is an economy, never a gate" posture producedTreeDigest already
+// takes for an unreadable worktree.
+func computeStageEvaluationBinding(worktree, revision string) stageEvaluationBinding {
+	return stageEvaluationBinding{
+		RevisionSHA256:           correctionSHA(revision),
+		ToolchainSHA256:          correctionSHA(runtime.Version()),
+		DependencyVersionsSHA256: correctionSHA(dependencyManifestContent(worktree)),
+	}
+}
+
+// dependencyManifestContent reads the worktree's dependency manifest.
+// go.sum is preferred because it pins exact transitive versions; go.mod is
+// the fallback for a worktree that declares dependencies but has not (yet)
+// resolved a sum file. The file name is folded into the hashed content so a
+// go.sum and a same-content go.mod are never mistaken for one another.
+func dependencyManifestContent(worktree string) string {
+	for _, name := range []string{"go.sum", "go.mod"} {
+		content, err := os.ReadFile(filepath.Join(worktree, name))
+		if err == nil {
+			return name + ":" + string(content)
+		}
+	}
+	return "no-dependency-manifest"
 }
 
 func nonemptyCorrectionSHA(value string) string {

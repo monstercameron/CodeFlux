@@ -665,8 +665,11 @@ func TestPIPE116_ASubstantialPreExistingRepositoryIsJudgedOnOneDeclaration(t *te
 			"even recorded as context, so this proves nothing about scoping")
 	}
 
-	// Phase B: completeness. parseConfigInt is untested and undocumented —
-	// deliberately, in the fixture — and untouched; it must not be sent back.
+	// Phase B: completeness. LoadConfigValue is exported, untested,
+	// untouched, and pre-existing — a real gap by the current obligation
+	// rule (an exported declaration owes a test that names it;
+	// parseConfigInt, an unexported helper proven through its boundary, no
+	// longer does). It must not be sent back.
 	gaps, err := findCompletenessGaps(worktree, pipeline.DefaultSettings(), attribution)
 	if err != nil {
 		t.Fatal(err)
@@ -681,8 +684,8 @@ func TestPIPE116_ASubstantialPreExistingRepositoryIsJudgedOnOneDeclaration(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stringSliceHas(unscopedGaps.UntestedAtoms, "parseConfigInt") {
-		t.Fatal("the unscoped baseline does not reproduce parseConfigInt's " +
+	if !stringSliceHas(unscopedGaps.UntestedAtoms, "LoadConfigValue") {
+		t.Fatal("the unscoped baseline does not reproduce LoadConfigValue's " +
 			"pre-existing gap, so the completeness assertion above proves nothing")
 	}
 

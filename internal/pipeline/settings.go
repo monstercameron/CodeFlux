@@ -89,6 +89,22 @@ type Settings struct {
 	// later attempt, so protected and structurally broad tasks still receive
 	// more planning capability immediately while small routine tasks do not.
 	PlanningRung string
+	// AdaptivePlanningWallClockSeconds bounds how long cascaded adaptive
+	// planning (interface through execution, including repair rounds) may
+	// run within one rung attempt before it must stop (PIPE-146ab).
+	//
+	// It is a wall-clock sibling to PlanningRung's cost ceiling, not a
+	// replacement for it: PlanningRung bounds how capable a model planning
+	// may call, and the attempt-round partition in
+	// planning_budget_firewall.go bounds how many rounds planning may spend,
+	// but neither bounds how long a rung attempt's own wall-clock time is
+	// actually spent inside planning before coding and verification get a
+	// turn, which is the docs/plan.md Model/Effort Router's "wall-clock
+	// budget" axis. A cascade stopped by this budget must leave a defined
+	// state -- a complete frontier or an explicit refusal -- never a
+	// truncated one; see PIPE-139m's "complete outstanding frontier or
+	// refuse" rule.
+	AdaptivePlanningWallClockSeconds int
 	// ApprovalRungs are the rungs a run may not reach on its own.
 	//
 	// A ladder that climbs without asking is right up to the point where the
@@ -132,18 +148,98 @@ const (
 	// CapabilityUnsafe is stepping outside the type system or loading code at
 	// runtime.
 	CapabilityUnsafe = "unsafe"
+	// CapabilityArguments is reading the program's own command-line
+	// arguments (PIPE-134). It is kept apart from CapabilityFilesystem on
+	// purpose: os.Args is process-local information the runtime already
+	// handed the program, not something reached through a file, a socket, or
+	// a syscall, and folding it into filesystem would make an argument read
+	// look like file or environment access. It is deliberately absent from
+	// forbidden_capabilities' Choices below -- a program cannot be asked not
+	// to know its own arguments -- so it is reported but not declarable as a
+	// restriction.
+	CapabilityArguments = "arguments"
 )
 
 // Code style postures.
+//
+// PIPE-142. OPTION, NOT DEFAULT — DECIDED AND RECORDED.
+//
+// THE QUESTION. `FunctionalStyleDirective`
+// (internal/coordinator/agent_execution.go) documents itself as "a house
+// style, not a rule the tools enforce". Against that, StageAtoms's own Gate
+// text (stages.go below, mirrored verbatim in docs/plan.md's flow table, §33
+// row 18) reads "each atom satisfies its contract and reads nothing outside
+// its arguments" — read alone, that sounds like a purity mandate on every
+// atom, functional style or not. If that is what actually runs, the
+// directive's own "not a rule the tools enforce" is false, and the real
+// state of the world is that functional purity is already mandatory while
+// only being offered as an option in the prompt layer. The two claims cannot
+// both stand, so this had to be settled against the code that decides atom
+// admission, not the prose that describes it.
+//
+// It is not what runs. checkAtoms (agent_stage_structure.go, PIPE-138)
+// classifies "atom" purely structurally — a produced function is an atom
+// because it calls nothing else (atomsAndMolecules), never because it is
+// pure — and it fails an atom on purity only when that atom's own
+// //codeflux:atom doc comment declares "Effects: None: pure atom" and its
+// body then reaches outside its arguments anyway. An atom that declares an
+// effect, or declares nothing, is, in checkAtoms's own words, "not judged
+// here". That is a contract-honesty check — do not claim purity your body
+// contradicts — and it refuses an imperative atom that lied about being pure
+// exactly as readily as a functional one; it never refuses an atom merely
+// for being written imperatively. No other gate closes the gap:
+// effectPackages/observedEffects (agent_stage_structure.go) only feed that
+// same declared-vs-observed comparison and the atom doc's required
+// "Effects:" field, a field satisfied by naming real effects as readily as
+// by declaring none; checkAtomDocumentation requires a non-trivial comment,
+// not a pure one; checkComplexityWithRunner measures algorithmic complexity,
+// not mutation or effect placement. In particular nothing anywhere checks
+// FunctionalStyleDirective's "push every effect to the edge" clause — no
+// gate inspects whether I/O happens in main versus deeper in the call graph.
+// So StageAtoms's Gate text overstates, read in isolation, what checkAtoms
+// currently establishes. That is a description running ahead of its own
+// implementation, not a docs/plan.md-versus-source conflict in the sense
+// AGENTS.md means: plan.md's table only repeats the same stages.go string
+// rather than asserting a different intent, so plan.md and stages.go agree
+// with each other and both describe an aspiration checkAtoms has not yet
+// fully closed. Per AGENTS.md ("where they disagree about implemented
+// behaviour, the source wins"), checkAtoms's code is what runs today, so it
+// is what governs this decision.
+//
+// THE DECISION. Keep functional an OPTION (StyleFunctional), not the
+// default (DefaultSettings below sets CodeStyle to StyleNeutral). The
+// argument for making it the default was that the gates already enforce it,
+// so naming it default would only make an existing, hidden rule honest.
+// That premise does not survive the investigation above: the gates enforce
+// something narrower and independently defensible on its own terms — an
+// atom must not misdescribe its own effects — not "effects belong at the
+// edge", not "prefer values to mutation", not "functions stay small", each
+// of which FunctionalStyleDirective asks for and no gate checks. Making
+// functional the default would not make a hidden rule explicit; it would
+// create a new one, and could only be made honest by either building new
+// gates against the directive's currently-unchecked clauses, or by shipping
+// a default that calls itself mandatory while remaining exactly as advisory
+// as it is today — the same "reads as mandatory, enforced as optional"
+// confusion this ticket exists to remove, reintroduced in the opposite
+// direction. The concrete point where this could change: a later gate that
+// reads the same observedEffects call graph checkAtoms already builds and
+// checks that an atom's effects sit at the edge of the call tree rather than
+// scattered through it. Only once such a gate exists should its specific
+// clause — and only that clause — move from FunctionalStyleDirective's prose
+// into StageAtoms's Gate text and into this default. Until then,
+// FunctionalStyleDirective's own first line stays true: a house style a
+// project may ask for, not one the tools already require.
 const (
 	// StyleNeutral asks only for what is true of any working program: complete
 	// code, no placeholders, failures reported rather than discarded. It is
 	// the default because everything beyond it is a house preference, and a
 	// preference the engine applies without being asked is a bias dressed as a
-	// standard.
+	// standard. PIPE-142 confirms this stays the default: see this block's
+	// doc comment above.
 	StyleNeutral = "neutral"
 	// StyleFunctional asks for small total functions, values over mutation,
-	// and effects at the edges.
+	// and effects at the edges. PIPE-142 confirms this stays an opt-in
+	// posture, not the default: see this block's doc comment above.
 	StyleFunctional = "functional"
 )
 
@@ -154,26 +250,37 @@ const (
 // using, and keep every check that costs little and catches much.
 func DefaultSettings() Settings {
 	return Settings{
-		Ambiguity:                AmbiguityAsk,
-		Platforms:                PlatformsHost,
-		MaximumAttempts:          6,
-		MutationThresholdPercent: 50,
-		RepetitionRuns:           3,
-		SuiteBudgetSeconds:       60,
-		FuzzSeconds:              20,
-		HostileTimeoutSeconds:    10,
-		TangleThreshold:          8,
-		RequireTests:             true,
-		RequireDocComments:       true,
-		AdversarialReview:        true,
-		CodeStyle:                StyleNeutral,
-		ModelLadder:              DefaultLadder(),
-		StallBeforeEscalation:    3,
-		DecomposeWhenExhausted:   true,
-		PlanningRung:             Rung{Model: ModelSol, Effort: EffortHigh}.String(),
-		ApprovalRungs:            DefaultApprovalRungs(),
+		Ambiguity:                        AmbiguityAsk,
+		Platforms:                        PlatformsHost,
+		MaximumAttempts:                  6,
+		MutationThresholdPercent:         50,
+		RepetitionRuns:                   3,
+		SuiteBudgetSeconds:               60,
+		FuzzSeconds:                      20,
+		HostileTimeoutSeconds:            10,
+		TangleThreshold:                  8,
+		RequireTests:                     true,
+		RequireDocComments:               true,
+		AdversarialReview:                true,
+		CodeStyle:                        StyleNeutral,
+		ModelLadder:                      DefaultLadder(),
+		StallBeforeEscalation:            3,
+		DecomposeWhenExhausted:           true,
+		PlanningRung:                     Rung{Model: ModelSol, Effort: EffortHigh}.String(),
+		AdaptivePlanningWallClockSeconds: DefaultAdaptivePlanningWallClockSeconds,
+		ApprovalRungs:                    DefaultApprovalRungs(),
 	}
 }
+
+// DefaultAdaptivePlanningWallClockSeconds is fifteen minutes.
+//
+// Drawn from the retained rung reports docs/plan.md and TODOS.md's
+// PIPE-147k/PIPE-147l cite: a converging cascade's phases run single-digit
+// minutes each, and a whole retained rung's paid attempts run in the tens of
+// minutes, so fifteen minutes is enough for planning to finish converging
+// and short enough that a stuck cascade cannot silently consume the rung
+// coding and verification need their own turn on.
+const DefaultAdaptivePlanningWallClockSeconds = 900
 
 // ToggleKind is how a settings page should render one choice.
 type ToggleKind string
@@ -339,6 +446,16 @@ func Describe() []Toggle {
 			Kind: ToggleChoice, Group: "Escalation", Choices: KnownRungs(),
 		},
 		{
+			Key:   "adaptive_planning_wall_clock_seconds",
+			Label: "Seconds cascaded planning may run before it must stop",
+			Help: "Bounds the wall-clock time interface-through-execution " +
+				"planning, including repair rounds, may spend within one rung " +
+				"attempt. Past this, planning must stop with a complete " +
+				"frontier or an explicit refusal -- never a half-built one -- " +
+				"so coding and verification are guaranteed a turn.",
+			Kind: ToggleNumber, Group: "Escalation", Minimum: 60, Maximum: 7200,
+		},
+		{
 			Key: "approval_rungs", Label: "Rungs that need a person to say yes",
 			Help: "A run stops rather than climbing to one of these, and says " +
 				"what it tried and what the step would cost. There is no " +
@@ -423,6 +540,7 @@ func (settings Settings) Validate() error {
 		{"hostile_timeout_seconds", settings.HostileTimeoutSeconds},
 		{"tangle_threshold", settings.TangleThreshold},
 		{"stall_before_escalation", settings.StallBeforeEscalation},
+		{"adaptive_planning_wall_clock_seconds", settings.AdaptivePlanningWallClockSeconds},
 	} {
 		toggle := byKey[check.key]
 		if check.value < toggle.Minimum || check.value > toggle.Maximum {

@@ -54,6 +54,15 @@ const KindApprovalResolved Kind = "approval-resolved"
 //codeflux:event session.task.state.changed
 const KindTaskStateChanged Kind = "task-state-changed"
 
+// KindRunProviderWaitChanged records one run entering or leaving a
+// provider-backpressure wait (PIPE-072), independently from RunState: the run
+// keeps reading as "running" the entire time, and this is the fact the
+// timeline uses to show "waiting on provider" instead of "working" or
+// "blocked". See domain.RunProviderWaitState.
+//
+//codeflux:event session.run.provider_wait.changed
+const KindRunProviderWaitChanged Kind = "run-provider-wait-changed"
+
 //codeflux:event session.forecast.updated
 const KindForecastUpdated Kind = "forecast-updated"
 
@@ -89,6 +98,22 @@ const KindChangeAcceptanceUpdated Kind = "change-acceptance-updated"
 
 //codeflux:event session.task.projection.invalidated
 const KindTaskProjectionInvalidated Kind = "task-projection-invalidated"
+
+// KindAttemptDeath records where one attempt stopped (PIPE-147i).
+//
+// Not "an attempt failed" -- that was already visible. The distribution of
+// WHERE attempts die was not: reconstructing it meant reading twenty-six
+// retained run-report.txt files by hand, which is how the epoch that added
+// this ticket discovered that two of twenty-six runs produced any verified
+// candidate at all. A terminal cause carried as a typed event makes the same
+// question a query.
+//
+// It rides the session journal rather than a sidecar table because the
+// journal is already the immutable, ordered, per-task record of what happened,
+// and a second store would need its own ordering, retention, and redaction.
+//
+//codeflux:event session.attempt.death
+const KindAttemptDeath Kind = "attempt-death"
 
 // DeliveryClass fixes backpressure behavior before subscriptions exist.
 type DeliveryClass string
@@ -138,6 +163,7 @@ type Payload struct {
 	Tool                      *Tool                      `json:"tool,omitempty"`
 	Approval                  *Approval                  `json:"approval,omitempty"`
 	TaskStateChanged          *TaskStateChanged          `json:"task_state_changed,omitempty"`
+	RunProviderWaitChanged    *RunProviderWaitChanged    `json:"run_provider_wait_changed,omitempty"`
 	Forecast                  *Forecast                  `json:"forecast,omitempty"`
 	Usage                     *Usage                     `json:"usage,omitempty"`
 	Cost                      *Cost                      `json:"cost,omitempty"`
@@ -148,7 +174,31 @@ type Payload struct {
 	RecoveryRequired          *RecoveryRequired          `json:"recovery_required,omitempty"`
 	ChangeAcceptance          *ChangeAcceptance          `json:"change_acceptance,omitempty"`
 	TaskProjectionInvalidated *TaskProjectionInvalidated `json:"task_projection_invalidated,omitempty"`
+	AttemptDeath              *AttemptDeath              `json:"attempt_death,omitempty"`
 	Error                     *UserError                 `json:"error,omitempty"`
+}
+
+// AttemptDeath is where one attempt stopped, in the three dimensions the
+// retained runs turned out to need (PIPE-147i).
+//
+// Phase says which movement was running. Gate names the exact check that
+// refused, using the identifiers the interface-gate policy already records, so
+// a death attributable to a gate can be joined to that gate's class. Correction
+// says what the host did about it -- semantic-block, mechanical-correctable,
+// advisory-annotate, or none -- which is what turns "attempts die in planning"
+// into "attempts die on checks we have since demoted", the distinction the
+// whole epoch rests on.
+//
+// Terminal is false for a death that a retry recovered from. Both are worth
+// counting and they are different facts: a phase that dies ten times and
+// converges is not the same as a phase that dies once and ends the run.
+type AttemptDeath struct {
+	Attempt    uint32 `json:"attempt"`
+	Phase      string `json:"phase"`
+	Gate       string `json:"gate,omitempty"`
+	Correction string `json:"correction,omitempty"`
+	Cause      string `json:"cause"`
+	Terminal   bool   `json:"terminal"`
 }
 
 // TaskProjectionInvalidated identifies a committed normalized entity change
@@ -210,6 +260,17 @@ type TaskStateChanged struct {
 	From     domain.TaskState            `json:"from"`
 	To       domain.TaskState            `json:"to"`
 	Approval domain.ApprovalRequestState `json:"approval"`
+}
+
+// RunProviderWaitChanged records one entry into or exit from a run's
+// provider-backpressure wait period. From is empty on entry -- there is no
+// prior wait state to name, since the run was not waiting before -- and is
+// always domain.RunProviderWaitStateWaiting on exit.
+type RunProviderWaitChanged struct {
+	RunID  domain.RunID                `json:"run_id"`
+	From   domain.RunProviderWaitState `json:"from,omitempty"`
+	To     domain.RunProviderWaitState `json:"to"`
+	Reason string                      `json:"reason"`
 }
 
 type Forecast struct {
@@ -454,6 +515,7 @@ func (event SessionEvent) CorrectnessBearing() bool {
 		KindThreadRenamed,
 		KindThreadArchived,
 		KindTaskStateChanged,
+		KindRunProviderWaitChanged,
 		KindApprovalRequested,
 		KindApprovalResolved,
 		KindBudgetUpdated,
@@ -464,6 +526,7 @@ func (event SessionEvent) CorrectnessBearing() bool {
 		KindRecoveryRequired,
 		KindChangeAcceptanceUpdated,
 		KindTaskProjectionInvalidated,
+		KindAttemptDeath,
 		KindError:
 		return true
 	default:
@@ -489,6 +552,7 @@ func (payload Payload) count() int {
 		payload.Tool != nil,
 		payload.Approval != nil,
 		payload.TaskStateChanged != nil,
+		payload.RunProviderWaitChanged != nil,
 		payload.Forecast != nil,
 		payload.Usage != nil,
 		payload.Cost != nil,
@@ -499,6 +563,7 @@ func (payload Payload) count() int {
 		payload.RecoveryRequired != nil,
 		payload.ChangeAcceptance != nil,
 		payload.TaskProjectionInvalidated != nil,
+		payload.AttemptDeath != nil,
 		payload.Error != nil,
 	} {
 		if present {
@@ -531,6 +596,8 @@ func (event SessionEvent) validatePayload() error {
 		return validateApproval(event.Payload.Approval)
 	case KindTaskStateChanged:
 		return validateTaskState(event.Payload.TaskStateChanged)
+	case KindRunProviderWaitChanged:
+		return validateRunProviderWaitChanged(event.Payload.RunProviderWaitChanged)
 	case KindForecastUpdated:
 		if event.Payload.Forecast == nil {
 			return errors.New("forecast payload is missing")
@@ -555,6 +622,8 @@ func (event SessionEvent) validatePayload() error {
 		return validateRecovery(event.Payload.RecoveryRequired)
 	case KindChangeAcceptanceUpdated:
 		return validateChangeAcceptance(event.Payload.ChangeAcceptance)
+	case KindAttemptDeath:
+		return validateAttemptDeath(event.Payload.AttemptDeath)
 	case KindTaskProjectionInvalidated:
 		value := event.Payload.TaskProjectionInvalidated
 		if value == nil || strings.TrimSpace(value.Entity) == "" || value.Entity != strings.TrimSpace(value.Entity) {
@@ -632,6 +701,28 @@ func validateTaskState(value *TaskStateChanged) error {
 		To:       value.To,
 		Approval: value.Approval,
 	})
+}
+
+// validateRunProviderWaitChanged validates both directions PIPE-072 declares:
+// entry (From is empty, To must be Waiting) uses the same typed-error shape
+// as every other transition here even though there is no prior wait state to
+// name, and exit is an ordinary domain.ValidateRunProviderWaitTransition.
+func validateRunProviderWaitChanged(value *RunProviderWaitChanged) error {
+	if value == nil || value.RunID.IsZero() || strings.TrimSpace(value.Reason) == "" {
+		return errors.New("run provider wait payload is incomplete")
+	}
+	if value.From == "" {
+		if value.To != domain.RunProviderWaitStateWaiting {
+			return &domain.TransitionError{
+				Machine: "run provider wait",
+				From:    "none",
+				To:      string(value.To),
+				Cause:   domain.ErrInvalidTransition,
+			}
+		}
+		return nil
+	}
+	return domain.ValidateRunProviderWaitTransition(value.From, value.To)
 }
 
 func validateCost(value *Cost) error {
@@ -746,6 +837,49 @@ func (code ErrorCode) valid() bool {
 		ErrorCodeValidation,
 		ErrorCodeRecoveryRequired,
 		ErrorCodeInternal:
+		return true
+	default:
+		return false
+	}
+}
+
+// validateAttemptDeath refuses a record that cannot answer the question the
+// event exists for (PIPE-147i).
+//
+// A death with no phase and no cause is a row that inflates a count and
+// explains nothing, which is worse than no row: it makes the distribution look
+// measured. The gate and correction fields stay optional because a death that
+// is not attributable to a gate genuinely has none, and inventing "unknown"
+// there would put a fabricated category into the very distribution the ticket
+// asks to be trustworthy.
+func validateAttemptDeath(value *AttemptDeath) error {
+	if value == nil {
+		return errors.New("attempt death payload is missing")
+	}
+	if value.Attempt == 0 {
+		return errors.New("attempt death must name a positive attempt")
+	}
+	if strings.TrimSpace(value.Phase) == "" {
+		return errors.New("attempt death must name the phase that was running")
+	}
+	if strings.TrimSpace(value.Cause) == "" {
+		return errors.New("attempt death must state a cause")
+	}
+	if value.Correction != "" && !validAttemptDeathCorrection(value.Correction) {
+		return fmt.Errorf("attempt death correction %q is not a recorded class", value.Correction)
+	}
+	return nil
+}
+
+// validAttemptDeathCorrection holds the vocabulary to the three classes the
+// interface-gate policy declares, plus the explicit "none".
+//
+// It is a closed set so that a distribution grouped by this column cannot grow
+// a fourth bucket from a typo, which would silently split a real category in
+// two and understate both.
+func validAttemptDeathCorrection(correction string) bool {
+	switch correction {
+	case "semantic-block", "mechanical-correctable", "advisory-annotate", "none":
 		return true
 	default:
 		return false

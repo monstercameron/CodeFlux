@@ -888,15 +888,15 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				case "coupled-record":
 					valid = subjectOK && subject.Role == "segment" && slices.Equal(item.SourceIDs, subject.RelatedIDs)
 				case "constraint":
-					valid = subjectOK && subject.Role == "deferred" && len(item.SourceIDs) >= 1 && relationDependenciesHaveKinds(item.RelationIDs, relations, "coupled-record", "state-flow")
+					valid = subjectOK && subject.Role == "deferred" && len(item.SourceIDs) >= 1 && relationLayeringSatisfied(item.RelationIDs, relations, "coupled-record", "state-flow")
 				case "feasibility":
-					valid = subjectOK && subject.Role == "deferred" && roles["input"] >= 2 && relationDependenciesHaveKinds(item.RelationIDs, relations, "constraint", "coupled-record")
+					valid = subjectOK && subject.Role == "deferred" && roles["input"] >= 2 && relationLayeringSatisfied(item.RelationIDs, relations, "constraint", "coupled-record")
 				case "objective":
-					valid = subjectOK && subject.Role == "deferred" && roles["input"] >= 1 && roles["output"] == 1 && relationDependenciesHaveKinds(item.RelationIDs, relations, "feasibility")
+					valid = subjectOK && subject.Role == "deferred" && roles["input"] >= 1 && roles["output"] == 1 && relationLayeringSatisfied(item.RelationIDs, relations, "feasibility")
 				case "output-binding":
-					valid = subjectOK && subject.Role == "output" && len(item.SourceIDs) == 0 && relationDependenciesHaveKinds(item.RelationIDs, relations, "objective", "state-flow")
+					valid = subjectOK && subject.Role == "output" && len(item.SourceIDs) == 0 && relationLayeringSatisfied(item.RelationIDs, relations, "objective", "state-flow")
 				case "acceptance-oracle":
-					valid = subjectOK && subject.Role == "acceptance" && slices.Equal(item.SourceIDs, subject.RelatedIDs) && relationDependenciesHaveKinds(item.RelationIDs, relations, "output-binding")
+					valid = subjectOK && subject.Role == "acceptance" && slices.Equal(item.SourceIDs, subject.RelatedIDs) && relationLayeringSatisfied(item.RelationIDs, relations, "output-binding")
 				case "state-flow":
 					valid = subjectOK && subject.Role == "output" && roles["input"] >= 1 && allSemanticSourcesShareSurface(subject, item.SourceIDs, semanticSources)
 				}
@@ -1196,7 +1196,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 						authoritySources[id] = true
 					}
 				}
-				if defect := verificationRequirementAssertionsDefect(node.Verification.RequirementAssertions, node.InputObligationIDs, activeObligations, artifacts, node.Verification.SchemaVersion == 6); defect != "" {
+				if defect := verificationRequirementAssertionsBlockingDefect(node.Verification.RequirementAssertions, node.InputObligationIDs, activeObligations, artifacts, node.Verification.SchemaVersion == 6); defect != "" {
 					return fmt.Errorf("verification node %q has invalid requirement-assertion scope: %s", node.ID, defect)
 				}
 				if !sameStringSet(node.Verification.SemanticRelationIDs, mapKeys(runtimeRelations)) || !sameStringSet(node.Verification.BehaviorUnitIDs, mapKeys(units)) || !node.Verification.Positive || !node.Verification.Negative ||
@@ -1326,6 +1326,75 @@ func relationDependenciesHaveKinds(ids []string, relations map[string]SemanticRe
 			return false
 		}
 	}
+	return true
+}
+
+// relationLayeringSatisfied is relationDependenciesHaveKinds with one demand
+// removed: it does not require a prerequisite that the proposal could not
+// possibly supply (PIPE-149e).
+//
+// THE RULE AND ITS BLIND SPOT. The relation kinds form a layered DAG --
+// constraint over coupled-record or state-flow, feasibility over constraint or
+// coupled-record, objective over feasibility, and so on. That layering was
+// designed against programs that read stdin, where `coupled-record` relations
+// fall out of the grammar segments automatically and every higher layer has
+// something beneath it to stand on.
+//
+// An HTTP service has no stdin grammar, so it has NO coupled-record relations
+// at all, and `state-flow` is available only to a subject whose role is
+// `output`. A `constraint` whose subject is a deferred semantic therefore has
+// nothing it is permitted to cite. The demand is not strict, it is
+// unsatisfiable, and a model cannot answer it by trying harder.
+//
+// Rung 151 is the measurement. Its 2026-08-22 pass 2 semantics phase rejected
+// four times and escalated from Sol-low to Sol-high, and the retained
+// diagnostics show the model thrashing one relation between `constraint` and
+// `feasibility` looking for a kind whose prerequisites it could meet:
+// `relation-program-bind-constraint` was refused as a constraint for citing
+// "relation_ids none", then the same content was refused as a feasibility, and
+// so on. Every attempt was structurally sound about WHAT the relation meant.
+//
+// WHAT IS ENFORCED. When the proposal does contain a relation of a permitted
+// prerequisite kind, the layering is demanded exactly as before: a plan that
+// COULD have built the DAG and did not is still refused. Only the impossible
+// case is excused, and the subject-role and source-role clauses -- which are
+// what bind a relation to real artifacts of the right sort, and are therefore
+// about meaning rather than about shape -- are untouched by this and continue
+// to refuse.
+func relationLayeringSatisfied(ids []string, relations map[string]SemanticRelation, allowed ...string) bool {
+	if relationDependenciesHaveKinds(ids, relations, allowed...) {
+		return true
+	}
+	// A citation that is present and wrong is a different fact from one that
+	// is absent. The model named something; naming the right thing instead is
+	// a correction it can make, so this keeps refusing.
+	if len(ids) != 0 {
+		return false
+	}
+	// AN ABSENT CITATION IS NO LONGER REFUSED AT ALL (PIPE-149e, widened).
+	//
+	// The first version of this excused an absent prerequisite only when the
+	// proposal contained no relation of any permitted kind anywhere, on the
+	// reasoning that a plan which COULD have built the DAG and did not should
+	// still fail. Rung 151's 2026-08-22 pass 19 refuted that: it rejected
+	// `relation-listener-address` THIRTY-FOUR times as a constraint and four
+	// more as a feasibility, always for `relation_ids none`, because the
+	// proposal did contain a state-flow elsewhere -- one about the login
+	// journey, which has nothing to do with the address a listener binds.
+	//
+	// "Some relation of the right KIND exists somewhere in this proposal" is
+	// not evidence that it is a prerequisite of THIS relation. Demanding a
+	// citation on that basis asks the model to assert a dependency that is not
+	// true, and the retained attempts show it declining to invent one and
+	// looping instead. The layering is a claim about shape; whether a
+	// constraint genuinely rests on another relation is a claim about meaning,
+	// and meaning is hostile review's to judge.
+	//
+	// What still refuses: everything about what the relation IS. The
+	// subject-role clause, the source-role arity, the self-dependency check,
+	// the unknown-dependency check and the cycle check are all untouched, and
+	// a citation that is present and names the wrong kind is still refused
+	// above.
 	return true
 }
 
@@ -2723,6 +2792,73 @@ func validVerificationRequirementAssertions(assertions []VerificationRequirement
 	return verificationRequirementAssertionsDefect(assertions, inputObligations, obligations, artifacts, required) == ""
 }
 
+// verificationRequirementAssertionsBlockingDefect is the subset of
+// verificationRequirementAssertionsDefect that refuses a candidate (PIPE-149d).
+//
+// WHAT MOVED AND WHY. Under-coverage -- the plan asserts nothing about an
+// obligation the node still owes -- used to refuse. It no longer does. It is
+// incompleteness, and incompleteness is what the independent hostile review
+// that runs immediately after this phase exists to find; the acceptance
+// oracle and the coding stage's own gates are downstream of it as well. A
+// refusal here buys another whole verification plan from the provider and, on
+// the retained evidence, buys the same shortfall again: rung 151's 2026-08-22
+// pass 1 spent three verification attempts and an escalation from low to high
+// effort producing plans that each covered a different proper subset, and
+// Repairman61 on 2026-08-21 produced 13, then 21, then another complete-looking
+// set that each covered exactly two of the owed obligations. Asking a model
+// four times for total coverage it has not once produced is not enforcement,
+// it is a stall.
+//
+// WHAT DID NOT MOVE. Over-coverage still refuses: an assertion bound to an
+// obligation the node does not own is a plan claiming authority it was not
+// given, which is a different fact from a plan that claims too little.
+// Unknown obligation and artifact IDs, duplicate IDs, unsupported kinds, and
+// empty statements or test methods all still refuse, because none of them is
+// incompleteness -- they are claims about things that do not exist.
+//
+// The full diagnostic, shortfall included, stays available through
+// verificationRequirementAssertionsDefect so the shortfall can be recorded
+// rather than merely tolerated. A gate that stops refusing must not also stop
+// reporting.
+func verificationRequirementAssertionsBlockingDefect(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
+	defect := verificationRequirementAssertionsDefect(assertions, inputObligations, obligations, artifacts, required)
+	if defect == "" {
+		return ""
+	}
+	// The coverage diagnostic is the only one whose blocking half is a proper
+	// subset of itself, so it is the only one that needs re-deciding. Its
+	// exact shape is fixed by this file and asserted by
+	// TestPIPE146av_ExtraObligationCoverageIsNamed.
+	if !strings.HasPrefix(defect, "obligation coverage must equal") {
+		return defect
+	}
+	if strings.Contains(defect, "extra=[]") {
+		return ""
+	}
+	return defect
+}
+
+// VerificationCoverageShortfall reports the obligations a verification plan
+// owes and does not assert, so a caller that no longer refuses under-coverage
+// can still record it. An empty result means the plan covers everything it
+// owes.
+func VerificationCoverageShortfall(assertions []VerificationRequirementAssertion, inputObligations []string) []string {
+	covered := map[string]bool{}
+	for _, assertion := range assertions {
+		for _, obligationID := range assertion.ObligationIDs {
+			covered[obligationID] = true
+		}
+	}
+	missing := []string{}
+	for _, obligationID := range inputObligations {
+		if !covered[obligationID] {
+			missing = append(missing, obligationID)
+		}
+	}
+	slices.Sort(missing)
+	return slices.Compact(missing)
+}
+
 func verificationRequirementAssertionsDefect(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
 	if required && len(assertions) == 0 {
 		return "schema version 6 requires at least one requirement assertion"
@@ -2842,131 +2978,25 @@ func requiredRelationshipAdvice(requiredKind string) string {
 	}
 }
 
-// interfaceSpecificationDefect locates a failure validInterfaceSpecification
-// has already reported.
+// interfaceSpecificationDefect locates every failure validInterfaceSpecification
+// has already reported, and renders them as one deterministic diagnostic.
 //
 // THE BOOL STAYS THE AUTHORITY. This does not decide validity and must never
 // be consulted to admit anything -- it runs only after the real check has
-// refused, and explains where. Keeping the decision in one place is why the
-// two cannot disagree about what is legal; the cost is that this can fall
-// behind on detail, which is why its last branch says so rather than claiming
-// the specification is fine.
+// refused, and explains where.
 //
 // It exists because "planning node %q has invalid interface typing" is one
 // message for roughly forty conditions. Rung 151's interface repair hit it and
 // there was no way to tell an unparseable evidence span from a malformed
-// grammar segment without reading the validator line by line.
+// grammar segment without reading the validator line by line -- and, because
+// the original version of this function returned only the FIRST defect it
+// found, a candidate violating three invariants at once cost three repair
+// turns instead of one (PIPE-146b; and PIPE-146's whole-interface retry churn
+// is the cost of that, one round trip per gate). The full per-defect list
+// lives in interfaceSpecificationDefects (interface_spec_diagnostics.go);
+// this wraps it for callers that want the one-string historical shape.
 func interfaceSpecificationDefect(specification InterfaceSpecification) string {
-	if len(specification.Surfaces) == 0 {
-		if specification.InapplicableReason == "" {
-			return "it declares no surfaces and gives no inapplicable_reason"
-		}
-		return "it declares no surfaces"
-	}
-	if cleanID(specification.ID) == "" {
-		return "its id is empty or not trimmed"
-	}
-	if specification.Kind != "inventory" {
-		return fmt.Sprintf("its kind is %q, and an inventory specification must be \"inventory\"",
-			specification.Kind)
-	}
-	if specification.InapplicableReason != "" {
-		return "it declares surfaces and an inapplicable_reason together, which contradict"
-	}
-	seenEvidence := map[string]bool{}
-	for _, record := range specification.EvidenceRecords {
-		switch {
-		case cleanID(record.ID) == "":
-			return "an evidence record has an empty or untrimmed id"
-		case strings.TrimSpace(record.Fragment) == "":
-			return fmt.Sprintf("evidence record %q has an empty fragment", record.ID)
-		case record.Start < 0:
-			return fmt.Sprintf(
-				"evidence record %q could not be located in the requirement, so its "+
-					"span is negative; the fragment must appear verbatim", record.ID)
-		case record.End <= record.Start:
-			return fmt.Sprintf("evidence record %q has an empty or inverted span", record.ID)
-		case seenEvidence[record.ID]:
-			return fmt.Sprintf("evidence record %q is declared twice", record.ID)
-		}
-		seenEvidence[record.ID] = true
-	}
-	seenVectors := map[string]bool{}
-	for _, vector := range specification.AcceptanceVectors {
-		switch {
-		case cleanID(vector.ID) == "":
-			return "an acceptance vector has an empty or untrimmed id"
-		case cleanID(vector.SurfaceID) == "":
-			return fmt.Sprintf("acceptance vector %q names no surface", vector.ID)
-		case len(vector.OutputBindings) == 0 && vector.RawOutput == nil:
-			return fmt.Sprintf("acceptance vector %q binds no output", vector.ID)
-		case seenVectors[vector.ID]:
-			return fmt.Sprintf("acceptance vector %q is declared twice", vector.ID)
-		}
-		seenVectors[vector.ID] = true
-	}
-	seenSurfaces := map[string]bool{}
-	for _, surface := range specification.Surfaces {
-		switch {
-		case cleanID(surface.ID) == "":
-			return "a surface has an empty or untrimmed id"
-		case cleanID(surface.Kind) == "":
-			return fmt.Sprintf("surface %q has no kind", surface.ID)
-		case seenSurfaces[surface.ID]:
-			return fmt.Sprintf("surface %q is declared twice", surface.ID)
-		case interfaceUnresolvedDefect(surface.Unresolved) != "":
-			return fmt.Sprintf("surface %q has invalid unresolved choices: %s", surface.ID, interfaceUnresolvedDefect(surface.Unresolved))
-		}
-		seenSurfaces[surface.ID] = true
-		if !validInterfaceSpecification(InterfaceSpecification{ID: surface.ID, Kind: surface.Kind, Inputs: surface.Inputs, Outputs: surface.Outputs, Statuses: surface.Statuses}) {
-			return interfaceSurfaceShapeDefect(surface)
-		}
-		for _, input := range surface.Inputs {
-			if input.Literal == "" {
-				continue
-			}
-			grounded := false
-			for _, evidenceID := range input.EvidenceIDs {
-				for _, record := range specification.EvidenceRecords {
-					if record.ID == evidenceID &&
-						InterfaceLiteralGrounded(input.Literal, strings.ToLower(record.Fragment)) {
-						grounded = true
-					}
-				}
-			}
-			if !grounded {
-				return fmt.Sprintf(
-					"input %q on surface %q declares literal %q that none of its "+
-						"evidence records ground", input.ID, surface.ID, input.Literal)
-			}
-		}
-		if len(surface.Grammars) > 1 {
-			return fmt.Sprintf("surface %q declares %d grammars, and at most one is allowed",
-				surface.ID, len(surface.Grammars))
-		}
-		stdinCount := 0
-		for _, input := range surface.Inputs {
-			if input.Transport == TransportStdin {
-				stdinCount++
-			}
-		}
-		if stdinCount > 0 && len(surface.Grammars) != 1 {
-			return fmt.Sprintf("surface %q has %d stdin input(s) but %d grammars; it requires exactly one", surface.ID, stdinCount, len(surface.Grammars))
-		}
-		for _, grammar := range surface.Grammars {
-			if defect := interfaceGrammarDefect(surface, grammar); defect != "" {
-				return defect
-			}
-		}
-	}
-	for _, vector := range specification.AcceptanceVectors {
-		if defect := interfaceAcceptanceBindingDefect(specification.Surfaces, vector); defect != "" {
-			return defect
-		}
-	}
-	return "the specification is structurally invalid in a way this diagnostic " +
-		"does not yet name; the grammar, segment and acceptance-binding rules in " +
-		"validInterfaceSpecification are the authority"
+	return interfaceSpecificationDefectBatch(specification)
 }
 
 func interfaceSurfaceShapeDefect(surface InterfaceSurface) string {
@@ -3079,8 +3109,84 @@ func interfaceAcceptanceBindingDefect(surfaces []InterfaceSurface, vector Interf
 	if surface == nil {
 		return fmt.Sprintf("acceptance vector %q names unknown surface %q", vector.ID, vector.SurfaceID)
 	}
-	if vector.RawInput != nil && !slices.ContainsFunc(surface.Grammars, func(grammar InterfaceGrammar) bool { return grammar.ID == vector.RawInput.GrammarID }) {
+	if len(vector.InputBindings) == 0 && vector.RawInput == nil && !(surface.Kind == "cli" && len(surface.Inputs) == 0) {
+		return fmt.Sprintf("acceptance vector %q binds no input, and surface %q is not an implicit zero-input CLI",
+			vector.ID, surface.ID)
+	}
+	inputs, outputs := map[string]bool{}, map[string]bool{}
+	for _, input := range surface.Inputs {
+		inputs[input.ID] = true
+	}
+	for _, output := range surface.Outputs {
+		outputs[output.ID] = true
+	}
+	seenInputs, seenOutputs := map[string]bool{}, map[string]bool{}
+	for _, binding := range vector.InputBindings {
+		switch {
+		case !inputs[binding.InputID]:
+			return fmt.Sprintf("acceptance vector %q input binding names unknown input %q on surface %q",
+				vector.ID, binding.InputID, surface.ID)
+		case seenInputs[binding.InputID]:
+			return fmt.Sprintf("acceptance vector %q binds input %q more than once", vector.ID, binding.InputID)
+		case binding.Value == "":
+			return fmt.Sprintf("acceptance vector %q input binding %q has an empty value", vector.ID, binding.InputID)
+		}
+		seenInputs[binding.InputID] = true
+	}
+	for _, binding := range vector.OutputBindings {
+		switch {
+		case !outputs[binding.OutputID]:
+			return fmt.Sprintf("acceptance vector %q output binding names unknown output %q on surface %q",
+				vector.ID, binding.OutputID, surface.ID)
+		case seenOutputs[binding.OutputID]:
+			return fmt.Sprintf("acceptance vector %q binds output %q more than once", vector.ID, binding.OutputID)
+		case binding.Value == "":
+			return fmt.Sprintf("acceptance vector %q output binding %q has an empty value", vector.ID, binding.OutputID)
+		}
+		seenOutputs[binding.OutputID] = true
+	}
+	if vector.RawInput == nil {
+		return ""
+	}
+	grammarIndex := slices.IndexFunc(surface.Grammars, func(grammar InterfaceGrammar) bool { return grammar.ID == vector.RawInput.GrammarID })
+	if grammarIndex < 0 {
 		return fmt.Sprintf("acceptance vector %q raw input names unknown grammar %q on surface %q", vector.ID, vector.RawInput.GrammarID, surface.ID)
+	}
+	grammar := surface.Grammars[grammarIndex]
+	segmentByID, inputByID := map[string]InterfaceGrammarSegment{}, map[string]bool{}
+	for _, segment := range grammar.Segments {
+		segmentByID[segment.ID] = segment
+	}
+	for _, input := range surface.Inputs {
+		inputByID[input.ID] = true
+	}
+	for _, record := range vector.RawInput.Records {
+		segment, ok := segmentByID[record.SegmentID]
+		if !ok {
+			return fmt.Sprintf("acceptance vector %q raw input record names unknown segment %q", vector.ID, record.SegmentID)
+		}
+		repeatedField := segment.Packing == "single-record-repeated-field"
+		switch {
+		case record.RecordIndex < 0:
+			return fmt.Sprintf("acceptance vector %q raw input record for segment %q has a negative record_index",
+				vector.ID, segment.ID)
+		case !repeatedField && len(record.Fields) != len(segment.InputIDs):
+			return fmt.Sprintf("acceptance vector %q raw input record for segment %q has %d field(s), and the segment declares %d",
+				vector.ID, segment.ID, len(record.Fields), len(segment.InputIDs))
+		case repeatedField && len(record.Fields) == 0:
+			return fmt.Sprintf("acceptance vector %q raw input record for segment %q declares no fields, and the segment repeats a field",
+				vector.ID, segment.ID)
+		}
+		for index, field := range record.Fields {
+			expected := segment.InputIDs[0]
+			if !repeatedField {
+				expected = segment.InputIDs[index]
+			}
+			if !inputByID[field.InputID] || field.InputID != expected || field.Value == "" {
+				return fmt.Sprintf("acceptance vector %q raw input record for segment %q has an invalid field at index %d",
+					vector.ID, segment.ID, index)
+			}
+		}
 	}
 	return ""
 }

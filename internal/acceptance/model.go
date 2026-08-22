@@ -27,6 +27,18 @@ var (
 	ErrValidationRunning     = errors.New("required validation is still running")
 	ErrAcknowledgementNeeded = errors.New("required validation acknowledgement is missing")
 	ErrRequiredCheckBlocked  = errors.New("required validation disposition blocks acceptance")
+	// ErrConflictingDecision (AUDIT-024) is the port-level name for a replayed
+	// idempotency key whose payload diverges from the decision already
+	// recorded under it. The storage layer (internal/storage's
+	// reviewRejectionDivergence, canonicalAcceptanceDecision comparisons, and
+	// their siblings established by PIPE-148b) already refuses a divergent
+	// replay and names the field it disagreed on in its own error text; this
+	// sentinel is what lets that refusal cross the storage/transport
+	// boundary as something other than the same generic failure every other
+	// review-mutation error produces, so a caller can tell "this exact
+	// decision, replayed" apart from "a different decision under the same
+	// key" instead of the two looking identical over the wire.
+	ErrConflictingDecision = errors.New("a different review decision was already recorded under this idempotency key")
 )
 
 type ReviewID string

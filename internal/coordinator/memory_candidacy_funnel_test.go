@@ -118,6 +118,50 @@ func TestMemoryCandidacyRefusesUncontestedAdvisoryPattern(t *testing.T) {
 	}
 }
 
+// TestMemoryCandidacyRefusesUncontestedRegressionCaseAndRoutingEvidence
+// closes a gap left by TestMemoryCandidacyRefusesUncontestedAdvisoryPattern:
+// requiresContestedFirstAttempt names THREE tiers -- advisory pattern,
+// regression case, and routing evidence -- and only advisory pattern had a
+// DetermineMemoryCandidacyTier-level test proving the refusal actually
+// fires through the funnel entry point rather than only in the unexported
+// switch. Table-driven so both remaining contested tiers are proven
+// independently, each admitted once Contested flips true.
+func TestMemoryCandidacyRefusesUncontestedRegressionCaseAndRoutingEvidence(t *testing.T) {
+	cases := []struct {
+		name string
+		tier MemoryCandidacyTier
+		set  func(*MemoryCandidacyObservation)
+	}{
+		{"regression case", MemoryCandidacyTierRegressionCase, func(o *MemoryCandidacyObservation) {
+			o.RegressionCaseComplete = true
+		}},
+		{"routing evidence", MemoryCandidacyTierRoutingEvidence, func(o *MemoryCandidacyObservation) {
+			o.RoutingEvidenceApplicable = true
+		}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			observation := admissibleObservation()
+			observation.Contested = false
+			testCase.set(&observation)
+
+			_, err := DetermineMemoryCandidacyTier(MemoryCandidacyProposal{Observation: observation})
+			if !errors.Is(err, ErrMemoryCandidacyUncontestedFirstAttempt) {
+				t.Fatalf("expected ErrMemoryCandidacyUncontestedFirstAttempt, got %v", err)
+			}
+
+			observation.Contested = true
+			tier, err := DetermineMemoryCandidacyTier(MemoryCandidacyProposal{Observation: observation})
+			if err != nil {
+				t.Fatalf("a contested %s observation was refused: %v", testCase.name, err)
+			}
+			if tier != testCase.tier {
+				t.Fatalf("expected %q, got %q", testCase.tier, tier)
+			}
+		})
+	}
+}
+
 // TestMemoryCandidacyAdmitsUncontestedWorkspaceFact proves the deterministic
 // tier is unaffected by MEM-013a's first-attempt refusal: refusing it
 // outright would forbid MEM-006 through MEM-008 on the runs that go well,

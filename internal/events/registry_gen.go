@@ -6,6 +6,7 @@ package events
 var Registry = []KindDescriptor{
 	{Name: "session.approval.requested"},
 	{Name: "session.approval.resolved"},
+	{Name: "session.attempt.death"},
 	{Name: "session.budget.updated"},
 	{Name: "session.change.acceptance.updated"},
 	{Name: "session.checkpoint.created"},

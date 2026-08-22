@@ -574,36 +574,108 @@ func (repositories *Repositories) ListCanonicalFindings(ctx context.Context, pro
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	// PIPE-148g. Two set-valued reads instead of two per finding. An epoch with
+	// 300 canonical findings issued 601 queries; it now issues three regardless
+	// of size.
+	authorityByFinding, err := repositories.canonicalFindingAuthority(ctx, epochID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	surfacesByFinding, err := repositories.canonicalFindingSurfaces(ctx, epochID, projectID)
+	if err != nil {
+		return nil, err
+	}
 	for index := range out {
 		value := &out[index]
-		authorityRows, err := repositories.database.sql.QueryContext(ctx, `SELECT authority_item_id FROM repair_finding_authority WHERE finding_id=? ORDER BY authority_item_id`, value.Finding.ID)
-		if err != nil {
-			return nil, err
-		}
-		for authorityRows.Next() {
-			var id domain.AuthorityItemID
-			if err := authorityRows.Scan(&id); err != nil {
-				authorityRows.Close()
-				return nil, err
-			}
-			value.Finding.AuthorityIDs = append(value.Finding.AuthorityIDs, id)
-		}
-		authorityRows.Close()
-		surfaceRows, err := repositories.database.sql.QueryContext(ctx, `SELECT surface_id FROM repair_canonical_finding_surfaces WHERE finding_id=? ORDER BY ordinal`, value.Finding.ID)
-		if err != nil {
-			return nil, err
-		}
-		for surfaceRows.Next() {
-			var id domain.CanonicalSurfaceID
-			if err := surfaceRows.Scan(&id); err != nil {
-				surfaceRows.Close()
-				return nil, err
-			}
-			value.SurfaceIDs = append(value.SurfaceIDs, id)
-		}
-		surfaceRows.Close()
+		value.Finding.AuthorityIDs = authorityByFinding[value.Finding.ID]
+		value.SurfaceIDs = surfacesByFinding[value.Finding.ID]
 	}
 	return out, nil
+}
+
+// maximumCanonicalFindingRelationRows bounds one set-valued relation read.
+//
+// A single unbounded query is still an unbounded read -- once rather than per
+// row -- so the bound is explicit, and exceeding it is an error rather than a
+// truncation: a finding silently missing an authority or a surface would look
+// narrower in scope than it is, which is the direction that admits a repair it
+// should refuse.
+const maximumCanonicalFindingRelationRows = 200_000
+
+// canonicalFindingAuthority reads every finding-to-authority binding for one
+// epoch in a single query, grouped by finding.
+func (repositories *Repositories) canonicalFindingAuthority(
+	ctx context.Context,
+	epochID domain.RepairEpochID,
+	projectID domain.ProjectID,
+) (map[domain.FindingID][]domain.AuthorityItemID, error) {
+	grouped := map[domain.FindingID][]domain.AuthorityItemID{}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT a.finding_id, a.authority_item_id
+		   FROM repair_finding_authority AS a
+		   JOIN repair_findings AS f ON f.id = a.finding_id
+		   JOIN repair_epochs AS e ON e.id = f.epoch_id
+		  WHERE f.epoch_id = ? AND e.project_id = ?
+		  ORDER BY a.finding_id, a.authority_item_id
+		  LIMIT ?`, epochID, projectID, maximumCanonicalFindingRelationRows+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var findingID domain.FindingID
+		var authorityID domain.AuthorityItemID
+		if err := rows.Scan(&findingID, &authorityID); err != nil {
+			return nil, err
+		}
+		total++
+		if total > maximumCanonicalFindingRelationRows {
+			return nil, fmt.Errorf(
+				"finding authority bindings exceed the %d-row read bound and are refused "+
+					"rather than truncated", maximumCanonicalFindingRelationRows)
+		}
+		grouped[findingID] = append(grouped[findingID], authorityID)
+	}
+	return grouped, rows.Err()
+}
+
+// canonicalFindingSurfaces reads every finding-to-surface binding for one epoch
+// in a single query, grouped by finding and kept in ordinal order.
+func (repositories *Repositories) canonicalFindingSurfaces(
+	ctx context.Context,
+	epochID domain.RepairEpochID,
+	projectID domain.ProjectID,
+) (map[domain.FindingID][]domain.CanonicalSurfaceID, error) {
+	grouped := map[domain.FindingID][]domain.CanonicalSurfaceID{}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT s.finding_id, s.surface_id
+		   FROM repair_canonical_finding_surfaces AS s
+		   JOIN repair_findings AS f ON f.id = s.finding_id
+		   JOIN repair_epochs AS e ON e.id = f.epoch_id
+		  WHERE f.epoch_id = ? AND e.project_id = ?
+		  ORDER BY s.finding_id, s.ordinal
+		  LIMIT ?`, epochID, projectID, maximumCanonicalFindingRelationRows+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var findingID domain.FindingID
+		var surfaceID domain.CanonicalSurfaceID
+		if err := rows.Scan(&findingID, &surfaceID); err != nil {
+			return nil, err
+		}
+		total++
+		if total > maximumCanonicalFindingRelationRows {
+			return nil, fmt.Errorf(
+				"finding surface bindings exceed the %d-row read bound and are refused "+
+					"rather than truncated", maximumCanonicalFindingRelationRows)
+		}
+		grouped[findingID] = append(grouped[findingID], surfaceID)
+	}
+	return grouped, rows.Err()
 }
 
 func (repositories *Repositories) RecordCanonicalSurfaces(ctx context.Context, surfaces []domain.CanonicalSurface, dependencies []SurfaceDependency) error {
@@ -1632,38 +1704,100 @@ func (repositories *Repositories) ListRepairGroups(ctx context.Context, projectI
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	// PIPE-148g. Two set-valued reads instead of two per group.
+	findingsByGroup, err := repositories.repairGroupFindings(ctx, epochID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	surfacesByGroup, err := repositories.repairGroupSurfaces(ctx, epochID, projectID)
+	if err != nil {
+		return nil, err
+	}
 	for index := range out {
 		value := &out[index]
-		findingRows, err := repositories.database.sql.QueryContext(ctx, `SELECT finding_id FROM repair_group_findings WHERE group_id=? ORDER BY finding_id`, value.Group.ID)
-		if err != nil {
-			return nil, err
-		}
-		for findingRows.Next() {
-			var id domain.FindingID
-			if err := findingRows.Scan(&id); err != nil {
-				findingRows.Close()
-				return nil, err
-			}
-			value.FindingIDs = append(value.FindingIDs, id)
-		}
-		findingRows.Close()
-		surfaceRows, err := repositories.database.sql.QueryContext(ctx, `SELECT surface_id,access FROM repair_group_surfaces WHERE group_id=? ORDER BY surface_id,access`, value.Group.ID)
-		if err != nil {
-			return nil, err
-		}
-		for surfaceRows.Next() {
-			var s RepairGroupSurface
-			var access string
-			if err := surfaceRows.Scan(&s.SurfaceID, &access); err != nil {
-				surfaceRows.Close()
-				return nil, err
-			}
-			s.Access, _ = domain.ParseSurfaceAccess(access)
-			value.Surfaces = append(value.Surfaces, s)
-		}
-		surfaceRows.Close()
+		value.FindingIDs = findingsByGroup[value.Group.ID]
+		value.Surfaces = surfacesByGroup[value.Group.ID]
 	}
 	return out, nil
+}
+
+// repairGroupFindings reads every group-to-finding binding for one epoch in a
+// single query, grouped by group.
+func (repositories *Repositories) repairGroupFindings(
+	ctx context.Context,
+	epochID domain.RepairEpochID,
+	projectID domain.ProjectID,
+) (map[domain.RepairGroupID][]domain.FindingID, error) {
+	grouped := map[domain.RepairGroupID][]domain.FindingID{}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT gf.group_id, gf.finding_id
+		   FROM repair_group_findings AS gf
+		   JOIN repair_groups AS g ON g.id = gf.group_id
+		   JOIN repair_epochs AS e ON e.id = g.epoch_id
+		  WHERE g.epoch_id = ? AND e.project_id = ?
+		  ORDER BY gf.group_id, gf.finding_id
+		  LIMIT ?`, epochID, projectID, maximumCanonicalFindingRelationRows+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var groupID domain.RepairGroupID
+		var findingID domain.FindingID
+		if err := rows.Scan(&groupID, &findingID); err != nil {
+			return nil, err
+		}
+		total++
+		if total > maximumCanonicalFindingRelationRows {
+			return nil, fmt.Errorf(
+				"group finding bindings exceed the %d-row read bound and are refused "+
+					"rather than truncated", maximumCanonicalFindingRelationRows)
+		}
+		grouped[groupID] = append(grouped[groupID], findingID)
+	}
+	return grouped, rows.Err()
+}
+
+// repairGroupSurfaces reads every group-to-surface binding for one epoch in a
+// single query, preserving the (surface, access) ordering the per-group query
+// used.
+func (repositories *Repositories) repairGroupSurfaces(
+	ctx context.Context,
+	epochID domain.RepairEpochID,
+	projectID domain.ProjectID,
+) (map[domain.RepairGroupID][]RepairGroupSurface, error) {
+	grouped := map[domain.RepairGroupID][]RepairGroupSurface{}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT gs.group_id, gs.surface_id, gs.access
+		   FROM repair_group_surfaces AS gs
+		   JOIN repair_groups AS g ON g.id = gs.group_id
+		   JOIN repair_epochs AS e ON e.id = g.epoch_id
+		  WHERE g.epoch_id = ? AND e.project_id = ?
+		  ORDER BY gs.group_id, gs.surface_id, gs.access
+		  LIMIT ?`, epochID, projectID, maximumCanonicalFindingRelationRows+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var groupID domain.RepairGroupID
+		var surface RepairGroupSurface
+		var access string
+		if err := rows.Scan(&groupID, &surface.SurfaceID, &access); err != nil {
+			return nil, err
+		}
+		total++
+		if total > maximumCanonicalFindingRelationRows {
+			return nil, fmt.Errorf(
+				"group surface bindings exceed the %d-row read bound and are refused "+
+					"rather than truncated", maximumCanonicalFindingRelationRows)
+		}
+		surface.Access, _ = domain.ParseSurfaceAccess(access)
+		grouped[groupID] = append(grouped[groupID], surface)
+	}
+	return grouped, rows.Err()
 }
 
 // RebasePendingRepairGroup appends a new effective base after every hard
@@ -2123,6 +2257,17 @@ func (repositories *Repositories) RecoverRepairEpoch(ctx context.Context, projec
 				return err
 			}
 			abandoned = append(abandoned, pair)
+			// PIPE-148g. The accumulator is bounded like every other read here.
+			// In practice this set is the running attempts that lost their
+			// lease, which concurrency keeps small -- but "in practice small"
+			// is what an unbounded read always is until the day it is not.
+			if len(abandoned) > maximumAbandonedAttemptRows {
+				rows.Close()
+				return fmt.Errorf(
+					"more than %d abandoned attempts in one epoch; recovery refuses to "+
+						"process an unbounded set in a single transaction",
+					maximumAbandonedAttemptRows)
+			}
 		}
 		rows.Close()
 		for _, pair := range abandoned {
@@ -2132,13 +2277,25 @@ func (repositories *Repositories) RecoverRepairEpoch(ctx context.Context, projec
 			if _, err := tx.sql.ExecContext(ctx, `UPDATE repair_groups SET state='retryable-failed',current_attempt_id=NULL,revision=revision+1,updated_at_unix_micros=? WHERE id=? AND state='running'`, micros, pair[1]); err != nil {
 				return err
 			}
-			var attemptSequence, groupSequence int
-			_ = tx.sql.QueryRowContext(ctx, `SELECT coalesce(max(sequence),0)+1 FROM repair_attempt_state_history WHERE attempt_id=?`, pair[0]).Scan(&attemptSequence)
-			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_attempt_state_history(attempt_id,sequence,from_state,to_state,evidence_sha256,created_at_unix_micros) VALUES(?,?,'running','retryable',?,?)`, pair[0], attemptSequence, strings.Repeat("0", 64), micros); err != nil {
+			// PIPE-148g. The next sequence is derived INSIDE the insert rather
+			// than fetched first. Two things improve.
+			//
+			// The obvious one: two fewer round trips per abandoned attempt.
+			//
+			// The one that matters more: the fetches discarded their errors
+			// with `_ =`, so a failed lookup left the sequence at ZERO and the
+			// insert then wrote history at sequence 0 -- or violated the
+			// sequence constraint -- with nothing reporting why. A subquery
+			// cannot fail silently; if it cannot compute, the insert fails and
+			// says so.
+			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_attempt_state_history(attempt_id,sequence,from_state,to_state,evidence_sha256,created_at_unix_micros)
+				SELECT ?,coalesce(max(sequence),0)+1,'running','retryable',?,? FROM repair_attempt_state_history WHERE attempt_id=?`,
+				pair[0], strings.Repeat("0", 64), micros, pair[0]); err != nil {
 				return repositoryWriteError("recover repair attempt history", err)
 			}
-			_ = tx.sql.QueryRowContext(ctx, `SELECT coalesce(max(sequence),0)+1 FROM repair_group_state_history WHERE group_id=?`, pair[1]).Scan(&groupSequence)
-			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_group_state_history(group_id,sequence,from_state,to_state,evidence_sha256,created_at_unix_micros) VALUES(?,?,'running','retryable-failed',?,?)`, pair[1], groupSequence, strings.Repeat("0", 64), micros); err != nil {
+			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_group_state_history(group_id,sequence,from_state,to_state,evidence_sha256,created_at_unix_micros)
+				SELECT ?,coalesce(max(sequence),0)+1,'running','retryable-failed',?,? FROM repair_group_state_history WHERE group_id=?`,
+				pair[1], strings.Repeat("0", 64), micros, pair[1]); err != nil {
 				return repositoryWriteError("recover repair group history", err)
 			}
 			snapshot.RetryableGroups++
@@ -3276,3 +3433,14 @@ func (repositories *Repositories) PromoteCanonicalRepairEpoch(ctx context.Contex
 		return repositoryWriteError("record canonical epoch promotion state", err)
 	})
 }
+
+// maximumAbandonedAttemptRows bounds how many abandoned attempts one recovery
+// pass will reconcile in a single transaction (PIPE-148g).
+//
+// Every abandoned attempt costs four writes, all inside one transaction, so an
+// unbounded set is both an unbounded read and an unbounded transaction. The
+// bound is far above any plausible concurrency -- an epoch would need a
+// thousand simultaneously-running attempts to reach it -- and exceeding it is
+// reported rather than silently truncated, because a partial recovery that
+// looked complete would leave attempts running that nothing would reconcile.
+const maximumAbandonedAttemptRows = 1_000

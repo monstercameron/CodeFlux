@@ -31,6 +31,18 @@ type Config struct {
 	DriverDirectory string
 	ExecutablePath  string
 	Timeout         time.Duration
+
+	// CaptureEveryViewport writes one full-page screenshot per viewport even
+	// when every check passed (PIPE-147r).
+	//
+	// The default is failure-only, which is right for a local run: nobody
+	// wants four PNGs per invocation. It is wrong for the scheduled CI run,
+	// whose entire purpose is to produce something a person opens and judges
+	// against AGENTS.md rule 5 -- legibility at rendered scale, overlap,
+	// clipping, spacing, focus rings. A green run that uploads nothing gives
+	// that person nothing to look at, and "all checks passed" is precisely the
+	// evidence that rule says is insufficient.
+	CaptureEveryViewport bool
 }
 
 // CheckResult is one stable, machine-readable browser assertion.
@@ -51,6 +63,11 @@ type Result struct {
 	Checks           []CheckResult `json:"checks"`
 	ExternalRequests []string      `json:"external_requests,omitempty"`
 	BrowserErrors    []string      `json:"browser_errors,omitempty"`
+
+	// Screenshots lists every image the run wrote, so the report names its own
+	// evidence instead of leaving a reader to guess what landed in the
+	// artifact directory.
+	Screenshots []string `json:"screenshots,omitempty"`
 }
 
 // ValidateBaseURL enforces the local-only M16 browser boundary.
@@ -166,7 +183,7 @@ func Run(ctx context.Context, config Config) (Result, error) {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if !runViewportChecks(page, base, viewport, config.ArtifactDir, &result) {
+		if !runViewportChecks(page, base, viewport, config.ArtifactDir, config.CaptureEveryViewport, &result) {
 			break
 		}
 		loadedAtLeastOnce = true
@@ -201,6 +218,7 @@ func runViewportChecks(
 	base *url.URL,
 	viewport Viewport,
 	artifactDir string,
+	captureEveryViewport bool,
 	result *Result,
 ) bool {
 	if err := page.SetViewportSize(viewport.Width, viewport.Height); err != nil {
@@ -346,12 +364,25 @@ func runViewportChecks(
 			Path:     playwright.String(path),
 			FullPage: playwright.Bool(true),
 		}); err == nil {
+			result.Screenshots = append(result.Screenshots, path)
 			for index := range result.Checks {
 				check := &result.Checks[index]
 				if check.Viewport == viewport.Name && !check.Passed && check.Artifact == "" {
 					check.Artifact = path
 				}
 			}
+		}
+	} else if captureEveryViewport {
+		// PIPE-147r. The passing case, captured on purpose. A failure
+		// screenshot is a debugging aid; this one is the deliverable of the
+		// scheduled run, and it is written at the top of the page in the
+		// viewport whose layout it is meant to show.
+		path := filepath.Join(artifactDir, "viewport-"+viewport.Name+".png")
+		if _, err := page.Screenshot(playwright.PageScreenshotOptions{
+			Path:     playwright.String(path),
+			FullPage: playwright.Bool(true),
+		}); err == nil {
+			result.Screenshots = append(result.Screenshots, path)
 		}
 	}
 	return true
@@ -698,8 +729,19 @@ func runRouteContractChecks(
 			// freshly migrated database. A selection failure here is
 			// reported through the checks below rather than aborting the
 			// whole route sweep, matching how a missing heading is handled
-			// two checks up.
-			_ = selectDurableThreadRow(page, viewport.Mode)
+			// two checks up. The error itself used to be discarded outright
+			// (`_ = selectDurableThreadRow(...)`), which is why a cluster of
+			// narrow-viewport composer/tab failures downstream had no
+			// established cause (REPO-041): they are exactly what an
+			// unreported selection failure looks like from the outside.
+			// Recording it here, without changing that it is non-fatal,
+			// gives the next run a direct cause instead of a guess.
+			selectionErr := selectDurableThreadRow(page, viewport.Mode)
+			appendResult(result, CheckResult{
+				ID: "route-contract-thread-selection", Route: route, Viewport: viewport.Name,
+				Passed: selectionErr == nil,
+				Detail: "error=" + errorDetail(selectionErr),
+			})
 			runThreadRouteChecks(page, base, route, viewport, result)
 		}
 	}

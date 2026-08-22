@@ -471,6 +471,21 @@ func (execution *AgentExecution) finishCanonicalPlanningRepairTurn(
 	}
 	staged, err := manager.StagePatch(ctx, scope.projectID, binding, turnID, phase, resultSHA256, proposed)
 	if err != nil {
+		// PIPE-149g: a lease breach is a bounded, retryable attempt failure,
+		// not the end of the cascade. The patch is still refused -- nothing
+		// out of scope is staged -- but the group is released and the next
+		// attempt is told exactly which artifact it must leave alone.
+		if errors.Is(err, errPlanningRepairUnscheduledArtifact) {
+			if failErr := execution.failCanonicalPlanningRepairAttempt(
+				ctx, scope, &binding, domain.RepairFailureSemantic, err); failErr != nil {
+				return "", failErr
+			}
+			return "", &adaptivePlanningRetryError{report: fmt.Sprintf(
+				"Canonical %s repair group %s was refused for writing outside its lease and "+
+					"was durably released for a bounded retry: %s. Change only the artifacts "+
+					"active_group names; every other artifact is immutable in this group.",
+				phase, binding.GroupID, err)}
+		}
 		return "", err
 	}
 	groups, err := execution.repositories.ListRepairGroups(ctx, scope.projectID, binding.EpochID)

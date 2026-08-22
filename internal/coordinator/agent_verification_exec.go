@@ -71,6 +71,14 @@ type verificationCommandResult struct {
 	// Succeeded is true only for a real, un-cancelled, zero-exit completion.
 	Succeeded bool
 	TimedOut  bool
+	// ExitCode is the process's own exit status. It is meaningful whenever
+	// the process actually ran to completion (Succeeded false with TimedOut
+	// false is a real nonzero exit, not a process that never started); a
+	// caller that only ever branched on Succeeded and TimedOut, as every one
+	// in this package did before PIPE-109, cannot tell a program that
+	// refused and said why from one that refused silently -- both were
+	// simply "not Succeeded".
+	ExitCode int
 }
 
 // runMediatedVerificationCommand executes one argument-array command for a
@@ -201,6 +209,7 @@ func (execution *AgentExecution) runMediatedVerificationCommand(
 		Combined:  combined.String(),
 		Succeeded: !result.TimedOut && !result.Cancelled && result.ExitCode == 0,
 		TimedOut:  result.TimedOut,
+		ExitCode:  result.ExitCode,
 	}, nil
 }
 

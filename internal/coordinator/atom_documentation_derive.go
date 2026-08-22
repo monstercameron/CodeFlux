@@ -124,10 +124,13 @@ func atomSchemaComment(function producedFunction) string {
 func atomSchemaCommentWithPlan(function producedFunction, _ *planning.CompiledPlan) string {
 	var comment strings.Builder
 	fmt.Fprintf(&comment, "// %s is the declaration identified by this Codeflux contract.\n", function.Name)
-	// Render the marker as ordinary doc prose. The schema reader trims the
-	// comment prefix, while gofmt must not treat it as a Go directive and move
-	// it below/reindent the structured field body.
-	comment.WriteString("// codeflux:atom\n")
+	// The exact //codeflux:atom directive, per AGENTS.md's Atom Documentation
+	// Style: an admitted declaration carries that marker, not prose shaped
+	// like it. The earlier spaced form dodged gofmt's doc-comment directive
+	// handling but read as ordinary text everywhere the exact marker is
+	// required, and the schema reader's TrimSpace acceptance made the
+	// difference invisible until something asserted on the literal bytes.
+	comment.WriteString("//codeflux:atom\n")
 	comment.WriteString("// Codeflux atom documentation (schema v1):\n")
 	// Seven of the nineteen fields are lists, and a list is read from lines
 	// beginning with a dash. Written as prose they parse as empty, and the

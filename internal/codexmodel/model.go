@@ -135,6 +135,17 @@ func (model *Model) ObserveThink(
 		if beginErr := lifecycle.BeginLogicalRequest(ctx, identity, model.price); beginErr != nil {
 			return agent.ModelTurn{}, fmt.Errorf("persist model request before provider I/O: %w", beginErr)
 		}
+		// R36-SPINE-011: record what THIS invocation actually had, not what
+		// the adapter is generally capable of. A structured decision carries
+		// no ApprovedTools -- that is exactly what "structured planning"
+		// means here -- so this records tools=false for it, and the exact
+		// approved set for an ordinary tool-bearing turn.
+		if recorder, ok := lifecycle.(providers.InvocationCapabilityRecorder); ok {
+			capabilities := providers.InvocationCapabilitiesFromApprovedTools(input.ApprovedTools)
+			if capErr := recorder.RecordInvocationCapabilities(ctx, requestID, capabilities); capErr != nil {
+				return agent.ModelTurn{}, fmt.Errorf("persist invocation capabilities before provider I/O: %w", capErr)
+			}
+		}
 		physical = providers.PhysicalAttempt{Identity: identity, Number: 1, StartedAt: time.Now().UTC()}
 		if prepareErr := lifecycle.PrepareProviderAttempt(ctx, physical); prepareErr != nil {
 			wrapped := fmt.Errorf("persist model attempt before provider I/O: %w", prepareErr)

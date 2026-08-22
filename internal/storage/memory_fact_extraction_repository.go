@@ -629,11 +629,20 @@ func (repositories *Repositories) ExtractApprovedRepositoryInstruction(
 		Content:           content,
 		DeterministicSeed: "project-instruction:" + input.Repository.String() + ":" + input.InstructionPath,
 		Evidence: &UpsertExtractedMemoryFactEvidence{
-			Source:          domain.EvidenceSourceKindUserApproval,
-			TaskID:          input.TaskID,
-			ContentHash:     hex.EncodeToString(sum[:]),
-			EvidenceType:    "project-instruction-approval",
-			SummaryRedacted: "Approved project instruction " + input.InstructionPath + ".",
+			Source:       domain.EvidenceSourceKindUserApproval,
+			TaskID:       input.TaskID,
+			ContentHash:  hex.EncodeToString(sum[:]),
+			EvidenceType: "project-instruction-approval",
+			// MEM-009: the durable approval identity is carried here in the
+			// clear, not only folded into ContentHash above. ContentHash lets a
+			// caller who already holds a candidate ApprovalID VERIFY it produced
+			// this evidence; it cannot be inverted to RECOVER which approval
+			// justified an admitted fact from the evidence record alone, and
+			// §31's whole point is that this identity is auditable evidence for
+			// admitting untrusted repository text into project memory, not a
+			// value that only round-trips when you already know it.
+			SummaryRedacted: "Approved project instruction " + input.InstructionPath +
+				" via granted approval " + input.ApprovalID.String() + ".",
 		},
 	})
 	if err != nil {

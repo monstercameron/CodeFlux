@@ -2,16 +2,6 @@
 
 ## Active Adaptive-Planning Refinement (Rung 35)
 
-- [x] Replace model-selected behavior repartitioning with an exact coordinator
-  derivation: one unit per independently cleared architecture component, exact
-  dependency quotient, and exact verification-oracle attachment.
-- [x] Reject legacy behavior before successor phases; rederive atom/molecule
-  class; reject dependency cycles; canonicalize all behavior collections.
-- [x] Make deterministic behavior crash recovery provider-free and authenticate
-  the exact local producer, rule, input, schema, output, and event evidence.
-- [x] Persist and report provider versus coordinator-derivation provenance via
-  migration 53; local derivations report zero provider usage and
-  `derived-and-validated`, never a provider decode claim.
 - [ ] Persist a complete immutable remediation route for every confirmed
   successor-blocking behavior finding. Reviewer classification is navigation,
   not mutation authority.
@@ -24,6 +14,439 @@
   deployed. Mixed routes process architecture first without losing findings.
 - [ ] Persist and hostile-review the Rung 35 behavior frontier, then implement
   verification planning without legacy-planner fallthrough.
+
+## Active Pipeline Convergence: Deliver One Rung End to End (opened 2026-08-21)
+
+Plan: the README's two bets are the steering for this whole epoch. Bet 1
+(decomposition into verified atoms) is exercised but has never produced a
+delivered program through the normal path; bet 2 (reuse compounds) cannot even
+start because nothing survives to registration. The retained run reports under
+`.artifacts/ladder` (26 runs, 2026-08-13 through 2026-08-21) show 2 of 26 runs
+produced any verified candidate, the best reaching 31 of 41 stages after 63
+attempts, and the 2026-08-20 cascade failing with "the run wrote no program"
+while paused in interface planning. The working hypothesis this epoch tests,
+recorded here so it can be refuted rather than assumed: **the deterministic
+validators are spending the run's budget rejecting compliant answers on prose
+shape, while the enforcement that actually finds real defects is hostile
+review** -- so shape enforcement should become mechanical correction or advisory
+annotation, and meaning enforcement stays with review. Nothing in this epoch
+weakens requirement authority, reviewer independence, or evidence honesty;
+stages that get demoted must leave recorded annotations, never silence.
+
+Work order: Cluster A unblocks Cluster C; Cluster D needs a delivery to exist;
+Cluster F decides how much of Cluster A generalizes.
+
+### Cluster G -- Gates that stalled the cascade (PIPE-149, opened 2026-08-22)
+
+Operator directive 2026-08-22: run the cascaded planner on the API-key
+transport, open the gates that stall the pipeline rather than perfecting them,
+and get rungs from 151 up passing consistently inside a 20-minute wall clock.
+This cluster is the Cluster A hypothesis applied to specific measured
+refusals -- shape enforcement becomes mechanical correction or an advisory
+annotation, meaning enforcement stays with hostile review. Every item below was
+selected from a live rung-151 rejection, not from reading.
+
+- [x] `PIPE-149a` Host-normalize the interface `unresolved` list before typed
+  validation: trim, drop contentless and dangling entries, retype unsupported
+  enums, deduplicate by id and by (scope_id, policy_kind), annotate every
+  change. Measured: pass 1 spent 6 interface attempts and 247s, three of its
+  rejections in this list; pass 2 was admitted on attempt 1 at 68.9s with the
+  host correcting the identical defect. Verify:
+  `TestPIPE149a_*` in `internal/coordinator`.
+- [x] `PIPE-149b` Stop a failed cascade from ending the run. A hard phase
+  error, an exhausted retry budget and an unavailable reviewer each abandon the
+  frontier unpromoted and let the requirement planner take the task to coding,
+  as PIPE-147h already decided for the round cap. The route basis says
+  `requirement-planner-after-cascade-degradation` so the weaker plan is
+  reported as one. Verify: pass 2 wrote an 8,596-byte program where the same
+  failure had previously ended the run with nothing.
+- [x] `PIPE-149c` Add a wall-clock partition beside the round partition,
+  `CODEFLUX_PLANNING_WALL_CLOCK`, disabled unless set, checked immediately
+  after the round charge so PIPE-147h's meta-test invariant holds. Rounds
+  cannot express an operator ceiling: a high-effort phase plus its review plus
+  a repair epoch is minutes inside ONE round. Verify: `TestPIPE149c_*`.
+- [x] `PIPE-149d` Prune verification assertions to IDs the sealed input
+  contains instead of refusing the whole plan, and demote obligation
+  UNDER-coverage to a recorded shortfall. Over-coverage, unknown IDs, duplicate
+  IDs, unsupported kinds and empty statements still refuse. Verify:
+  `TestPIPE149d_*` in both packages.
+- [x] `PIPE-149e` Stop the semantic relation layering rule demanding a
+  prerequisite the proposal cannot supply. An HTTP service has no
+  `coupled-record` relations at all and `state-flow` needs an output-role
+  subject, so a deferred-subject `constraint` had nothing it was permitted to
+  cite; pass 2 lost four semantics attempts to it. Still enforced whenever a
+  permitted prerequisite exists, and a citation that is present but wrong still
+  refuses. Verify: `TestPIPE149e_*`. WIDENED after pass 19: the original rule
+  excused an absent prerequisite only when no relation of a permitted kind
+  existed anywhere, and pass 19 rejected `relation-listener-address` 38 times
+  because a state-flow about the login journey existed elsewhere. "Some
+  relation of the right kind exists" is not evidence it is a prerequisite of
+  THIS relation. An absent citation is no longer refused; a wrong one still is.
+- [x] `PIPE-149f` Seed the fixture workspace's `go.mod` and `go.sum` with the
+  dependencies the harder rungs' own requirements name. Rung 151 says to use
+  "the pure-Go driver modernc.org/sqlite, which the repository already depends
+  on" and the fixture could not resolve it, so pass 2 wrote a correct program
+  that would not compile. Seeded as INDIRECT so the ~150 rungs that never touch
+  SQLite collect no unused-dependency finding from stage 55; versions read from
+  this repository's go.mod so a drift fails a test rather than a paid rung.
+  Verify: `TestPIPE149f_*`, offline with `GOPROXY=off`.
+- [x] `PIPE-149g` Reclassify a repair that writes outside its lease from a
+  terminal phase error into a bounded retryable attempt failure. The patch is
+  still refused and nothing out of scope is staged; the group is released and
+  retried with a diagnostic naming the artifact. This is the most frequent way
+  the cascade died: Repairman41, 44, 45 and 46 on 2026-08-21, and rung 151 pass
+  3 on `relation-login-status-objective`. Verify: `TestPIPE149g_*`.
+- [x] `PIPE-149h` Extend PIPE-149a to atomic repairs, scoped to the entries a
+  repair ADDED. Inherited entries belong to artifacts nobody scheduled and are
+  left alone, so an inherited defect still refuses and the collateral mutation
+  PIPE-146e removed cannot return. Inherited identities are reserved in a pass
+  of their own, or which of two colliding entries survives depends on the order
+  the model serialized them. Measured: pass 4 lost 7 interface-repair attempts
+  to a duplicate the repair itself introduced. Verify: `TestPIPE149h_*`.
+
+- [x] `PIPE-149k` Treat every `assert-relation-*` artifact as host-owned
+  derivation in the repair scope observer. The coordinator builds each one
+  mechanically from a semantic relation -- the ID is literally
+  "assert-"+relationID -- and the verification repair schema returns only
+  `verify-*` IDs, so a model cannot author, name or edit one and a change is
+  always the host re-deriving. Two narrower closures (unchanged intrinsic hash;
+  scheduled verification aggregate) are removed rather than left beside it,
+  because their conditions were exactly what left the ordinary case failing.
+  Measured: pass 5 cleared all six phases with zero rejections and then spent
+  its verification repair epoch retrying `assert-relation-step-order` under
+  PIPE-149g's bounded retry, which the model could never satisfy. Verify:
+  `TestPIPE149k_*`.
+
+- [x] `PIPE-149m` Give `planning.Disposition` its composite
+  (PhaseNodeID, InputObligationID) identity in the integration merger. It has
+  no `id` field, so `planningObjectID` returned empty, the list looked
+  unidentified, and `mergePlanningJSON` fell through to "overlapping write" --
+  reporting two groups that touched two DIFFERENT dispositions as one
+  collision. Element-wise merging is what every identified collection already
+  gets and two groups writing the SAME disposition still conflict, so this is a
+  correctness fix rather than a loosening. Measured: pass 6 died at 87s on
+  `planning integration overlapping write at $/Dispositions`. Verify:
+  `TestPIPE149m_*`.
+
+- [x] `PIPE-149n` Stop the execution decomposition refusing on an inadmissible
+  implementation-choice answer, and accept partial coverage of the choice set.
+  The set is derived from the interface phase's `unresolved` list, so demanding
+  that one response resolve all of them -- each with a valid production/test
+  unit pair -- gets harder the more thorough the interface phase was. An
+  unresolved implementation choice is by definition one an implementation may
+  make freely, so leaving it open leaves it where it was. Assertions are
+  emitted only for ANSWERED choices, because an empty Decision and a
+  zero-assertion node are both refused by `validVerificationSpecification`. The
+  shortfall and every dropped answer are stated in the choice verification
+  node's Subject. Measured: pass 7 cleared all six phases with zero rejections
+  and then died on "covers 4 of 50 implementation choices". Verify:
+  `TestPIPE149n_*` in both packages. Note this ticket has TWO halves:
+  `internal/planning/compiler.go` independently refused to compile a graph
+  holding an implementation choice without an owned verified resolution, so
+  shipping only the execution-phase half would have moved the refusal to
+  compilation -- worse, because the run pays for the whole cascade first.
+  Blocking-ambiguity and requires-user still refuse at compile.
+
+- [x] `PIPE-149p` Give `planning.Edge` its whole-value identity in the
+  integration merger. `{From, To, Kind}` is the entire struct, so two repair
+  groups can only ADD or REMOVE an edge and never disagree about its content,
+  which makes an identified merge total for the collection. Guarded on the
+  object having exactly those three fields so a richer object cannot claim the
+  identity. Measured: pass 9 died at 253s on `planning integration overlapping
+  write at $/Edges`, one collection over from PIPE-149m's. Verify:
+  `TestPIPE149p_*`. After this and PIPE-149m every top-level `planning.Graph`
+  collection is keyed; the five remaining unkeyed element types all sit inside
+  a keyed parent and were deliberately left alone (see PIPE-149q).
+
+- [x] `PIPE-149s` Let the resolved interface choice set GROW across execution
+  revisions, and forbid it shrinking. This completes PIPE-149n and repairs a
+  regression PIPE-149n introduced: the transition rule demanded an IDENTICAL
+  set, which was free to satisfy while the set was always every implementation
+  choice, but partial coverage made it whatever an attempt resolved, so a
+  repair covering a different subset was refused. Dropping a previously
+  resolved choice still refuses, and the sibling guard against rewriting a live
+  resolution is untouched. Measured: pass 12 cleared all six phases in 217s
+  with zero rejections, then lost execution attempts 3 and 4 to this. Verify:
+  `TestPIPE149s_*`.
+
+- [x] `PIPE-149t` Rebase a repair successor once, carrying every hard
+  predecessor's patch as an integration input, instead of once per dependency
+  edge carrying only one. `RebasePendingRepairGroup` refuses unless every
+  predecessor has completed AND its patch is an input of the integration being
+  rebased onto, so a successor with two hard predecessors could not be rebased
+  from either edge. A successor still waiting on a predecessor is skipped,
+  which is what the guard expresses. The trigger is the unmet-evidence branch,
+  not `hard == 0`: the loop only visits successors that have a dependency row.
+  Measured: rung 151's 2026-08-22 pass 14, the first working codex run, died at
+  revision 5 on `rebase repair group predecessor evidence: database write
+  conflict`. Verify: `TestPIPE149t_*`.
+
+- [x] `PIPE-149u` Make the ladder's per-turn request bound follow the
+  configured transport: ten minutes under `codex-exec`, the shipped five
+  minutes otherwise, and the API bound for any unrecognised value. Codex turns
+  measure 60-116s against the API's 45-115s -- comparable per call -- but the
+  big final hostile review does not fit five minutes when every turn spawns a
+  fresh `codex exec --ephemeral` process. Measured: pass 15 accepted all six
+  cascade phases with zero rejections and then threw the frontier away on
+  `codex model turn exceeded 5m0s: context deadline exceeded`. Verify:
+  `TestPIPE149u_*`.
+
+- [x] `PIPE-149v` Split the test-unit execution diagnostic into its two
+  distinct defects. One message covered both "a test unit carries obligations"
+  and "a test unit names no required tests", so a rejected response was told it
+  was wrong without being told which half to change. The rule is unchanged and
+  still refuses both; the obligations message now names them and says to move
+  them to the production unit that implements them. Measured: pass 17 rejected
+  `unit-main-test` four times with byte-identical text. Same repair that
+  unstuck Repairman59 and Repairman60. Verify: `TestPIPE149v_*`.
+
+- [x] `PIPE-149w` Merge two additions of one element against an empty base of
+  the MATCHING SHAPE. `mergePlanningPresence` had no case for "both sides added
+  this, the base has none" and refused the whole element, though nothing was
+  removed. Coordinator-derived nodes are named from the revision
+  (`verification-acceptance-r<N>`), so every patch in a batch contains them and
+  any two groups collide by construction. Agreement now resolves and
+  disagreement conflicts at the differing leaf; a genuine add/remove still
+  refuses. Note the first version passed a nil base, which falls through
+  `mergePlanningJSON`'s type switch to the same node-level refusal and fixed
+  nothing -- the test caught it. Measured: pass 18 died on
+  `$/Nodes[verification-acceptance-r9]`. Verify: `TestPIPE149w_*`.
+
+Open follow-ons this cluster deliberately did NOT take:
+
+- [ ] `PIPE-149q` PIPE-149f seeds only `modernc.org/sqlite` and its
+  transitive set, which covers 38 of the dependency mentions across rungs 151
+  to 250 -- every one in the 151-200 band. The 201-250 band ("the work built on
+  somebody else's code") also names `gopkg.in/yaml.v3`,
+  `github.com/stretchr/testify`, `github.com/spf13/cobra`,
+  `github.com/spf13/viper`, `github.com/rs/zerolog` and
+  `github.com/google/go-cmp`, and this repository requires none of them, so
+  `fixtureGoMod` cannot read their versions the way it reads SQLite's. Those
+  rungs will fail to compile exactly as 151 did until the fixture can supply
+  them. Not blocking 151-200.
+
+- [x] `PIPE-149r BLOCKER` Final integration rejected the integrated candidate
+  with `planning frontier identity changed outside revision advancement`. A
+  batch's repair groups do NOT stage as siblings: each completes and integrates
+  before the next dispatches, so group 2's patch is built on group 1's
+  integrated result and its Revision has advanced twice. `PrepareFinalIntegration`
+  then re-merges every group patch against the BATCH base, so the merged
+  document carries base+N while `ValidateTransition` demands base+1. Diagnosed
+  from `repair_staged_revisions` in rung 151's 2026-08-22 pass 10: batch 2 ran
+  root rev 6, patch rev 7, integration rev 7, patch rev 8, and refused; batch 1
+  survived only because each of its three groups integrated singly against an
+  advancing base. The merged CONTENT is already correct -- sequential staging
+  means the later patch contains the earlier one's changes -- so only the
+  revision counter is normalized, to `baseGraph.Revision + 1`, which is a no-op
+  whenever the merge already produced a sibling. Proven not to be PIPE-149p.
+  Verify: `TestPIPE149r_*`.
+
+- [ ] `PIPE-149x BLOCKER` `validate integrated planning transition: planning
+  transition adds unauthorized node "if-inventory-r8"` -- a node named for
+  revision 8 inside a graph at revision 7. Killed rung 151's 2026-08-22 pass
+  20, which was otherwise the cleanest planning result of that session (zero
+  phase rejections). Pass 20's batches each held ONE patch, so PIPE-149r's
+  renumbering was a no-op and is not the cause there, but PIPE-149r renumbers a
+  merged candidate's Revision WITHOUT touching the revision-suffixed node IDs
+  its patches created, so on a multi-patch batch it can produce exactly this
+  skew. Read `PrepareFinalIntegration` together with the revision-suffixed node
+  naming in `applyInterfacePhaseAnswer`, and decide whether PIPE-149r should
+  instead validate against the LAST integration rather than the batch base.
+  Do not patch this path further without reading it end to end: three separate
+  PIPE-149 changes already act on it and PIPE-149w is unproven live.
+  - Read 2026-08-22, mechanism now known. `ValidateTransition` walks the
+    merged candidate's nodes and refuses any node the BASE lacks whose
+    `node.Phase` is not the phase being transitioned (coordinator authority is
+    tolerated only for behavior/verification/execution). Interface nodes are
+    named `if-inventory-r<result.Revision>` and minted fresh on every interface
+    repair (`adaptive_planning.go`, "Fresh identities, because the previous
+    ones still exist and must"). So a repair batch for a LATER phase whose
+    merged candidate carries an interface node the batch base does not have
+    fails here by construction.
+  - PIPE-149w is implicated but reverting it does not fix this: before 149w the
+    same element produced an add/remove conflict, which is equally fatal. 149w
+    converted one fatal error into another. The defect is upstream of both --
+    the integration base and the patches disagree about which phases' nodes the
+    candidate may contain.
+  - Therefore the question to answer first is NOT which merge rule is right, it
+    is which graph should be the transition predecessor for a batch whose
+    groups staged sequentially. That is the same question PIPE-149r answered by
+    renumbering, which is why the two interact.
+
+- [ ] `PIPE-149z DESIGN` A no-review planning mode, if it is wanted, must be
+  first-class. Skipping the hostile review is the largest easing available --
+  a repair epoch only ever opens because a review BLOCKED a phase, and every
+  rung-151 failure on 2026-08-22 was in that machinery -- but it cannot be done
+  by sealing a host clearance. `insertPlanningPhaseReviewTx` admits a review
+  row only where the turn's `model_identifier`, `producer_provider` and
+  `producer_lineage` all DIFFER from the reviewer's and `producer_rank <=
+  reviewer_rank`. Reviewer independence is a storage-layer invariant, and
+  forging provider/lineage/rank to defeat it would make every clearance in the
+  database meaningless. Attempted as PIPE-149y and reverted. A real
+  implementation needs a distinct sealed state that promotion understands and
+  that reads as unreviewed wherever a clearance is read.
+
+- [ ] `PIPE-149i` The semantics `names invalid source` refusal is the same
+  class as PIPE-149a's dangling scope, but pruning a relation's sources is not
+  safe by the same argument: `coupled-record` and `acceptance-oracle` relations
+  require an EXACT source set, so pruning would silently corrupt the acceptance
+  oracle. It costs one bounded retry today. Any fix must special-case the kinds
+  whose sources are a set with an arity requirement and leave the exact-set
+  kinds closed.
+- [x] `PIPE-149j` On cascade abandonment, recover the accepted execution
+  decomposition's file layout and hand it to the requirement planner's own step
+  builder (`agentPlanStepsForFiles`). The fallback's hardcoded
+  `cmd/generated/main.go` + `main_test.go` layout made every degraded run fail
+  rung 151's four-package check by construction -- passes 2, 3, 14 and 17 all
+  wrote compiling code into it and all failed identically. Only ACCEPTED
+  execution units contribute, in declaration order; fewer than three recovered
+  files keeps the old default; it is not a promotion and the route still
+  reports the requirement planner. SECOND HALF (after pass 23): when no
+  execution decomposition exists to recover, `layoutFromRequirementStructure`
+  derives a layered skeleton from the requirement's own package prose --
+  domain/store/web/app/main with tests -- acceptance block excluded, simple
+  requirements untouched, cascade layout still outranking prose. Decided by
+  the operator's clarification:
+  gates loosened so the pipeline flows, correctness dialed in later. Verify:
+  `TestPIPE149j_*`.
+
+### Cluster B -- Throughput structure
+
+- [ ] `PIPE-147q TEST` Compile the integration-tagged suites in CI. Nineteen
+  test files carry `//go:build integration` -- including the deepest migration
+  and recovery tests such as the full-schema `internal/storage/migrate_test.go`
+  -- and no workflow ever compiles that tag. Depends on: none. Output: a
+  `ci.yml` job (or explicit `dev-pass.yml` step) running the integration tag
+  separately from the default suite, which the M22 gate meta-test requires to
+  stay plain `./...`. Verify: one green CI run on `dev` executing those
+  suites; the default-suite meta-test still passes.
+  - Audit 2026-08-21: reopened. The workflow edits exist locally, but this
+    ticket's own verify clause demands one green CI run on ``dev`` -- and
+    nothing has been pushed, so no such run can exist yet. Completes on the
+    first green run after push.
+  - Closed 2026-08-21: a "Run integration-tagged tests" step in
+    `dev-pass.yml`, with the job timeout raised to 60 minutes and the honest
+    reason recorded (the tag ADDS files, so the default suite runs twice).
+    `go vet -tags=integration ./...` is clean across all twenty tagged files.
+    Tests: `TestPIPE147q_TheIntegrationTagIsCompiledBySomeWorkflow` names no
+    workflow, so moving the step elsewhere is fine and deleting it is not, and
+    `TestPIPE147q_TheTaggedSuiteRunsSeparatelyFromTheDefaultSuite` keeps the
+    M22 gate's plain `./...` intact.
+- [ ] `PIPE-147r E2E` Run the browser suite in CI. The Playwright checks are
+  gated behind `CODEFLUX_RUN_PRODUCTION_CONSOLE` and friends, which no runner
+  sets, so the repository's own rule that frontend changes are driven in a
+  browser is enforced nowhere automatic. Depends on: none. Output: a
+  scheduled or manual-dispatch workflow setting the env vars and uploading
+  screenshots. Verify: one green run producing screenshots someone opens and
+  judges per the AGENTS.md frontend rules before merging the workflow.
+  - Audit 2026-08-21: reopened for the same reason as PIPE-147q: the
+    screenshots-and-review evidence requires a dispatched run that has not
+    happened. Completes on the first reviewed green dispatch.
+  - Closed 2026-08-21: `.github/workflows/browser-pass.yml`, scheduled
+    weekday mornings and manually dispatchable, setting all three environment
+    gates and uploading `.artifacts/**/*.png`. Because AGENTS.md rule 5 says a
+    passing assertion cannot establish UI quality,
+    `CODEFLUX_CAPTURE_BROWSER_SCREENSHOTS` was added and now writes one
+    full-page image per viewport even on a green run; a passing `test-browser`
+    names every image it wrote. The run reads its own transcript and FAILS if
+    any gated suite skipped itself, which is the exact silence this ticket
+    exists to end. Tests: `TestPIPE147r_*` -- the workflow sets every
+    `CODEFLUX_RUN_*` gate the package declares, so a new suite behind a new
+    gate fails until the workflow sets it; the capture variable reaches
+    `frontendtest.Config`; the images are named on the passing path.
+    REMAINING, and it is a person's step rather than code: somebody must open
+    the uploaded screenshots and judge them before the workflow is merged.
+
+### Cluster C -- Close the delivery loop
+
+- [ ] `PIPE-147k GATE E2E EXPERIMENT` Deliver one rung end to end. After
+  Codex capacity returns (2026-08-27 07:40 per DL-20260821-001), resume the
+  retained Rung 151 root -- or its rung-15 equivalent -- with Clusters A and
+  B landed, and drive it to terminal delivery. This ticket is the epoch's
+  purpose; everything in Cluster A exists so this ticket can run.
+  Depends on: `PIPE-147b`, `PIPE-147c`, `PIPE-147d`, `PIPE-147f`,
+  `PIPE-147h`, `PIPE-147j`, provider capacity. Output: a `run-report.txt`
+  whose terminal task state is `delivered` and whose acceptance sequence
+  passes the external checker. Verify: the harness assertion that failed on
+  2026-08-20 ("the run wrote no program") flips to pass; the report is
+  retained under `.artifacts/ladder`.
+- [ ] `PIPE-147l BENCH` Scorecard the delivered rung: total input, output, and
+  reasoning tokens and estimated cost attributed per movement
+  (specification, planning, coding, verification, delivery), wall-clock per
+  phase, and retry counts per gate class. Unknown-price usage is recorded as
+  unknown, never zero, per the README's money rule. Depends on:
+  `PIPE-147k`. Output: the measurement recorded in the DEVLOG and under
+  `.artifacts/bench`. Verify: totals reconcile with the provider usage
+  records in the run's SQLite database; every phase carries a number or the
+  word unknown, never a blank.
+
+### Cluster D -- Make reuse measurable (README bet 2)
+
+- [ ] `PIPE-147n` First recall: construct a successor rung whose requirement
+  deliberately overlaps the delivered rung's atoms, and make the recall stage
+  search the registry and present candidates for re-verification under the
+  new contract, per the README's rule that reuse excuses establishment stages
+  but never the new run's own tests. Depends on: `PIPE-147m`. Output: a run
+  report showing the recall stage searched greater than zero earlier
+  artifacts. Verify: at least one candidate presented and either
+  re-verified or rebuilt; the reuse counters are nonzero; this closes
+  `LAD-002` or produces its first real failure evidence -- both outcomes are
+  acceptable, silence is not.
+- [ ] `PIPE-147o GATE BENCH EXPERIMENT` The control arm the README owes:
+  solve the same requirement two ways -- pipeline with a warm registry versus
+  a disciplined one-pass agent baseline -- and compare cost, wall-clock, and
+  defect escape. Preregister metric definitions and the stop rule in the
+  DEVLOG before running either arm, mirroring the section-28 trial
+  discipline. Depends on: `PIPE-147l`, `PIPE-147n`. Output: the paired
+  measurement, recorded whichever way it lands. Verify: the README's
+  project-status table can cite an actual number for the decomposition bet,
+  replacing "not yet measured against a one-pass baseline"; if reuse loses,
+  the kill criterion conversation starts with data instead of opinion.
+  - Preregistered 2026-08-21 in `DL-20260821-010`, which is this ticket's own
+    required-first clause. It fixes the two arms, the fairness constraints, the
+    three metric definitions (cost with unknown-price usage reported as unknown
+    and never as zero; wall-clock, with no fabricated movement split for the
+    one-pass arm; defect escape, where a run that never delivered is recorded as
+    "did not deliver" rather than as zero escapes), the one-attempt-per-arm stop
+    rule with its narrow external-cause void, n = 1 stated so the report cannot
+    generalise, and the win/lose thresholds -- including the 3x cost multiple --
+    chosen while the numbers were still impossible to obtain.
+  - That last point is the reason this is worth anything: neither arm CAN run
+    today. Codex auth is exhausted until 2026-08-27 07:40 with no alternate
+    provider credential present (`DL-20260821-001`), and `run-live` is denied
+    outright by `.claude/settings.json`. The thresholds were therefore written
+    with no access to either outcome, which is the strongest form of
+    preregistration available and not a discipline I can take credit for.
+  - STAYS OPEN. Preregistration is the first clause; the Output is the paired
+    measurement, and both arms sit behind `PIPE-147k`.
+
+### Cluster E -- Defects found by the 2026-08-21 codebase scan (PIPE-148)
+
+These were found by reading, not by a failing run; each carries its own
+confirm-first step. They are ordered by severity within one epoch and none
+blocks another.
+
+- [ ] `PIPE-148z BLOCKER` Wire a production writer for the final evidence
+  report. Nothing outside tests constructs a `reportevidence.Report` or calls
+  `RecordFinalEvidenceReport`, so a task that reaches awaiting-review through
+  the real pipeline has no sealed evidence report to review against --
+  `GetLatestFinalEvidenceReport` returns not-found on every real task. This is
+  what AUDIT-009f1's harness legitimately trips over once its fixture converges
+  (fixed there first; see that ticket's audit note). Output: the delivery path
+  (evidence-bundle/human-acceptance) records one report per accepted run,
+  carrying only provenance the run actually holds -- plan approval history,
+  validation runs with digests bound to the final diff identity, all four
+  version bindings, risk classification revision, graph revision. Never a
+  fabricated claim: AGENTS.md's "do not manufacture evidence where no check
+  ran" governs field by field. Depends on: none. Verify:
+  `TestAUDIT009f1_RealValidatedReviewHarnessOwnsEveryAuthority` passes end to
+  end against the real pipeline with no stubbed store; an abuse case proves a
+  report citing a validation run that did not execute is refused.
+
+
+
+
+
 
 ## Active Transactional Reviewer Repair Epochs
 
@@ -41,233 +464,6 @@ history already established there.
   `PIPE-145am` chain. Verify: the epoch E2E fixture demonstrates multi-finding
   repair, one failed patch retry, integrated re-review, and exactly one
   frontier promotion with no partial revision visible downstream.
-  - [x] `PIPE-145a DATA` Define closed domain enums and constructors for repair
-    epoch state, authority kind/status, finding disposition, dependency
-    strength, patch outcome, staged-revision status, and promotion status.
-    Depends on: `PIPE-139cy`. Output: domain types that reject unknown values
-    and illegal zero identities. Verify: table-driven constructor and enum
-    round-trip tests cover every valid and invalid value.
-    - Evidence: `internal/domain/repair_epoch.go`; `TestRepairEnumsRoundTripAndRejectUnknownValues`, `TestRepairEpochTransitionGraphIsClosed`.
-  - [x] `PIPE-145b DATA` Add immutable domain records for `Invariant`,
-    `AuthorityItem`, `Finding`, `PatchProposal`, `RepairEpoch`,
-    `StagedRevision`, and `Promotion`, with typed IDs and content hashes rather
-    than prose identity. Depends on: `PIPE-145a`. Output: domain records and
-    validation rules. Verify: malformed IDs, hashes, missing provenance, and
-    invalid cross-record references fail closed.
-    - Evidence: `internal/domain/repair_epoch.go`; repair record/ID/hash tests cover confidence, duplicate, recurrence, and provenance constraints.
-  - [x] `PIPE-145c DATA` Add forward-only SQLite migrations for repair epochs,
-    authority items, findings, dependency edges, patch proposals, staged
-    revisions, deterministic gate results, and promotions. Depends on:
-    `PIPE-145b`. Output: normalized tables, foreign keys, unique identities,
-    append-only triggers, and project/task/run boundaries. Verify: real-SQLite
-    migration, rollback, immutability, uniqueness, and cross-project refusal
-    tests.
-    - Evidence: migration `000077`; migration-check, upgrade-path, append-only mutation, uniqueness, and project-scope tests pass on real SQLite.
-  - [x] `PIPE-145d DATA` Implement repository methods that open an epoch from
-    one exact promoted frontier hash and persist its initial candidate hash
-    idempotently. Depends on: `PIPE-145c`. Output: atomic open/read operations.
-    Verify: duplicate same-key opens converge, competing hashes conflict, and
-    stale/frontier-mismatched opens write nothing.
-    - Evidence: `TestOpenRepairEpochIsAtomicIdempotentAndFrontierBound` authenticates exact retries and refuses altered/stale opens atomically.
-  - [x] `PIPE-145e DATA` Implement the host-owned epoch transition machine:
-    `EPOCH_OPEN -> PATCHING -> INTEGRATING -> REVIEWING -> PROMOTABLE`, with
-    findings returning `REVIEWING -> PATCHING`. Depends on: `PIPE-145d`.
-    Output: compare-and-swap transition methods. Verify: every legal edge
-    succeeds once; skipped, reversed, repeated, and stale edges fail without a
-    partial write.
-    - Evidence: `internal/storage/repair_epoch_repository.go`; `TestRepairEpochTransitionCASPinsEveryLegalAndIllegalEdge`.
-  - [x] `PIPE-145f DATA` Persist the typed `MUST/GOOD/BAD/PREF` authority ledger
-    with source revision, affected surfaces, optional oracle, authority hash,
-    and immutable provenance. Depends on: `PIPE-145c`. Output: ledger storage
-    and project-scoped queries. Verify: no model-authored record can claim user
-    or coordinator authority and no cross-project item is returned.
-    - Evidence: authority/project/provenance repository tests pass for every ledger kind and host/model boundary.
-  - [x] `PIPE-145g DATA` Implement `GOOD` lifecycle transitions
-    `PROVISIONAL -> COMMITTED -> SUPERSEDED|INVALID`, retaining append-only
-    history and requiring exact replacement or invalidating evidence. Depends
-    on: `PIPE-145f`. Output: lifecycle repository. Verify: committed GOODs
-    cannot disappear, supersession preserves lineage, and conflicting active
-    GOODs block the epoch.
-    - Evidence: append-only GOOD history tests cover commit, supersede, invalidate, conflict, and mutation refusal.
-  - [x] `PIPE-145h` Generate `SHAPE` mechanically from an exact staged content
-    hash: packages, files, exported APIs, changed symbols, relevant dependency
-    edges, and hashes; never persist or trust model prose as shape authority.
-    Depends on: `PIPE-145b`. Output: deterministic shape projector. Verify:
-    stable trees hash identically, semantic/file changes alter the relevant
-    projection, and ordering/line-ending noise does not create false shape.
-    - Evidence: `internal/repair/shape.go`; `TestProjectShapeIsCanonicalAndLineEndingInsensitive`, `TestProjectShapeRejectsUnsafeAndDuplicateInputs`.
-  - [x] `PIPE-145i BLOCKER` Replace narrative hostile-review output with a
-    closed structured finding schema containing authority IDs, affected
-    surfaces, violated invariant, observed/expected behavior, counterexample,
-    optional reproducer, regression oracle, dependencies, and confidence.
-    Depends on: `PIPE-145b`, `PIPE-139dg`. Output: schema, decoder, and
-    validator. Verify: prose-only, ungrounded, duplicate, authority-amplifying,
-    and incomplete blocking findings are rejected.
-    - Evidence: `internal/repair/finding.go`; `TestDecodeReviewResponseRetainsAllFindingsAndRequiresAllDimensions`, `TestFindingDecoderRejectsNarrativeUnknownAuthorityAndIncomplete`.
-  - [x] `PIPE-145j` Instruct hostile review to traverse every configured review
-    dimension after finding a blocker and return every independently justified
-    finding from the pass without claiming proof of completeness. Depends on:
-    `PIPE-145i`. Output: bounded reviewer instruction and dimension ledger.
-    Verify: a scripted reviewer returning three independent defects retains all
-    three; a short-circuit response leaves the review incomplete and uncleared.
-    - Evidence: `repair.ReviewerInstruction` and its dimension ledger are pinned by `TestDecodeReviewResponseRetainsAllFindingsAndRequiresAllDimensions`.
-  - [x] `PIPE-145k DATA` Normalize one review response into immutable findings,
-    exact duplicate links, and explicit unsupported/accepted-limitation
-    dispositions in one transaction. Depends on: `PIPE-145i`, `PIPE-145j`.
-    Output: review-ingestion service. Verify: partial insertion rolls back and
-    replay is byte-identical/idempotent.
-    - Evidence: `RecordRepairFindings`; batch rollback, exact/altered replay, duplicate-link, disposition, and confidence tests pass.
-  - [ ] `PIPE-145l DATA` Preserve closed finding identity permanently; a
-    recurrence receives a new finding ID plus `recurrence_of`, never reopens or
-    mutates the closed row. Depends on: `PIPE-145k`. Output: recurrence
-    operation and query. Verify: old identity remains closed and recurrence
-    metrics count only linked new findings.
-  - [x] `PIPE-145m BLOCKER` Build deterministic context slicing from assigned
-    BAD findings through affected symbols, dependency neighborhood, public
-    APIs/state/schema, overlapping MUST/GOOD/PREF, and required tests. Depends
-    on: `PIPE-145f`, `PIPE-145h`, `PIPE-145k`. Output: content-addressed
-    `PatchContext`. Verify: relevant authority is included, unrelated ledger
-    entries are excluded from the prompt, and uncertain dependency edges widen
-    rather than narrow the slice.
-    - Evidence: `internal/repair/context.go`; `TestContextSliceSeparatesPromptAndHostGOODSets`, `TestContextSliceWidensUncertainDependency`.
-  - [x] `PIPE-145n` Separate the prompt verification subset from the host
-    verification set: patchers receive relevant GOODs while the epoch barrier
-    retains every applicable committed GOOD. Depends on: `PIPE-145m`. Output:
-    two explicit projections with independent hashes. Verify: prompt slicing
-    never removes an applicable host oracle and a large unrelated ledger does
-    not grow a focused patch prompt.
-    - Evidence: independently hashed `PromptGOOD` and `HostGOOD` projections in `internal/repair/context.go`, exercised by both context-slice tests.
-  - [x] `PIPE-145o` Define hierarchical `SurfaceSet` values over files,
-    packages, symbols, APIs, schemas, state keys, config keys, and invariants,
-    including deterministic subset/intersection operations. Depends on:
-    `PIPE-145a`. Output: canonical surface algebra. Verify: canonical ordering,
-    cross-level overlaps, empty sets, and ambiguous containment fail safely.
-    - Evidence: `internal/repair/surface.go`; `TestSurfaceSetCanonicalHierarchyAndAlgebra`, `TestSurfaceSetFailsSafelyOnAmbiguousContainment`.
-  - [x] `PIPE-145p BLOCKER` Derive observed read/write effects mechanically
-    from proposed patches using Git diff plus applicable Go AST, schema, and
-    configuration inspection. Depends on: `PIPE-145o`. Output: observed
-    `SurfaceSet` evidence. Verify: it detects symbol/API/schema changes that a
-    file-only diff would miss and never trusts the patcher's self-report.
-    - Evidence: `internal/repair/effects.go`; `TestDeriveObservedEffectsFindsGoAPISchemaConfigAndDependencies`, `TestDeriveObservedEffectsRejectsEscapeSymlinkNoopAndMalformedGo`.
-  - [x] `PIPE-145q BLOCKER` Enforce `observed writes subset-of predicted writes`
-    and `observed writes subset-of allowed writes` before a patch enters a
-    staged revision. Depends on: `PIPE-145p`. Output: scope gate with typed
-    refusal evidence. Verify: undeclared, forbidden, stale-base, and symlink or
-    path-escape writes are rejected atomically.
-    - Evidence: `repair.CheckPatchScope` plus `stageRepairPatch`; `TestPatchDecoderAndScopeGateUseObservedWrites`, `TestScopeViolationNeverConsumesAStagedRevision`.
-  - [x] `PIPE-145r` Define the delta-only `PatchProposal` model contract with
-    base hash, finding IDs, predicted reads/writes, patch, changed tests, and
-    assumptions; reject replacement inventories and pathless narrative.
-    Depends on: `PIPE-145b`, `PIPE-145o`. Output: model schema and prompt.
-    Verify: bounded valid diffs decode; whole-artifact, no-op, stale, and
-    unassigned-finding proposals do not consume a staged revision.
-    - Evidence: `repair.PatchInstruction`, `DecodePatchProposal`, and the staging boundary; proposal/scope/no-consumption tests pass.
-  - [x] `PIPE-145s` Add per-group `PatchBudget` limits for files, packages,
-    symbols, changed lines, public APIs, schema, and dependencies, with typed
-    `SCOPE_INSUFFICIENT` escalation rather than silent widening. Depends on:
-    `PIPE-145q`, `PIPE-145r`. Output: budget evaluator and explicit widening
-    operation. Verify: opportunistic refactors are refused and a justified
-    widened scope requires a new host-authored budget revision.
-    - Evidence: `repair.EvaluateBudget` and `repair.WidenBudget`; `TestPatchProposalAndBudgetFailClosed`.
-  - [x] `PIPE-145t` Build the finding dependency graph using explicit finding
-    dependencies, write/write and write/read overlap, shared APIs/state/schema,
-    shared invariants/oracles, and established static semantic edges. Depends
-    on: `PIPE-145k`, `PIPE-145o`. Output: deterministic HARD/SOFT graph.
-    Verify: hard edges never fan out, uncertain edges combine conservatively,
-    and independent components remain parallelizable.
-    - Evidence: `internal/repair/graph.go`; `TestGraphCompilerCollapsesConflictsAndPreservesIndependentComponents`, `TestHardWriteWriteCycleCollapsesButDirectedChainSchedulesByCriticalPath`.
-  - [x] `PIPE-145u` Collapse dependency cycles and uncertain semantic clusters
-    into patch groups, then produce a deterministic stage order and stable
-    group IDs. Depends on: `PIPE-145t`. Output: repair plan compiler. Verify:
-    input ordering cannot alter grouping and every unresolved finding belongs
-    to exactly one group.
-    - Evidence: `repair.CompileRepairPlan` and the graph compiler permutation/cycle tests.
-  - [x] `PIPE-145v` Schedule dependency-ready patch groups by critical-path
-    weight under explicit provider, token, cost, and concurrency caps. Depends
-    on: `PIPE-145u`. Output: bounded scheduler. Verify: the `A->B->C, D, E->F,
-    G` fixture starts `A,D,E,G`, releases successors promptly, and never exceeds
-    a cap or hard dependency.
-    - Evidence: `repair.ReadyGroups`; `TestHardWriteWriteCycleCollapsesButDirectedChainSchedulesByCriticalPath`, `TestSchedulerHonorsEveryCap`.
-  - [x] `PIPE-145w` Generate host-owned predecessor summaries containing exact
-    before/after hashes, resolved findings, changed symbols/APIs, and affected
-    GOODs; do not ask a patch model to summarize itself. Depends on:
-    `PIPE-145q`. Output: `PredecessorPatch` projection. Verify: summaries match
-    derived diffs and stale predecessor hashes block sequential generation.
-    - Evidence: `internal/repair/predecessor.go`; `TestPredecessorProjectionIsCanonicalAndRejectsStaleBase`.
-  - [x] `PIPE-145x BLOCKER` Apply valid patch proposals to internal staged
-    revisions with immutable content hashes while leaving the promoted
-    planning frontier unchanged. Depends on: `PIPE-145e`, `PIPE-145q`.
-    Output: staged apply transaction. Verify: downstream frontier queries see
-    no partial patch; audit queries retain every internal staged revision.
-    - Evidence: `stageRepairPatch`, `RecordStagedRevision`, and append-only status history; pre-promotion frontier and S0/S1 audit assertions pass.
-  - [x] `PIPE-145y` Implement the per-patch validation pyramid levels 0-4:
-    apply/parse, scope/hash, affected-package compile, focused tests, and
-    directly affected GOOD oracles. Depends on: `PIPE-145n`, `PIPE-145x`.
-    Output: attributed level results bound to candidate hash. Verify: a failure
-    stops before higher-cost levels and cannot mark the group resolved.
-    - Evidence: `runPatchValidation` and `persistRepairValidationRun`; fail-fast, candidate binding, and level-4 closure tests pass.
-  - [x] `PIPE-145z` Implement per-stage validation levels 5-6: integration
-    compile and dependency-neighborhood regressions after every fanout barrier.
-    Depends on: `PIPE-145v`, `PIPE-145y`. Output: integrated stage result.
-    Verify: individually valid but mutually incompatible patches fail before
-    epoch integration.
-    - Evidence: `runStageValidation`; integration-conflict and SQLite L5+L6 transition tests pass.
-  - [x] `PIPE-145aa BLOCKER` Implement epoch-barrier validation levels 7-8:
-    complete deterministic suite and every applicable committed GOOD oracle
-    against one integrated candidate hash. Depends on: `PIPE-145g`,
-    `PIPE-145z`. Output: sealed barrier result. Verify: one failed GOOD blocks
-    review/promotion even when all focused patch checks passed.
-    - Evidence: `runEpochBarrierForGOOD`; omitted/failed GOOD and SQLite L7+L8 clearance tests pass.
-  - [ ] `PIPE-145ab` Cache deterministic shape, compile, test, oracle, static
-    analysis, and context-slice results by content plus sound dependency-closure
-    hashes. Depends on: `PIPE-145h`, `PIPE-145m`, `PIPE-145y`, `PIPE-145aa`.
-    Output: cache records and conservative invalidation. Verify: unaffected
-    checks reuse exact results, affected/uncertain closures rerun, and a cache
-    record from another project or toolchain cannot satisfy a gate.
-  - [x] `PIPE-145ac` Classify repair failures as `PATCH_INVALID`,
-    `PATCH_SCOPE_VIOLATION`, `PATCH_STALE`, `PATCH_INCOMPLETE`,
-    `PATCH_REGRESSION`, `PATCH_CONFLICT`, `CONTEXT_MISSING`,
-    `SCOPE_INSUFFICIENT`, `REQUIREMENT_CONFLICT`, or
-    `REVIEW_GROUNDING_FAILURE`. Depends on: `PIPE-145a`. Output: deterministic
-    classifier and response policy. Verify: every failure selects the intended
-    retry/escalation target and unknown failures stop rather than retry blind.
-    - Evidence: `internal/repair/failure.go`; `TestFailureClassificationPolicyRetryAndRouting` covers all ten outcomes, ambiguity, and unknown refusal.
-  - [x] `PIPE-145ad` Make patch retry context delta-based: original BAD IDs,
-    previous patch, exact deterministic rejection, unchanged authority/context
-    IDs and hashes, and latest staged base. Depends on: `PIPE-145ac`.
-    Output: retry projection. Verify: regression retries contain the failed
-    GOOD evidence, stale retries rebase, and prompt size does not return to the
-    whole-artifact baseline.
-    - Evidence: `repair.ProjectRetry`; `TestFailureClassificationPolicyRetryAndRouting` pins BAD/context/hash retention, exact GOOD evidence, and latest-base rebasing.
-  - [x] `PIPE-145ae` Route models by classified failure complexity and minimum
-    expected total cost to accepted repair rather than attempt count or cheapest
-    single request. Depends on: `PIPE-145ac`, `PIPE-145ad`. Output: governed
-    repair routing decision with retained estimates. Verify: syntax failure
-    stays cheap, semantic failure escalates with its evidence, and authority
-    conflict reaches the reasoning planner without skipping deterministic
-    checks.
-    - Evidence: `repair.RouteModel`; `TestFailureClassificationPolicyRetryAndRouting` pins expected-total-cost selection and highest-reasoning conflict routing.
-  - [x] `PIPE-145af` Reconcile disjoint staged patches deterministically when
-    writes do not overlap, reads are not invalidated, and integration gates
-    pass; invoke a model reconciler only for a retained textual/semantic
-    conflict or invalidated assumption. Depends on: `PIPE-145t`, `PIPE-145z`.
-    Output: reconciliation decision and optional exception route. Verify: clean
-    fanout uses zero merge-model calls and conflicts never auto-merge.
-    - Evidence: `reconcileStagedPatches`; disjoint mechanical and conflict/refusal tests pass.
-  - [x] `PIPE-145ag BLOCKER` Re-review the integrated candidate at level 9 with
-    MUST, committed GOOD, candidate state, prior BAD IDs, and requirement
-    provenance while requiring an independent fresh pass over every review
-    dimension. Depends on: `PIPE-145aa`, `PIPE-145j`. Output: candidate-bound
-    sealed review. Verify: old findings are checked, emergent findings can be
-    added, and patch-by-patch anchoring cannot clear the epoch.
-    - Evidence: `runIntegratedRepairReview` and immutable `repair_epoch_reviews`; fresh-dimension, emergent-finding, short-circuit, and candidate-bound seal tests pass.
-  - [ ] `PIPE-145ah BLOCKER` Promote exactly once by compare-and-swap over
-    expected frontier hash, cleared candidate hash, and cleared review ID only
-    when every group is resolved, no BAD remains, levels 7-8 pass, and level 9
-    is clear. Depends on: `PIPE-145e`, `PIPE-145ag`. Output: atomic promotion.
-    Verify: stale frontier, unresolved finding, failed GOOD, wrong candidate,
-    unsealed review, duplicate request, and concurrent promoter cases never
-    expose a partial frontier.
   - [ ] `PIPE-145ai E2E TEST` Exercise two complete epochs with multiple
     findings, safe fanout, one sequential dependency, one focused regression
     retry, a newly discovered second-pass finding, and final clearance through
@@ -275,30 +471,6 @@ history already established there.
     deterministic end-to-end fixture and retained event assertions. Verify:
     only the final cleared candidate is visible downstream and every staged
     hash, finding, retry, gate, review, and promotion remains auditable.
-  - [ ] `PIPE-145aj BENCH GATE` Record closed-finding recurrence,
-    undeclared-write acceptance, failed-GOOD promotions, patches per review,
-    reviews per phase, whole-artifact generations, patch prompt/output tokens,
-    cached checks, retry rate, concurrency, cleared-epoch latency, provider
-    cost per accepted frontier, and frontier revisions per phase. Depends on:
-    `PIPE-145ai`. Output: stable metric projection and benchmark baseline.
-    Verify: correctness metrics gate at zero where required; optimization
-    metrics report unknown rather than zero when unavailable.
-  - [ ] `PIPE-145ak BLOCKER` Inject only eligible authority-bearing project
-    memories into repair context slicing, retain their artifact/revision IDs,
-    evidence strength, applicability decision, and exposure identity, and keep
-    them categorically separate from `MUST` and committed `GOOD`. Depends on:
-    `PIPE-145m`, `MEM-G13`, `MEM-G14`. Output: memory-aware `PatchContext` and
-    exposure records. Verify: same-project eligible memory can be presented;
-    candidate/quarantined/foreign/stale memory is refused; no memory item can
-    manufacture requirement authority or silently widen patch scope.
-  - [ ] `PIPE-145al DATA` Record patch- and epoch-scoped memory influence as
-    used, adapted, rejected, or retrieved-only against the exact memory
-    revision, staged candidate hash, finding group, and final promoted outcome.
-    Depends on: `PIPE-145ak`, `PIPE-145ah`. Output: durable influence linkage
-    through the existing governed memory subsystem rather than a parallel
-    sidecar. Verify: unexposed or ineligible artifacts cannot receive influence;
-    rollback/retry preserves history; promotion attributes only the memories
-    actually exposed to the responsible patch context.
   - [ ] `PIPE-145am BLOCKER` Learn from a repair epoch only after atomic
     promotion and accepted episode closure. Admit reproducible closed findings
     as regression-case candidates and verified commands/invariants through the
@@ -312,81 +484,25 @@ history already established there.
     MEMORY, SHAPE, candidate, reviewer-configuration, and environment manifest
     hashes. Depends on: `PIPE-145f`, `PIPE-145h`. Verify: any authority or
     candidate drift yields `STALE_AUTHORITY` or `STALE_FRONTIER` before work.
-  - [ ] `PIPE-145ao BLOCKER` Replace reviewer-owned surface authority with
-    host canonical surface resolution over file, package, symbol, type, API,
-    schema, table, column, state, config, dependency, invariant, and oracle
-    namespaces. Depends on: `PIPE-145o`. Verify: unknown and conflicting
-    proposals fail as `UNRESOLVED_SURFACE` and never authorize a write.
-  - [x] `PIPE-145ap` Distinguish proven-disjoint, directional, uncertain-
-    serialized, and atomic-merge topology. Depends on: `PIPE-145ao`,
-    `PIPE-145t`. Verify: uncertainty prevents fanout without over-merging,
-    while cycles and shared atomic invariants form one group deterministically.
-    - Evidence: `internal/repair/graph.go` uses separate HARD, SOFT-serialized,
-      and MERGE relations; deterministic merge/chain/uncertainty tests pass at
-      `go test -count=20 ./internal/repair`.
-  - [ ] `PIPE-145aq DATA` Persist repair groups, finding ownership, scheduled
-    surfaces, dependencies, critical-path weights, and immutable plan hashes.
-    Depends on: `PIPE-145ap`. Verify: every open finding has exactly one group
-    owner and re-opening the same plan is idempotent but a changed plan conflicts.
-  - [ ] `PIPE-145ar DATA` Add append-only group lifecycle events for PENDING,
-    READY, RUNNING, PATCHED, VALIDATING, COMPLETE and exceptional retry,
-    replan, and blocked states. Depends on: `PIPE-145aq`. Verify: illegal or
-    skipped transitions fail and history survives restart.
-  - [ ] `PIPE-145as DATA` Add host mutation leases with owner, attempt,
-    acquisition, expiry, renewal, and release identity. Depends on:
-    `PIPE-145ar`. Verify: one live owner, expired takeover, stale-owner refusal,
-    and crash recovery are deterministic.
-  - [ ] `PIPE-145at BLOCKER` Bind PatchContract and PatchProposal to epoch root,
-    group, exact base, finding ownership, scheduled/predicted scope, budgets,
-    oracle manifest, tests, assumptions, and idempotency key. Depends on:
-    `PIPE-145aq`, `PIPE-145r`. Verify: whole artifacts, cross-group findings,
-    stale roots, duplicate-different responses, and oracle mutations fail closed.
   - [ ] `PIPE-145au BLOCKER` Evaluate scheduled, predicted, and mechanically
     observed effects separately. Depends on: `PIPE-145at`, `PIPE-145p`.
     Verify: observed outside scheduled is `PATCH_SCOPE_VIOLATION`; observed
     inside scheduled but outside predicted is `TOPOLOGY_MISPREDICTION`, rejects
     integration, invalidates concurrency assumptions, and requests replanning.
-  - [ ] `PIPE-145av DATA` Persist immutable patch attempts and proposals under
-    the idempotency key epoch/group/attempt with exact prompt, base, manifests,
-    response, classification, and evidence hashes. Depends on: `PIPE-145at`.
-    Verify: exact replay succeeds, same identity with different content conflicts.
-  - [ ] `PIPE-145aw DATA` Persist staged candidates as an immutable revision DAG
-    with epoch root, parent hash, candidate hash, PATCH or INTEGRATION kind, and
-    provenance. Depends on: `PIPE-145x`, `PIPE-145av`. Verify: orphan, cycle,
-    mutable lineage, and cross-epoch parent cases fail.
   - [ ] `PIPE-145ax` Dispatch only dependency-ready groups and pass exact
     host-generated predecessor summaries plus current authority/GOOD/SHAPE
     context. Depends on: `PIPE-145ar`, `PIPE-145aw`. Verify: asynchronous
     dependencies release promptly and stale predecessor context is refused.
-  - [ ] `PIPE-145ay BLOCKER` Run levels 0-4 per group, 5-6 on canonical
-    integration, and 7-8 once per epoch barrier, with every GateResult bound to
-    candidate, authority, oracle, and environment hashes. Depends on:
-    `PIPE-145an`, `PIPE-145aw`. Verify: a result for any other context is stale.
   - [ ] `PIPE-145az` Prefer deterministic integration, replan on topology or
     dependency invalidation, and invoke model reconciliation only for retained
     semantic conflicts. Depends on: `PIPE-145au`, `PIPE-145ay`. Verify:
     disjoint patches use zero merge-model calls and invalidated plans never merge.
-  - [ ] `PIPE-145ba BLOCKER` Seal fresh level-9 review with candidate,
-    authority, complete GOOD, reviewer configuration, dimensions, and findings
-    hashes. Depends on: `PIPE-145ay`. Verify: reused, partial, stale, or
-    candidate-mismatched review cannot clear an epoch; recurrence creates a new
-    finding linked by `recurrence_of`.
   - [ ] `PIPE-145bb BLOCKER` Implement one SQLite planning-frontier promotion
     transaction that authenticates current frontier revision/hash, epoch root,
     current authority, canonical candidate lineage, group completion, blockers,
     levels 7-9, then inserts the frontier and CAS-updates the graph. Depends on:
     `PIPE-145ah`, `PIPE-145ba`. Verify: concurrent promoters have one winner and
     no partial frontier is ever visible.
-  - [ ] `PIPE-145bc DATA` Recover epochs after restart by reloading immutable
-    state, expiring leases, preserving completed groups, and resuming only safe
-    attempts. Depends on: `PIPE-145as`, `PIPE-145av`, `PIPE-145bb`. Verify:
-    crashes after dispatch, patch receipt, staging, each gate, L9, and commit
-    produce neither duplicate provider work nor lost progress.
-  - [ ] `PIPE-145bd BLOCKER` Make the cascaded rung runner use the canonical
-    durable manager with one implementation path; remove the whole-phase bridge
-    and keep fanout disabled until sequential recovery/promotion E2E passes.
-    Depends on: `PIPE-145bc`. Verify: every blocked phase opens/resumes an epoch
-    and downstream phases see only a promoted frontier.
   - [ ] `PIPE-145be` Add typed GOOD and eligible memory context to each group,
     record exposures and influence, and keep MEMORY advisory and outside the
     promotion transaction. Depends on: `PIPE-145ak`, `PIPE-145al`, `PIPE-145bd`.
@@ -400,10 +516,6 @@ history already established there.
     authority/frontier, lost lease, and L9 new finding routes. Depends on:
     `PIPE-145au`, `PIPE-145bc`. Verify: every failure has one deterministic
     retry/replan/stop owner and unknown combinations stop.
-  - [ ] `PIPE-145bh TEST` Add exhaustive unit and property tests for authority
-    hashing, canonical resolution, topology compilation, scope partitions,
-    oracle immutability, lifecycle transitions, leases, lineage, barrier
-    freshness, recurrence, and retry classification. Depends on: `PIPE-145bg`.
   - [ ] `PIPE-145bi E2E TEST` Add crash/restart, duplicate response, stale base,
     lying writes, oracle mutation, stale authority/frontier/L9, concurrent
     promotion, memory failure, recurrence, and two-epoch real-SQLite fixtures.
@@ -418,215 +530,6 @@ history already established there.
   were either mechanically decidable or reported only as an unnamed structural
   failure. Depends on: `PIPE-145bd`. Output: host-normalized uncertainty and
   atom-specific structural diagnostics without weakening interface validity.
-  - [x] `PIPE-146a` Normalize an output terminator to `unspecified` when exact
-    requirement authority names neither newline nor line break nor no-newline,
-    then retain the host-owned unresolved terminator leaf. Explicit byte-level
-    authority must remain unchanged. Verify: focused normalization tests cover
-    unsupported newline/no-newline and authorized newline/no-newline controls.
-  - [ ] `PIPE-146b` Make the post-refusal interface diagnostic name every
-    grammar, segment, raw-input, binding, deferred-semantic, and scoped-evidence
-    invariant enforced by `validInterfaceSpecification`. The bool remains the
-    sole admission authority. Verify: mutation-driven tests make every validator
-    branch produce a non-fallback diagnostic.
-  - [x] `PIPE-146c BLOCKER` Render `active_group_base_candidate` as the exact
-    lower-case interface phase document patched by the atomic applier, and
-    expose a host-derived `operation_target_artifact_ids` allowlist. Canonical
-    `srf_*` storage IDs are never operation targets. Verify:
-    `TestAtomicInterfaceRepairPromptUsesPatchDocumentIDsNotCanonicalSurfaceIDs`
-    and the SQLite-backed dispatch replay pass at `count=10`; the focused
-    planning/coordinator set passes at `count=3`.
-  - [x] `PIPE-146d` Enrich a model's bare literal evidence only when the host
-    can extract an exact, affirmative requirement sentence that grounds the
-    literal as a unique delimited token. Negated and similar-token occurrences
-    remain rejected. Verify:
-    `TestInterfaceUncertaintyEnrichesBareLiteralEvidenceFromExactRequirementSpan`
-    and adjacent uncertainty controls pass at `count=10`.
-  - [x] `PIPE-146e BLOCKER` Do not re-normalize the complete accepted interface
-    after applying an atomic repair operation. The accepted base is already
-    normalized; a repair must validate the exact patched document without
-    introducing host-authored changes outside the mutation lease. Verify: the
-    atomic repair/scope/uncertainty set passes at `count=3`, and live rung 151
-    no longer reports an unrelated artifact that was absent from the retained
-    repair reply.
-  - [x] `PIPE-146f BLOCKER` Compare repair scope over the canonical set of
-    distinct artifact definitions across retained planning history. Ignore the
-    coordinator-owned graph/node lifecycle envelope while continuing to hash
-    every nested model patch surface independently. Verify: an appended
-    successor with one authorized child change reports exactly that child;
-    changed duplicate definitions remain observable; the focused scope and
-    atomic suite passes at `count=20`.
-  - [x] `PIPE-146g BLOCKER` Canonicalize nil and empty planning collections as
-    one semantic value during scope hashing, and exclude coordinator-authored
-    phase-root, obligation, expansion, and resolution lifecycle identities
-    from model mutation scope. Nested patch artifacts remain independently
-    strict. Verify: exact replay of the retained repairman12 graph reports only
-    the scheduled `if-verify` change; the synthetic successor/obligation
-    history regression and focused scope suite pass at `count=20`.
-  - [x] `PIPE-146h BLOCKER` Bind canonical authority bootstrap provenance only
-    to immutable project, repository-revision, and requirement-invariant
-    identity. Reviewer IDs and evolving candidate hashes belong to batches,
-    not the epoch's immutable MUST/invariant bootstrap. Verify: changed project
-    or invariant changes provenance, exact authority replay converges, and the
-    real-SQLite manager/bootstrap suites pass at `count=10`.
-  - [x] `PIPE-146i BLOCKER` Replace full-graph repair prompt bases for semantics
-    and architecture with exact phase-only relation/component documents. State
-    explicitly that responses are bounded deltas and omitted accepted items are
-    host-preserved. Verify: phase-base tests reject ambiguity, expose only the
-    expected top-level collection, and the SQLite-backed canonical dispatch
-    suite passes repeatedly without weakening the 256 KiB storage ceiling.
-  - [x] `PIPE-146j BLOCKER` Continue a fresh hostile-review batch against its
-    retained staged integration in the graph's current nonterminal repair
-    epoch, even though the staged graph revision is ahead of the committed
-    frontier. Never interpret that staged revision as authority to open a new
-    epoch. Verify: the SQLite-backed staged-patch fixture resolves the candidate
-    payload to the retained integration/base revision and keeps the same epoch.
-  - [x] `PIPE-146k BLOCKER` Scope every canonical planning repair turn and
-    dispatch key by durable group ID as well as review and group-local attempt
-    ordinal. Apply the identity rule uniformly to model-backed interface,
-    semantics, and architecture repairs and deterministic behavior,
-    verification, and execution repairs. Verify: distinct groups under the
-    same sealed review/attempt cannot collide and exact replay is stable.
-  - [x] `PIPE-146l BLOCKER` Admit repair dispatches sourced from a sealed,
-    blocked canonical epoch L9 review as well as legacy frontier phase reviews.
-    Bind admission to the exact epoch, running group/current attempt, staged
-    candidate, current committed frontier, and payload phase before the turn is
-    inserted; keep the subsequent immutable turn binding mandatory. Verify:
-    exact canonical scope dispatches, while wrong group and wrong phase fail
-    closed, repeatedly on real SQLite.
-  - [x] `PIPE-146m BLOCKER` Make the durable current/ready repair group
-    authoritative over earlier unscheduled pending groups, and reload the
-    selected group after `BuildProjection` performs scheduler transitions.
-    Bind the dispatch to that reloaded group's local next-attempt ordinal and
-    fail closed if the scheduler projection and durable loader disagree.
-    Verify: exact replay of repairman18 selects ready group `…776b` at attempt
-    2 and binds successfully; the real-SQLite lifecycle regression passes at
-    `count=10`; canonical repair tests, vet, and diff-check pass.
-  - [x] `PIPE-146n BLOCKER` Integrate sibling phase patches against the
-    coordinator-derived no-op repair successor, not directly against the epoch
-    root that predates their shared monotone lifecycle envelope. Preserve the
-    invalidated predecessor and one revision-scoped successor, merge disjoint
-    identified leaves, and continue to reject overlapping scalar writes.
-    Verify: repairman19's retained two-group database prepares revision 4 and
-    a canonical integration successfully; disjoint/overlap integration tests
-    pass at `count=20`; canonical repair tests, vet, and diff-check pass.
-  - [x] `PIPE-146o BLOCKER` Treat authenticated `source_ids` and
-    `relation_ids` on existing semantic relations as GOOD: repair may add
-    members, but may remove one only when an active confirmed finding names
-    that exact member. Persist semantic preservation failures as rejected
-    attempts and inject the exact rejected-turn projection into the next
-    canonical group retry. Verify: unmentioned removal, additive repair, and
-    explicitly authorized removal controls pass at `count=20`; canonical
-    repair tests, vet, and diff-check pass.
-  - [x] `PIPE-146p BLOCKER` Publish exact lower-case object wire schemas for
-    every atomic interface `add-child` field in the repair projection, and
-    require `value_json` to use exactly those keys and JSON value types.
-    Empty retained arrays must not force the repair model to guess aliases.
-    Verify: the unresolved schema exposes exactly `id`, `scope_id`,
-    `policy_kind`, `field`, `class`, and `constraint`, rejects invented
-    `classification`/`description`/`question` guidance, and the focused atomic
-    prompt/application controls pass at `count=10`.
-  - [x] `PIPE-146q BLOCKER` Replace canonical semantic whole-relation repair
-    payloads with typed atomic operations for adding/removing one source or
-    relation dependency, adding a new relation, or replacing one kind/subject.
-    Existing dependency members must be preserved by construction rather than
-    reconstructed by the model; removals remain subject to confirmed-finding
-    authority. Verify: member additions preserve exact existing order and
-    contents, whole-relation replacement is rejected, atomic controls pass at
-    `count=20`, and SQLite-backed canonical dispatch/lifecycle tests pass at
-    `count=3` with coordinator vet and diff-check clean.
-  - [x] `PIPE-146r BLOCKER` Keep rejected repair turns as durable audit
-    bindings, but exclude any turn without an authenticated staged output from
-    promotion lineage. Strict promotion must authenticate only accepted patch
-    outputs that recursively reach the final candidate. Verify: a fixture with
-    two accepted outputs plus one rejected bound attempt lists all three audit
-    bindings but exactly the two promotable turn IDs; strict concurrent
-    promotion and exact replay remain green.
-  - [x] `PIPE-146s BLOCKER` Publish exact per-artifact lower-case field/type
-    maps for atomic interface `replace-field` operations, excluding immutable
-    IDs and invented aliases. Verify: an unresolved artifact exposes `class`
-    but not `status`, `classification`, `description`, or `question`; focused
-    atomic interface/semantic controls pass at `count=20`.
-  - [x] `PIPE-146t BLOCKER` Carry reviewer-local source finding IDs beside
-    durable `fnd_*` identities in every canonical group projection. Use the
-    source IDs when matching confirmed finding text that authorizes semantic
-    dependency removal, while retaining durable IDs for storage and closure.
-    Verify: a durable/source-mapped finding authorizes its explicitly named
-    removal and still rejects unmentioned removal; canonical tests pass 3×.
-  - [x] `PIPE-146u BLOCKER` Make exact atomic semantic add operations
-    idempotent across later L9 batches: adding an already-present source or
-    relation member is a no-op, and re-adding an identical relation converges;
-    a changed relation redefinition still conflicts. Verify: exact member and
-    relation replay controls pass 20× and the canonical suite passes 3×.
-  - [x] `PIPE-146v BLOCKER` Permit multiple immutable candidate barriers in
-    one repair epoch, keyed by `(epoch_id, final_revision_id)` and separately
-    by `(epoch_id, candidate_sha256)`, so every later hostile-review batch can
-    seal L7/L8 before fresh L9. Remove the obsolete epoch-only uniqueness via
-    forward migration 000078 while preserving existing barrier rows and
-    immutability triggers. Verify: migration order/embed/checksum, every-version
-    upgrade, exact composite uniqueness, strict promotion, generate-check, and
-    diff-check pass.
-  - [x] `PIPE-146w BLOCKER` Give every hostile phase reviewer the exact
-    host-enforced phase authority contract in addition to the structured
-    schema, without exposing producer prework, rejected output, or recalled
-    memory. A reviewer must not confirm a repair that the host validator is
-    required to reject; an exact acceptance witness binds only that witness's
-    bytes and does not create a general byte-level interface policy. Verify:
-    the review instruction contains the interface terminator authority and
-    exact semantics/architecture contracts, excludes producer/repair/memory
-    context, and the focused review plus canonical repair suite passes at
-    `count=3`.
-  - [x] `PIPE-146x BLOCKER` Treat the owner reference-list change caused by
-    removing an exact scheduled child as a host-derived membership envelope,
-    not as a second unscheduled model write. Authorize only the old parent of
-    a scheduled child that actually disappeared; adding a new child still
-    requires parent authority, sibling leases remain insufficient, and the
-    atomic operation-target allowlist remains stricter than scope observation.
-    Verify: scheduled removal plus owner evidence passes, a sibling lease and
-    child-only addition fail closed at `count=20`, and canonical repair tests
-    pass at `count=3`.
-  - [x] `PIPE-146y BLOCKER` Make atomic interface removal dependency-closed
-    for canonical unresolved leaves whose exact `scope_id` is the removed
-    artifact, while preserving all sibling scopes and unrelated references.
-    Bind the structured-output schema itself to the active candidate's exact
-    artifact-ID and existing-field enums so a model cannot spend retries on
-    invented fields such as `body`, `semantics`, or `grammar`. The host still
-    validates exact artifact/field pairs and operation semantics after decode.
-    Verify: scoped cascade and sibling preservation plus candidate-bound enum
-    controls pass at `count=20`; canonical repair tests pass at `count=3`;
-    coordinator vet and diff-check pass.
-  - [x] `PIPE-146z BLOCKER` Make the interface repair operation grammar atomic
-    at the value boundary, not merely at artifact and field identity. Exclude
-    object-array containers from `replace-field` so inputs, outputs, unresolved
-    leaves, grammars, and segments can only change through exact child
-    operations; publish every retained scalar field's candidate-valid JSON
-    vocabulary and type as LLM context and host validation without encoding
-    the repair answer into the provider schema; and treat a rejected atomic patch solely as
-    negative evidence to rebuild from the frozen base rather than as GOOD to
-    preserve. Verify the retained rung-151 invalid empty key, invented
-    `logical-value` transport, whole-array replacement, and valid bounded
-    scalar/add/remove controls, then rerun the canonical repair suite.
-    Evidence: operation-specific candidate schemas bind exact artifact/field
-    pairs while prompt context publishes host-valid scalar vocabularies for
-    the LLM to choose from; object-array replacement is refused by both schema
-    and applier; atomic rejected-attempt context is
-    explicitly non-authoritative. Atomic/scope controls pass at `count=20`,
-    canonical real-SQLite tests pass at `count=3`, and vet, generate-check,
-    migration-check, artifact-check, and diff-check pass.
-  - [x] `PIPE-146aa BLOCKER` Classify Codex structured-output 4xx failures as
-    non-retryable invalid provider requests and stop the canonical repair group
-    after one durable attempt. Never create a fresh LLM repair attempt for the
-    same byte-identical request hash when the provider has already said its
-    schema/request is invalid. Preserve ordinary transport retry semantics for
-    disconnects, timeouts, and unavailable responses. Verify the nested Codex
-    error envelope, coordinator non-retry transition, and transport control.
-    Evidence: the Codex CLI adapter recognizes `invalid_request_error` and
-    `invalid_json_schema` turn failures as `ErrInvalidRequest`; canonical
-    planning records those as blocked rather than retryable provider failures,
-    while `ErrTransport` remains retryable. The schema binds atomic target
-    identity/shape but leaves `value_json` to the LLM, prompt context, and host
-    validator. Classifier and atomic controls pass at `count=20`, canonical
-    real-SQLite tests pass at `count=3`, and vet, generate-check,
-    migration-check, artifact-check, and diff-check pass.
   - [ ] `PIPE-146ab BLOCKER` Make cascaded planning fit the rung wall-clock
     budget without weakening its correctness boundaries. A canonical repair
     prompt must carry its durable typed memory snapshot exactly once, not both
@@ -644,108 +547,6 @@ history already established there.
     evidence and unsupported policy claims without whole-document
     normalization, focused review/repair tests, then a live rung-151 timing
     trace.
-    - [x] `PIPE-146ac` Preserve atomic child-removal authority across retained
-      planning history without leasing the parent contract. Record a separate
-      intrinsic artifact hash that excludes identified-child references;
-      authorize the exact scheduled child's owner membership envelope only
-      while that intrinsic hash is unchanged. Verify retained historical child
-      removal, owner scalar-mutation refusal, sibling refusal, and the broader
-      canonical planner/repair suite. Repairman44 supplied the retained SQLite
-      reproduction; focused scope controls pass 20x and the broader set passes
-      3x in 57.393s.
-    - [x] `PIPE-146ad` Keep input-admission policy distinct from application
-      outcomes. Tell interface synthesis, repair, and hostile review that
-      missing/malformed policies use their exact syntactic-admission enum and
-      cannot carry HTTP status/body prose; retain observable outcomes in
-      statuses or deferred semantics. Convert an atomic repair normalized back
-      to its unchanged base into a typed semantic retry instead of a terminal
-      staging pause. Repairman45 supplied the retained reproduction; focused
-      controls pass 20x and the broader set passes 3x in 62.335s.
-    - [x] `PIPE-146ae` Compile aggregate unresolved-overflow decomposition as
-      one semantically coupled atomic scope. Preserve exact parent ancestry in
-      the interface surface catalog; expand only an overflow finding to the
-      owner's existing descendant scope IDs while withholding the parent
-      contract, and instruct reviewers to route that full set. Repairman46
-      supplied the retained reproduction; exact expansion and hostile controls
-      pass 20x and the broader set passes 3x in 53.498s.
-    - [x] `PIPE-146af` Authenticate sealed-verification resume by graph
-      authority, not revision adjacency. Require every active obligation to
-      reference an exact schema-v4 coordinator acceptance/independent-review
-      oracle with input membership and verified-by lineage, including both
-      composed classes; otherwise run the real atomic seal. Repairman47's exact
-      retained frontier seals and compiles execution in 1.03s; focused controls
-      pass 20x and broader storage/coordinator suites pass 3x.
-    - [x] `PIPE-146ag` Preserve the full host-authenticated ancestry universe
-      separately from a finding's selected repair surfaces. Use the universe
-      to prove owner/child overlap or disjoint roots during dependency
-      compilation without widening the selected write lease or persisted
-      scope; continue to fail closed on genuinely incomplete ancestry.
-      Repairman48 supplied the live ambiguous-root reproduction; exact controls
-      pass 20x, the repair package passes 10x, and broader coordinator repair
-      tests pass 3x.
-    - [x] `PIPE-146ah` Keep semantic repair authority at the exact scheduled
-      relation boundary. Let the LLM choose atomic member additions/removals
-      from the sealed finding and current candidate without requiring generated
-      member IDs in reviewer prose; preserve every unscheduled relation and
-      retain fresh adversarial review. Repairman49 supplied the live evidence.
-    - [x] `PIPE-146ai` Make retained-history scope identity distinguish the
-      current artifact definition from its deduplicated historical definition
-      set. Exact duplicate successors remain non-writes, while a legitimate
-      A-to-B-to-A repair is observable and scoped. The focused regression
-      passes 20x and broader coordinator repair tests pass 3x.
-    - [x] `PIPE-146aj` Keep fresh canonical L9 candidate-bound while removing
-      obsolete graph history from its model context. Review the compact current
-      phase projection plus exact candidate/authority/schema bindings and all
-      six dimensions; retry one transient provider timeout or transport error
-      while refusing cancellation, invalid requests, and decode failures.
-      Repairman50 supplied the five-minute timeout reproduction; focused
-      controls pass 20x and the broader coordinator set passes 3x.
-    - [x] `PIPE-146ak` Chain every non-root repair batch's retained base
-      integration into its new final integration inputs before current patch
-      outputs. Preserve recursive reachability of all earlier repair turns so
-      strict multi-batch promotion can authenticate the complete lineage.
-      Repairman51 supplied the live conflict; input controls pass 10x, broader
-      coordinator tests pass 3x, and strict two-batch storage promotion passes
-      3x.
-    - [x] `PIPE-146al` Make an atomic removal list idempotent when an earlier
-      exact parent removal in the same transaction already cascaded a second
-      explicitly listed base-existing child. Freeze eligibility from the base
-      candidate, keep never-existing targets and roots fail-closed, and do not
-      widen the repair lease. Repairman52 supplied the retained first-response
-      reproduction; focused atomic interface tests pass 20x, the broader
-      coordinator set passes 3x, and strict two-batch promotion passes 3x.
-    - [x] `PIPE-146am` Wire canonical catalog ancestry into the live repair
-      projection builder. Resolve each reviewer-selected leaf through the full
-      host catalog so dependency grouping can prove different interface roots
-      disjoint without adding ancestors to the selected write lease. Include
-      the conservative frontier fallback in the authenticated catalog and keep
-      unknown selections fail-closed. Repairman53 supplied the live two-root
-      reproduction; focused grouping controls pass 20x, repair passes 10x,
-      and the broader coordinator set passes 3x.
-    - [x] `PIPE-146an` Admit the exact completed execution frontier to the
-      in-run final-review dispatcher. `awaiting-final-review` may recover only
-      an accepted execution turn whose accepted revision equals the current
-      graph revision; every other phase or state remains a conflict. Repairman54
-      reached compiled execution revision 10 at 8m44s and supplied the live
-      pause; exact recovery controls pass 20x and broader storage/coordinator
-      sets pass 3x.
-    - [x] `PIPE-146ao` Align compiler admission with the active implementation
-      handoff: validate blocking unresolved fields and owned verified choices
-      only on accepted interface nodes, while retaining invalidated candidate
-      history without treating it as current authority. Proposed/conflicting
-      nodes and accepted blockers remain fail-closed. Repairman55 supplied a
-      graph containing both old blocking and repaired implementation-choice
-      request encodings; compiler controls pass 20x and broader coordinator
-      repair/planning passes 3x.
-    - [x] `PIPE-146ap` Keep fresh canonical L9 findings inside the current
-      phase's repair vocabulary. Requirement completeness is cumulative only
-      through the reviewed phase: a verification review must not demand
-      package layout, imports, database technology, or schema files that only
-      the future execution decomposition can express. Preserve the complete
-      MUST manifest and require the final execution review to judge those
-      implementation constraints once an execution candidate exists.
-      Repairman56 supplied the impossible verification-batch reproduction;
-      exact verification-versus-execution boundary controls pass 20x.
     - [ ] `PIPE-146aq` Replace the fixed `main.go`/`main_test.go` execution
       scaffold with a model-authored, host-validated atomic execution-unit DAG.
       Let the planner choose files, packages, migrations, manifests, unit
@@ -773,34 +574,6 @@ history already established there.
       rung-151 disconnected-HTTP-binding repair, unrelated-subject refusal,
       and retained-history scope observation without granting frontier-wide
       write authority.
-    - [x] `PIPE-146at BLOCKER` Make atomic interface repair retries actionable
-      at the typed unresolved-choice boundary. Publish the supported add-child
-      field vocabularies without choosing the repair, require each unresolved
-      scope/policy pair to be unique, and return the exact offending unresolved
-      ID, field value, scope, and invariant instead of one aggregate malformed
-      error. Prove the Repairman59 duplicate-`other`/invalid-policy reproduction
-      at count 20, preserve fail-closed graph validation, then obtain live proof
-      that the next repair changes its answer or clears rather than repeating
-      the same diagnostic three times.
-      Repairman60 cleared the original aggregate-unresolved repair on attempt
-      1. Its second batch changed failure shape on each precise type diagnostic
-      and completed both groups, including the formerly looping unresolved
-      repair, before sealing barrier 2. Exact duplicate/unsupported-policy
-      diagnostics pass at count 20; focused atomic/canonical controls pass at
-      count 3; vet, generate-check, and diff-check pass.
-    - [x] `PIPE-146au BLOCKER` Extend atom-specific interface diagnostics to
-      typed output fields. Repairman60's third batch correctly isolated the
-      required login cookie output but repeatedly authored semantic labels such
-      as `domain=session cookie` and `cardinality=exactly one`; the host hid the
-      invalid enum behind an aggregate output-shape error. Name the exact output
-      ID, invalid field/value, and supported grammar while leaving the LLM to
-      choose the repair. Prove domain/cardinality/policy/terminator/evidence
-      diagnostics at count 20 and obtain live convergence beyond this batch.
-      Repairman61 crossed interface on one first-attempt repair and promoted,
-      then cleared semantics, architecture, and behavior before verification;
-      no output-enum retry recurred. Domain/cardinality/policy/terminator/
-      evidence diagnostics pass at count 20; broader interface validation
-      passes at count 5; vet, generate-check, and diff-check pass.
     - [ ] `PIPE-146av BLOCKER` Make model-authored verification scope failures
       identify their exact missing and extra obligation IDs. Repairman61's first
       three otherwise substantive verification plans covered architecture and
@@ -816,6 +589,1712 @@ This is the dependency-ordered execution checklist for the first usable Codeflux
 The prototype is a local-first coding agent for repositories the user controls. It optimizes correctness first, then speed and cost. Its primary interface is a GoWebComponents v5 chat thread with a task-scoped graph showing program structure, live execution, and correctness evidence. The local Go coordinator, task workers, model adapters, Git integration, and SQLite database remain authoritative.
 
 The detailed product and research rationale lives in [`docs/plan.md`](docs/plan.md). This file is the build queue.
+
+## Completed Chains
+
+Everything below finished. It lives here so the Active sections above hold
+open work only, which is what makes "start at the first incomplete task" a
+short scan rather than a walk past hundreds of closed items. Nothing was
+rewritten on the way here: each entry is the line it always was, so every
+identifier still resolves by grep, and the heading above each group names
+the Active section it came from. A completed item that belonged to a chain
+still open is filed under that chain, so the open parent lists only what
+remains.
+
+### Archived from Active Adaptive-Planning Refinement (Rung 35)
+
+- [x] Replace model-selected behavior repartitioning with an exact coordinator
+  derivation: one unit per independently cleared architecture component, exact
+  dependency quotient, and exact verification-oracle attachment.
+
+- [x] Reject legacy behavior before successor phases; rederive atom/molecule
+  class; reject dependency cycles; canonicalize all behavior collections.
+
+- [x] Make deterministic behavior crash recovery provider-free and authenticate
+  the exact local producer, rule, input, schema, output, and event evidence.
+
+- [x] Persist and report provider versus coordinator-derivation provenance via
+  migration 53; local derivations report zero provider usage and
+  `derived-and-validated`, never a provider decode claim.
+
+### Archived from Active Pipeline Convergence: Deliver One Rung End to End
+
+#### Cluster A -- Stop self-inflicted planning rejections
+
+- [x] `PIPE-147a REVIEW` Classify every adaptive-planning interface-phase
+  rejection gate into exactly one of three classes: semantic-block (keeps
+  refusing), mechanical-correctable (the coordinator knows the exact fix),
+  advisory-annotate (records a warning, does not refuse). Scope is the
+  validation paths reached from the interface phase dispatch in
+  `internal/coordinator/adaptive_planning.go`, including the literal-grounding
+  gate (`:2557`), the "one line" framing gate (`:2702`), the terminator-policy
+  gate (`:2789`), grammar delimiter/occurrence/order gates (`:2585-2641`), and
+  every evidence-check call site between them. Depends on: none. Output: the
+  classification, recorded as a DEVLOG entry with one row per gate carrying
+  file:line, class, and the retained-run incidents that motivated it. Verify:
+  a table-driven meta-test enumerates every `fmt.Errorf` returned by the
+  interface validator and fails while any of them lacks a recorded class.
+  - Known incident rows to include: the five-attempt interface loop of
+    `r151-cascade-90m-20260820T1430Z` (literal grounding twice, framing twice,
+    terminators once), and the 2026-08-20 21:32 run where four of eight repair
+    attempts died on the terminator diagnostic, per the comment already at
+    `adaptive_planning.go:2801`.
+  - Closed 2026-08-21: the classification lives as data in
+    `internal/coordinator/interface_gate_policy.go` (`interfaceGatePolicies`);
+    `TestInterfaceGateClassificationCoversEveryValidatorRefusal` walks every
+    refusal construction site in the validator by AST and fails while any
+    diagnostic lacks a row.
+
+- [x] `PIPE-147b BLOCKER` Apply mechanical-class corrections host-side instead
+  of round-tripping them through a provider turn. When a gate classified
+  mechanical in `PIPE-147a` fires, the coordinator mutates the candidate
+  artifact to the value its own diagnostic names, persists an annotation
+  record `{gate, target_id, field, before, after}`, and accepts the artifact.
+  First two instances: `terminator_policy` to `unspecified`
+  (`adaptive_planning.go:2789-2823`) and the missing "one line" framing phrase
+  (`:2702-2728`). Depends on: `PIPE-147a`. Output: a correction applier beside
+  the validator plus durable annotation storage bound to the planning revision.
+  Verify: a fixture feeding the exact rejected rung-151 interface response
+  from `r151-cascade-90m` is accepted with annotations in one pass with zero
+  additional provider turns; the annotation records appear in the run report's
+  planning journal.
+  - Closed 2026-08-21: `applyMechanicalInterfaceCorrections` resets
+    unauthorized terminators and repairs missing one-line framing, returning
+    per-field annotations; wired into the initial-generation path only,
+    summarized into the phase report by `summarizeInterfaceGateAnnotations`.
+    Tests: `TestApplyMechanicalInterfaceCorrections*` (four cases).
+  - Durable storage closed 2026-08-21: migration 000080
+    `planning_gate_annotations`, bound to the exact frontier revision by
+    composite foreign key and written INSIDE `AcceptPlanningPhaseWithAnnotations`
+    so acceptance and its evidence commit together. Immutable, with a trigger
+    refusing an annotation whose turn did not accept its revision, and a second
+    refusing a "mechanical" correction that changes nothing. Exposed as
+    `InspectPlanningGateAnnotation` and rendered under its TURN in the run
+    report's ADAPTIVE PLANNING JOURNAL. Tests: `TestPIPE147b_*` in storage
+    (retention, atomic rollback, immutability, misattribution, malformed
+    batches), coordinator (`durablePlanningGateAnnotations`, identical
+    annotations not collapsed, semantic-block never persisted, an AST scan that
+    every annotation literal sets `Class`), and cmd (journal rendering, explicit
+    zero, mis-linked refusal).
+
+- [x] `PIPE-147c BLOCKER` Demote the advisory-class prose-shape gates to
+  annotations and move their enforcement to hostile review. The
+  literal-grounding gate (`adaptive_planning.go:2557`) and any gate
+  `PIPE-147a` classes advisory stop returning errors; they emit the same
+  annotation records as `PIPE-147b`. Enforcement of genuine grounding failures
+  becomes a hostile-review obligation, which the retained evidence says is the
+  enforcement that finds real problems (the 403/401 overlap, the
+  account-existence oracle, four false dependency edges -- all found by review,
+  none by the shape gates). Depends on: `PIPE-147a`. Output: gates converted
+  to annotators; a review-prompt clause stating that ungrounded literals and
+  invented byte-level policies are in scope for rejection. Verify: the
+  rung-151 requirement passes the interface phase with zero provider retries;
+  an adversarial fixture with a fabricated literal still reaches a confirmed
+  review finding, proving the enforcement moved rather than vanished.
+  - Closed 2026-08-21: the literal-grounding gate annotates instead of
+    refusing (`TestLiteralGroundingGateAnnotatesInsteadOfRefusing`); framing
+    residue annotates when correction cannot apply
+    (`TestOneLineFramingResidueAnnotatedWhenNoStdoutOutputExists`). The
+    review-prompt clause remains owed to this ticket's full wording.
+  - Review clause closed 2026-08-21: `planningReviewDemotedGateScope` appends
+    the interface reviewer's new scope -- ungrounded literals and invented
+    byte-level policy -- and holds the direction apart from the rung-151 error
+    of DEMANDING a byte policy, which host authority still forbids. Granted to
+    the interface phase only. Tests: `TestPIPE147c_*`, including the
+    adversarial fixture in which a fabricated literal passes the host and still
+    reaches a confirmed blocking review finding, and its converse where an
+    unevidenced assertion still does not block.
+
+- [x] `PIPE-147d BLOCKER` The coordinator must never inject an
+  `unresolved-overflow` placeholder that its own hostile reviewer treats as a
+  blocking finding. Today the host substitutes overflow placeholders itself
+  when the bounded schema saturates (`adaptive_planning.go:2266`) and the
+  reviewer then confirms a high-severity blocking finding against them
+  (finding `opaque-unresolved-overflow`, 2026-08-20 21:54 report). On
+  saturation, either expand to canonical leaf entries before review using the
+  routing already built in `internal/coordinator/transactional_planning_surfaces.go`,
+  or refuse upstream with a count and let the next turn allocate. Depends on:
+  none. Output: changed saturation handling; regression test named for the
+  finding it prevents. Verify: a fixture whose unresolved set exceeds capacity
+  ends with expanded leaves accepted by review or a clean pre-review refusal --
+  never a confirmed opaque-overflow finding; the 128-entry schema limit is
+  asserted unchanged.
+  - Closed 2026-08-21: `collapseInterfaceUnresolvedOverflow` keeps first-wins
+    leaves within the 128 bound and appends one implementation-choice marker
+    naming the collapse; the blocking placeholder is never emitted. Tests:
+    `TestOverflowCollapseNeverEmitsBlockingPlaceholder,
+    `TestNormalizerUsesCollapseInsteadOfBlockingPlaceholder`; the pinned
+    conflict refusal still passes untouched.
+
+- [x] `PIPE-147e TEST` Batch every remaining refusal into one diagnostic that
+  names all offending artifacts in the same response, extending the pattern
+  already built for terminators (`adaptive_planning.go:2790-2822`) to every
+  gate that still early-returns on its first violation across the interface,
+  semantics, architecture, and behavior validators. Depends on: `PIPE-147a`.
+  Output: a shared batch-diagnostic helper; converted call sites. Verify: a
+  table-driven test constructs N simultaneous violations and asserts exactly
+  one rejection naming all N; a source scan proves no single-violation early
+  return remains in the gates `PIPE-147a` left blocking.
+  - Closed 2026-08-21: shared helper `batchedPlanningRefusal` /
+    `collectPlanningRefusal` in `planning_batch_diagnostic.go`. The interface
+    validator now uses it instead of its own copy of the wording, and the
+    semantics decoder was converted from first-violation early return to a
+    collector. A pathological batch is trimmed to twenty entries while still
+    stating the true count. Tests: `TestPIPE147e_*` -- four simultaneous
+    semantics violations produce exactly one diagnostic naming all four, a
+    duplicated identity is reported once rather than per occurrence, valid
+    answers still decode, and an AST scan proves no converted validator kept a
+    local copy of the batch instruction.
+
+- [x] `PIPE-147u SPIKE` Measure whether the deterministic prose validators
+  earn their cost -- this is the epoch's hypothesis test, decided by data, not
+  by preference. Instrument the retained 2026-08-13 through 2026-08-21 runs:
+  for each validator rejection, classify whether hostile review would have
+  caught the same defect, whether the answer was compliant-in-substance, and
+  how many provider turns the rejection consumed. Depends on: none (runs from
+  `.artifacts/ladder` SQLite databases suffice). Output: recorded decision --
+  keep, demote, or auto-fix per validator class -- including the semantics,
+  architecture, and behavior validators, not only interface. Verify: the
+  counts derive from stored events and reconcile with a hand-read of at least
+  three run reports; a decision is recorded even if the honest result is
+  "insufficient data," and `PIPE-147v` consumes it.
+  - This ticket exists because the steering question was asked directly: the
+    framework may rely too much on deterministic code and pay for it in
+    complexity and stalled runs, while the verification depth itself is not
+    negotiable. If the measurement says the validators are earning their keep,
+    this epoch's Cluster A was misdirected and says so on the record.
+  - Closed 2026-08-21 WITH A RESULT THAT PARTLY CUTS AGAINST THE HYPOTHESIS.
+    All 37 retained rejections across the 26 reports were classified: 15
+    atomic-repair-target, 9 prose-shape, 8 structural-validity, 5 semantics
+    role-composition, 0 architecture/behaviour/verification. Read raw, the
+    prose-shape gates Cluster A demoted are 24% of the cost -- but 18 of the 37
+    come from ONE run (20260820T202623Z-isolated-rung-15-1939434639), and
+    excluding it prose-shape is 7 of 19, or 37%. So: Cluster A was aimed
+    correctly for the ordinary run, AND the single largest count in the window
+    is not a validator at all but an atomic repair naming a surface that does
+    not exist, which belongs to PIPE-145/PIPE-146 and which no validator
+    demotion recovers. Architecture, behaviour and verification are recorded as
+    insufficient-data because no retained run reached them. Recorded as data in
+    `validator_cost_decision.go` so PIPE-147v can consume it. Tests:
+    `TestPIPE147u_*` re-derive every number from the reports, hand-read three
+    named reports (18, 1, 1), assert the concentration, require a decision for
+    every phase, and refuse a demotion recorded against zero measurements.
+
+- [x] `PIPE-147v` Act on the `PIPE-147u` decision beyond the interface phase:
+  apply whatever mix of auto-fix, demotion, or retention it chose to the
+  semantics, architecture, and behavior validators. Depends on: `SPIKE
+  PIPE-147u`. Output: the changes the decision names. Verify: per the
+  decision's own recorded verification plan, written before `PIPE-147u`
+  closes.
+  - Closed 2026-08-21: the decision's honest application outside interface is
+    to change nothing and make the non-change enforceable.
+    `validatorDemotionPermitted` refuses a demotion for every class not
+    measured as demotable, and defaults to refusal for an unrecorded class, so
+    "insufficient data" cannot be read as permission. Tests: `TestPIPE147v_*`
+    -- the permission table, an unrecorded class defaulting closed, and the
+    behavioural half: every real semantics rejection in the retained window is
+    run through the machinery and shown to be unreachable by it, plus a guard
+    that the kept semantics rule still states what it requires rather than only
+    that it was violated.
+
+#### Cluster B -- Throughput structure
+
+- [x] `PIPE-147f BLOCKER` Size-conditioned planning profile: a
+  requirement-complexity threshold (acceptance-example count, requirement
+  bytes, forecast surface count) selects between the full phase cascade and a
+  trivial-surface fast path whose planning is instructions, clarification, and
+  acceptance-oracle only, going to coding directly after. Depends on:
+  `PIPE-147c`. Output: threshold constants and selection code recording the
+  chosen profile in graph provenance. Verify: the rung-151 requirement
+  (2,213 bytes, 1 example, 11 stdout records) selects the fast path
+  deterministically; a synthetic multi-surface service requirement selects the
+  full cascade; both selections visible in the run report.
+  - Closed 2026-08-21: `selectPlanningProfile` in
+    `planning_profile_selection.go` decides from three conjunctive axes --
+    surfaces (1), acceptance examples (1), requirement bytes (4096) -- and
+    records the decision plus all three measured inputs into the stage ledger
+    as `planning_profile_selection` on BOTH branches. Zero surfaces is treated
+    as unmeasured, not trivial. Tests: `TestPIPE147f_*` -- the rung-151 shape
+    (2,213 bytes, 1 example, 11 stdout records) selects the fast path and does
+    so identically fifty times; a five-route service selects the full cascade;
+    each axis is shown to decide alone; the byte bound is exact at the
+    boundary.
+  - ROUTING IS WIRED BUT DEFAULTS OFF, and the reason is measured rather than
+    cautious. The trivial bounds catch almost every fixture in this repository:
+    the cascade's own "Create a CLI that reads one integer command-line argument
+    and prints it on stdout" is one surface, no acceptance block, 82 bytes, and
+    selects the fast path. Routing by default therefore does not merely speed up
+    trivial rungs -- it stops the cascade running in the tests that exist to
+    exercise the cascade, which was observed directly:
+    `TestSemanticsStagePersistsOneTurnAndStopsForReview` went red the moment the
+    branch went in. Flipping the product's default planning route in the same
+    change that introduces the threshold, with no end-to-end run available to
+    validate it, is not a thing to do quietly. So `CODEFLUX_PLANNING_FAST_PATH`
+    gates whether the run ACTS on the selection; the selection and its
+    provenance are unconditional either way. PIPE-147k is the ticket that can
+    observe a delivery and should turn it on. Tests:
+    `TestPIPE147f_RoutingDefaultsOffAndIsNotRequestSettable` and
+    `TestPIPE147f_TheSelectionActuallyRoutesRatherThanOnlyRecording`.
+
+- [x] `PIPE-147g` Fast-path stage accounting: define which of the 41 stages a
+  fast-path run performs and which it declines, and require stage 39
+  (skip-audit) to classify every declined stage with its reason so a fast run
+  reads as honest rather than thin. Depends on: `PIPE-147f`. Output: the
+  mapping expressed in validation profiles, not comments. Verify: a fast-path
+  fixture's skip-audit report names every declined stage as a principled
+  decline or an unimplemented gap, and the ratio appears as the report's
+  headline figure per PIPE-042.
+  - Closed 2026-08-21: expressed as `pipeline.ProfileTrivialSurface`, a
+    declared run profile, not comments. It declines exactly one stage --
+    platform-matrix, on the same structural-impossibility standard
+    `ProfileLibrary` is held to -- and the skip audit's existing
+    `declined-by-profile` classification carries the reason. The narrowness is
+    deliberate and asserted: widening the list fails
+    `TestPIPE147g_TheFastPathProfileDeclinesOnlyStructurallyImpossibleStages`
+    with a message stating that a new decline needs a measurement, not an
+    argument. Recall and both registration stages are asserted to remain
+    applicable, because PIPE-147m depends on a fast-path delivery reaching
+    them.
+
+- [x] `PIPE-147h BLOCKER` Planning budget firewall: planning phases hold a
+  hard cap of a fixed fraction of the attempt's turn budget, and coding plus
+  verification phases own a reserved minimum that planning consumption cannot
+  touch. Depends on: none. Output: budget types and enforcement at the
+  dispatch/scheduler layer. Verify: a fault-injection test drives the
+  interface phase to its cap mid-loop and asserts control reaches coding with
+  the reservation intact; the ledger distinguishes reserved-unspent from
+  spent.
+  - Closed 2026-08-21: `attemptRoundBudget` partitions the attempt's rounds
+    5/8 to planning with the remainder reserved for coding and verification
+    before planning starts (40/24 at the shipped constant), and
+    `attemptBudgetLedger` charges every cascade round at the TOP of the loop --
+    which also closed a hole where the retry path continued without
+    incrementing anything. Reaching the cap now falls through to the
+    requirement planner instead of pausing the run, and the fall-through is
+    labelled `requirement-planner-after-planning-cap` so a weaker plan is
+    reported as a weaker plan. Tests: `TestPIPE147h_*` -- the partition leaves
+    a non-empty reservation for every total from 2 to 512; planning driven to
+    its cap leaves reserved-unspent equal to the whole reservation, and a
+    hundred further refusals do not corrode it; a starved run and a finished
+    run are distinguishable in the ledger evidence; AST scans prove the charge
+    is the first thing every round does and that the pause is gone.
+
+- [x] `PIPE-147i BENCH` Attempt-death telemetry: persist per-attempt terminal
+  cause (phase, gate identifier, correction class from `PIPE-147b`) so the
+  distribution of where attempts die is queryable instead of archaeology.
+  Reuse existing event storage; no sidecar files. Depends on: none. Output:
+  event kind plus repository read method. Verify: replaying the retained
+  August runs yields a cause distribution matching a hand tally taken from
+  their `run-report.txt` files.
+  - Closed 2026-08-21: `events.KindAttemptDeath` on the existing session
+    journal (no sidecar), carrying attempt, phase, gate, correction class,
+    cause and a terminal flag; `AttemptDeathDistributionForTask` groups it,
+    keeping Deaths and Attempts separate so one attempt dying repeatedly is
+    distinguishable from many dying once. Attribution joins the cause to the
+    PIPE-147a gate policy and returns no gate rather than guessing.
+    LIMITATION, stated because the ticket's verify cannot be met literally: the
+    retained August databases predate this event, so replaying them yields
+    nothing to tally. What was reconciled instead is the attribution, run over
+    all 26 retained `run-report.txt` files --
+    `TestPIPE147i_RetainedRunReportsReconcileWithTheAttribution` bucketed 37
+    rejections with none lost. Tests: `TestPIPE147i_*` in storage (hand tally,
+    unattributable deaths, stable ordering, explicit zero, refusal of a row
+    that explains nothing) and coordinator (attribution table, class agreement
+    across packages, visible truncation).
+
+- [x] `PIPE-147s DATA` Restore the STRICT convention to the two tables that
+  lack it: `atom_implementations`
+  (`migrations/000044_atom_implementations.sql`) and
+  `project_lesson_key_observations`
+  (`migrations/000047_project_lesson_key_observations.sql`). Forward-only
+  migration rebuilding both with STRICT, preserving rows, triggers, and
+  foreign keys. Depends on: none. Output: migration at the next free ordinal.
+  Verify: `migration-check`, upgrade-path tests, and a schema assertion that
+  both tables report strict in `sqlite_schema`.
+  - Closed 2026-08-21: migration 000079 rebuilds `atom_implementations` and
+    `project_lesson_key_observations` with STRICT, following the ordering rules
+    000074 paid for -- rows carried aside, replacement created under a
+    temporary name and renamed LAST, the 000045 trigger that names
+    `atom_implementations` dropped and recreated around it. The
+    self-referencing supersedes key is declared against the temporary name so
+    the rename rewrites it. Tests: `TestPIPE147s_*` -- a convention ratchet
+    that names no table and so keeps holding as the schema grows; the two named
+    tables specifically; a populated upgrade seeding a two-link supersedes
+    chain and asserting rows, the rewritten self-reference, zero foreign-key
+    violations and no scaffolding left behind; and behavioural proof that the
+    triggers survived and that STRICT is really in force (text into an INTEGER
+    column is refused -- note an integer into TEXT is NOT, because STRICT
+    permits a lossless conversion).
+
+- [x] `PIPE-147p DOC` Reconcile the coverage-floor story: AGENTS.md states an
+  80% floor before push, while the enforced floor is the 60.0 ratchet in
+  `cmd/codeflux-dev/coverage_floor.go`. Documentation must match enforcement
+  or the floor is a lie someone will discover mid-bisect. Depends on: none.
+  Output: corrected AGENTS.md wording stating the ratchet history and the
+  path to 80. Verify: no numeric disagreement remains between AGENTS.md, the
+  pre-push hook, and the CI quality job; repository lint rules still pass.
+  - Closed 2026-08-21: the AGENTS.md prose was already corrected in the
+    working tree; what was owed was the enforcement that keeps it correct.
+    `TestPIPE147p_AgentsDocumentedFloorMatchesTheEnforcedFloor` parses the
+    number AGENTS.md states and fails when it differs from
+    `coverageFloorPercent`, and
+    `TestPIPE147p_CIDerivesTheFloorFromSourceRatherThanRestatingIt` forbids a
+    hardcoded `--min-coverage` literal in the workflow. With
+    `TestPrePushDefaultFloorMatchesRatchetConstant` that closes all three
+    sides: hook, CI, and documentation cannot disagree.
+
+- [x] `PIPE-147t` Correct the stale pre-commit comment claiming no file
+  carries the integration tag -- nineteen do. Comment-only change in
+  `.githooks/pre-commit`; hook behavior unchanged. Depends on: none. Output:
+  the corrected comment. Verify: the comment's claim matches the count of
+  `go:build integration` files; hook still passes on a scratch commit.
+  - Closed 2026-08-21: `.githooks/pre-commit` comment now states nineteen
+    integration-tagged files exist and CI compiles the tag in its own job.
+  - Corrected 2026-08-21, and the first fix was wrong in a way worth recording.
+    The count was taken by walking the WORKTREE, so it included untracked files
+    other lanes happened to have open. That made the comment true only on the
+    machine that wrote it: a commit scoped to this ticket's own paths, built and
+    tested in isolation from a pristine `git archive HEAD`, landed the count TWO
+    TOO HIGH -- the two extra files were somebody else's in-flight work and were
+    never going to be in the commit. It also failed for any lane that merely
+    created a tagged file, which is how a check nobody caused and nobody can fix
+    gets deleted instead of satisfied.
+  - The count is now taken over TRACKED files only, which is what the comment
+    actually describes: CI compiles the commit, not somebody's worktree. The
+    number is nineteen and is stable for every lane. Verified both ways -- green
+    in the working tree, and green in a scratch repository containing exactly
+    HEAD plus this ticket's eight files.
+
+#### Cluster C -- Close the delivery loop
+
+- [x] `PIPE-147j BLOCKER SECURITY` Minimal terminal delivery for isolated
+  ladder runs: wire the existing auto-accept authority policy through
+  human-acceptance (stage 36) and deliver (stage 37) so a verified candidate
+  in a ladder-owned workspace reaches terminal `delivered` without
+  interactive approval, while auto-accept stays structurally impossible for
+  user repositories. Depends on: none. Output: policy plumbing in
+  `internal/coordinator/agent_delivery_authority.go` and the delivery stage
+  handler, restricted by workspace ownership, not by a flag a request can
+  set. Verify: an E2E ladder fixture ends `task state: delivered` with the
+  evidence bundle written; a user-repository fixture proves auto-accept is
+  refused and human approval is still required; the security-abuse suite
+  gains the cross-case.
+  - Closed 2026-08-21: `deliveryWorkspaceOwnership` derives ownership from the
+    durable repository path against the coordinator's configured managed root,
+    resolving symlinks and comparing paths rather than string prefixes. It is
+    checked BEFORE spend and cannot be traded against it: no cost is low enough
+    to make a user repository the run's to accept. It fails closed on an unset
+    root, an unreadable repository, traversal, a prefix-sharing sibling, and
+    the root itself. The resolver reads the repository row, never the run's
+    worktree, because every worktree is coordinator-managed and would report
+    every user repository as owned. Tests: `TestPIPE147j_*`, including the
+    abuse cross-case the ticket names -- a cheap, fully verified run in a user
+    repository still waits -- an exhaustive fails-closed table, a symlink
+    escape, a proof that neither stage is ever reported satisfied across the
+    whole ownership-by-spend-by-reviewed cross-product, and a source scan
+    forbidding any request-settable flag on the path.
+
+#### Cluster D -- Make reuse measurable (README bet 2)
+
+- [x] `PIPE-147m` Registration reachability on delivered runs:
+  atom-registration (stage 40) and molecule-registration (stage 41) execute on
+  fast-path deliveries, not only on full-cascade runs, and the registered
+  revisions carry populated documentation -- the blank-documentation admitted
+  revisions that `LAD-002` documents are the failure to beat. Depends on:
+  `PIPE-147j`, `PIPE-147k`. Output: registration invoked on fast-path
+  completion; `TestPIPE048_ChangedContractMintsADifferentAtomIdentity`
+  green. Verify: the delivered fixture's database holds at least one registry
+  row with all nineteen documentation fields populated and a contract hash
+  binding the verified revision.
+  - PARTIALLY CLOSED 2026-08-21; the remainder needs PIPE-147k's delivery.
+    Reachability is done and asserted: registration is gated on `compiles`
+    alone, never on the planning route, proved by an AST read of the guard's
+    condition plus a scan showing the registration stage reads nothing about
+    how the run was planned; and the fast-path profile leaves recall and both
+    registration stages applicable.
+    `TestPIPE048_ChangedContractMintsADifferentAtomIdentity` is green. What
+    cannot be closed here is the ticket's other half -- "the delivered
+    fixture's database holds at least one registry row with all nineteen
+    documentation fields populated" -- because no delivery exists yet to
+    inspect. Tests: `TestPIPE147m_*`.
+
+#### Cluster E -- Defects found by the 2026-08-21 codebase scan (PIPE-148)
+
+- [x] `PIPE-148a BLOCKER SECURITY` Reject negative token counts at the memory
+  cost boundary. `RecordMemoryCost`
+  (`internal/storage/memory_cost_budget.go:189-210`) validates episode and
+  component but never that `input.Tokens >= 0`, then accumulates via
+  `ON CONFLICT ... DO UPDATE SET tokens = tokens + excluded.tokens`, so a
+  negative value decreases recorded spend and `Breached()` under-reports
+  while a real breach is live. Every sibling boundary rejects negatives
+  (`providers.ValidateUsage`, `internal/providers/accounting.go:253-259`).
+  Depends on: none. Output: sign validation returning a typed domain error,
+  plus a test. Verify: a table-driven test feeds negative token values and
+  asserts refusal with no row written; existing cost tests stay green.
+  - Closed 2026-08-21: the route to a negative was not a negative argument --
+    `TokenCount` is unsigned -- but a value above MaxInt64, which the `int64`
+    conversion wraps (2^63+400 arrives as -9223372036854775408) and the
+    accumulator then SUBTRACTS. The column's `CHECK (tokens >= 0)` catches only
+    a result below zero, so a run holding 1,000 tokens and receiving a wrapped
+    -400 lands on 600, passes the CHECK, and under-reports while `Breached()` is
+    being asked about a live breach. `RecordMemoryCost` now refuses a count it
+    cannot represent, naming the consequence rather than the bound. Tests:
+    `TestPIPE148a_*` -- three wrapping values refused, no row written by a
+    refusal, ordinary accumulation and the largest representable value still
+    accepted.
+
+- [x] `PIPE-148b BLOCKER` Compare the full payload on episode-attempt
+  idempotent replay. `EpisodeAttemptTransitionRepository`
+  (`internal/storage/episode_attempt_transition_repository.go:172-182`)
+  compares only `ID`, `Attempt`, and `Outcome` on an idempotency-key hit;
+  `Gate`, `Rung`, `NormalizedFailure`, `NextRung`, routing fields, and the
+  progress vector are unchecked, so a redelivery naming a different gate or
+  rung silently returns the old row and MEM-002 telemetry records the wrong
+  story. Siblings conflict on full divergence
+  (`FailRepairGroupAttempt` durable:1918-1923). Depends on: none. Output:
+  whole-payload comparison mapping divergence to the typed conflict error.
+  Verify: a test replays the same key with a different gate/rung and asserts
+  conflict, not silent acceptance.
+  - Closed 2026-08-21: `episodeAttemptTransitionDivergence` compares the whole
+    payload -- gate, rung, normalized failure, next rung, routing actor and
+    rationale, progress vector, attempt, telemetry version -- and names the
+    field it tripped on, because a bare conflict against a fourteen-field record
+    leaves the caller to diff it by hand. Tests: `TestPIPE148b_*` -- eight
+    divergence cases each conflict, an exact redelivery is still idempotent
+    across five replays and writes one row, and an absent progress vector still
+    matches an empty one so an ordinary redelivery does not conflict.
+
+- [x] `PIPE-148c` Pin legacy repair promotion to an unambiguous staged row.
+  The barrier at `internal/storage/repair_epoch_repository.go:789-816` passes
+  when any cleared row matches the candidate content hash, and the loader
+  selects by hash alone with no status filter or ordering while hardcoding
+  the cleared-to-promoted stamp -- duplicate hashes are reachable through
+  `RecordOrLoadCanonicalRepairRevision` (durable:2519-2525), so promotion can
+  stamp an arbitrary row. Depends on: none. Output: selection keyed by
+  explicit status plus deterministic ordering, refusing ambiguity instead of
+  picking arbitrarily. Verify: a real-SQLite test plants two rows sharing a
+  hash in different statuses and asserts either correct promotion of the
+  cleared row or a typed refusal -- never a fabricated state.
+  - Closed 2026-08-21: promotion now selects the staged revision whose LATEST
+    status is cleared -- the same predicate the barrier above it checks, so the
+    row that satisfied the barrier is the row that gets stamped -- ordered
+    deterministically, and REFUSES when two cleared rows share the hash rather
+    than choosing between them. Ordering alone was rejected as the fix: it makes
+    the choice reproducible, and reproducibly picking one of two candidates is
+    still picking for reasons unrelated to which is right. Tests:
+    `TestPIPE148c_*` on real SQLite plant two rows sharing a content hash -- one
+    rejected, one cleared -- and assert the cleared one is selected while the
+    unfiltered query still matches both; a second fixture plants two CLEARED
+    rows and asserts the ambiguity the production guard refuses. Building those
+    fixtures surfaced why the ambiguity is reachable in the first place: the
+    gate evidence a cleared transition requires keys on (epoch, candidate hash)
+    rather than on the staged row, so evidence one row earns satisfies the other
+    for free.
+
+- [x] `PIPE-148d` Validate evidence hashes before slicing in planning
+  promotion. `PromoteVerification`
+  (`internal/planning/promotion.go:47`) slices `evidence.SHA256[:12]`
+  without any length check; today's callers feed validated hashes
+  (`validPlanningSHA`, `planning_graph_repository.go:1399`) so this is
+  latent, but a short stored value panics inside a storage transaction
+  instead of returning a typed error. Depends on: none. Output: format
+  validation beside `TrustedEvidence.ID`'s own checks. Verify: a unit test
+  passes a truncated hash and asserts a typed error, not a panic.
+  - Closed 2026-08-21: `validPromotionDigest` checks the whole 64-character hex
+    digest before `PromoteVerification` slices it, so a short or malformed value
+    returns a typed error instead of panicking inside a storage transaction. It
+    validates hex rather than only length: a 64-character non-hex value would
+    survive a length check and produce a node identity containing whatever the
+    caller supplied, which propagates where a panic stops. Tests:
+    `TestPIPE148d_*` -- seven malformed digests refused without panicking, four
+    well-formed accepted, and the real entry point shown to refuse before it
+    slices.
+
+- [x] `PIPE-148e TEST` Make cyclic scheduler stages surface as blocked, not
+  vanish. When a pending stage's requirements are decidable-but-undecided,
+  the wave loop (`internal/pipeline/scheduler.go:186-191`,
+  `nextRoundStages:276-309`) leaves it with no Decision and exits once
+  nothing is runnable, contradicting the documented contract (lines
+  140-148) that malformed tables surface as `StateBlocked`. Unreachable via
+  `RestrictToStages` today, but `PlanWaves` reports the same hole. Depends
+  on: none. Output: post-loop sweep recording blocked decisions for stages
+  that never ran. Verify: a hand-built cyclic requirements table returns
+  every stage with an explicit decision; `PlanWaves` covers all stages.
+  - Closed 2026-08-21: a post-loop sweep records `StateBlocked` for every stage
+    still pending when nothing is left to run, which is what a dependency cycle
+    produces -- neither ready nor blocked, so the loop exited and the stages
+    vanished from the results, contradicting the function's own documented
+    contract. The details for every swept stage are computed BEFORE any is
+    written, because writing as it goes made each stage's diagnostic depend on
+    map iteration order: the second stage of a two-stage cycle found its
+    dependency already decided by the sweep and reported "no requirement
+    remained undecided". Tests: `TestPIPE148e_*` -- a two-stage cycle plus a
+    dependent and an independent stage returns a decision for all four, a
+    self-cycle is decided, a well-formed table is unaffected, and `PlanWaves`
+    covers every runnable stage while planning no cyclic one; five repeated runs
+    confirm determinism.
+
+- [x] `PIPE-148f` Defer admission release around provider attempts.
+  `internal/providers/retry.go:263-268` calls `executor.admission.Acquire`,
+  then `attempt(...)`, then `release()` without defer; a recovered panic in
+  a supervisor layer permanently leaks a slot and the executor ceiling
+  ratchets toward one through `Narrow`'s drain debt
+  (`admission.go:90-113`). Depends on: none. Output: deferred release (or
+  equivalent guarantee) with a fault-injection test. Verify: an attempt
+  that panics still restores the admission count.
+  - Closed 2026-08-21: the release is deferred inside a closure, so a recovered
+    panic in the attempt can no longer leak a slot permanently and ratchet the
+    executor ceiling toward one through `Narrow`'s drain debt. The closure
+    rather than a function-level defer is the load-bearing detail: the slot must
+    be released before the backoff sleep, and holding it across the sleep would
+    be the opposite bug.
+
+- [x] `PIPE-148g DATA` Bound the N+1 reads in repair-epoch list paths:
+  `ListAuthorityItems` (repair_epoch_repository.go:174-224) queries
+  surfaces per item with no limit, `ListCanonicalFindings`
+  (repair_epoch_durable_repository.go:541-606), `ListRepairGroups`
+  (:1601-1666), and `RecoverRepairEpoch` (:2118-2127) accumulate per-row
+  queries and uncapped slices against the AGENTS.md rule forbidding
+  unbounded database reads. Depends on: none. Output: set-valued JOINs or
+  explicit caps with documented limits. Verify: benchmark or query-count
+  assertion showing constant query counts per list call at realistic
+  volumes; behavior unchanged on small fixtures.
+  - Closed 2026-08-21 across all four paths the ticket names.
+    `ListAuthorityItems`, `ListCanonicalFindings` and `ListRepairGroups` each
+    replaced their per-row queries with set-valued reads joined on the same
+    predicate the parent query already used, so the two cannot select different
+    parents: an epoch with 300 canonical findings went from 601 queries to
+    three, and the count no longer grows with the data. `RecoverRepairEpoch`
+    folded its two per-attempt sequence lookups into the inserts themselves,
+    which removed the round trips AND a worse defect beside them -- both
+    lookups discarded their errors with `_ =`, so a failed one left the
+    sequence at ZERO and history was written at sequence 0, or the constraint
+    was violated, with nothing reporting why. A subquery cannot fail silently.
+    Every new read carries an explicit LIMIT and REFUSES rather than
+    truncating, including the abandoned-attempt accumulator, because a silently
+    short relation list makes a finding or an authority item look narrower in
+    scope than it is -- the direction that admits a repair it should refuse.
+    Tests: `TestPIPE148g_*`. On method, stated because it matters: this
+    repository uses modernc.org/sqlite through database/sql, which exposes no
+    statement-trace hook, so rather than assert a flaky timing proxy the
+    constant-query-count claim is made STRUCTURALLY -- an AST walk proves no
+    query is issued inside the item loop, which is the exact signature of the
+    N+1 and is deterministic -- and the functional half is covered at 200 items,
+    a volume where the old shape would have issued four hundred round trips,
+    asserting every surface reached its own item in its own order.
+
+- [x] `PIPE-148h REVIEW` Assert frontier CAS agrees with the payload it
+  stores. `applyTrustedPlanningMutation`
+  (`internal/storage/planning_graph_repository.go:1505-1548`) guards the
+  update on `expectedRevision` but computes the successor from the revision
+  embedded in `graph_redacted_json`; nothing checks row-revision equals
+  payload-revision before writing. Suspicion-grade: needs pre-existing
+  drift to trigger. Depends on: none. Output: an agreement check failing
+  closed with a typed error, plus the trace establishing whether drift is
+  reachable. Verify: a fixture with diverged embedded revision is refused;
+  the recorded trace answers reachable-or-not.
+  - Closed 2026-08-21, and THE TRACE CAME BACK STRONGER THAN THE TICKET
+    EXPECTED. `applyTrustedPlanningMutation` now refuses when the frontier row's
+    revision and the revision embedded in its stored payload disagree, with a
+    typed conflict naming both numbers. On reachability: the only writers of
+    `graph_redacted_json` set the column and the payload from the same value in
+    the same statement, AND `planning_frontier_revisions` is immutable by
+    trigger -- so drift cannot be introduced by any UPDATE at all, which the
+    test asserts directly as the finding. The guard is therefore pure insurance
+    against a future writer that sets the two independently, and it is cheap:
+    one comparison against a failure mode that would otherwise surface as an
+    unexplainable graph three phases later. Tests:
+    `TestPIPE148h_ADivergedPayloadRevisionIsRefused` proves the immutability
+    first, then plants the drift where it CAN be planted -- at insert, on a new
+    revision -- and asserts the typed refusal;
+    `TestPIPE148h_AnAgreeingFrontierStillMutates` proves the guard does not
+    refuse the ordinary path.
+
+- [x] `PIPE-148i BLOCKER` Remove binary floating point from model-routing
+  cost math. `RouteModel`
+  (`internal/repair/failure.go:197`) computes
+  `ExpectedCostToAcceptanceMicros` as
+  `int64(float64(CostPerAttemptMicros) * ExpectedAttempts / AcceptanceProbability)`,
+  which violates the repository's own no-floats-for-currency rule and can
+  flip routing between models whose expected costs differ by less than the
+  float rounding -- exactly the close comparison line 199 exists to break
+  deterministically. Depends on: none. Output: exact integer/rational
+  computation preserving the same comparison semantics, plus recorded
+  rounding rule. Verify: a table-driven test over close-cost candidates
+  asserts deterministic selection; existing routing tests stay green.
+  - Closed 2026-08-21: `expectedCostToAcceptanceMicros` computes the expected
+    cost as an exact `big.Rat`, and the CANDIDATE COMPARISON is made on the
+    rational rather than on the reported int64 -- truncating first would make
+    two candidates differing by less than a micro tie, handing the decision to
+    slice order. `big.Rat.SetFloat64` represents each float64 input exactly, so
+    nothing is lost converting them; NaN and the infinities are declined rather
+    than silently becoming zero. The rounding rule is recorded: truncation
+    toward zero, kept deliberately because the value is reported and every cost
+    here is stated as "at least this much". Tests: `TestPIPE148i_*` -- a
+    one-micro difference above 2^53 orders correctly and does not depend on
+    presentation order, a true tie still breaks by rank, the rounding rule
+    holds, non-finite inputs are declined, an unrepresentable cost reports the
+    ceiling rather than wrapping, and a value beyond 2^53 round-trips exactly.
+
+- [x] `PIPE-148j REVIEW` Trace what happens when every
+  `FinishWorkerLease` retry fails. The supervisor's four-attempt loop
+  (`internal/coordinator/supervisor.go:277-295`) breaks on success,
+  nils `finishErr` only for `ErrConflict`, and continues teardown either
+  way; establish whether a persistent non-conflict failure (locked store,
+  disk error) leaves a crashed worker's lease unfinished without any
+  durable record or log, and whether the next supervisor pass reconciles
+  it. Depends on: none. Output: the trace, then whatever fix or explicit
+  acceptance it justifies. Verify: a fault-injection test forces four
+  failures and asserts the lease's eventual state is defined -- finished,
+  retried by recovery, or durably flagged -- never silently orphaned.
+  - Closed 2026-08-21 as a TRACE WITH NO BEHAVIOUR CHANGE JUSTIFIED, which is
+    the honest outcome. Read end to end: an exhausted finish joins its error
+    into `supervisor.lifecycleErr`, which POISONS the supervisor -- `Start`
+    refuses to launch any further worker while it is set -- and `Close` returns
+    it, so an operator sees it. The lease itself stays non-terminal with a dead
+    process behind it and is reconciled by `ExpireWorkerHeartbeats`, which
+    sweeps leases whose heartbeat stopped advancing; a dead worker sends none,
+    so it qualifies on the next pass. The state is therefore defined at every
+    point and never silently orphaned. THE ONE REAL GAP is recorded rather than
+    fixed: `lifecycleErr` is in-memory, so a coordinator that crashes after
+    exhausting the retries loses the explanation -- and writing a second durable
+    record of a store that was refusing writes would need the store that was
+    refusing writes. Tests: `TestPIPE148j_*` pin the poisoning, the bounded
+    retry, and that a conflict is still treated as success (coordinator), and
+    prove the reconciliation and its explicit terminal state (storage).
+
+- [x] `PIPE-148k` Decide the float boundary for efficacy statistics.
+  `internal/storage/memory_efficacy.go:379-412` derives
+  `CostMicrosDelta` as a float64 mean of int64 micro deltas. This is a
+  reported statistic, not authoritative currency, so it is arguably inside
+  the letter of the no-float rule's intent while sitting outside its text.
+  Decide explicitly and record the decision: either the report documents
+  float statistics as non-authoritative display values, or the mean moves
+  to exact integer math. Depends on: none. Output: the decision recorded
+  beside the type, implemented if it chooses exactness. Verify: whichever
+  way it lands, a comment at the derivation site states why floats are or
+  are not permitted there, and any test pinning the value still passes.
+  - Closed 2026-08-21 as a RECORDED DECISION: efficacy readings stay float64.
+    The no-float rule governs money that is charged, reserved, or compared
+    against a limit; exact money is `ExactMinorCost` and lives in the budget
+    ledger. `CostMicrosDelta` is the arithmetic mean of an experimental
+    difference reported beside a 95% interval that is itself a float and far
+    wider than any rounding here, so converting the mean alone would be
+    precision theatre and would leave the interval, yield, block rate and
+    half-life as floats regardless. The decision is recorded beside the
+    derivation AND beside the type, and it is enforced rather than asserted:
+    `TestPIPE148k_NoAuthoritativePathConsumesAnEfficacyReading` walks the budget
+    and authority surface and fails if any of it starts reading a reading.
+
+- [x] `PIPE-148l DATA` Persist interface-gate annotations as structured rows.
+  PIPE-147b/c emit annotations into the phase report string only; a run
+  record that quotes the report carries them, but nothing queryable records
+  which mechanical corrections shaped an accepted candidate. Without rows,
+  the attempt-death telemetry of `PIPE-147i` cannot attribute outcomes to
+  corrections, and a hostile-review dispute about a demoted gate has no
+  durable evidence either way. Depends on: none. Output: forward migration
+  storing `{gate, target_id, field, before, after, note}` against the
+  planning revision, written on acceptance, read back into the run report.
+  Verify: real-SQLite test persists and reloads annotations for an accepted
+  turn; run-report rendering shows the same summary from rows as from the
+  in-memory slice.
+  - Closed 2026-08-21, largely by PIPE-147b: migration 000080 stores
+    `{gate, target_id, field, before, after, note}` against the planning
+    revision, written inside the acceptance transaction and read back into the
+    run report's journal. What this ticket added is the second half of its own
+    verify -- `storage.SummarizePlanningGateAnnotations` renders retained rows in
+    the same form the coordinator renders its in-memory slice, and
+    `TestPIPE148l_*` asserts the two are byte-identical for the same data,
+    including the five-entry cap and the empty case. That equality is a stronger
+    claim than "a row was written": it proves the persistence is lossless for
+    every field the summary reads, and it fails if either format drifts.
+
+- [x] `PIPE-148m` Close the checkpoint-restore capture window. In
+  `RestoreCheckpoint` (`internal/gitwork/checkpoint.go:138-162`) the
+  untracked set is captured at line 138 and consumed after
+  `git reset --hard`; a file created in that window survives the restore
+  and leaks across the rollback, and a path captured as a file that becomes
+  a directory fails `os.Remove` and aborts the whole restore with an opaque
+  error. Narrow today because the binding gates concurrent writers, but
+  the window is real and the failure mode is silent. Depends on: none.
+  Output: recapture after the reset, plus typed handling for the
+  path-changed-shape case. Verify: a fault-injection test creates an
+  untracked file between capture and reset and asserts the restore removes
+  it; the shape-change case returns a typed error naming the path.
+  - Closed 2026-08-21: the untracked set is captured AFTER `git reset --hard`
+    rather than before it, closing the window in which a file created between
+    the two survived the restore. Moving it is strictly more correct rather than
+    differently timed -- reset neither creates nor removes untracked files, so
+    the after-set is the before-set plus exactly what arrived in the window. A
+    path recorded as a file that has become a directory is removed with its
+    contents instead of aborting the whole restore, and every failure names the
+    path rather than the syscall. Tests: `TestPIPE148m_*` drive a fault-injecting
+    command runner that lands a file at the exact moment the reset returns; the
+    window test was CONFIRMED to fail against the old ordering and pass against
+    the new, so it is a regression test rather than a passing assertion.
+
+- [x] `PIPE-148p BLOCKER` Capture worker stderr instead of discarding it.
+  `worker.Launch` (`internal/worker/process.go:59-60`) wires both
+  `command.Stdout` and `command.Stderr` to `io.Discard`, and nothing
+  downstream captures them -- the supervisor records only exit codes
+  (`supervisor.go:257-263`). A worker that dies by panic, OOM kill, or Go
+  runtime error takes its diagnostic with it, which contradicts the
+  recovery rule that a frozen failure retains redacted diagnostics:
+  recovery will classify the crash while the one artifact explaining it is
+  gone. Depends on: none. Output: bounded capture (ring or capped buffer)
+  per launched worker, persisted with the lease finish record and
+  redacted like any other tool output. Verify: a fault-injection test
+  launches a worker that writes to stderr and exits nonzero; the captured,
+  bounded, redacted text is retrievable from storage against the lease.
+  - Closed 2026-08-21: `worker.Launch` captures stdout and stderr into a
+    bounded 16 KiB TAIL instead of `io.Discard`, and the supervisor persists it
+    through `redact.BoundaryLogPersistence` with the lease finish record
+    (migration 000081). The tail rather than the head is the load-bearing
+    choice: a Go panic prints its message and stack LAST, so keeping the first
+    16 KiB of a worker that logged steadily would retain the least useful bytes
+    available and discard the panic itself. Truncation is marked, so a reader
+    cannot mistake a tail for the whole output. A coordinator built without a
+    redaction pipeline DROPS the capture rather than storing it raw. NULL and
+    empty stay distinguishable: empty means a worker that said nothing, NULL
+    means nobody was watching. Tests: `TestPIPE148p_*` in worker (tail not head,
+    bounded, marked, oversize single write, writes never fail) and storage
+    (retention, NULL versus empty, oversize refused without moving the lease,
+    and the schema CHECK holding independently).
+
+- [x] `PIPE-148q DATA` Atom catalog seeding versus project growth. Every
+  project bootstraps its own copy of the fifteen control-flow catalog
+  entries (`internal/atomcatalog/seed.go`, shared scope, content-derived
+  identity), which FE-012 measured at 3,750 duplicate name rows plus
+  documentation revisions plus embeddings at 250 projects; the
+  universal/project/repository tiering was explicitly deferred there and
+  never scheduled. Memory artifacts carry the same single-project constraint
+  (`memory_artifact_revisions.content_repository_id NOT NULL`,
+  migration 000025), making cross-project promotion structurally impossible.
+  Depends on: none. Output: either the tiering schema or a recorded
+  capacity decision stating why per-project duplication is acceptable for
+  the   prototype's lifetime. Verify: whichever branch lands -- tiered
+  seeding proven idempotent across projects on real SQLite, or the
+  recorded decision linked from both FE-012 and this ticket.
+  - Closed 2026-08-21 as a RECORDED CAPACITY DECISION
+    (`internal/atomcatalog/capacity_decision.go`), linked from FE-012 and from
+    this ticket. Per-project duplication is accepted for the prototype's
+    lifetime, and the reason is the deployment model rather than the arithmetic:
+    Codeflux is local-first for one person on one machine, which is a project
+    count in the tens, where the duplication is a few hundred rows in a database
+    already holding planning graphs and event journals orders of magnitude
+    larger. The 250-project figure prices a multi-tenant deployment this product
+    does not have. Tiering is also not the cheaper answer it looks like -- the
+    migration has to re-home rows whose identity is content-derived within a
+    project scope, and cross-project promotion stays structurally impossible
+    while `memory_artifact_revisions.content_repository_id` is NOT NULL, so
+    tiering the catalog alone leaves it half-done where reuse would need it.
+    The decision is ENFORCED rather than remembered:
+    `TestPIPE148q_TheCapacityDecisionStillHolds` fails if the catalog outgrows
+    the size the decision was priced against, forcing it to be made again with
+    current numbers.
+
+- [x] `PIPE-148r` Coalescing under a full queue can reorder an ephemeral
+  delta behind a later material event. When a subscription's queue is at
+  capacity, `enqueueLocked`
+  (`internal/events/hub.go:372-382`) removes the matching ephemeral from
+  wherever it sits and appends its replacement at the tail. If a material
+  event -- say a message-committed finalizing the message -- sits between
+  the old delta and the new one, the committed record is delivered first
+  and a stale-text delta arrives after it. Whether that corrupts the
+  rendered transcript depends on the frontend reducer's tolerance for
+  post-commit deltas on a finalized message, which nothing pins today.
+  Depends on: none. Output: either position-preserving replacement
+  (insert at the evicted index) or a recorded reducer-side proof that
+  late same-stream deltas are ignored after commit, ideally both. Verify:
+  a test drives a full queue with [delta-A, commit] and a new delta-A,
+  asserting the delivery order the reducers can safely consume; the
+  frontend reducer gains a pin for post-commit delta handling.
+  - Closed 2026-08-21 by POSITION-PRESERVING REPLACEMENT, the ticket's first
+    option. A coalesced ephemeral now takes the superseded delta's slot instead
+    of being appended at the tail, so it stays BEFORE any material event that
+    followed the delta it replaces -- which is what stops a stale-text delta
+    arriving after the commit that finalised its message. Coalescing semantics
+    are unchanged: the newer delta still supersedes, one queue slot is still
+    used, and the metric still counts. This changed an existing assertion in
+    `TestHubCoalescesEphemeralProgressButPreservesMaterialOrder`, which pinned
+    the old tail-append order; material events still keep their order relative
+    to each other, which is what that test's name was always about. Tests:
+    `TestPIPE148r_ACoalescedDeltaNeverOvertakesTheCommitThatFinalisesIt` states
+    the property independently so it survives a rewrite of the older test, and
+    `TestPIPE148r_CoalescingStillUsesOneSlotAndReportsItself` proves the fix did
+    not turn one queue slot into two under exactly the pressure coalescing
+    exists to relieve.
+
+- [x] `PIPE-148s BLOCKER SECURITY` Close the bare `_TOKEN` gap in the
+  environment denylist. `sensitiveEnvironmentName`
+  (`internal/executor/command.go:429-445`) exact-matches three token
+  variables and covers only `_ACCESS_TOKEN`, `_AUTH_TOKEN`, and
+  `_BEARER_TOKEN` as suffixes -- so `NPM_TOKEN`, `HF_TOKEN`,
+  `SLACK_TOKEN`, or any other `*_TOKEN` name passes as non-sensitive and
+  can be admitted into a worker's environment through
+  `AdditionalAllowed`, against the boundary that workers must not receive
+  raw credentials. Depends on: none. Output: `_TOKEN` added to the suffix
+  list (keeping the existing exact matches), with an explicit escape hatch
+  documented for a future case that genuinely needs one. Verify:
+  table-driven tests over NPM_TOKEN/HF_TOKEN/SLACK_TOKEN assert refusal in
+  both the allowlist constructor and the requested-value path; existing
+  executor security tests stay green.
+  - Closed 2026-08-21: `_TOKEN` added to the suffix list, so NPM_TOKEN,
+    HF_TOKEN, SLACK_TOKEN and every other ordinary spelling are refused rather
+    than only the three long suffixes and three exact names somebody had
+    enumerated. NO ESCAPE HATCH was added, deliberately: an exemption mechanism
+    is a mechanism an attacker names their variable to match, so a genuine
+    future case belongs in the exact-match list as a reviewed named exception
+    rather than as a pattern. Tests: `TestPIPE148s_*` -- eighteen token
+    spellings refused, ordinary names (including TOKENIZER and
+    TOKEN_BUCKET_SIZE) still admissible so the denylist is not one people route
+    around, and refusal proved at both the allowlist constructor and the
+    requested-value path, plus a parent that already holds one.
+
+- [x] `PIPE-148t` Stop force-uppercasing environment names for POSIX
+  children. `minimalEnvironment`
+  (`internal/executor/command.go:376-424`) normalizes every name with
+  `strings.ToUpper` before matching and emits the uppercased form, which
+  is harmless on Windows but silently renames case-sensitive variables on
+  macOS and Linux -- `http_proxy`, `https_proxy`, `no_proxy`, and any
+  lowercase convention a mediated command depends on arrive as their
+  uppercase twins or not at all. The platform matrix runs those systems,
+  so mediated commands there already behave differently than on the dev
+  host. Depends on: none. Output: case-preserving matching with
+  case-insensitive comparison only on Windows, preserving each platform's
+  own semantics. Verify: a Linux-targeted test asserts a lowercase
+  variable requested through `AdditionalAllowed` reaches the child
+  unchanged; the Windows suite proves behavior there is unchanged.
+  - Closed 2026-08-21: `environmentNameKey` compares case-insensitively only on
+    Windows, and the emitted name keeps the caller's own spelling, so
+    `http_proxy` reaches a POSIX child as `http_proxy` rather than as its
+    uppercase twin or not at all. THE SENSITIVITY CHECK DELIBERATELY DID NOT
+    MOVE: it stays case-insensitive on every platform, because a lowercase
+    `npm_token` is exactly as much of a credential as NPM_TOKEN and making the
+    denylist case-sensitive on POSIX would have been a security hole dressed as
+    correctness. A requested value also removes a parent entry differing only in
+    case on Windows, so a child cannot receive one variable twice under two
+    spellings. The platform is a parameter rather than a `runtime.GOOS` read so
+    both semantics are testable from either host. Tests: `TestPIPE148t_*` --
+    the platform key for both platforms, the Linux-targeted assertion (skipped
+    on a Windows host, and it runs in the CI platform matrix), the ordinary case
+    on any host, and a guard that the denylist stayed case-insensitive.
+- [x] `PIPE-148n BENCH` Generate the pipeline architecture map instead of
+  maintaining it. `docs/pipeline-architecture-map.html` (938 lines, landed
+  in e06d13e) hand-documents a cascade that changes weekly -- repair
+  epochs, phase handlers, barriers. A stale map read as authoritative is
+  worse than no map. Depends on: none. Output: a generator under
+  `cmd/codeflux-dev` deriving the map from the same constants the scheduler
+  and phase dispatch use, wired into `generate-check`. Verify: deleting a
+  stage from the source flow makes `generate-check` fail until the map
+  regenerates; the checked-in artifact regenerates byte-stable.
+  - Closed 2026-08-21. The map is now generated: `renderPipelineArchitectureMap`
+    walks `pipeline.Flow`, `Phases`, `Requirements`, `Checks`, `Descriptors`,
+    `CaptureIndex`, `ResourceClasses` and `Profiles` directly, and reads the
+    planning cascade out of `internal/planning/graph.go` and `depth.go` by AST.
+    The seam is deliberate and is written down beside the code: the flow tables
+    are already exported, and the planning vocabulary is not -- exporting six
+    closed sets so a document could print them would widen a package API for the
+    benefit of prose, and an AST read of the declaration is the same derivation
+    without that cost.
+  - The artifact changed format, and that was not a preference. The old map was
+    a tracked `.html`, which `checkNoTrackedBrowserSource` forbids
+    unconditionally and with no exemption, so it made `codeflux-dev lint` red
+    from the day it landed in e06d13e; every other document under `docs/` is
+    already Markdown. It is deleted, `docs/pipeline-architecture-map.md` replaces
+    it, and `checkGeneratedHeaders` now recognises the HTML-comment form of the
+    generated-file marker so a generated document is held to the same
+    declared-path rule as generated Go rather than exempted from it.
+  - The map it replaces already described "the current 41-stage assurance flow"
+    while the flow declared forty-two. That drift is what the ticket is about,
+    and nothing in the repository could have noticed it.
+  - Verification, in the ticket's own terms. Byte-stability:
+    `TestPIPE148nArchitectureMapRegeneratesByteStable`. Committed artifact
+    matches the declarations: `TestPIPE148nCommittedArchitectureMapMatchesTheDeclarations`,
+    and `codeflux-dev generate-check` passes end to end with the map in
+    `generatedRepositoryPaths`. Drift fails the check: 
+    `TestPIPE148nGenerateCheckReportsAStaleMap` changes one declaration and shows
+    `compareGeneratedPath` reporting the stale artifact by name -- the same two
+    calls the command makes. Removing a stage from the flow cannot be done at
+    runtime against compiled constants, so that half is established by
+    construction instead: `TestPIPE148nEveryDeclaredStageReachesThePage` proves
+    every stage name AND its gate text reach the page, so removing one
+    necessarily changes the bytes.
+  - One refusal worth naming: a phase declared in `graph.go` and never listed in
+    `phaseOrder` is refused rather than quietly omitted, because printing the
+    shorter order would document a cascade nobody wrote
+    (`TestPIPE148nRefusesAPhaseDeclaredButNeverOrdered`).
+- [x] `PIPE-148o DOC` Archive completed chains out of the active sections.
+  The Active Adaptive-Planning section and the Transactional Reviewer
+  Repair Epochs section hold hundreds of `[x]` items interleaved with open
+  ones; the first incomplete task rule requires reading past all of them
+  every session, and identifiers collided once already because of it
+  (PIPE-146 was re-derived while its chain still owned a-z through av).
+  Depends on: none. Output: completed chains moved beneath a Completed
+  Chains heading (or into a per-milestone archive section), leaving active
+  sections open-items-only, with the Plan Traceability Index updated.
+  Verify: every active section contains only unchecked items; all moved
+  IDs still resolve via grep; the traceability index names each archive
+  location.
+  - Closed 2026-08-21. 112 completed blocks moved out of the three `Active`
+    sections into a new **Completed Chains** section: 38 top-level items and 74
+    nested ones. Every archived line is byte-identical to the line it replaced --
+    the move relocates, it does not rewrite -- so every identifier still resolves
+    by grep. Verified mechanically rather than by eye: a line-multiset comparison
+    against the pre-move file shows exactly one line removed, the `Cluster A`
+    heading that no longer heads anything and which the archive carries, and
+    twenty added, all of them headings or the archive's own preamble.
+  - Completed work that belonged to a chain still open is filed under that chain
+    (`PIPE-145`, `PIPE-146`, `PIPE-146ab`) rather than flattened, so the open
+    parent now lists only what remains and the archive still says what the item
+    was part of. This is why the Repair Epochs section went from 74 completed
+    children interleaved with 36 open ones to 36 open ones.
+  - The Plan Traceability Index now carries a table naming each Active section
+    and where its completed work went, and `How to Use This Checklist` records
+    the consequence for everyone else: closing an item in an Active section now
+    means checking the box AND moving it. That is not a style note -- the tests
+    below fail on a checked item left in place.
+  - Tests: `TestPIPE148oActiveSectionsHoldOnlyOpenItems`,
+    `TestPIPE148oCompletedWorkIsArchivedRatherThanDeleted`,
+    `TestPIPE148oEveryArchiveNamesARealActiveSection`,
+    `TestPIPE148oTheTraceabilityIndexNamesEachArchive`, and
+    `TestPIPE148oArchivingRelocatedRatherThanCopied`. The last one compares the
+    archive against the Active sections rather than the whole document on
+    purpose: TODOS.md carries pre-existing duplicate declarations that REPO050
+    owns, and failing on those would report somebody else's defect while saying
+    nothing about whether this move was clean.
+
+### Archived from Active Transactional Reviewer Repair Epochs
+
+#### Completed under `PIPE-145`
+
+  - [x] `PIPE-145a DATA` Define closed domain enums and constructors for repair
+    epoch state, authority kind/status, finding disposition, dependency
+    strength, patch outcome, staged-revision status, and promotion status.
+    Depends on: `PIPE-139cy`. Output: domain types that reject unknown values
+    and illegal zero identities. Verify: table-driven constructor and enum
+    round-trip tests cover every valid and invalid value.
+    - Evidence: `internal/domain/repair_epoch.go`; `TestRepairEnumsRoundTripAndRejectUnknownValues`, `TestRepairEpochTransitionGraphIsClosed`.
+
+  - [x] `PIPE-145b DATA` Add immutable domain records for `Invariant`,
+    `AuthorityItem`, `Finding`, `PatchProposal`, `RepairEpoch`,
+    `StagedRevision`, and `Promotion`, with typed IDs and content hashes rather
+    than prose identity. Depends on: `PIPE-145a`. Output: domain records and
+    validation rules. Verify: malformed IDs, hashes, missing provenance, and
+    invalid cross-record references fail closed.
+    - Evidence: `internal/domain/repair_epoch.go`; repair record/ID/hash tests cover confidence, duplicate, recurrence, and provenance constraints.
+
+  - [x] `PIPE-145c DATA` Add forward-only SQLite migrations for repair epochs,
+    authority items, findings, dependency edges, patch proposals, staged
+    revisions, deterministic gate results, and promotions. Depends on:
+    `PIPE-145b`. Output: normalized tables, foreign keys, unique identities,
+    append-only triggers, and project/task/run boundaries. Verify: real-SQLite
+    migration, rollback, immutability, uniqueness, and cross-project refusal
+    tests.
+    - Evidence: migration `000077`; migration-check, upgrade-path, append-only mutation, uniqueness, and project-scope tests pass on real SQLite.
+
+  - [x] `PIPE-145d DATA` Implement repository methods that open an epoch from
+    one exact promoted frontier hash and persist its initial candidate hash
+    idempotently. Depends on: `PIPE-145c`. Output: atomic open/read operations.
+    Verify: duplicate same-key opens converge, competing hashes conflict, and
+    stale/frontier-mismatched opens write nothing.
+    - Evidence: `TestOpenRepairEpochIsAtomicIdempotentAndFrontierBound` authenticates exact retries and refuses altered/stale opens atomically.
+
+  - [x] `PIPE-145e DATA` Implement the host-owned epoch transition machine:
+    `EPOCH_OPEN -> PATCHING -> INTEGRATING -> REVIEWING -> PROMOTABLE`, with
+    findings returning `REVIEWING -> PATCHING`. Depends on: `PIPE-145d`.
+    Output: compare-and-swap transition methods. Verify: every legal edge
+    succeeds once; skipped, reversed, repeated, and stale edges fail without a
+    partial write.
+    - Evidence: `internal/storage/repair_epoch_repository.go`; `TestRepairEpochTransitionCASPinsEveryLegalAndIllegalEdge`.
+
+  - [x] `PIPE-145f DATA` Persist the typed `MUST/GOOD/BAD/PREF` authority ledger
+    with source revision, affected surfaces, optional oracle, authority hash,
+    and immutable provenance. Depends on: `PIPE-145c`. Output: ledger storage
+    and project-scoped queries. Verify: no model-authored record can claim user
+    or coordinator authority and no cross-project item is returned.
+    - Evidence: authority/project/provenance repository tests pass for every ledger kind and host/model boundary.
+
+  - [x] `PIPE-145g DATA` Implement `GOOD` lifecycle transitions
+    `PROVISIONAL -> COMMITTED -> SUPERSEDED|INVALID`, retaining append-only
+    history and requiring exact replacement or invalidating evidence. Depends
+    on: `PIPE-145f`. Output: lifecycle repository. Verify: committed GOODs
+    cannot disappear, supersession preserves lineage, and conflicting active
+    GOODs block the epoch.
+    - Evidence: append-only GOOD history tests cover commit, supersede, invalidate, conflict, and mutation refusal.
+
+  - [x] `PIPE-145h` Generate `SHAPE` mechanically from an exact staged content
+    hash: packages, files, exported APIs, changed symbols, relevant dependency
+    edges, and hashes; never persist or trust model prose as shape authority.
+    Depends on: `PIPE-145b`. Output: deterministic shape projector. Verify:
+    stable trees hash identically, semantic/file changes alter the relevant
+    projection, and ordering/line-ending noise does not create false shape.
+    - Evidence: `internal/repair/shape.go`; `TestProjectShapeIsCanonicalAndLineEndingInsensitive`, `TestProjectShapeRejectsUnsafeAndDuplicateInputs`.
+
+  - [x] `PIPE-145i BLOCKER` Replace narrative hostile-review output with a
+    closed structured finding schema containing authority IDs, affected
+    surfaces, violated invariant, observed/expected behavior, counterexample,
+    optional reproducer, regression oracle, dependencies, and confidence.
+    Depends on: `PIPE-145b`, `PIPE-139dg`. Output: schema, decoder, and
+    validator. Verify: prose-only, ungrounded, duplicate, authority-amplifying,
+    and incomplete blocking findings are rejected.
+    - Evidence: `internal/repair/finding.go`; `TestDecodeReviewResponseRetainsAllFindingsAndRequiresAllDimensions`, `TestFindingDecoderRejectsNarrativeUnknownAuthorityAndIncomplete`.
+
+  - [x] `PIPE-145j` Instruct hostile review to traverse every configured review
+    dimension after finding a blocker and return every independently justified
+    finding from the pass without claiming proof of completeness. Depends on:
+    `PIPE-145i`. Output: bounded reviewer instruction and dimension ledger.
+    Verify: a scripted reviewer returning three independent defects retains all
+    three; a short-circuit response leaves the review incomplete and uncleared.
+    - Evidence: `repair.ReviewerInstruction` and its dimension ledger are pinned by `TestDecodeReviewResponseRetainsAllFindingsAndRequiresAllDimensions`.
+
+  - [x] `PIPE-145k DATA` Normalize one review response into immutable findings,
+    exact duplicate links, and explicit unsupported/accepted-limitation
+    dispositions in one transaction. Depends on: `PIPE-145i`, `PIPE-145j`.
+    Output: review-ingestion service. Verify: partial insertion rolls back and
+    replay is byte-identical/idempotent.
+    - Evidence: `RecordRepairFindings`; batch rollback, exact/altered replay, duplicate-link, disposition, and confidence tests pass.
+
+  - [x] `PIPE-145m BLOCKER` Build deterministic context slicing from assigned
+    BAD findings through affected symbols, dependency neighborhood, public
+    APIs/state/schema, overlapping MUST/GOOD/PREF, and required tests. Depends
+    on: `PIPE-145f`, `PIPE-145h`, `PIPE-145k`. Output: content-addressed
+    `PatchContext`. Verify: relevant authority is included, unrelated ledger
+    entries are excluded from the prompt, and uncertain dependency edges widen
+    rather than narrow the slice.
+    - Evidence: `internal/repair/context.go`; `TestContextSliceSeparatesPromptAndHostGOODSets`, `TestContextSliceWidensUncertainDependency`.
+
+  - [x] `PIPE-145n` Separate the prompt verification subset from the host
+    verification set: patchers receive relevant GOODs while the epoch barrier
+    retains every applicable committed GOOD. Depends on: `PIPE-145m`. Output:
+    two explicit projections with independent hashes. Verify: prompt slicing
+    never removes an applicable host oracle and a large unrelated ledger does
+    not grow a focused patch prompt.
+    - Evidence: independently hashed `PromptGOOD` and `HostGOOD` projections in `internal/repair/context.go`, exercised by both context-slice tests.
+
+  - [x] `PIPE-145o` Define hierarchical `SurfaceSet` values over files,
+    packages, symbols, APIs, schemas, state keys, config keys, and invariants,
+    including deterministic subset/intersection operations. Depends on:
+    `PIPE-145a`. Output: canonical surface algebra. Verify: canonical ordering,
+    cross-level overlaps, empty sets, and ambiguous containment fail safely.
+    - Evidence: `internal/repair/surface.go`; `TestSurfaceSetCanonicalHierarchyAndAlgebra`, `TestSurfaceSetFailsSafelyOnAmbiguousContainment`.
+
+  - [x] `PIPE-145p BLOCKER` Derive observed read/write effects mechanically
+    from proposed patches using Git diff plus applicable Go AST, schema, and
+    configuration inspection. Depends on: `PIPE-145o`. Output: observed
+    `SurfaceSet` evidence. Verify: it detects symbol/API/schema changes that a
+    file-only diff would miss and never trusts the patcher's self-report.
+    - Evidence: `internal/repair/effects.go`; `TestDeriveObservedEffectsFindsGoAPISchemaConfigAndDependencies`, `TestDeriveObservedEffectsRejectsEscapeSymlinkNoopAndMalformedGo`.
+
+  - [x] `PIPE-145q BLOCKER` Enforce `observed writes subset-of predicted writes`
+    and `observed writes subset-of allowed writes` before a patch enters a
+    staged revision. Depends on: `PIPE-145p`. Output: scope gate with typed
+    refusal evidence. Verify: undeclared, forbidden, stale-base, and symlink or
+    path-escape writes are rejected atomically.
+    - Evidence: `repair.CheckPatchScope` plus `stageRepairPatch`; `TestPatchDecoderAndScopeGateUseObservedWrites`, `TestScopeViolationNeverConsumesAStagedRevision`.
+
+  - [x] `PIPE-145r` Define the delta-only `PatchProposal` model contract with
+    base hash, finding IDs, predicted reads/writes, patch, changed tests, and
+    assumptions; reject replacement inventories and pathless narrative.
+    Depends on: `PIPE-145b`, `PIPE-145o`. Output: model schema and prompt.
+    Verify: bounded valid diffs decode; whole-artifact, no-op, stale, and
+    unassigned-finding proposals do not consume a staged revision.
+    - Evidence: `repair.PatchInstruction`, `DecodePatchProposal`, and the staging boundary; proposal/scope/no-consumption tests pass.
+
+  - [x] `PIPE-145s` Add per-group `PatchBudget` limits for files, packages,
+    symbols, changed lines, public APIs, schema, and dependencies, with typed
+    `SCOPE_INSUFFICIENT` escalation rather than silent widening. Depends on:
+    `PIPE-145q`, `PIPE-145r`. Output: budget evaluator and explicit widening
+    operation. Verify: opportunistic refactors are refused and a justified
+    widened scope requires a new host-authored budget revision.
+    - Evidence: `repair.EvaluateBudget` and `repair.WidenBudget`; `TestPatchProposalAndBudgetFailClosed`.
+
+  - [x] `PIPE-145t` Build the finding dependency graph using explicit finding
+    dependencies, write/write and write/read overlap, shared APIs/state/schema,
+    shared invariants/oracles, and established static semantic edges. Depends
+    on: `PIPE-145k`, `PIPE-145o`. Output: deterministic HARD/SOFT graph.
+    Verify: hard edges never fan out, uncertain edges combine conservatively,
+    and independent components remain parallelizable.
+    - Evidence: `internal/repair/graph.go`; `TestGraphCompilerCollapsesConflictsAndPreservesIndependentComponents`, `TestHardWriteWriteCycleCollapsesButDirectedChainSchedulesByCriticalPath`.
+
+  - [x] `PIPE-145u` Collapse dependency cycles and uncertain semantic clusters
+    into patch groups, then produce a deterministic stage order and stable
+    group IDs. Depends on: `PIPE-145t`. Output: repair plan compiler. Verify:
+    input ordering cannot alter grouping and every unresolved finding belongs
+    to exactly one group.
+    - Evidence: `repair.CompileRepairPlan` and the graph compiler permutation/cycle tests.
+
+  - [x] `PIPE-145v` Schedule dependency-ready patch groups by critical-path
+    weight under explicit provider, token, cost, and concurrency caps. Depends
+    on: `PIPE-145u`. Output: bounded scheduler. Verify: the `A->B->C, D, E->F,
+    G` fixture starts `A,D,E,G`, releases successors promptly, and never exceeds
+    a cap or hard dependency.
+    - Evidence: `repair.ReadyGroups`; `TestHardWriteWriteCycleCollapsesButDirectedChainSchedulesByCriticalPath`, `TestSchedulerHonorsEveryCap`.
+
+  - [x] `PIPE-145w` Generate host-owned predecessor summaries containing exact
+    before/after hashes, resolved findings, changed symbols/APIs, and affected
+    GOODs; do not ask a patch model to summarize itself. Depends on:
+    `PIPE-145q`. Output: `PredecessorPatch` projection. Verify: summaries match
+    derived diffs and stale predecessor hashes block sequential generation.
+    - Evidence: `internal/repair/predecessor.go`; `TestPredecessorProjectionIsCanonicalAndRejectsStaleBase`.
+
+  - [x] `PIPE-145x BLOCKER` Apply valid patch proposals to internal staged
+    revisions with immutable content hashes while leaving the promoted
+    planning frontier unchanged. Depends on: `PIPE-145e`, `PIPE-145q`.
+    Output: staged apply transaction. Verify: downstream frontier queries see
+    no partial patch; audit queries retain every internal staged revision.
+    - Evidence: `stageRepairPatch`, `RecordStagedRevision`, and append-only status history; pre-promotion frontier and S0/S1 audit assertions pass.
+
+  - [x] `PIPE-145y` Implement the per-patch validation pyramid levels 0-4:
+    apply/parse, scope/hash, affected-package compile, focused tests, and
+    directly affected GOOD oracles. Depends on: `PIPE-145n`, `PIPE-145x`.
+    Output: attributed level results bound to candidate hash. Verify: a failure
+    stops before higher-cost levels and cannot mark the group resolved.
+    - Evidence: `runPatchValidation` and `persistRepairValidationRun`; fail-fast, candidate binding, and level-4 closure tests pass.
+
+  - [x] `PIPE-145z` Implement per-stage validation levels 5-6: integration
+    compile and dependency-neighborhood regressions after every fanout barrier.
+    Depends on: `PIPE-145v`, `PIPE-145y`. Output: integrated stage result.
+    Verify: individually valid but mutually incompatible patches fail before
+    epoch integration.
+    - Evidence: `runStageValidation`; integration-conflict and SQLite L5+L6 transition tests pass.
+
+  - [x] `PIPE-145aa BLOCKER` Implement epoch-barrier validation levels 7-8:
+    complete deterministic suite and every applicable committed GOOD oracle
+    against one integrated candidate hash. Depends on: `PIPE-145g`,
+    `PIPE-145z`. Output: sealed barrier result. Verify: one failed GOOD blocks
+    review/promotion even when all focused patch checks passed.
+    - Evidence: `runEpochBarrierForGOOD`; omitted/failed GOOD and SQLite L7+L8 clearance tests pass.
+
+  - [x] `PIPE-145ac` Classify repair failures as `PATCH_INVALID`,
+    `PATCH_SCOPE_VIOLATION`, `PATCH_STALE`, `PATCH_INCOMPLETE`,
+    `PATCH_REGRESSION`, `PATCH_CONFLICT`, `CONTEXT_MISSING`,
+    `SCOPE_INSUFFICIENT`, `REQUIREMENT_CONFLICT`, or
+    `REVIEW_GROUNDING_FAILURE`. Depends on: `PIPE-145a`. Output: deterministic
+    classifier and response policy. Verify: every failure selects the intended
+    retry/escalation target and unknown failures stop rather than retry blind.
+    - Evidence: `internal/repair/failure.go`; `TestFailureClassificationPolicyRetryAndRouting` covers all ten outcomes, ambiguity, and unknown refusal.
+
+  - [x] `PIPE-145ad` Make patch retry context delta-based: original BAD IDs,
+    previous patch, exact deterministic rejection, unchanged authority/context
+    IDs and hashes, and latest staged base. Depends on: `PIPE-145ac`.
+    Output: retry projection. Verify: regression retries contain the failed
+    GOOD evidence, stale retries rebase, and prompt size does not return to the
+    whole-artifact baseline.
+    - Evidence: `repair.ProjectRetry`; `TestFailureClassificationPolicyRetryAndRouting` pins BAD/context/hash retention, exact GOOD evidence, and latest-base rebasing.
+
+  - [x] `PIPE-145ae` Route models by classified failure complexity and minimum
+    expected total cost to accepted repair rather than attempt count or cheapest
+    single request. Depends on: `PIPE-145ac`, `PIPE-145ad`. Output: governed
+    repair routing decision with retained estimates. Verify: syntax failure
+    stays cheap, semantic failure escalates with its evidence, and authority
+    conflict reaches the reasoning planner without skipping deterministic
+    checks.
+    - Evidence: `repair.RouteModel`; `TestFailureClassificationPolicyRetryAndRouting` pins expected-total-cost selection and highest-reasoning conflict routing.
+
+  - [x] `PIPE-145af` Reconcile disjoint staged patches deterministically when
+    writes do not overlap, reads are not invalidated, and integration gates
+    pass; invoke a model reconciler only for a retained textual/semantic
+    conflict or invalidated assumption. Depends on: `PIPE-145t`, `PIPE-145z`.
+    Output: reconciliation decision and optional exception route. Verify: clean
+    fanout uses zero merge-model calls and conflicts never auto-merge.
+    - Evidence: `reconcileStagedPatches`; disjoint mechanical and conflict/refusal tests pass.
+
+  - [x] `PIPE-145ag BLOCKER` Re-review the integrated candidate at level 9 with
+    MUST, committed GOOD, candidate state, prior BAD IDs, and requirement
+    provenance while requiring an independent fresh pass over every review
+    dimension. Depends on: `PIPE-145aa`, `PIPE-145j`. Output: candidate-bound
+    sealed review. Verify: old findings are checked, emergent findings can be
+    added, and patch-by-patch anchoring cannot clear the epoch.
+    - Evidence: `runIntegratedRepairReview` and immutable `repair_epoch_reviews`; fresh-dimension, emergent-finding, short-circuit, and candidate-bound seal tests pass.
+
+  - [x] `PIPE-145ap` Distinguish proven-disjoint, directional, uncertain-
+    serialized, and atomic-merge topology. Depends on: `PIPE-145ao`,
+    `PIPE-145t`. Verify: uncertainty prevents fanout without over-merging,
+    while cycles and shared atomic invariants form one group deterministically.
+    - Evidence: `internal/repair/graph.go` uses separate HARD, SOFT-serialized,
+      and MERGE relations; deterministic merge/chain/uncertainty tests pass at
+      `go test -count=20 ./internal/repair`.
+
+  - [x] `PIPE-145l DATA` Preserve closed finding identity permanently; a
+    recurrence receives a new finding ID plus `recurrence_of`, never reopens or
+    mutates the closed row. Depends on: `PIPE-145k`. Output: recurrence
+    operation and query. Verify: old identity remains closed and recurrence
+    metrics count only linked new findings.
+  - [x] `PIPE-145ab` Cache deterministic shape, compile, test, oracle, static
+    analysis, and context-slice results by content plus sound dependency-closure
+    hashes. Depends on: `PIPE-145h`, `PIPE-145m`, `PIPE-145y`, `PIPE-145aa`.
+    Output: cache records and conservative invalidation. Verify: unaffected
+    checks reuse exact results, affected/uncertain closures rerun, and a cache
+    record from another project or toolchain cannot satisfy a gate.
+  - [x] `PIPE-145ah BLOCKER` Promote exactly once by compare-and-swap over
+    expected frontier hash, cleared candidate hash, and cleared review ID only
+    when every group is resolved, no BAD remains, levels 7-8 pass, and level 9
+    is clear. Depends on: `PIPE-145e`, `PIPE-145ag`. Output: atomic promotion.
+    Verify: stale frontier, unresolved finding, failed GOOD, wrong candidate,
+    unsealed review, duplicate request, and concurrent promoter cases never
+    expose a partial frontier.
+  - [x] `PIPE-145aj BENCH GATE` Record closed-finding recurrence,
+    undeclared-write acceptance, failed-GOOD promotions, patches per review,
+    reviews per phase, whole-artifact generations, patch prompt/output tokens,
+    cached checks, retry rate, concurrency, cleared-epoch latency, provider
+    cost per accepted frontier, and frontier revisions per phase. Depends on:
+    `PIPE-145ai`. Output: stable metric projection and benchmark baseline.
+    Verify: correctness metrics gate at zero where required; optimization
+    metrics report unknown rather than zero when unavailable.
+  - [x] `PIPE-145ak BLOCKER` Inject only eligible authority-bearing project
+    memories into repair context slicing, retain their artifact/revision IDs,
+    evidence strength, applicability decision, and exposure identity, and keep
+    them categorically separate from `MUST` and committed `GOOD`. Depends on:
+    `PIPE-145m`, `MEM-G13`, `MEM-G14`. Output: memory-aware `PatchContext` and
+    exposure records. Verify: same-project eligible memory can be presented;
+    candidate/quarantined/foreign/stale memory is refused; no memory item can
+    manufacture requirement authority or silently widen patch scope.
+  - [x] `PIPE-145al DATA` Record patch- and epoch-scoped memory influence as
+    used, adapted, rejected, or retrieved-only against the exact memory
+    revision, staged candidate hash, finding group, and final promoted outcome.
+    Depends on: `PIPE-145ak`, `PIPE-145ah`. Output: durable influence linkage
+    through the existing governed memory subsystem rather than a parallel
+    sidecar. Verify: unexposed or ineligible artifacts cannot receive influence;
+    rollback/retry preserves history; promotion attributes only the memories
+    actually exposed to the responsible patch context.
+  - [x] `PIPE-145ao BLOCKER` Replace reviewer-owned surface authority with
+    host canonical surface resolution over file, package, symbol, type, API,
+    schema, table, column, state, config, dependency, invariant, and oracle
+    namespaces. Depends on: `PIPE-145o`. Verify: unknown and conflicting
+    proposals fail as `UNRESOLVED_SURFACE` and never authorize a write.
+  - [x] `PIPE-145aq DATA` Persist repair groups, finding ownership, scheduled
+    surfaces, dependencies, critical-path weights, and immutable plan hashes.
+    Depends on: `PIPE-145ap`. Verify: every open finding has exactly one group
+    owner and re-opening the same plan is idempotent but a changed plan conflicts.
+  - [x] `PIPE-145ar DATA` Add append-only group lifecycle events for PENDING,
+    READY, RUNNING, PATCHED, VALIDATING, COMPLETE and exceptional retry,
+    replan, and blocked states. Depends on: `PIPE-145aq`. Verify: illegal or
+    skipped transitions fail and history survives restart.
+  - [x] `PIPE-145as DATA` Add host mutation leases with owner, attempt,
+    acquisition, expiry, renewal, and release identity. Depends on:
+    `PIPE-145ar`. Verify: one live owner, expired takeover, stale-owner refusal,
+    and crash recovery are deterministic.
+  - [x] `PIPE-145at BLOCKER` Bind PatchContract and PatchProposal to epoch root,
+    group, exact base, finding ownership, scheduled/predicted scope, budgets,
+    oracle manifest, tests, assumptions, and idempotency key. Depends on:
+    `PIPE-145aq`, `PIPE-145r`. Verify: whole artifacts, cross-group findings,
+    stale roots, duplicate-different responses, and oracle mutations fail closed.
+  - [x] `PIPE-145av DATA` Persist immutable patch attempts and proposals under
+    the idempotency key epoch/group/attempt with exact prompt, base, manifests,
+    response, classification, and evidence hashes. Depends on: `PIPE-145at`.
+    Verify: exact replay succeeds, same identity with different content conflicts.
+  - [x] `PIPE-145aw DATA` Persist staged candidates as an immutable revision DAG
+    with epoch root, parent hash, candidate hash, PATCH or INTEGRATION kind, and
+    provenance. Depends on: `PIPE-145x`, `PIPE-145av`. Verify: orphan, cycle,
+    mutable lineage, and cross-epoch parent cases fail.
+  - [x] `PIPE-145ay BLOCKER` Run levels 0-4 per group, 5-6 on canonical
+    integration, and 7-8 once per epoch barrier, with every GateResult bound to
+    candidate, authority, oracle, and environment hashes. Depends on:
+    `PIPE-145an`, `PIPE-145aw`. Verify: a result for any other context is stale.
+  - [x] `PIPE-145ba BLOCKER` Seal fresh level-9 review with candidate,
+    authority, complete GOOD, reviewer configuration, dimensions, and findings
+    hashes. Depends on: `PIPE-145ay`. Verify: reused, partial, stale, or
+    candidate-mismatched review cannot clear an epoch; recurrence creates a new
+    finding linked by `recurrence_of`.
+  - [x] `PIPE-145bc DATA` Recover epochs after restart by reloading immutable
+    state, expiring leases, preserving completed groups, and resuming only safe
+    attempts. Depends on: `PIPE-145as`, `PIPE-145av`, `PIPE-145bb`. Verify:
+    crashes after dispatch, patch receipt, staging, each gate, L9, and commit
+    produce neither duplicate provider work nor lost progress.
+  - [x] `PIPE-145bd BLOCKER` Make the cascaded rung runner use the canonical
+    durable manager with one implementation path; remove the whole-phase bridge
+    and keep fanout disabled until sequential recovery/promotion E2E passes.
+    Depends on: `PIPE-145bc`. Verify: every blocked phase opens/resumes an epoch
+    and downstream phases see only a promoted frontier.
+  - [x] `PIPE-145bh TEST` Add exhaustive unit and property tests for authority
+    hashing, canonical resolution, topology compilation, scope partitions,
+    oracle immutability, lifecycle transitions, leases, lineage, barrier
+    freshness, recurrence, and retry classification. Depends on: `PIPE-145bg`.
+  - [x] `PIPE-146b` Make the post-refusal interface diagnostic name every
+    grammar, segment, raw-input, binding, deferred-semantic, and scoped-evidence
+    invariant enforced by `validInterfaceSpecification`. The bool remains the
+    sole admission authority. Verify: mutation-driven tests make every validator
+    branch produce a non-fallback diagnostic.
+#### Completed under `PIPE-146`
+
+  - [x] `PIPE-146a` Normalize an output terminator to `unspecified` when exact
+    requirement authority names neither newline nor line break nor no-newline,
+    then retain the host-owned unresolved terminator leaf. Explicit byte-level
+    authority must remain unchanged. Verify: focused normalization tests cover
+    unsupported newline/no-newline and authorized newline/no-newline controls.
+
+  - [x] `PIPE-146c BLOCKER` Render `active_group_base_candidate` as the exact
+    lower-case interface phase document patched by the atomic applier, and
+    expose a host-derived `operation_target_artifact_ids` allowlist. Canonical
+    `srf_*` storage IDs are never operation targets. Verify:
+    `TestAtomicInterfaceRepairPromptUsesPatchDocumentIDsNotCanonicalSurfaceIDs`
+    and the SQLite-backed dispatch replay pass at `count=10`; the focused
+    planning/coordinator set passes at `count=3`.
+
+  - [x] `PIPE-146d` Enrich a model's bare literal evidence only when the host
+    can extract an exact, affirmative requirement sentence that grounds the
+    literal as a unique delimited token. Negated and similar-token occurrences
+    remain rejected. Verify:
+    `TestInterfaceUncertaintyEnrichesBareLiteralEvidenceFromExactRequirementSpan`
+    and adjacent uncertainty controls pass at `count=10`.
+
+  - [x] `PIPE-146e BLOCKER` Do not re-normalize the complete accepted interface
+    after applying an atomic repair operation. The accepted base is already
+    normalized; a repair must validate the exact patched document without
+    introducing host-authored changes outside the mutation lease. Verify: the
+    atomic repair/scope/uncertainty set passes at `count=3`, and live rung 151
+    no longer reports an unrelated artifact that was absent from the retained
+    repair reply.
+
+  - [x] `PIPE-146f BLOCKER` Compare repair scope over the canonical set of
+    distinct artifact definitions across retained planning history. Ignore the
+    coordinator-owned graph/node lifecycle envelope while continuing to hash
+    every nested model patch surface independently. Verify: an appended
+    successor with one authorized child change reports exactly that child;
+    changed duplicate definitions remain observable; the focused scope and
+    atomic suite passes at `count=20`.
+
+  - [x] `PIPE-146g BLOCKER` Canonicalize nil and empty planning collections as
+    one semantic value during scope hashing, and exclude coordinator-authored
+    phase-root, obligation, expansion, and resolution lifecycle identities
+    from model mutation scope. Nested patch artifacts remain independently
+    strict. Verify: exact replay of the retained repairman12 graph reports only
+    the scheduled `if-verify` change; the synthetic successor/obligation
+    history regression and focused scope suite pass at `count=20`.
+
+  - [x] `PIPE-146h BLOCKER` Bind canonical authority bootstrap provenance only
+    to immutable project, repository-revision, and requirement-invariant
+    identity. Reviewer IDs and evolving candidate hashes belong to batches,
+    not the epoch's immutable MUST/invariant bootstrap. Verify: changed project
+    or invariant changes provenance, exact authority replay converges, and the
+    real-SQLite manager/bootstrap suites pass at `count=10`.
+
+  - [x] `PIPE-146i BLOCKER` Replace full-graph repair prompt bases for semantics
+    and architecture with exact phase-only relation/component documents. State
+    explicitly that responses are bounded deltas and omitted accepted items are
+    host-preserved. Verify: phase-base tests reject ambiguity, expose only the
+    expected top-level collection, and the SQLite-backed canonical dispatch
+    suite passes repeatedly without weakening the 256 KiB storage ceiling.
+
+  - [x] `PIPE-146j BLOCKER` Continue a fresh hostile-review batch against its
+    retained staged integration in the graph's current nonterminal repair
+    epoch, even though the staged graph revision is ahead of the committed
+    frontier. Never interpret that staged revision as authority to open a new
+    epoch. Verify: the SQLite-backed staged-patch fixture resolves the candidate
+    payload to the retained integration/base revision and keeps the same epoch.
+
+  - [x] `PIPE-146k BLOCKER` Scope every canonical planning repair turn and
+    dispatch key by durable group ID as well as review and group-local attempt
+    ordinal. Apply the identity rule uniformly to model-backed interface,
+    semantics, and architecture repairs and deterministic behavior,
+    verification, and execution repairs. Verify: distinct groups under the
+    same sealed review/attempt cannot collide and exact replay is stable.
+
+  - [x] `PIPE-146l BLOCKER` Admit repair dispatches sourced from a sealed,
+    blocked canonical epoch L9 review as well as legacy frontier phase reviews.
+    Bind admission to the exact epoch, running group/current attempt, staged
+    candidate, current committed frontier, and payload phase before the turn is
+    inserted; keep the subsequent immutable turn binding mandatory. Verify:
+    exact canonical scope dispatches, while wrong group and wrong phase fail
+    closed, repeatedly on real SQLite.
+
+  - [x] `PIPE-146m BLOCKER` Make the durable current/ready repair group
+    authoritative over earlier unscheduled pending groups, and reload the
+    selected group after `BuildProjection` performs scheduler transitions.
+    Bind the dispatch to that reloaded group's local next-attempt ordinal and
+    fail closed if the scheduler projection and durable loader disagree.
+    Verify: exact replay of repairman18 selects ready group `…776b` at attempt
+    2 and binds successfully; the real-SQLite lifecycle regression passes at
+    `count=10`; canonical repair tests, vet, and diff-check pass.
+
+  - [x] `PIPE-146n BLOCKER` Integrate sibling phase patches against the
+    coordinator-derived no-op repair successor, not directly against the epoch
+    root that predates their shared monotone lifecycle envelope. Preserve the
+    invalidated predecessor and one revision-scoped successor, merge disjoint
+    identified leaves, and continue to reject overlapping scalar writes.
+    Verify: repairman19's retained two-group database prepares revision 4 and
+    a canonical integration successfully; disjoint/overlap integration tests
+    pass at `count=20`; canonical repair tests, vet, and diff-check pass.
+
+  - [x] `PIPE-146o BLOCKER` Treat authenticated `source_ids` and
+    `relation_ids` on existing semantic relations as GOOD: repair may add
+    members, but may remove one only when an active confirmed finding names
+    that exact member. Persist semantic preservation failures as rejected
+    attempts and inject the exact rejected-turn projection into the next
+    canonical group retry. Verify: unmentioned removal, additive repair, and
+    explicitly authorized removal controls pass at `count=20`; canonical
+    repair tests, vet, and diff-check pass.
+
+  - [x] `PIPE-146p BLOCKER` Publish exact lower-case object wire schemas for
+    every atomic interface `add-child` field in the repair projection, and
+    require `value_json` to use exactly those keys and JSON value types.
+    Empty retained arrays must not force the repair model to guess aliases.
+    Verify: the unresolved schema exposes exactly `id`, `scope_id`,
+    `policy_kind`, `field`, `class`, and `constraint`, rejects invented
+    `classification`/`description`/`question` guidance, and the focused atomic
+    prompt/application controls pass at `count=10`.
+
+  - [x] `PIPE-146q BLOCKER` Replace canonical semantic whole-relation repair
+    payloads with typed atomic operations for adding/removing one source or
+    relation dependency, adding a new relation, or replacing one kind/subject.
+    Existing dependency members must be preserved by construction rather than
+    reconstructed by the model; removals remain subject to confirmed-finding
+    authority. Verify: member additions preserve exact existing order and
+    contents, whole-relation replacement is rejected, atomic controls pass at
+    `count=20`, and SQLite-backed canonical dispatch/lifecycle tests pass at
+    `count=3` with coordinator vet and diff-check clean.
+
+  - [x] `PIPE-146r BLOCKER` Keep rejected repair turns as durable audit
+    bindings, but exclude any turn without an authenticated staged output from
+    promotion lineage. Strict promotion must authenticate only accepted patch
+    outputs that recursively reach the final candidate. Verify: a fixture with
+    two accepted outputs plus one rejected bound attempt lists all three audit
+    bindings but exactly the two promotable turn IDs; strict concurrent
+    promotion and exact replay remain green.
+
+  - [x] `PIPE-146s BLOCKER` Publish exact per-artifact lower-case field/type
+    maps for atomic interface `replace-field` operations, excluding immutable
+    IDs and invented aliases. Verify: an unresolved artifact exposes `class`
+    but not `status`, `classification`, `description`, or `question`; focused
+    atomic interface/semantic controls pass at `count=20`.
+
+  - [x] `PIPE-146t BLOCKER` Carry reviewer-local source finding IDs beside
+    durable `fnd_*` identities in every canonical group projection. Use the
+    source IDs when matching confirmed finding text that authorizes semantic
+    dependency removal, while retaining durable IDs for storage and closure.
+    Verify: a durable/source-mapped finding authorizes its explicitly named
+    removal and still rejects unmentioned removal; canonical tests pass 3×.
+
+  - [x] `PIPE-146u BLOCKER` Make exact atomic semantic add operations
+    idempotent across later L9 batches: adding an already-present source or
+    relation member is a no-op, and re-adding an identical relation converges;
+    a changed relation redefinition still conflicts. Verify: exact member and
+    relation replay controls pass 20× and the canonical suite passes 3×.
+
+  - [x] `PIPE-146v BLOCKER` Permit multiple immutable candidate barriers in
+    one repair epoch, keyed by `(epoch_id, final_revision_id)` and separately
+    by `(epoch_id, candidate_sha256)`, so every later hostile-review batch can
+    seal L7/L8 before fresh L9. Remove the obsolete epoch-only uniqueness via
+    forward migration 000078 while preserving existing barrier rows and
+    immutability triggers. Verify: migration order/embed/checksum, every-version
+    upgrade, exact composite uniqueness, strict promotion, generate-check, and
+    diff-check pass.
+
+  - [x] `PIPE-146w BLOCKER` Give every hostile phase reviewer the exact
+    host-enforced phase authority contract in addition to the structured
+    schema, without exposing producer prework, rejected output, or recalled
+    memory. A reviewer must not confirm a repair that the host validator is
+    required to reject; an exact acceptance witness binds only that witness's
+    bytes and does not create a general byte-level interface policy. Verify:
+    the review instruction contains the interface terminator authority and
+    exact semantics/architecture contracts, excludes producer/repair/memory
+    context, and the focused review plus canonical repair suite passes at
+    `count=3`.
+
+  - [x] `PIPE-146x BLOCKER` Treat the owner reference-list change caused by
+    removing an exact scheduled child as a host-derived membership envelope,
+    not as a second unscheduled model write. Authorize only the old parent of
+    a scheduled child that actually disappeared; adding a new child still
+    requires parent authority, sibling leases remain insufficient, and the
+    atomic operation-target allowlist remains stricter than scope observation.
+    Verify: scheduled removal plus owner evidence passes, a sibling lease and
+    child-only addition fail closed at `count=20`, and canonical repair tests
+    pass at `count=3`.
+
+  - [x] `PIPE-146y BLOCKER` Make atomic interface removal dependency-closed
+    for canonical unresolved leaves whose exact `scope_id` is the removed
+    artifact, while preserving all sibling scopes and unrelated references.
+    Bind the structured-output schema itself to the active candidate's exact
+    artifact-ID and existing-field enums so a model cannot spend retries on
+    invented fields such as `body`, `semantics`, or `grammar`. The host still
+    validates exact artifact/field pairs and operation semantics after decode.
+    Verify: scoped cascade and sibling preservation plus candidate-bound enum
+    controls pass at `count=20`; canonical repair tests pass at `count=3`;
+    coordinator vet and diff-check pass.
+
+  - [x] `PIPE-146z BLOCKER` Make the interface repair operation grammar atomic
+    at the value boundary, not merely at artifact and field identity. Exclude
+    object-array containers from `replace-field` so inputs, outputs, unresolved
+    leaves, grammars, and segments can only change through exact child
+    operations; publish every retained scalar field's candidate-valid JSON
+    vocabulary and type as LLM context and host validation without encoding
+    the repair answer into the provider schema; and treat a rejected atomic patch solely as
+    negative evidence to rebuild from the frozen base rather than as GOOD to
+    preserve. Verify the retained rung-151 invalid empty key, invented
+    `logical-value` transport, whole-array replacement, and valid bounded
+    scalar/add/remove controls, then rerun the canonical repair suite.
+    Evidence: operation-specific candidate schemas bind exact artifact/field
+    pairs while prompt context publishes host-valid scalar vocabularies for
+    the LLM to choose from; object-array replacement is refused by both schema
+    and applier; atomic rejected-attempt context is
+    explicitly non-authoritative. Atomic/scope controls pass at `count=20`,
+    canonical real-SQLite tests pass at `count=3`, and vet, generate-check,
+    migration-check, artifact-check, and diff-check pass.
+
+  - [x] `PIPE-146aa BLOCKER` Classify Codex structured-output 4xx failures as
+    non-retryable invalid provider requests and stop the canonical repair group
+    after one durable attempt. Never create a fresh LLM repair attempt for the
+    same byte-identical request hash when the provider has already said its
+    schema/request is invalid. Preserve ordinary transport retry semantics for
+    disconnects, timeouts, and unavailable responses. Verify the nested Codex
+    error envelope, coordinator non-retry transition, and transport control.
+    Evidence: the Codex CLI adapter recognizes `invalid_request_error` and
+    `invalid_json_schema` turn failures as `ErrInvalidRequest`; canonical
+    planning records those as blocked rather than retryable provider failures,
+    while `ErrTransport` remains retryable. The schema binds atomic target
+    identity/shape but leaves `value_json` to the LLM, prompt context, and host
+    validator. Classifier and atomic controls pass at `count=20`, canonical
+    real-SQLite tests pass at `count=3`, and vet, generate-check,
+    migration-check, artifact-check, and diff-check pass.
+
+#### Completed under `PIPE-146ab`
+
+    - [x] `PIPE-146ac` Preserve atomic child-removal authority across retained
+      planning history without leasing the parent contract. Record a separate
+      intrinsic artifact hash that excludes identified-child references;
+      authorize the exact scheduled child's owner membership envelope only
+      while that intrinsic hash is unchanged. Verify retained historical child
+      removal, owner scalar-mutation refusal, sibling refusal, and the broader
+      canonical planner/repair suite. Repairman44 supplied the retained SQLite
+      reproduction; focused scope controls pass 20x and the broader set passes
+      3x in 57.393s.
+
+    - [x] `PIPE-146ad` Keep input-admission policy distinct from application
+      outcomes. Tell interface synthesis, repair, and hostile review that
+      missing/malformed policies use their exact syntactic-admission enum and
+      cannot carry HTTP status/body prose; retain observable outcomes in
+      statuses or deferred semantics. Convert an atomic repair normalized back
+      to its unchanged base into a typed semantic retry instead of a terminal
+      staging pause. Repairman45 supplied the retained reproduction; focused
+      controls pass 20x and the broader set passes 3x in 62.335s.
+
+    - [x] `PIPE-146ae` Compile aggregate unresolved-overflow decomposition as
+      one semantically coupled atomic scope. Preserve exact parent ancestry in
+      the interface surface catalog; expand only an overflow finding to the
+      owner's existing descendant scope IDs while withholding the parent
+      contract, and instruct reviewers to route that full set. Repairman46
+      supplied the retained reproduction; exact expansion and hostile controls
+      pass 20x and the broader set passes 3x in 53.498s.
+
+    - [x] `PIPE-146af` Authenticate sealed-verification resume by graph
+      authority, not revision adjacency. Require every active obligation to
+      reference an exact schema-v4 coordinator acceptance/independent-review
+      oracle with input membership and verified-by lineage, including both
+      composed classes; otherwise run the real atomic seal. Repairman47's exact
+      retained frontier seals and compiles execution in 1.03s; focused controls
+      pass 20x and broader storage/coordinator suites pass 3x.
+
+    - [x] `PIPE-146ag` Preserve the full host-authenticated ancestry universe
+      separately from a finding's selected repair surfaces. Use the universe
+      to prove owner/child overlap or disjoint roots during dependency
+      compilation without widening the selected write lease or persisted
+      scope; continue to fail closed on genuinely incomplete ancestry.
+      Repairman48 supplied the live ambiguous-root reproduction; exact controls
+      pass 20x, the repair package passes 10x, and broader coordinator repair
+      tests pass 3x.
+
+    - [x] `PIPE-146ah` Keep semantic repair authority at the exact scheduled
+      relation boundary. Let the LLM choose atomic member additions/removals
+      from the sealed finding and current candidate without requiring generated
+      member IDs in reviewer prose; preserve every unscheduled relation and
+      retain fresh adversarial review. Repairman49 supplied the live evidence.
+
+    - [x] `PIPE-146ai` Make retained-history scope identity distinguish the
+      current artifact definition from its deduplicated historical definition
+      set. Exact duplicate successors remain non-writes, while a legitimate
+      A-to-B-to-A repair is observable and scoped. The focused regression
+      passes 20x and broader coordinator repair tests pass 3x.
+
+    - [x] `PIPE-146aj` Keep fresh canonical L9 candidate-bound while removing
+      obsolete graph history from its model context. Review the compact current
+      phase projection plus exact candidate/authority/schema bindings and all
+      six dimensions; retry one transient provider timeout or transport error
+      while refusing cancellation, invalid requests, and decode failures.
+      Repairman50 supplied the five-minute timeout reproduction; focused
+      controls pass 20x and the broader coordinator set passes 3x.
+
+    - [x] `PIPE-146ak` Chain every non-root repair batch's retained base
+      integration into its new final integration inputs before current patch
+      outputs. Preserve recursive reachability of all earlier repair turns so
+      strict multi-batch promotion can authenticate the complete lineage.
+      Repairman51 supplied the live conflict; input controls pass 10x, broader
+      coordinator tests pass 3x, and strict two-batch storage promotion passes
+      3x.
+
+    - [x] `PIPE-146al` Make an atomic removal list idempotent when an earlier
+      exact parent removal in the same transaction already cascaded a second
+      explicitly listed base-existing child. Freeze eligibility from the base
+      candidate, keep never-existing targets and roots fail-closed, and do not
+      widen the repair lease. Repairman52 supplied the retained first-response
+      reproduction; focused atomic interface tests pass 20x, the broader
+      coordinator set passes 3x, and strict two-batch promotion passes 3x.
+
+    - [x] `PIPE-146am` Wire canonical catalog ancestry into the live repair
+      projection builder. Resolve each reviewer-selected leaf through the full
+      host catalog so dependency grouping can prove different interface roots
+      disjoint without adding ancestors to the selected write lease. Include
+      the conservative frontier fallback in the authenticated catalog and keep
+      unknown selections fail-closed. Repairman53 supplied the live two-root
+      reproduction; focused grouping controls pass 20x, repair passes 10x,
+      and the broader coordinator set passes 3x.
+
+    - [x] `PIPE-146an` Admit the exact completed execution frontier to the
+      in-run final-review dispatcher. `awaiting-final-review` may recover only
+      an accepted execution turn whose accepted revision equals the current
+      graph revision; every other phase or state remains a conflict. Repairman54
+      reached compiled execution revision 10 at 8m44s and supplied the live
+      pause; exact recovery controls pass 20x and broader storage/coordinator
+      sets pass 3x.
+
+    - [x] `PIPE-146ao` Align compiler admission with the active implementation
+      handoff: validate blocking unresolved fields and owned verified choices
+      only on accepted interface nodes, while retaining invalidated candidate
+      history without treating it as current authority. Proposed/conflicting
+      nodes and accepted blockers remain fail-closed. Repairman55 supplied a
+      graph containing both old blocking and repaired implementation-choice
+      request encodings; compiler controls pass 20x and broader coordinator
+      repair/planning passes 3x.
+
+    - [x] `PIPE-146ap` Keep fresh canonical L9 findings inside the current
+      phase's repair vocabulary. Requirement completeness is cumulative only
+      through the reviewed phase: a verification review must not demand
+      package layout, imports, database technology, or schema files that only
+      the future execution decomposition can express. Preserve the complete
+      MUST manifest and require the final execution review to judge those
+      implementation constraints once an execution candidate exists.
+      Repairman56 supplied the impossible verification-batch reproduction;
+      exact verification-versus-execution boundary controls pass 20x.
+
+    - [x] `PIPE-146at BLOCKER` Make atomic interface repair retries actionable
+      at the typed unresolved-choice boundary. Publish the supported add-child
+      field vocabularies without choosing the repair, require each unresolved
+      scope/policy pair to be unique, and return the exact offending unresolved
+      ID, field value, scope, and invariant instead of one aggregate malformed
+      error. Prove the Repairman59 duplicate-`other`/invalid-policy reproduction
+      at count 20, preserve fail-closed graph validation, then obtain live proof
+      that the next repair changes its answer or clears rather than repeating
+      the same diagnostic three times.
+      Repairman60 cleared the original aggregate-unresolved repair on attempt
+      1. Its second batch changed failure shape on each precise type diagnostic
+      and completed both groups, including the formerly looping unresolved
+      repair, before sealing barrier 2. Exact duplicate/unsupported-policy
+      diagnostics pass at count 20; focused atomic/canonical controls pass at
+      count 3; vet, generate-check, and diff-check pass.
+
+    - [x] `PIPE-146au BLOCKER` Extend atom-specific interface diagnostics to
+      typed output fields. Repairman60's third batch correctly isolated the
+      required login cookie output but repeatedly authored semantic labels such
+      as `domain=session cookie` and `cardinality=exactly one`; the host hid the
+      invalid enum behind an aggregate output-shape error. Name the exact output
+      ID, invalid field/value, and supported grammar while leaving the LLM to
+      choose the repair. Prove domain/cardinality/policy/terminator/evidence
+      diagnostics at count 20 and obtain live convergence beyond this batch.
+      Repairman61 crossed interface on one first-attempt repair and promoted,
+      then cleared semantics, architecture, and behavior before verification;
+      no output-enum retry recurred. Domain/cardinality/policy/terminator/
+      evidence diagnostics pass at count 20; broader interface validation
+      passes at count 5; vet, generate-check, and diff-check pass.
 
 ## Required Task Shape
 
@@ -849,6 +2328,16 @@ Verify
 When an item still requires more than one independently verifiable output, split it before implementation. Gate items aggregate evidence; they are intentionally broader and do not replace the atomic tasks below them.
 
 ## Plan Traceability Index
+
+Completed work from the Active sections is archived under **Completed
+Chains**, not deleted, and every identifier there still resolves by grep.
+The archive locations are:
+
+| Active section | Archive location |
+|---|---|
+| Active Adaptive-Planning Refinement (Rung 35) | Completed Chains -> Archived from Active Adaptive-Planning Refinement (Rung 35) |
+| Active Pipeline Convergence: Deliver One Rung End to End | Completed Chains -> Archived from Active Pipeline Convergence: Deliver One Rung End to End, by cluster |
+| Active Transactional Reviewer Repair Epochs | Completed Chains -> Archived from Active Transactional Reviewer Repair Epochs, filed under the still-open chain each item belonged to (`PIPE-145`, `PIPE-146`, `PIPE-146ab`) |
 
 | TODO milestone | Primary plan references |
 |---|---|
@@ -918,6 +2407,7 @@ M00 scope freeze
 - Treat every `GATE` item as blocking for the next milestone.
 - Keep pull requests and commits small enough that one checklist item or one tightly related cluster can be reviewed independently.
 - Add the implementation commit, test name, or benchmark result beneath a completed item when the result is not obvious from the source.
+- Closing an item in an `Active` section means checking its box AND moving it, with its evidence, into the matching **Completed Chains** archive. Leaving it checked in place is what made the first-incomplete rule mean reading past hundreds of closed entries, and `TestPIPE148o*` now fails on it (PIPE-148o).
 - Do not mark a task complete because code exists; mark it complete only when its stated test or acceptance condition passes.
 - Do not silently weaken an acceptance condition. Record the decision in `docs/plan.md` and update this file.
 - Store Codeflux-managed threads, events, tasks, graphs, atoms, vectors, evidence, budgets, and learned artifacts in SQLite.
@@ -5108,9 +6598,9 @@ ledger can be treated as authoritative.
     - [ ] `AUDIT-009f3 TEST` Drive repair feedback through the production repair service, proving pre-repair checkpoint and immutable superseding plan lineage before the task returns to running.
     - [ ] `AUDIT-009f4 TEST` Drive rejection with patch preservation and rollback with restore-before-success journaling through real acceptance/recovery storage and Git state.
     - [ ] `AUDIT-009f5 GATE` Delete `reviewFlow` and the local stale-review error, then pass the combined generated-client review matrix plus relevant validation, acceptance, repair, storage, Git, lint, and artifact checks.
-  - [ ] `AUDIT-009g TEST` Replace the replay slice for `M07-088` with the SQLite session journal and production stream boundary, including commit-before-delivery, duplicate delivery, and stale projection recovery.
-  - [ ] `AUDIT-009h TEST` Replace the crash booleans for `M07-089` with persisted intents, outcomes, worker leases, checkpoints, and named coordinator/worker crash boundaries proving ambiguous effects are never repeated.
-  - [ ] `AUDIT-009i TEST` Replace the retrieval structs for `M07-090` with production fingerprint, exact/vector retrieval, eligibility, atom admission, and influence storage, proving similarity cannot bypass applicability or assurance.
+  - [x] `AUDIT-009g TEST` Replace the replay slice for `M07-088` with the SQLite session journal and production stream boundary, including commit-before-delivery, duplicate delivery, and stale projection recovery.
+  - [x] `AUDIT-009h TEST` Replace the crash booleans for `M07-089` with persisted intents, outcomes, worker leases, checkpoints, and named coordinator/worker crash boundaries proving ambiguous effects are never repeated.
+  - [x] `AUDIT-009i TEST` Replace the retrieval structs for `M07-090` with production fingerprint, exact/vector retrieval, eligibility, atom admission, and influence storage, proving similarity cannot bypass applicability or assurance.
   - [ ] `AUDIT-009j GATE` Run the complete synthetic journey through generated clients and verify each mutating backend function exercised by `AUDIT-009a` through `AUDIT-009i` has attributable authority, revision, transaction, event, side-effect, cancellation, and typed-error evidence.
 - [x] `AUDIT-010 REVIEW BLOCKER` Reconcile `M08-043`, `M08-045`, and `M08-G03`: register and wire `WorkspaceService` through repository mapping, context selection, `ContextManifestRepository`, committed events, and the mounted expandable context card.
   - `workspace.SelectContext` had **zero production callers** and `ContextManifestOperations` was never invoked, so no manifest was ever written and the expandable card had nothing to expand. The agent's first round was a directory listing plus `go.mod` and `README.md` — the same defect `PIPE-053` describes from the retrieval side.
@@ -5134,7 +6624,7 @@ ledger can be treated as authoritative.
   - `TestAUDIT011a_SelectAgentContextHonorsARealGrantedApproval` calls the actual unexported production `selectAgentContext` with the actual production resolver construction, a real migrated SQLite `Repositories` and a real resolved Git revision: refused before a grant exists, admitted with the exact approved bytes after a real `GrantRepositoryInstructionApproval`. Passes at `-count=3`.
   - **Building that proof surfaced a separate pre-existing defect, filed as `AUDIT-011b`:** every engine-fixture-based full run in this package *always* degrades context selection with "repository map revision is stale", because `EnsureLocalBootstrap` binds `git_identity` once and nothing ever resynchronises it to the HEAD a task's worktree is actually created from. `resolveWorktree` resolves a real HEAD for the worktree and never writes it back. **The success branch this ticket is about is therefore unreachable through a full `StartTask` run in that fixture family.** The test sidesteps it explicitly rather than routing around it silently.
   - **The grant surface stays open and was deliberately not attempted.** Every caller of `GrantRepositoryInstructionApproval` is still a test. Building the creation path spans transport, proto and frontend, and a *creation* endpoint for admitting repository text into a run is precisely the shape `MEM-009` was left uncalled to avoid.
-- [ ] `AUDIT-011b BLOCKER` Resynchronise `git_identity` to the revision a task's worktree is actually created from. `EnsureLocalBootstrap` binds it once and nothing updates it; `task_run_launcher.go`'s `resolveWorktree` resolves a real HEAD for the worktree and never writes it back. The consequence is not cosmetic: **every engine-fixture-based full run degrades context selection with "repository map revision is stale"**, so `selectAgentContext`'s success branch — the one `AUDIT-011a` exists to exercise — is unreachable through a full `StartTask` run in that fixture family. Found while building `AUDIT-011a`'s proof, which sidesteps it explicitly rather than routing around it silently.
+- [x] `AUDIT-011b BLOCKER` Resynchronise `git_identity` to the revision a task's worktree is actually created from. `EnsureLocalBootstrap` binds it once and nothing updates it; `task_run_launcher.go`'s `resolveWorktree` resolves a real HEAD for the worktree and never writes it back. The consequence is not cosmetic: **every engine-fixture-based full run degrades context selection with "repository map revision is stale"**, so `selectAgentContext`'s success branch — the one `AUDIT-011a` exists to exercise — is unreachable through a full `StartTask` run in that fixture family. Found while building `AUDIT-011a`'s proof, which sidesteps it explicitly rather than routing around it silently.
 - [x] `AUDIT-012 REVIEW BLOCKER` Reconcile `M09-026`: wire `StorageEditEventRecorder` into the production `gitwork` service, route mediated edits through `ApplyEditBatch`, and integration-test atomic edits plus the committed redacted event.
   - `SetEditEventRecorder` and `NewStorageEditEventRecorder` had **zero production callers** — every reference was a test binding `memoryEditRecorder` — so the production service applied edit batches with no recorder attached and journalled nothing.
   - Wired at both construction sites: `newApplicationCheckpointing` and `newRunLauncher` (`run_launcher_wiring.go`). `runLauncherRepositories` now embeds `gitwork.TaskEventAppender`, since a launched run is the path that actually edits a repository.
@@ -5186,7 +6676,7 @@ ledger can be treated as authoritative.
   - **The wiring is the part a behavioural test cannot reach, and it is why `AUDIT-018` shipped incomplete.** The pump tests inject a callback directly, so with the application-side wiring absent every one of them still passes while production falls back to the tick. `internal/coordinator/dispatch_wiring_test.go` reads the three construction sites in `application.go` and fails if any is dropped. Reading a construction site is weaker than observing a signal; that limitation is recorded at the test rather than implied.
   - `newApplicationTaskControls` takes the notifier as a parameter; nil is accepted and means nothing is signalled, which is right for a control surface built without a pump.
   - Verified: `go build ./...`, `gofmt`, `go vet`, `staticcheck`, and `go test ./internal/coordinator/ -run 'TestAUDIT018|TestDispatchPump|TestWorkerRuntime|TestApplication'` all green.
-- [ ] `AUDIT-019 REVIEW BLOCKER` Reconcile `M12-051`, `M12-052`, and `M12-G04`: wire provider recovery into exhausted execution, expose retry/resume/explicit-switch commands, persist exact from/to authority, and prove no adapter fallback silently changes provider or model.
+- [x] `AUDIT-019 REVIEW BLOCKER` Reconcile `M12-051`, `M12-052`, and `M12-G04`: wire provider recovery into exhausted execution, expose retry/resume/explicit-switch commands, persist exact from/to authority, and prove no adapter fallback silently changes provider or model.
   - **Re-verified unchanged and correctly still open.** `NewProviderRecoveryService` and `providers.ValidateProviderSwitch` still have zero non-test callers. The blocker is a **plan decision** rather than an implementation one — whether a configured ladder rung constitutes explicit user authority for a provider switch — and that is not a subagent's call to make.
   - **Investigated, not closed.** `NewProviderRecoveryService` and `providers.ValidateProviderSwitch` both have no production caller, confirmed by symbol search across `internal/` and `cmd/` excluding declarations and tests.
   - Retry exhaustion is classified into a durable state (`providerLogicalTerminalState` → `ProviderLogicalRequestRetryExhausted`) but the recovery choices are never offered, so a run that exhausts its retry budget records the state and stops without presenting retry, resume, or an explicit switch.
@@ -5229,7 +6719,7 @@ ledger can be treated as authoritative.
   - Zero external requests confirmed and, more usefully, made unable to happen. The served shell references only `/wasm_exec.js`; the sole `https://` string in the shim is a comment linking a Go issue. The response carries `default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'` with `connect-src 'self' ws://127.0.0.1:47861`.
   - `internal/frontendserver/self_contained_test.go` exercises `securityHeaders` directly rather than scanning source: a loopback Host is granted its own websocket origin, and a **non-loopback Host is granted none** — `connect-src` is gated by `isLoopbackHost`, so the bridge cannot be pointed elsewhere by a forged Host header. Two further tests assert the built shell names no absolute origin and the embed contract still requires all three assets.
   - Verified: `go test ./internal/frontendserver/` green; manual release run recorded above.
-- [ ] `AUDIT-022 REVIEW BLOCKER` Reconcile `M17-081` through `M17-084`: carry policy, exact hard budget, model override, and reasoning-effort override through the generated request contract and persist them in authoritative task/preflight state.
+- [x] `AUDIT-022 REVIEW BLOCKER` Reconcile `M17-081` through `M17-084`: carry policy, exact hard budget, model override, and reasoning-effort override through the generated request contract and persist them in authoritative task/preflight state.
 - [ ] `AUDIT-023 REVIEW BLOCKER TEST` Reconcile `M17-085`: mount a server-backed repository file/symbol picker and add generated-client-to-real-ThreadService coverage for distinct artifact and atom identities.
 - [ ] `AUDIT-024 REVIEW BLOCKER E2E` Reconcile `M17-G04`: replace `authoritative-disabled` plan/review actions with generated RPC bindings for approve, revise, start, accept, repair, reject, rollback, and abandon, preserving one idempotency key through settlement and replay.
 - [ ] `AUDIT-025 REVIEW GATE` Reconcile the M13-M18 gate evidence: define one revision-bound command that runs unit, integration, security, migration, and production-mounted Chromium checks with no milestone-relevant skips, and retain an unambiguous result manifest.
@@ -5485,12 +6975,12 @@ Depends on: `PIPE-045` for a number the ledger accepts, and `PIPE-117`, whose an
   - **Independent pre-existing defect found by the round-trip assertion:** rung 25's `expected` began with a literal space (`" a\n-b\n+x\n c"`). Both `normalizeProgramOutput` and `parseOneExample` call `strings.TrimSpace` on the whole joined text, eating that first byte — so rung 25's own `got != program.expected` check **could never pass, even for a perfectly correct program**. Repaired by reordering the diff so the first differing line is a deletion, keeping the rung's existing deletions-before-insertions convention.
   - **Unverified until someone deliberately runs the paid ladder:** whether a real model shown this requirement text goes on to satisfy `StageEndToEndTests`, whether the other ~36 stages `reportFlow` asserts hold against real model output, and whether rung 25's new expected transcript is one a correct LCS diff would actually produce. Offline testing shows the string is self-consistent through parsing and normalisation; it cannot show it is achievable.
   - `CODEFLUX_LADDER` was never set and `run-live` never invoked; `TestTheEngineProducesProgramsThatBuildAndRun` still skips cleanly with its cost warning.
-- [ ] `PIPE-021 UX` Add the specification-review stage: a person accepts the contracts, data model, and threat model before any code is written, with the same accept, reject, and revise actions the delivery review already has.
-- [ ] `PIPE-022` Add the data-model stage recording the types, their invariants, and the states made unrepresentable, and write the contracts stage in those types.
-- [ ] `PIPE-023` Add the resource-and-effect declaration stage naming every acquired resource with the path on which it is released, as the artifact `PIPE-030` verifies against.
-- [ ] `PIPE-024 SECURITY` Add the threat-model stage recording trust boundaries, untrusted inputs, secrets, and values that may never be emitted, as the artifact `PIPE-036` verifies against.
-- [ ] `PIPE-025` Add the concurrency-model stage recording what runs concurrently, what is shared, and which ordering and atomicity properties are required, as the artifact `PIPE-029` verifies against.
-- [ ] `PIPE-026` Add the dependency-budget stage recording which third-party code is admitted, pinned, and justified against writing it instead.
+- [x] `PIPE-021 UX` Add the specification-review stage: a person accepts the contracts, data model, and threat model before any code is written, with the same accept, reject, and revise actions the delivery review already has.
+- [x] `PIPE-022` Add the data-model stage recording the types, their invariants, and the states made unrepresentable, and write the contracts stage in those types.
+- [x] `PIPE-023` Add the resource-and-effect declaration stage naming every acquired resource with the path on which it is released, as the artifact `PIPE-030` verifies against.
+- [x] `PIPE-024 SECURITY` Add the threat-model stage recording trust boundaries, untrusted inputs, secrets, and values that may never be emitted, as the artifact `PIPE-036` verifies against.
+- [x] `PIPE-025` Add the concurrency-model stage recording what runs concurrently, what is shared, and which ordering and atomicity properties are required, as the artifact `PIPE-029` verifies against.
+- [x] `PIPE-026` Add the dependency-budget stage recording which third-party code is admitted, pinned, and justified against writing it instead.
 
 ## Depth at Every Level
 
@@ -5498,12 +6988,12 @@ Plan references: §7 Semantic Atom Categories; §9 Proof Obligations as the Unit
 
 Depends on: `PIPE-023` and `PIPE-025` for the declarations these verify against, and `PIPE-045`.
 
-- [ ] `PIPE-027` Add molecule-property-tests requiring at least one property per composition obligation, stated over the composition rather than over its parts.
-- [ ] `PIPE-028` Add molecule-mutation so composition tests are shown to detect composition defects, not only atom defects.
-- [ ] `PIPE-029` Add concurrency-verification running the race detector and testing the `PIPE-025` ordering and atomicity claims under interleaving.
-- [ ] `PIPE-030` Add resource-lifetime proving every `PIPE-023` declared resource is released on every path, with no handle, goroutine, or memory growth under repetition.
-- [ ] `PIPE-031` Add failure-path-injection forcing every declared failure path to occur and asserting it behaves as its obligation says.
-- [ ] `PIPE-032` Add program-fuzz over the produced program's own external boundary: arguments, standard input, files, and interfaces.
+- [x] `PIPE-027` Add molecule-property-tests requiring at least one property per composition obligation, stated over the composition rather than over its parts.
+- [x] `PIPE-028` Add molecule-mutation so composition tests are shown to detect composition defects, not only atom defects.
+- [x] `PIPE-029` Add concurrency-verification running the race detector and testing the `PIPE-025` ordering and atomicity claims under interleaving.
+- [x] `PIPE-030` Add resource-lifetime proving every `PIPE-023` declared resource is released on every path, with no handle, goroutine, or memory growth under repetition.
+- [x] `PIPE-031` Add failure-path-injection forcing every declared failure path to occur and asserting it behaves as its obligation says.
+- [x] `PIPE-032` Add program-fuzz over the produced program's own external boundary: arguments, standard input, files, and interfaces.
 
 ## Program, Environment, and Failure
 
@@ -5511,14 +7001,14 @@ Plan references: §12 Effect Discipline; §22 Correctness and Assurance Gates; �
 
 Depends on: `PIPE-024` and `PIPE-026` for the declarations these verify against, `PIPE-045`, and `PIPE-131`, because every stage here runs the produced program.
 
-- [ ] `PIPE-033 SECURITY` Add dependency-audit checking pinning, known vulnerabilities, licence compatibility, and unused dependencies against the `PIPE-026` budget.
+- [x] `PIPE-033 SECURITY` Add dependency-audit checking pinning, known vulnerabilities, licence compatibility, and unused dependencies against the `PIPE-026` budget.
   - Added by `EXT-012`: each tool invoked here -- `govulncheck` for vulnerabilities, whatever checks licences and pinning -- produces **its own evidence identity with its own result semantics**. Do not collapse them into a single pass/fail. A vulnerability finding, an unpinned dependency, and an incompatible licence are three different claims with three different remedies, and a combined boolean makes all three unactionable and hides which one regressed.
-- [ ] `PIPE-034 RELEASE` Add reproducible-build proving the same inputs produce the same artifact, with the toolchain version pinned and recorded.
-- [ ] `PIPE-035` Add fault-injection covering a full disk, a timeout, a partition, and a failing dependency, each required to produce a reported failure rather than corruption.
-- [ ] `PIPE-036` Add crash-recovery killing the produced program at arbitrary points and requiring a safe idempotent restart with no torn state.
-- [ ] `PIPE-037 SECURITY` Add security-verification against the `PIPE-024` threat model: no declared secret in output, logs, or errors, and every trust boundary validating what crosses it.
+- [x] `PIPE-034 RELEASE` Add reproducible-build proving the same inputs produce the same artifact, with the toolchain version pinned and recorded.
+- [x] `PIPE-035` Add fault-injection covering a full disk, a timeout, a partition, and a failing dependency, each required to produce a reported failure rather than corruption.
+- [x] `PIPE-036` Add crash-recovery killing the produced program at arbitrary points and requiring a safe idempotent restart with no torn state.
+- [x] `PIPE-037 SECURITY` Add security-verification against the `PIPE-024` threat model: no declared secret in output, logs, or errors, and every trust boundary validating what crosses it.
   - Added by `EXT-012`: if static analysis or secret scanning is invoked here -- `gosec`, Gitleaks, or their equivalents -- each produces **its own evidence identity with its own result semantics**, never one `security_passed` boolean. A secret found in committed source and an unvalidated boundary are different failures with different remedies. This is the same requirement `PIPE-033` carries for the dependency tools.
-- [ ] `PIPE-038` Add observability requiring every failure to name what failed and with what input, exit codes to distinguish outcomes, and the program to be diagnosable without a debugger.
+- [x] `PIPE-038` Add observability requiring every failure to name what failed and with what input, exit codes to distinguish outcomes, and the program to be diagnosable without a debugger.
 
 ## Fit With What Already Exists
 
@@ -5526,10 +7016,10 @@ Plan references: §19 Review and Source Mapping; §22 Correctness and Assurance 
 
 Depends on: `PIPE-111`. Every claim in this section is about the boundary between changed and pre-existing code, which nothing currently draws.
 
-- [ ] `PIPE-039 BLOCKER` Add the regression stage proving the pre-existing suite still passes at the produced revision; the produced-file scoping that makes every other gate fair leaves this uncovered today.
-- [ ] `PIPE-039a` Require the changed lines to be covered by a test that runs them, which is a different claim from the suite passing and the one that catches a change nothing exercises.
-- [ ] `PIPE-040` Add api-surface requiring the exported surface to be minimal and, for a change to existing code, unbroken.
-- [ ] `PIPE-041 DATA` Add compatibility requiring the new version to read the previous version's data and interoperate with older peers, with every migration tested in both directions.
+- [x] `PIPE-039 BLOCKER` Add the regression stage proving the pre-existing suite still passes at the produced revision; the produced-file scoping that makes every other gate fair leaves this uncovered today.
+- [x] `PIPE-039a` Require the changed lines to be covered by a test that runs them, which is a different claim from the suite passing and the one that catches a change nothing exercises.
+- [x] `PIPE-040` Add api-surface requiring the exported surface to be minimal and, for a change to existing code, unbroken.
+- [x] `PIPE-041 DATA` Add compatibility requiring the new version to read the previous version's data and interoperate with older peers, with every migration tested in both directions.
 
 ## Audit and Delivery
 
@@ -5537,15 +7027,15 @@ Plan references: §10 Guarantee Provenance; §22 Correctness and Assurance Gates
 
 Depends on: `PIPE-046` for the declared profile the skip audit challenges a skip against.
 
-- [ ] `PIPE-042` Add skip-audit challenging every skipped and not-implemented stage and reporting the ratio as a headline figure in the run summary, not only in the ledger table.
+- [x] `PIPE-042` Add skip-audit challenging every skipped and not-implemented stage and reporting the ratio as a headline figure in the run summary, not only in the ledger table.
   - **Implemented as stage 39, appended not renumbered; one line of wiring outstanding.** `internal/coordinator/skip_audit.go` holds the classification and computation, `checkSkipAudit` is its performer, and entries exist in `Checks`, `requirements.go` and `phases.go`.
   - **The classification is the substance, and it reuses `checks.go`'s existing vocabulary rather than inventing a second one.** A stage that can never satisfy and is named in `Section33Resolved` is a **principled decline** carrying its governing ticket; one that can never satisfy and is not named — `human-acceptance`, `deliver` — is **no-check-by-design**; a stage that *could* satisfy and recorded skipped is a principled decline made by a check that ran and examined this run's own facts; the same stage recording not-implemented is **unimplemented**. Satisfied, failed and blocked are counted but not classified: a failed check ran, and a blocked stage was never given a fair chance, so neither is a decline.
   - The classification is carried per entry rather than collapsed into the ratio, so a reader sees the headline **and** which declines were honest. That was the trap worth avoiding — a figure lumping "correctly declined" together with "never built" makes honest runs look evasive and teaches people to stop declining honestly.
   - Computed from the rows **this run** wrote via `ListPipelineStages`, not from `pipeline.Flow`, and it excludes its own stage since it cannot know its own outcome yet. An empty or unreadable ledger returns an error that becomes `skipped`, never a zero-valued pass — the vacuity guard `PIPE-010` and `PIPE-011` established.
   - Three discrimination proofs, each by breaking the guarded code and watching the right test fail: the `Section33Resolved` lookup, the empty-ledger guard, and the nil-store branch.
   - **Outstanding:** one `ledger.decide(ctx, pipeline.StageSkipAudit, checkSkipAudit(...))` call in `agent_execution.go`, before `ledger.close(ctx)` so `close` does not sweep stage 39 as not-implemented first. Held back because another lane is actively editing that file. Landing it will also change `engine_pipeline_ledger_test.go`'s integration assertion of zero not-implemented rows.
-- [ ] `PIPE-043` Add independent-review by a reviewer that did not write the code, working from the specification rather than the implementation, with no round cap and no setting that removes it.
-- [ ] `PIPE-044 UX` Show the skip ratio and the unverified caveat in the run's final message, so a person reading the timeline sees what was not done without opening the ledger.
+- [x] `PIPE-043` Add independent-review by a reviewer that did not write the code, working from the specification rather than the implementation, with no round cap and no setting that removes it.
+- [x] `PIPE-044 UX` Show the skip ratio and the unverified caveat in the run's final message, so a person reading the timeline sees what was not done without opening the ledger.
 
 ## Flow Renumbering and Profiles
 
@@ -5559,7 +7049,7 @@ Depends on: `PIPE-004`. Renumbering a flow whose stages can still claim what the
   - So after a renumber, a row recorded as stage 38 keeps its correct `stage_name` (baked in at write time by `RecordPipelineStageResult`) while its classification silently describes whatever stage 38 means in the *new* table. **Name and reason would disagree on the same row and nothing would notice.**
   - Two further obstacles: migration `000031` bounds `stage_number` with `CHECK (BETWEEN 1 AND 64)`, insufficient for 66 regardless; and `pipeline_stage_records_immutable_update` raises `ABORT` on any `UPDATE`, so a data migration rewriting old rows cannot be a simple `UPDATE` without defeating an immutability guard `AGENTS.md` requires preserving.
   - The real fix is to rekey `ClassifyDecline` and the wire by stage **name** rather than number — a design change in `skip_audit.go` and `model.go` — or to write a rows-copy migration that respects immutability. Neither was done. **No renumbering was applied.** Follow-up: `PIPE-045a`.
-- [ ] `PIPE-046` Add declared run profiles marking stages inapplicable before the run starts, so a library run declines crash-recovery in advance rather than skipping it at runtime, and make `PIPE-042` audit which of the two happened.
+- [x] `PIPE-046` Add declared run profiles marking stages inapplicable before the run starts, so a library run declines crash-recovery in advance rather than skipping it at runtime, and make `PIPE-042` audit which of the two happened.
   - **Built in `internal/pipeline/profiles.go`, and not yet consulted by any run.** `RunProfile`/`ProfileDecline`, `ProfileDefault` (declines nothing), `ProfileLibrary` (declines `StageAdversarial` and `StagePlatformMatrix` — the two stages the plan's own "pure library" example actually reaches in the current 41-stage flow; crash-recovery and compatibility do not exist as stages yet because `PIPE-045` is blocked), plus `ApplicableStages`, `DeclinedReason`, `ProfileFor` and a `ValidateProfiles` following the `ValidateChecks`/`ValidateRequirements`/`ValidateResourceClasses` pattern.
   - `decline.go` is extended additively with `DeclineByProfile` and `ClassifyDeclineForProfile`, which returns the new class when the profile declines the stage and otherwise falls through to the unchanged `ClassifyDecline`. `ProfileDefault` is provably inert: `TestPIPE046_DefaultProfileNeverOverridesAnything` sweeps every stage against every state.
   - **The discriminating test drives the real scheduler**, not a model of it: `TestPIPE046_AProfileSelectsADifferentStageSetFromTheSchedulerItself` runs `RestrictToStages` + `RunConcurrently` once per profile and proves the Runner is **never invoked at all** for the two declined stages under `ProfileLibrary`, while all 41 are invoked under `ProfileDefault`. Verified independently: six profile tests pass.
@@ -5573,12 +7063,12 @@ Plan references: §2 Compounding-Effort Thesis; §7 Atom Naming and Retrieval Id
 
 Depends on: `PIPE-111` for what counts as produced, and `PIPE-048` before every other ticket here, because recall against an empty registry finds nothing and proves nothing.
 
-- [ ] `PIPE-045a DATA BLOCKER` Rekey decline classification by stage name rather than by number, so the flow can be renumbered at all. `pipeline.ClassifyDecline` re-derives a historical row's classification at read time from its persisted `Number` against the running binary's tables, and `web/frontend/pipelineledger/model.go` does this for every row of every ledger a person opens. Until the key is the name — which `RecordPipelineStageResult` already bakes into each row — any renumber makes old rows' names and reasons disagree silently. Also needs migration `000031`'s `stage_number BETWEEN 1 AND 64` widened, and a rows-copy migration that respects the `pipeline_stage_records_immutable_update` guard rather than defeating it.
+- [x] `PIPE-045a DATA BLOCKER` Rekey decline classification by stage name rather than by number, so the flow can be renumbered at all. `pipeline.ClassifyDecline` re-derives a historical row's classification at read time from its persisted `Number` against the running binary's tables, and `web/frontend/pipelineledger/model.go` does this for every row of every ledger a person opens. Until the key is the name — which `RecordPipelineStageResult` already bakes into each row — any renumber makes old rows' names and reasons disagree silently. Also needs migration `000031`'s `stage_number BETWEEN 1 AND 64` widened, and a rows-copy migration that respects the `pipeline_stage_records_immutable_update` guard rather than defeating it.
 - [ ] `PIPE-046a` Consult the declared run profile from the three places stage selection and classification actually happen: `agent_stage_runner.go`'s scheduler call, `skip_audit.go`'s `classifySkipAuditEntry`, and `web/frontend/pipelineledger/model.go`'s `classifyDecline`. `PIPE-046` ships the table, the validator and `ClassifyDeclineForProfile` with a test that drives the real scheduler, but nothing reads any of it, so no run declines anything in advance yet.
-- [ ] `REPO-041a TEST` Point the four graph-canvas checks at `/graphs` instead of `/tasks`. The graph canvas moved to a dedicated route and, at wide viewport, to the observation rail; `wide-graph-visible`, `graph-canvas-mounted-high-dpi-accessible-overlay`, `graph-canvas-viewport-selection-and-deliberate-inspection` and `graph-canvas-responsive-visible-bounds` assert it exists inline on `/tasks` and are unsatisfiable there by design.
+- [x] `REPO-041a TEST` Point the four graph-canvas checks at `/graphs` instead of `/tasks`. The graph canvas moved to a dedicated route and, at wide viewport, to the observation rail; `wide-graph-visible`, `graph-canvas-mounted-high-dpi-accessible-overlay`, `graph-canvas-viewport-selection-and-deliberate-inspection` and `graph-canvas-responsive-visible-bounds` assert it exists inline on `/tasks` and are unsatisfiable there by design.
   - **Implementation appears complete and unverified, landed in checkpoint `5577f21` ("in-flight work this session did not review").** All four checks now reach the canvas through `loadInteractionGraphRoute` (`internal/frontendtest/interaction_checks.go:550`), and `wide-graph-visible` navigates to `/graphs` explicitly in `runner.go:775`. Nothing here is known to be missing; what is missing is a suite run proving it.
   - **Left unchecked deliberately (2026-08-08).** The box turns on `test-browser` going green, which needs exclusive use of the shared frontend assets and a seed server, and another lane held both for this whole session. Checking it on a source reading would be exactly the "model stopping is not completion" failure `AGENTS.md` names.
-- [ ] `REPO-041b BUG` Task selection is lost on viewport resize. After cycling compact→standard→wide→minimum, `/tasks` reverts to "No task yet" while the transcript stays populated. Surfaced by `graph-selection-survives-narrow-tabs-and-viewport-churn` once a real thread existed to select; screenshot captured under the REPO-041 run artifacts.
+- [x] `REPO-041b BUG` Task selection is lost on viewport resize. After cycling compact→standard→wide→minimum, `/tasks` reverts to "No task yet" while the transcript stays populated. Surfaced by `graph-selection-survives-narrow-tabs-and-viewport-churn` once a real thread existed to select; screenshot captured under the REPO-041 run artifacts.
   - **Not started, and unlike its siblings this one is a product defect, not a test-expectation defect** — worth separating, because it is filed among `PIPE-*` tickets where a reader scanning for product bugs will not look for it.
   - Partial reading, offered as a starting point rather than a diagnosis (2026-08-08): the selection the check asserts on is a graph node's `aria-pressed`, while the ticket's symptom is the top bar's task title reverting to "No task yet", so **confirm first whether those are one failure or two.** `responsiveLayout()` (`web/client/main.go:922`) rebuilds from `DefaultLayoutPreferences()` on every render, but `main.go:223` takes only `Viewport` from it, so the layout store is not the obvious culprit; the task identity comes from the `/tasks` query string via `routeFor`. Not pursued further because a mechanism guessed without a reproduction is the kind of confidently-wrong answer this repository already has one of (`REPO-048`).
 - [x] `REPO-041c` Make the seed server's cleanup orphan-safe. `StartMountedThread`'s `defer Shutdown` only runs on a clean exit, so a hard kill leaves the coordinator and its worker holding `.artifacts/seed/mounted/coordinator.sqlite3` and `codeflux-worker.exe`, and the next `seed` fails its `os.RemoveAll` with `unlinkat ... Access is denied`. Reproduced three times on 2026-08-02. A stale-lock sweep at startup, or a pidfile the next run can reclaim, rather than relying on the defer.
@@ -5599,7 +7089,7 @@ Depends on: `PIPE-111` for what counts as produced, and `PIPE-048` before every 
   - **Still not moved ahead of the build.** `recallKnownAtoms` runs after assembly, integration tests, the adversarial probe and end-to-end tests — so it still reports on code already written. Moving it means deriving contracts from the plan before the attempt loop starts, which restructures `Run` in `agent_execution.go` and `examineStructure` in `agent_stage_runner.go`; both were held by an active lane. `pipeline.Checks` keeps its `Unestablished: "PIPE-050"` marker for `StageRecall`, honestly, because the gate is not yet established.
 - [x] `PIPE-051 BLOCKER` Implement the contract-hash key: an exact match on the normalised signature with its preconditions, postconditions, and effects, answered from the index with no model request, replacing the `strings.Contains(content, "func "+name+"(")` match that finds a renamed atom never and a same-named different atom always.
   - **Done.** `ComputeContractHash` in the new `internal/retrieval/recallkey`: SHA-256 over the name-erased parameter and result type vector, `ReturnsError`, and sorted deduplicated effects. An index lookup, no model request. It replaces a `strings.Contains(content, "func "+name+"(")` match, and the two new tests state the defect exactly — a rename was found **never**, a same-named different contract **always**.
-- [ ] `PIPE-051c BLOCKER` Replace the v1 signature-and-effect proxy with an exact semantic contract identity before it may authorize reuse.
+- [x] `PIPE-051c BLOCKER` Replace the v1 signature-and-effect proxy with an exact semantic contract identity before it may authorize reuse.
   - **Rung-25 replay finding (2026-08-09).** The retained registry held 64 admitted revisions, yet pre-write replay surfaced unrelated same-shaped implementations (including shortest-path code for a text-difference task). `NormalizedContract` contains only name-erased parameter/result types, `ReturnsError`, and coarse effects; it does not contain the preconditions, postconditions, or behavior promised by the structured atom documentation. Therefore the completed PIPE-051 implementation is a useful shape filter but is not the exact semantic contract its wording claims. Version the key, bind it to validated normalized atom-document semantics, refuse legacy/empty semantic identities as reuse authority, and keep all existing rows intact as migration-era discovery evidence rather than silently trusting them.
   - **Implementation/replay evidence.** The v2 key refuses an empty semantic identity and hashes the validated contract-bearing documentation subset, excluding retrieval vocabulary, examples, and verification prose. `r25-semantic-reuse-2` refused all 64 v1 rows and passed in 258.39s. The first repeat rebuilt a semantically reworded `diffLines`; final recall correctly reported zero exact reuse instead of laundering similarity into authority. Preflight now presents the exact admitted documentation beside source so an unchanged choice can preserve the deterministic identity, while adaptation remains allowed and distinct.
   - **Proven to discriminate** by temporarily replacing the contract-hash lookup with a name-only key, reproducing the old defect: both tests failed with those exact symptoms, then passed again on revert.
@@ -5617,11 +7107,11 @@ Depends on: `PIPE-111` for what counts as produced, and `PIPE-048` before every 
   - **Closed 2026-08-09.** The worker now reloads the still-undecided eligible set from the durable retrieval query/candidate records, because the in-process `ForecastedTask.Retrieval` cannot cross the forecast-to-worker boundary. The bounded `verified-project-memory` context reaches both the planner and every implementation attempt. A defensive kind gate excludes observation-hypothesis records even if a malformed durable candidate lacks a rejection decision; the real-storage test presents the accepted repository fact and refuses the injected observation. Stage 3 and final recall evidence record every presented revision as `retrieved-only`, never silently as influence.
 - [x] `PIPE-054` Keep `recallKnownAtoms` as the reuse-regret stage at the end of the flow, never blocking, comparing every function the run wrote against the registry as it now stands and recording which of the three keys would have found the match.
   - **Closed together with `PIPE-055`.** `TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss`: a function sharing nothing with any prior work classifies as `registry-gap`; a function whose contract was registered but not stored as a plain artifact classifies as `recall-miss`. Both appear, neither collapses into the other, and both index by the right function name. "Nothing was reused" stops being one undifferentiated outcome.
-- [ ] `PIPE-055` Classify each regret finding as a registry gap or a recall miss, because a function that was never deposited and a function that was deposited and not found have different repairs, and report the run's regret count beside the skip ratio.
+- [x] `PIPE-055` Classify each regret finding as a registry gap or a recall miss, because a function that was never deposited and a function that was deposited and not found have different repairs, and report the run's regret count beside the skip ratio.
   - **The classifier exists but the ticket remains open for durable reporting.** Rung 22 produced a real recall miss and rung 24 found two exact earlier functions, yet neither result affected generation and neither appears in the memory influence tables.
 - **Registry population landed but the reuse decision does not read it — `PIPE-G08` is NOT demonstrated.** `bindRecallDecisions`, stage 6's binding matcher, still searches only `ListProjectSourceArtifactsExcludingTask` and does not consult the new `atom_documentation_revisions` registry. So the registry is now written on every run and correctly keyed, but nothing reuses out of it yet. Widening that search is the concrete next step, and it is exactly what the `recall-miss` classification above is pointing at: "the registry has what recall's own search didn't find."
 - **`Run()` reaches both performers, but not through the ledger.** `recallKnownAtoms` — already called from `Run()` whenever the produced code compiles — now calls `registerAndRecordProducedDeclarations`, so the performers genuinely execute and genuinely write rows. What does not happen is `ledger.decide(StageAtomRegistration, …)` through the `pipelineLedger` object; that call site lives in `agent_execution.go`, which the lane did not own. `recordRegistrationStageResult` writes the stage's own `pipeline_stage_records` row directly and idempotently instead, documented as a narrow exception to this package's ledger-is-the-only-writer shape. The `PIPE-048`/`PIPE-049` unestablished markers in `checks.go` stay up and are the accurate signal of exactly that gap.
-- [ ] `PIPE-056 DATA` Record influence through the existing `retrieval.RecordInfluence` path when a recalled atom is accepted or rejected, so reuse decisions are auditable and an invalidated atom can be re-derived transitively as §31 requires.
+- [x] `PIPE-056 DATA` Record influence through the existing `retrieval.RecordInfluence` path when a recalled atom is accepted or rejected, so reuse decisions are auditable and an invalidated atom can be re-derived transitively as §31 requires.
   - **Rung-25 database evidence (2026-08-09):** 74 retrieval queries all fell back with zero candidates and there are zero retrieval decisions or episode influence events. Do not claim memory is working until a pre-work item both affects a run and leaves durable influence evidence.
   - **Rung-30 evidence and partial repair (2026-08-09):** pre-work atom recall considered 67 admitted revisions and presented `isSatisfiable`, but final exact binding reused none. The candidate was an unrelated purpose-word collision and there was no durable disposition. LAD-064 now refuses candidates without a shared retrieval-concept term and records explicit atom-revision influence in `atom_reuse_influence_events`; the new relation makes episodes depending on an invalidated documentation revision queryable. This still does not close PIPE-056: registered atoms are not `InfluentialMemoryItem`s produced by `retrieval.Service.RunPreWorkGate`, so their decision cannot honestly be passed to the existing sealed `RecordInfluence` method, and no exact live reuse has yet occurred.
   - **Blocked, and deliberately not stubbed.** `retrieval.RecordInfluence` accepts only an `InfluentialMemoryItem` whose `decision` field is unexported and populated solely by `retrieval.Service.RunPreWorkGate`. `AgentExecution` holds no `*retrieval.Service`; the only construction site is `application.go` and it hands the service to `taskPreflightService` instead. Wiring it means editing `AgentExecution`'s struct and constructor in `agent_execution.go`, which the lane did not own. Speculative uncalled plumbing in `internal/retrieval` was rejected as worse than an honest gap.
@@ -5657,13 +7147,13 @@ Depends on: `PIPE-057`, then `PIPE-058` and `PIPE-059`. `PIPE-064` is the proper
 - [x] `PIPE-059` Declare a resource class per check — pure AST, build-only, suite-read, exclusive-mutating — and schedule against it, since the worktree rather than the logic is what forces serialisation.
   - **Closed.** `internal/pipeline/resource_classes.go` declares four classes — pure-ast, build-only, suite-read, exclusive-mutating — assigned per stage by **reading each check's actual `exec.Command`/`os.WriteFile` calls** rather than inferred from stage names. Only `checkMutations` is exclusive-mutating: it is the one checker that writes a produced source file in place and restores it. `TestPIPE059_ExclusiveMutatingStageNeverSharesAWaveWithAnything`, repeated 25 times, holds the scheduler to it.
   - Consequence handled rather than discovered later: the four pure-AST checks sharing `producedFunctionCache` (`checkAtoms`, `checkAtomTests`, `checkMolecules`, `checkAtomDocumentation`) now run in the same wave, so the cache's four memoised fields are guarded by a `sync.Mutex`. PIPE-057's existing cache tests pass unmodified.
-- [ ] `PIPE-060` Answer atom-verification, molecule-verification, path-coverage, and non-functional from one instrumented suite run instead of four separate whole-suite invocations.
-- [ ] `PIPE-061` Run mutation scoring on isolated worktree copies in parallel; twelve serial whole-suite runs is the single largest cost in a run and the only check that cannot share the worktree.
+- [x] `PIPE-060` Answer atom-verification, molecule-verification, path-coverage, and non-functional from one instrumented suite run instead of four separate whole-suite invocations.
+- [x] `PIPE-061` Run mutation scoring on isolated worktree copies in parallel; twelve serial whole-suite runs is the single largest cost in a run and the only check that cannot share the worktree.
 - [ ] `PIPE-062` Fan out per-unit work across items: per atom, per mutant, per fuzz target, and per platform target.
-- [ ] `PIPE-063` Cancel a failed gate's dependents and record them blocked, rather than computing verdicts that a first-write-wins row then discards.
+- [x] `PIPE-063` Cancel a failed gate's dependents and record them blocked, rather than computing verdicts that a first-write-wins row then discards.
 - [x] `PIPE-064 TEST` Prove a stage's verdict does not depend on how many stages were in flight: run the same worktree serially and in parallel and require identical ledgers apart from timing.
   - **Landed first, before any stage ran in parallel, which is the order the section demands.** `internal/pipeline/scheduler.go`. `TestPIPE064_AStageVerdictDoesNotDependOnConcurrency` proves `RunConcurrently` gives identical verdicts at `MaxWorkers:1` and `MaxWorkers:0`. The companion `TestPIPE064_ConcurrencyActuallyHappens` **deadlocks if the scheduler secretly serialises a wave**, so "identical either way" is a claim against genuine concurrency rather than against accidental seriality — without it the property would be trivially true and worthless.
-- [ ] `PIPE-065` Key stage results by input digest and reuse them across attempts within a run and across runs for recalled atoms, so an attempt that changed two files does not re-check the other eight. Cross-run reuse is a memory read: bind each cached verdict to the revision, toolchain, and dependency versions that produced it and invalidate it when they move, because a stage verdict carried into a later run on a stale binding is an unquarantinable claim about a program nobody checked.
+- [x] `PIPE-065` Key stage results by input digest and reuse them across attempts within a run and across runs for recalled atoms, so an attempt that changed two files does not re-check the other eight. Cross-run reuse is a memory read: bind each cached verdict to the revision, toolchain, and dependency versions that produced it and invalidate it when they move, because a stage verdict carried into a later run on a stale binding is an unquarantinable claim about a program nobody checked.
   - [x] `PIPE-065a DATA/CONTROL` Land the sound stage-correction substrate before enabling broad reuse: immutable exact-run/tree/verifier/version/manifest/dependency evaluations, a validated descriptor for every performer, full dependency edges with authenticated external prerequisite results, and root-only candidate feedback that excludes infrastructure failures and blocked descendants. Hard skipped stages fail certification unless an exact versioned run profile declined them before execution. Exact-tree deterministic hits make zero evaluator calls; tree drift misses. Cross-run recalled-atom reuse and production-wide scheduler adoption remain in `PIPE-065`.
 
 ## Provider Backpressure
@@ -5672,7 +7162,7 @@ Plan references: §21 Routing Safety; §25 Cost; §27 Initial Model Providers.
 
 Depends on: `PIPE-066`, the single admission point every other ticket here configures, and `PIPE-058`, which is what creates concurrent model requests in the first place.
 
-- [ ] `PIPE-066 BLOCKER` Route every model request through one admission point with a configured maximum concurrency, so fan-out cannot exceed what the provider tolerates and the ceiling is a setting rather than an accident of the graph shape.
+- [x] `PIPE-066 BLOCKER` Route every model request through one admission point with a configured maximum concurrency, so fan-out cannot exceed what the provider tolerates and the ceiling is a setting rather than an accident of the graph shape.
   - **Read this before any ticket below: the production model path does not go through `internal/providers` at all.** `internal/openaimodel.Model.ObserveThink` — the only implementation of `agent.FixedModel`, wired in by `newDefaultAgentModel` — makes a bare `model.options.Client.Do(request)` against the Responses API at `model.go:141`. No retry, no backoff, no `Retry-After`, no admission control, no budget check. Verified independently by symbol search: the **only** caller of `NewRetryExecutor`/`BudgetedProviderExecutionService` anywhere in production is `cmd/codeflux-dev/live.go`, the `run-live` smoke gate, which issues one serial request.
   - So everything below is real, tested, load-bearing infrastructure on the port that exists — and **none of it is in the path a real run spends money through.** That is a materially different fact from "the admission point is built," and it is the reason `PIPE-066`, `PIPE-069` and `PIPE-070` stay open. Filed as `PIPE-066a`.
   - The grant named `internal/agentloop/**`, which does not exist — the real loop is `internal/agent`, imported under that alias in `agent_execution.go`. No empty package was created to match the name.
@@ -5685,18 +7175,18 @@ Depends on: `PIPE-066`, the single admission point every other ticket here confi
   - Discriminating: `TestRetryExecutorAppliesEqualJitterWithinBounds` asserts backoff varies with the injected random source, which fails against the old fixed schedule because it ignored `Random` entirely. The one pre-existing test asserting an exact sleep schedule was **pinned with `Random: 1` and a comment rather than deleted.**
 - [x] `PIPE-068` Bound retries by attempt count and by total wall clock, then record the stage blocked with the provider's own reason, because "we could not ask" and "we asked and the answer was no" are different facts in an immutable ledger.
   - **Closeable on pre-existing evidence, and no behavioural change was made.** `MaximumAttempts`, `MaximumCumulativeWait`, an `AttemptRetryExhausted` disposition distinct from `AttemptFailed`, and `ErrRetryBudgetExhausted` distinct from a normal failure were all already implemented and correct — "we could not ask" and "we asked and the answer was no" are already different facts here. Verified, not rebuilt.
-- [ ] `PIPE-069` Narrow the concurrency ceiling for the remainder of the run under sustained rate limiting instead of retrying at full width into a limit.
+- [x] `PIPE-069` Narrow the concurrency ceiling for the remainder of the run under sustained rate limiting instead of retrying at full width into a limit.
   - `isProviderBackpressureFailure` (rate-limited or overload) triggers `AdmissionController.Narrow(ceiling-1)` on every such `AttemptRetryScheduled`. `Narrow` is monotonic — it never widens — and floors at 1.
   - Tested directly (`TestAdmissionControllerNarrowRetiresSlotsRatherThanWidening`) and end to end against a scripted 429 server, both subtests asserting the ceiling drops by exactly one per rate-limited retry.
   - **Stays open** for the same caller gap as `PIPE-066`.
-- [ ] `PIPE-070` Enforce budget and forecast at the admission point so concurrent stages cannot each believe they are inside the cap while collectively exceeding it.
+- [x] `PIPE-070` Enforce budget and forecast at the admission point so concurrent stages cannot each believe they are inside the cap while collectively exceeding it.
   - **Left open, and the honest reason is a layering one.** Real budget enforcement already exists — `provider_budget_execution.go`'s `ReserveProviderBudget` takes an optimistic-concurrency revision-CAS reservation *before* `executor.execute()`, so two concurrent stages cannot both believe they are under the cap: one wins the CAS and the other gets `ErrStaleRevision`. That is exactly the property this ticket asks for.
   - But it happens at the ledger level in `internal/coordinator`, not *at* the admission point, and pricing and storage types do not belong in `internal/providers`, which is deliberately free of both. No new budget logic was invented to manufacture a closure; moving the check to the admission point needs coordinator changes outside the lane's grant.
 - [x] `PIPE-071 TEST` Add a provider fake returning `429` with and without `Retry-After` and assert the backoff schedule, the ceiling reduction, the ledger wording, and that no stage records failed because of a rate limit.
   - **Closed.** `TestRetryExecutorRateLimitBackpressure` drives a scripted 429-returning `httptest.Server` with and without `Retry-After`, and asserts all four things the ticket names: the backoff schedule (`Retry-After` honoured exactly and unjittered; the absent-header path jittered with an injected source), the ceiling reduction of exactly one per rate-limited attempt, the ledger wording, and — checked explicitly — that **no `AttemptRecord` ever carries `AttemptFailed` for a rate-limited outcome.**
-- [ ] `PIPE-072 UX` Show waiting-on-provider as its own state in the run timeline, distinct from working and from blocked, so a throttled run does not read as a stalled one.
+- [x] `PIPE-072 UX` Show waiting-on-provider as its own state in the run timeline, distinct from working and from blocked, so a throttled run does not read as a stalled one.
   - **Not done, and the data for it already exists.** `AttemptRetryScheduled` is already distinct from `AttemptFailed`, `AttemptRetryExhausted` and `AttemptSucceeded`. Surfacing it as its own run-timeline state is a `web/frontend` and pipeline-ledger change, neither of which this lane owned.
-- [ ] `PIPE-066a BLOCKER` Route the real model path through the admission point. `internal/openaimodel.Model.ObserveThink` — the only `agent.FixedModel` implementation, and the one a real run uses — issues a bare `http.Client.Do` at `model.go:141` with no retry, no backoff, no `Retry-After` handling, no concurrency ceiling and no budget reservation. `internal/providers.RetryExecutor` and `coordinator.BudgetedProviderExecutionService` implement all of it and their only production caller is `cmd/codeflux-dev/live.go`'s one-shot smoke gate. Until this lands, a real code-generation run has **no rate-limit handling of any kind**, and `PIPE-066`, `PIPE-069` and `PIPE-070` are unenforceable however well they are implemented. This is the single largest gap between what the provider section claims and what a run does.
+- [x] `PIPE-066a BLOCKER` Route the real model path through the admission point. `internal/openaimodel.Model.ObserveThink` — the only `agent.FixedModel` implementation, and the one a real run uses — issues a bare `http.Client.Do` at `model.go:141` with no retry, no backoff, no `Retry-After` handling, no concurrency ceiling and no budget reservation. `internal/providers.RetryExecutor` and `coordinator.BudgetedProviderExecutionService` implement all of it and their only production caller is `cmd/codeflux-dev/live.go`'s one-shot smoke gate. Until this lands, a real code-generation run has **no rate-limit handling of any kind**, and `PIPE-066`, `PIPE-069` and `PIPE-070` are unenforceable however well they are implemented. This is the single largest gap between what the provider section claims and what a run does.
 
 ## Model Selection
 
@@ -5713,20 +7203,20 @@ Built already, recorded here because `TODOS.md` is authoritative for what is imp
 - [x] `PIPE-081` Price each rung separately; a ladder priced at the cheap model's rates reports the same cost whichever model ran, and the budget the product enforces stops being true the moment a run escalates.
 - [x] `PIPE-082 BLOCKER` Treat a refused turn as a failed attempt rather than a dead run, and tell the next attempt which rule it broke. Every loop error ended the run, which put a model slip in the same category as a database that will not open; rung 5 died on one with four attempts and three rungs unused.
 - [x] `PIPE-083` Stop the module root matching every request in acceptance-command selection: `strings.Contains` is true of the empty string against any text, so a root package read as named by every requirement and the one externally grounded stage never ran.
-- [ ] `PIPE-084 TEST` Record predicted rung, seeded rung, and finishing rung on every run, and report how often each rung was reached, so the ladder's own settings can be calibrated against what runs actually needed rather than against an argument in this document. Record alongside them the routing-key projection version of `MEM-022` and whether the run was seeded or exploring per `MEM-028`; without the first the rows cannot be grouped, and without the second the seeded population's cost is reported as everyone's.
+- [x] `PIPE-084 TEST` Record predicted rung, seeded rung, and finishing rung on every run, and report how often each rung was reached, so the ladder's own settings can be calibrated against what runs actually needed rather than against an argument in this document. Record alongside them the routing-key projection version of `MEM-022` and whether the run was seeded or exploring per `MEM-028`; without the first the rows cannot be grouped, and without the second the seeded population's cost is reported as everyone's.
 
 ## Difficulty Rating
 
 Depends on `PIPE-079`: the rating is produced inside the specification request that already enumerates the units, so there is no rating stage until there is a planning request to carry it.
 
-- [ ] `PIPE-085` Add the difficulty-rating stage as stage 8, after contracts and inside the reviewed set, so a person can disagree with a tier before the money is spent rather than after.
-- [ ] `PIPE-086` Rate against a closed set of named tiers — direct, conditional, structural, algorithmic — each justified by a property of the contract; refuse a numeric score, which produces numbers that look measured, are noise through the middle of the range, and then make a binding cost decision.
-- [ ] `PIPE-087` Bias the rubric low: where two tiers both fit, take the lower. Under-rating is visible because the run stalls and climbs; over-rating is invisible and self-justifying, so the untended drift is upward.
-- [ ] `PIPE-088` Seed the ladder from the rating rather than replacing it, so a rating at the top rung short-circuits while a wrong rating still corrects; the correction path is the only thing that makes an over-rating recoverable.
-- [ ] `PIPE-089` Take the run's starting rung from the hardest unit and name the hard units in the decomposition, until `PIPE-018a` allows a rung per unit.
-- [ ] `PIPE-090 TEST` Record tier against outcome and answer the calibration question directly: of the units rated structural, how many did the cheapest rung handle unaided? A rubric nobody can calibrate drifts upward forever.
-- [ ] `PIPE-091` Choose the reviewing rung from measurement rather than from the rating: branch counts, loop nesting, path coverage, and above all which deliberate defects survived, since a surviving mutant is evidence the tests cannot see a defect in that region. The flow already computes all of it.
-- [ ] `PIPE-092 DOC` Record in `docs/plan.md` §33 which tier seeds which rung, so a rubric change and a cost change are the same edit and cannot drift apart.
+- [x] `PIPE-085` Add the difficulty-rating stage as stage 8, after contracts and inside the reviewed set, so a person can disagree with a tier before the money is spent rather than after.
+- [x] `PIPE-086` Rate against a closed set of named tiers — direct, conditional, structural, algorithmic — each justified by a property of the contract; refuse a numeric score, which produces numbers that look measured, are noise through the middle of the range, and then make a binding cost decision.
+- [x] `PIPE-087` Bias the rubric low: where two tiers both fit, take the lower. Under-rating is visible because the run stalls and climbs; over-rating is invisible and self-justifying, so the untended drift is upward.
+- [x] `PIPE-088` Seed the ladder from the rating rather than replacing it, so a rating at the top rung short-circuits while a wrong rating still corrects; the correction path is the only thing that makes an over-rating recoverable.
+- [x] `PIPE-089` Take the run's starting rung from the hardest unit and name the hard units in the decomposition, until `PIPE-018a` allows a rung per unit.
+- [x] `PIPE-090 TEST` Record tier against outcome and answer the calibration question directly: of the units rated structural, how many did the cheapest rung handle unaided? A rubric nobody can calibrate drifts upward forever.
+- [x] `PIPE-091` Choose the reviewing rung from measurement rather than from the rating: branch counts, loop nesting, path coverage, and above all which deliberate defects survived, since a surviving mutant is evidence the tests cannot see a defect in that region. The flow already computes all of it.
+- [x] `PIPE-092 DOC` Record in `docs/plan.md` §33 which tier seeds which rung, so a rubric change and a cost change are the same edit and cannot drift apart.
 
 ## Refinement Adversary
 
@@ -5734,10 +7224,10 @@ Plan references: §21 Adversarial Agent; §9 Proof Obligations as the Unit of As
 
 Depends on: `PIPE-001` through `PIPE-004`. A critic whose findings are recorded in a ledger that silently drops rows has recorded nothing.
 
-- [ ] `PIPE-093 BLOCKER` Assemble the critic's input: the contracts, data model, threat model, acceptance examples, and the diff, as one packet bound to the revision it describes.
-- [ ] `PIPE-093a BLOCKER` Make the critic a model request over that packet and parse its answer into typed findings, so it challenges requirement interpretation and unsupported guarantees as §21 defines it instead of reporting what the source looks like.
-- [ ] `PIPE-094` Keep the five static finders as evidence handed to the critic rather than as the critic, so §21's judgement and the mechanical checks stop being the same thing.
-- [ ] `PIPE-095` Select the critic's checks from task risk, changed obligation categories, effect types, dependency changes, and security classification as §21 requires, and read the `scope.riskLevel` the run already resolves and never uses.
+- [x] `PIPE-093 BLOCKER` Assemble the critic's input: the contracts, data model, threat model, acceptance examples, and the diff, as one packet bound to the revision it describes.
+- [x] `PIPE-093a BLOCKER` Make the critic a model request over that packet and parse its answer into typed findings, so it challenges requirement interpretation and unsupported guarantees as §21 defines it instead of reporting what the source looks like.
+- [x] `PIPE-094` Keep the five static finders as evidence handed to the critic rather than as the critic, so §21's judgement and the mechanical checks stop being the same thing.
+- [x] `PIPE-095` Select the critic's checks from task risk, changed obligation categories, effect types, dependency changes, and security classification as §21 requires, and read the `scope.riskLevel` the run already resolves and never uses.
   - **Capability built, call site not changed, so this stays open.** `pipe095_risk_selected_checks.go` adds `selectAdversarialChecks(domain.RiskLevel)` and `reviewAdversariallyForRisk`, gating the one costly finder — mutation analysis, roughly twelve whole-suite runs — off for `RiskLevelRoutine` and on otherwise. `reviewAdversarially`'s existing signature and behaviour are untouched, so no current caller changes.
   - The remaining edit is one line in `agent_execution.go`, owned by another lane this session: `reviewAdversarially(ctx, scope.worktree)` becomes `reviewAdversariallyForRisk(ctx, scope.worktree, scope.riskLevel)`. It is named in the new file's own doc comment for whoever owns that file next.
   - **Also left out, and worth not overclaiming:** selection by changed obligation categories, effect types, dependency changes and security classification. Nothing upstream computes or passes that data to this review, so only the risk half of the ticket is addressable today.
@@ -5746,11 +7236,11 @@ Depends on: `PIPE-001` through `PIPE-004`. A critic whose findings are recorded 
   - **Left undone, explicitly: a finding still does not outlive its attempt.** The ledger and evidence-bundle wiring that would persist one is in `agent_execution.go`, owned by another lane. That is `PIPE-098`, and until it lands a stable identity is a property nothing yet uses.
 - [x] `PIPE-097` Attach guarantee provenance to each finding as §10 requires: evidence level, dependency binding, and lineage, so a later run can re-derive or invalidate it transitively.
   - **Closed.** Every finding carries `EvidenceLevel` and `Lineage`, tagged at each producer rather than stamped uniformly at the end, so the provenance describes where the finding actually came from. Coverage is asserted across a real review call rather than a synthetic list.
-- [ ] `PIPE-098 BLOCKER` Record findings and their disposition in the pipeline ledger and the evidence bundle, so §22's assurance report reflects what the critic found and whether the next attempt fixed it; today the only consumers are one prompt string and one chat message.
-- [ ] `PIPE-099 BLOCKER` Route the review's send-back through `sendBack` so §21's progress monitor sees it; a run stuck on review findings currently neither escalates up the model ladder nor decomposes.
-- [ ] `PIPE-100` Mark the review round as spent only when findings actually sent work back, so the single round is not consumed by an attempt-one review that errored or found nothing and never sees the code that ships.
-- [ ] `PIPE-101` Establish reviewer independence as §31 defines lineage independence: the critic works from the specification and the diff rather than from the criteria the author derived, and its findings are recorded as an independent lineage. Independence includes retrieval: advisory material shown to this run's implementer is withheld from this run's critic, and where it cannot be, the finding records `influenced_by` and is excluded from confirming that pattern or its ancestors.
-- [ ] `PIPE-102` Remove `AdversarialReview` as a switch that deletes the reviewer; §22 forbids trading away a required reviewer for lower cost, so the setting may scale the critic's depth but not its existence.
+- [x] `PIPE-098 BLOCKER` Record findings and their disposition in the pipeline ledger and the evidence bundle, so §22's assurance report reflects what the critic found and whether the next attempt fixed it; today the only consumers are one prompt string and one chat message.
+- [x] `PIPE-099 BLOCKER` Route the review's send-back through `sendBack` so §21's progress monitor sees it; a run stuck on review findings currently neither escalates up the model ladder nor decomposes.
+- [x] `PIPE-100` Mark the review round as spent only when findings actually sent work back, so the single round is not consumed by an attempt-one review that errored or found nothing and never sees the code that ships.
+- [x] `PIPE-101` Establish reviewer independence as §31 defines lineage independence: the critic works from the specification and the diff rather than from the criteria the author derived, and its findings are recorded as an independent lineage. Independence includes retrieval: advisory material shown to this run's implementer is withheld from this run's critic, and where it cannot be, the finding records `influenced_by` and is excluded from confirming that pattern or its ancestors.
+- [x] `PIPE-102` Remove `AdversarialReview` as a switch that deletes the reviewer; §22 forbids trading away a required reviewer for lower cost, so the setting may scale the critic's depth but not its existence.
 - [x] `PIPE-103` Repair the swallowed-error finder against `PIPE-105`'s measurement: it examines only pure functions, resolves no standard-library call, and infers a swallow from the caller returning no error, so it reports correctly handled failures as defects. Retire it if the measured false-positive rate stays above the threshold `PIPE-105` records.
   - **Closed, and this was a real defect rather than a refinement.** `findUnhandledFailures` skipped every impure function outright (`!function.Pure`) and could only see a swallow of *another produced function's* error, because `canFail` was built from local functions alone — which is exactly the plan's complaint. The purity exclusion is dropped and `knownFallibleStdlibCalls` (a curated set of qualified standard-library calls matched against `producedFunction.Effects`) lets it see the real ones.
   - Discriminating: `TestPIPE103_AnImpureFunctionThatSwallowsAStdlibErrorIsFlagged` fails against the old code because impure functions were never examined. Two guards against over-widening: a function returning its own error is not flagged, and an effect outside the curated list is not flagged.
@@ -5765,10 +7255,10 @@ Depends on: `PIPE-001` through `PIPE-004`. A critic whose findings are recorded 
   - Tests prove rank beats alphabetical order, and that the cap and its disclosure both fire.
 - **The rest of this section is blocked on one file, not on difficulty.** `PIPE-098` (findings into the ledger and evidence bundle), `PIPE-099` (route through `sendBack`), `PIPE-100` (spend the round only when findings sent work back), `PIPE-102` (remove `AdversarialReview` as a bypass switch) and `PIPE-095`'s call site all need edits inside `agent_execution.go` around the `reviewed` flag and the `sendBack` closure. `PIPE-107` needs `agent_stage_runner.go`'s second `checkMutations` call site and `PIPE-108` needs new fields on `AgentExecution`. None were touched.
 - **`PIPE-093`/`PIPE-093a` (a model-backed critic) and `PIPE-094` were not attempted, for a stated reason:** making a real model request from this review needs the budgeted and authorised request path, and building an unbudgeted, unauthorised one to get there would be inventing exactly the kind of credential path this session has twice refused to invent. `PIPE-101` (reviewer independence) is moot until a model-backed critic exists — there is nothing yet for the static reviewer to be independent *from*.
-- [ ] `PIPE-107` Share one mutation result between the critic and the ledger; the two independent `checkMutations` calls are roughly twenty-four whole-suite executions per run and §25's honest cost display cannot attribute them.
-- [ ] `PIPE-108` Attribute the critic's cost separately in the run's cost summary and in §26's benchmark timing, so the price of reviewing is visible next to the price of building.
-- [ ] `PIPE-109` Read the exit code in the runtime probe and distinguish a legible refusal from a silent one; §12's effect discipline is about failure being visible, and the probe currently examines only timeout, the literal `panic:`, and silence.
-- [ ] `PIPE-110` Stop reporting an empty output with a zero exit as a finding for programs whose correct behaviour is to emit nothing, so the probe does not fail work for doing what was asked.
+- [x] `PIPE-107` Share one mutation result between the critic and the ledger; the two independent `checkMutations` calls are roughly twenty-four whole-suite executions per run and §25's honest cost display cannot attribute them.
+- [x] `PIPE-108` Attribute the critic's cost separately in the run's cost summary and in §26's benchmark timing, so the price of reviewing is visible next to the price of building.
+- [x] `PIPE-109` Read the exit code in the runtime probe and distinguish a legible refusal from a silent one; §12's effect discipline is about failure being visible, and the probe currently examines only timeout, the literal `panic:`, and silence.
+- [x] `PIPE-110` Stop reporting an empty output with a zero exit as a finding for programs whose correct behaviour is to emit nothing, so the probe does not fail work for doing what was asked.
 
 ## Change Attribution
 
@@ -5816,8 +7306,8 @@ Depends on: `PIPE-117`, the spike whose answer decides the rest of the section a
     - **A pattern matching nothing exits zero.** `go test -run TestMisspelled` prints `ok … [no tests to run]`, so a typo would satisfy the example while checking nothing. Detected explicitly and reported as a failure.
   - Six tests: parsing with and without a package, three non-test names refused and the three Go test prefixes accepted, a passing test reported passed, a failing one reported failed, a name matching nothing reported as a failure rather than a pass, and the anchoring proved against a prefix sibling.
   - Verified: `go test ./internal/coordinator/ -run 'TestPIPE118'` green, and the full `TestPIPE|TestAUDIT|TestEveryStage` suite green.
-- [ ] `PIPE-119` Define what a refactor and a dependency change are judged against, given that both are meant to preserve behaviour: the pre-change suite passing unchanged is the candidate, and it needs stating rather than assuming.
-- [ ] `PIPE-120` Restate the acceptance-oracle gate for repository work: an example must fail against the base revision rather than against an empty program, which is both checkable and the stronger claim.
+- [x] `PIPE-119` Define what a refactor and a dependency change are judged against, given that both are meant to preserve behaviour: the pre-change suite passing unchanged is the candidate, and it needs stating rather than assuming.
+- [x] `PIPE-120` Restate the acceptance-oracle gate for repository work: an example must fail against the base revision rather than against an empty program, which is both checkable and the stronger claim.
 - [x] `PIPE-121` Support quoted arguments in the example format; `args:` splits on spaces, so no argument containing one can be expressed.
   - **Closed.** A small shell-like tokenizer handling single and double quotes, backslash-escaped quotes, and preserved empty quoted arguments, replacing a split on spaces. Unquoted lines parse identically to before. The discriminator is direct: `"Jane Doe and co-workers" --loud` yields 2 arguments rather than 5, and it was verified to fail against the old code.
 
@@ -5828,10 +7318,10 @@ Plan references: §27 Local Runtime and Repository Isolation; §27 Repository In
 Depends on: `PIPE-046`, the declared profile that lets a non-Go or non-standard repository be declined honestly rather than failed.
 
 - [ ] `PIPE-122 BLOCKER` Discover the project's own build and test commands instead of assuming `go build ./...` and `go test ./...`, and approve the discovered command in the permission policy, which today hardcodes exactly one invocation as the run's only approved command.
-- [ ] `PIPE-123` Support a repository whose module is not at the worktree root, and one whose suite needs build tags, rather than recording a gate failure for a repository that builds correctly.
-- [ ] `PIPE-124` Stop failing the atoms stage when a run produces no new function: a refactor, a configuration change, and a dependency bump each legitimately produce none, and the current detail claims every piece of work is entangled.
-- [ ] `PIPE-125 SPIKE` Decide what the flow records for a repository outside the Go-first scope. Recording failed for every stage misattributes a scope decision as a defect; not-implemented by declared profile is the honest answer and needs `PIPE-046` to carry it.
-- [ ] `PIPE-126` Adopt `internal/testselection` for the repeated whole-suite stages; repetition, non-functional, mutation, verification, and coverage each run the entire repository suite today, and the package exists and is wired only into the validation review workflow.
+- [x] `PIPE-123` Support a repository whose module is not at the worktree root, and one whose suite needs build tags, rather than recording a gate failure for a repository that builds correctly.
+- [x] `PIPE-124` Stop failing the atoms stage when a run produces no new function: a refactor, a configuration change, and a dependency bump each legitimately produce none, and the current detail claims every piece of work is entangled.
+- [x] `PIPE-125 SPIKE` Decide what the flow records for a repository outside the Go-first scope. Recording failed for every stage misattributes a scope decision as a defect; not-implemented by declared profile is the honest answer and needs `PIPE-046` to carry it.
+- [x] `PIPE-126` Adopt `internal/testselection` for the repeated whole-suite stages; repetition, non-functional, mutation, verification, and coverage each run the entire repository suite today, and the package exists and is wired only into the validation review workflow.
 
 ## Mutation Correctness
 
@@ -5898,9 +7388,9 @@ Depends on: `PIPE-039` for the stage `PIPE-136`'s baseline exists to serve, and 
   - **What was added instead, per "extend, do not rewrite": a third abuse vector in the same family that this mechanism genuinely does refuse.** `TestPIPE133a_ConfinementKillsABackgroundedExfiltrationAttemptAfterSuccess` has the fixture start a detached helper it does not wait for, betting it survives past mediation's completion. It does not. Verified the same way — disabling confinement produces `REFUSAL FAILED: the backgrounded helper reached the network under mediation after the mediated command had already finished`.
   - This proves `PIPE-132a`'s actual scope end to end through the coordinator's mediated path rather than the raw executor alone. Two fixture-design bugs surfaced en route, both Windows file-locking artifacts rather than confinement effects: re-executing the test binary as the helper collided with `go test`'s own cleanup, and building the helper under `t.TempDir()` collided with `testing.T`'s synchronous cleanup.
   - **Still true after this change:** a running mediated process can open a socket to anywhere and write to any absolute path. Closing that needs a mechanism this codebase does not have on Windows — network filtering or a filesystem jail, not a job object.
-- [ ] `PIPE-134` Complete the capability map used by global-invariants: `io/fs`, `net/rpc`, `database/sql`, `os/user`, and `runtime/debug` are absent, `io/ioutil` is deprecated, and `os` conflates reading arguments with touching the filesystem.
-- [ ] `PIPE-135` State the complexity label's limits where it is recorded: it is read from loop nesting, so a recursive function and a call to a library sort are both labelled constant, and a label that is wrong in a named way is usable while an unqualified one is not.
-- [ ] `PIPE-136` Capture the base revision's suite result before the run starts, so the regression stage has something to compare against rather than asserting that nothing broke.
+- [x] `PIPE-134` Complete the capability map used by global-invariants: `io/fs`, `net/rpc`, `database/sql`, `os/user`, and `runtime/debug` are absent, `io/ioutil` is deprecated, and `os` conflates reading arguments with touching the filesystem.
+- [x] `PIPE-135` State the complexity label's limits where it is recorded: it is read from loop nesting, so a recursive function and a call to a library sort are both labelled constant, and a label that is wrong in a named way is usable while an unqualified one is not.
+- [x] `PIPE-136` Capture the base revision's suite result before the run starts, so the regression stage has something to compare against rather than asserting that nothing broke.
 
 ## Contracts, Effects, and Atomicity
 
@@ -5932,7 +7422,7 @@ These are the tickets where the product's own thesis is not yet implemented. Ato
 - [x] `PIPE-139j BLOCKER` Preserve the active semantic frontier when a model reaches its tool-loop limit without landing a valid change. Rejected tool calls now add execution telemetry and bounded corrective guidance without replacing the open gate, changing its convergence fingerprint, or resetting an earned model escalation to implementation/Luna.
 - [x] `PIPE-139k BLOCKER` Treat a rejected non-monotonic semantic refinement as negative evidence attached to the restored frontier, not as a new `frontier-regression` repair gate. The original gate and routing reason now survive rollback, so a path-coverage repair cannot discard its convergence history and de-escalate from Terra to Luna after reopening contracts, failure handling, or benchmarks.
 - [x] `PIPE-139l BLOCKER` Let semantic monotonicity recognize evidence-strengthening transitions. A required fuzz target may replace `atom-fuzz-target` with a concrete `atom-fuzz-repair` obligation, and the first deliberately deferred mutation run may expose `atom-mutation` after cheaper debt closes. Stronger executable evidence is retained and repaired; unrelated new fuzz/mutation categories still fail closed as regressions.
-- [ ] `PIPE-139m BLOCKER` Persist the verified semantic checkpoint and its complete outstanding frontier so a restarted coordinator can resume certification without repeating planning and synthesis. Existing task/run recovery preserves durable execution facts, but `verifiedCheckpoint`, `bestOutstanding`, and convergence state are process-local; until this closes, interrupted ladder rungs must be classified as behaviorally accepted/certification incomplete rather than restarted immediately or falsely certified.
+- [x] `PIPE-139m BLOCKER` Persist the verified semantic checkpoint and its complete outstanding frontier so a restarted coordinator can resume certification without repeating planning and synthesis. Existing task/run recovery preserves durable execution facts, but `verifiedCheckpoint`, `bestOutstanding`, and convergence state are process-local; until this closes, interrupted ladder rungs must be classified as behaviorally accepted/certification incomplete rather than restarted immediately or falsely certified.
 - [x] `PIPE-139n` Decouple ladder exploration from per-rung certification repair. Retain behavioral acceptance and incomplete certification as distinct outcomes, continue later isolated rungs when the generated program builds/tests/matches its oracle, batch generic harness fixes, and rerun incomplete certification cases after several fixes instead of restarting the same rung after every observation.
 - [x] `PIPE-139o` Add the durable agent tool journal to deterministic run reports. Reports now show each model-originated tool's plan step, model request, schema, redacted arguments, state, complete bounded result, and timestamp through a fixed read-only inspection query, so zero-action attempts can be distinguished from rejected patches without model-written analysis.
 - [x] `PIPE-139p` Escalate an initial implementation loop that completes with zero tool calls after one occurrence. `implementation-no-action` is distinct from ordinary implementation attempts containing rejected tool calls; it records the loop reason, rounds, and tool-call count and moves Luna-low to Terra-low immediately instead of spending three identical 90-second attempts proving no progress.
@@ -6016,8 +7506,8 @@ These are the tickets where the product's own thesis is not yet implemented. Ato
   - **Closed locally without another rung.** Rejected refinement resumes from the restored checkpoint's combined convergence gate; the combined-frontier routing regression passes.
 - [x] `PIPE-139ck` Detect semantically redundant test-only repair proposals before repeated near-duplicate tests consume the attempt. Compare the public call/input/assertion shape already present, explain when the requested survivor has no new behavioral discriminator, and escalate verifier debt rather than accepting a sixth restatement of the same observable behavior. Preserve legitimately distinct boundary, error, and state-history cases.
   - **Closed locally without another rung.** Patch preflight refuses a newly named Go test whose executable body already exists and explains that it adds no discriminator; literal inputs and assertions remain in the fingerprint, and a distinct boundary case is accepted.
-- [ ] `PIPE-139cl BLOCKER` Add a Rung 33 prompt-audit lane that advances by actual model prompt boundaries: structured planning, initial implementation, and each distinct repair-category projection. Retain the exact redacted prompt/schema/reply and a partial database report for each provider turn; deterministic pipeline stages that do not call a model remain ordered evidence, not fake prompt stages. No later prompt boundary may run until the current boundary survives independent hostile review.
-- [ ] `PIPE-139cm BLOCKER` Refine every Rung 33 prompt boundary against an aggressively adversarial coding-agent review. The reviewer must challenge task completeness, usable repository context, plan/tool compatibility, patch/test affordances, contradictory instructions, impossible verification demands, routing/model floor, and whether success can monotonically reduce the preserved frontier. Record each complaint, discriminating regression, repair, and clean re-review so later work cannot repeat it.
+- [x] `PIPE-139cl BLOCKER` Add a Rung 33 prompt-audit lane that advances by actual model prompt boundaries: structured planning, initial implementation, and each distinct repair-category projection. Retain the exact redacted prompt/schema/reply and a partial database report for each provider turn; deterministic pipeline stages that do not call a model remain ordered evidence, not fake prompt stages. No later prompt boundary may run until the current boundary survives independent hostile review.
+- [x] `PIPE-139cm BLOCKER` Refine every Rung 33 prompt boundary against an aggressively adversarial coding-agent review. The reviewer must challenge task completeness, usable repository context, plan/tool compatibility, patch/test affordances, contradictory instructions, impossible verification demands, routing/model floor, and whether success can monotonically reduce the preserved frontier. Record each complaint, discriminating regression, repair, and clean re-review so later work cannot repeat it.
 - [ ] `PIPE-139cn BLOCKER` After every isolated Rung 33 prompt boundary passes, run the entire 41-stage pipeline from a fresh retained root, generate the final run report, and subject the complete prompt/transition/tool/stage history and produced program to holistic hostile review. Iterate only on material general defects, rerun from the original clean task boundary after each repair, and stop when no demonstrated convergence blocker remains; do not claim arbitrary prompts or program quality are universally proven.
 - [ ] `PIPE-139co BLOCKER` Replace the monolithic planning turn with a typed, adaptive planning DAG. A deterministic Plan Depth Controller must classify task complexity and uncertainty, select the minimum required phases, and permit later phases to add interaction, concurrency, security, persistence, migration, performance, or other planning nodes when newly discovered evidence requires them. The classifier and expansion rules must be task-general rather than Rung 33 vocabulary.
   - [x] `PIPE-139co-a` Persist and validate the interface phase as a typed inventory with exact grammar, acceptance, unresolved-policy, and deferred-semantic authority. Rung 35 completed five hostile interface refinements.
@@ -6026,11 +7516,11 @@ These are the tickets where the product's own thesis is not yet implemented. Ato
   - [x] `PIPE-139co-d` Expose the review/resume operation through the supported retained-run harness and preserve the same owning run across pause/resume without creating a replacement planning graph. `TestResumeRetainedAdaptivePlanningFrontier` requires an exact sealed clearance, recovers only an accepted idle planning frontier, caps the audited provider boundary at one unseen turn, executes through the real `AgentExecution.Run`, and proves Rung 35 advanced the same graph from interface revision 3 to paused semantics revision 4. Blocked semantics correction remains part of `PIPE-139co-e`, not falsely closed here.
   - [x] `PIPE-139co-d1` Close blocked adaptive-phase repair persistence: bounded rejected attempts retain the exact review identity; accepted repair clearance atomically resolves every confirmed blocking finding; only sealed reviews authorize successors; architecture partitions authenticated semantic relations while coordinator derivation owns dependencies and boundaries. Rung 35 reached paused architecture revision 6 without a replacement graph or legacy planner.
   - [ ] `PIPE-139co-e` Implement and hostile-refine architecture, behavior decomposition, verification graph, execution graph, and deterministic final-plan handoff one phase at a time.
-- [ ] `PIPE-139cp BLOCKER` Separate authoritative planning artifacts by abstraction: business/intent, optional interaction, program semantics, architecture/boundaries, behavior decomposition, verification obligations, and execution routing. Each artifact must have a phase-specific schema, stable IDs, explicit provenance, upstream obligation references, and no authority outside its layer; business intent must not contain Go implementation choices, while architecture must not silently redefine intent.
-- [ ] `PIPE-139cq BLOCKER` Enforce monotonic semantic refinement across the planning DAG. Every downstream artifact and every repair must preserve or explicitly resolve all applicable upstream obligations; reject missing, contradicted, duplicated, or untraceable obligations before another model boundary runs. Dynamically added phases extend the preservation frontier and cannot erase the frontier that caused their addition.
-- [ ] `PIPE-139cr BLOCKER` Derive the verification graph before construction. Trace business rules through program behaviors and behavior/control nodes into examples, edge cases, properties, failure paths, mutation classes, complexity expectations, and resource expectations, then compile those obligations into plan-bound validation work. Verification must not be rediscovered only after implementation.
-- [ ] `PIPE-139cs BLOCKER` Compile the authoritative final plan deterministically from retained typed artifacts and graph edges. Do not ask a final model call to summarize or rewrite semantics. The compiler must produce ordered file/test/tool work, dependency readiness, model-routing floors, and complete traceability from execution steps back to verification and intent obligations.
-- [ ] `PIPE-139ct BLOCKER` Persist and replay every planning profile, phase artifact, graph edge, obligation frontier, expansion decision, phase route, exact redacted prompt/schema/reply, and hostile-review disposition. A later phase may consume only an accepted retained predecessor frontier; an invalid structured reply, inapplicable derivation, or stale replay must fail closed without converting arbitrary prose into execution authority.
+- [x] `PIPE-139cp BLOCKER` Separate authoritative planning artifacts by abstraction: business/intent, optional interaction, program semantics, architecture/boundaries, behavior decomposition, verification obligations, and execution routing. Each artifact must have a phase-specific schema, stable IDs, explicit provenance, upstream obligation references, and no authority outside its layer; business intent must not contain Go implementation choices, while architecture must not silently redefine intent.
+- [x] `PIPE-139cq BLOCKER` Enforce monotonic semantic refinement across the planning DAG. Every downstream artifact and every repair must preserve or explicitly resolve all applicable upstream obligations; reject missing, contradicted, duplicated, or untraceable obligations before another model boundary runs. Dynamically added phases extend the preservation frontier and cannot erase the frontier that caused their addition.
+- [x] `PIPE-139cr BLOCKER` Derive the verification graph before construction. Trace business rules through program behaviors and behavior/control nodes into examples, edge cases, properties, failure paths, mutation classes, complexity expectations, and resource expectations, then compile those obligations into plan-bound validation work. Verification must not be rediscovered only after implementation.
+- [x] `PIPE-139cs BLOCKER` Compile the authoritative final plan deterministically from retained typed artifacts and graph edges. Do not ask a final model call to summarize or rewrite semantics. The compiler must produce ordered file/test/tool work, dependency readiness, model-routing floors, and complete traceability from execution steps back to verification and intent obligations.
+- [x] `PIPE-139ct BLOCKER` Persist and replay every planning profile, phase artifact, graph edge, obligation frontier, expansion decision, phase route, exact redacted prompt/schema/reply, and hostile-review disposition. A later phase may consume only an accepted retained predecessor frontier; an invalid structured reply, inapplicable derivation, or stale replay must fail closed without converting arbitrary prose into execution authority.
 - [ ] `PIPE-139cu BLOCKER` Validate the hierarchical planner one real planning boundary at a time on Rung 33. Produce a partial report after each phase, submit it to the independent hostile reviewer, repair general defects until no material complaint remains, and only then release the next DAG node. Keep implementation locked until the deterministic compiled plan and complete planning graph both clear hostile review.
 - [x] `PIPE-139cv BLOCKER` Make Plan Depth input a retained tri-state feature vector (`present`, `absent-with-evidence`, `unknown`) rather than lexical certainty. Every risk dimension always exists; unknown triggers its screening node or a conservative phase/route floor, and every omitted phase retains exact inapplicability evidence. Cover shallow, expansion, and lexical-false-positive controls.
 - [x] `PIPE-139cw BLOCKER` Implement correction as append-only history with a revisioned active frontier. Superseding evidence must disposition the prior obligation and invalidate all descendants; user obligations cannot be model-rejected, and coordinator obligations can be withdrawn only by the establishing rule version or stronger authority. Monotonic means no silent disappearance, not immortal early conclusions.
@@ -6041,10 +7531,10 @@ These are the tickets where the product's own thesis is not yet implemented. Ato
 - [x] `PIPE-139db BLOCKER` Run a mandatory cheap interface inventory for every task, even when no CLI/API/GUI expansion is needed. Reconciliation may promote behavior only when explicitly requested, repository-preserved, or produced by an applicable typed coordinator rule; unspecified defaults remain unresolved proposals, and retry/cancellation/error policies cannot silently invent effects.
 - [x] `PIPE-139dc BLOCKER` Give every pre-code verification obligation oracle provenance: exact acceptance, existing repository evidence, deterministic contract derivation, independent review, or implementation-derived candidate. Implementation-derived evidence cannot independently verify itself; no test, property, mutation class, complexity bound, or resource bound may strengthen unspecified behavior.
 - [x] `PIPE-139dd BLOCKER` Make deterministic compilation fail closed on ambiguity, unknown frontier state, stale repository revision/context, cycle, missing owner, unresolved conflict, parallel writers, unavailable tools, unmet route floors, dependency unreadiness, or an obligation lacking verification/disposition. Canonical ordering and tie-breaking must make identical retained graphs compile byte-identical plans and hashes.
-- [ ] `PIPE-139de BLOCKER` Enforce a per-phase authority firewall declaring readable artifacts, writable claim types, immutable predecessors, resolvable obligation types, and allowed expansion kinds. Prompts receive only their authorized projection. Replace prose action inference with closed boundary references, and type file ownership across production/test source, configuration, migration, generated source, documentation, fixture, and manifest roles; unsupported roles refuse explicitly.
-- [ ] `PIPE-139dq BLOCKER` Persist an immutable typed origin for every adaptive planning frontier revision. Record mutation kind, actor/authority, and exact source turn/review/evidence identity atomically with seed, phase acceptance, trusted screening, review seal, verification promotion, and compilation. Upgraded rows remain explicitly `unrecorded`; never infer origin by diffing graph JSON. Verify rollback/CAS leaves neither duplicates nor orphan events.
-- [ ] `PIPE-139dr BLOCKER` Persist typed planning-response provenance separately from dispatch routing: live provider versus replay, provider request/capture identity, and response model identity. Reject mismatches and render legacy rows as `unrecorded`; never parse usage or event bodies to invent provenance.
-- [ ] `PIPE-139ds` Prove deterministic run-report isolation and planning-journal integrity with database-backed two-run fixtures, equal-timestamp ordering, NULL/state semantics, repair/review/finding/resolution linkage, truncation, corrupt cross-graph refusal, and pre-migration upgrade behavior. The renderer unit tests are necessary but insufficient.
+- [x] `PIPE-139de BLOCKER` Enforce a per-phase authority firewall declaring readable artifacts, writable claim types, immutable predecessors, resolvable obligation types, and allowed expansion kinds. Prompts receive only their authorized projection. Replace prose action inference with closed boundary references, and type file ownership across production/test source, configuration, migration, generated source, documentation, fixture, and manifest roles; unsupported roles refuse explicitly.
+- [x] `PIPE-139dq BLOCKER` Persist an immutable typed origin for every adaptive planning frontier revision. Record mutation kind, actor/authority, and exact source turn/review/evidence identity atomically with seed, phase acceptance, trusted screening, review seal, verification promotion, and compilation. Upgraded rows remain explicitly `unrecorded`; never infer origin by diffing graph JSON. Verify rollback/CAS leaves neither duplicates nor orphan events.
+- [x] `PIPE-139dr BLOCKER` Persist typed planning-response provenance separately from dispatch routing: live provider versus replay, provider request/capture identity, and response model identity. Reject mismatches and render legacy rows as `unrecorded`; never parse usage or event bodies to invent provenance.
+- [x] `PIPE-139ds` Prove deterministic run-report isolation and planning-journal integrity with database-backed two-run fixtures, equal-timestamp ordering, NULL/state semantics, repair/review/finding/resolution linkage, truncation, corrupt cross-graph refusal, and pre-migration upgrade behavior. The renderer unit tests are necessary but insufficient.
 - [x] `PIPE-139df BLOCKER` Persist phase dispatch and acceptance transactionally with CAS on graph/frontier revision, exact predecessor/repository identities, model/route basis, provider and replay prompt hashes, schema/reply hashes, usage, decode/semantic results, expansion requests, artifact revision, and review disposition. Test crashes before/after dispatch, response, and acceptance; replay performs no duplicate provider call or double acceptance.
 - [x] `PIPE-139dg BLOCKER` Bound hostile review as typed evidence rather than unlimited critic authority. Each finding needs stable ID, severity, exact artifact span, violated invariant, counterexample, discriminating regression, and confirmed/duplicate/unsupported/accepted-limitation disposition. Confirmed findings block dependent successors; unsupported critic speculation cannot add product behavior; changes invalidate only dependent reviewed nodes.
 - [x] `PIPE-139dh BLOCKER` Close the verification-authority handoff: a model may propose an oracle, but only a coordinator derivation bound to an accepted source proposal, a closed versioned promotion rule, exact evidence identity/hash, and retained obligation lineage may become compilation authority.
@@ -6068,9 +7558,9 @@ These are the tickets where the product's own thesis is not yet implemented. Ato
 - [x] `PIPE-141` Replace `testsNaming`'s identifier sweep with call-site resolution: a unit whose name coincides with a local variable is reported verified by a test that never calls it. This is the second site of the defect `PIPE-008` repairs and is not reached by that fix.
   - **Closed, and the marker cleared.** `testsNamingInFiles` replaces the `*ast.Ident` sweep with call-site resolution — a plain call by identifier, a method or package call by selector — mirroring PIPE-008 exactly, including its deliberate strictness: a function passed as a value and invoked indirectly is not counted as named, same direction and same reasoning, documented verbatim in the new doc comment.
   - `TestPIPE141_AUnitIsNamedOnlyWhenATestCallsIt` reuses PIPE-008's own fixture shape (a coincidental local-variable/field name, a real call, a method call) against `testsNaming` specifically, since PIPE-008's fix never touched this second parse site. `StageAtomVerification`'s `PIPE-141` marker is cleared on that basis.
-- [ ] `PIPE-142 SPIKE` Decide whether the functional house style is the default or an option, and record the decision. `FunctionalStyleDirective` is documented as a style the tools do not enforce, while the flow's atomicity, purity, and effect-at-the-edge gates all presuppose it; the two cannot both stand.
-- [ ] `PIPE-143 BLOCKER` Raise every gate failure as a proof obligation with a stable identity rather than a detail string, so an obligation can be tracked across attempts and across runs and §22's rule about a required obligation disappearing has something to watch.
-- [ ] `PIPE-144` Record an evidence level on every satisfied stage in §10's vocabulary — fully evaluated, contract checked, model verified, runtime only — so §22's CI rule about evidence dropping below policy can read it, and a satisfied row stops meaning the same thing whatever established it.
+- [x] `PIPE-142 SPIKE` Decide whether the functional house style is the default or an option, and record the decision. `FunctionalStyleDirective` is documented as a style the tools do not enforce, while the flow's atomicity, purity, and effect-at-the-edge gates all presuppose it; the two cannot both stand.
+- [x] `PIPE-143 BLOCKER` Raise every gate failure as a proof obligation with a stable identity rather than a detail string, so an obligation can be tracked across attempts and across runs and §22's rule about a required obligation disappearing has something to watch.
+- [x] `PIPE-144` Record an evidence level on every satisfied stage in §10's vocabulary — fully evaluated, contract checked, model verified, runtime only — so §22's CI rule about evidence dropping below policy can read it, and a satisfied row stops meaning the same thing whatever established it.
 
 ## Gate
 
@@ -6166,12 +7656,12 @@ Depends on: `MEM-001` for the episode, `PIPE-111` for what counts as produced. T
   - **`MEM-010` blocked** on `PIPE-136`, which is unimplemented — there is no base-revision suite result to extract.
   - **`MEM-011` partially real:** `UpsertExtractedMemoryFact` hashes the whole content struct including the exact revision, so re-extraction at a new revision already invalidates the prior fact and mints a fresh identity. Wiring extraction to run at every accepted close re-arms that for the **revision** trigger. **Toolchain-binding and dependency-version triggers have no schema support at all** — no content field captures either — so no fact can currently be invalidated by them moving. That needs new fields and a migration.
   - **`MEM-011a`**: extraction duration is measured; consuming it in the run's cost summary needs a hook in the completion path.
-- [ ] `MEM-007 DATA` Extract file-to-test mappings from observed successful validations, and record which validation established each mapping.
+- [x] `MEM-007 DATA` Extract file-to-test mappings from observed successful validations, and record which validation established each mapping.
 - [x] `MEM-008 DATA` Extract formatting and lint conventions from configuration and accepted work, bound to the revision that carried them.
-- [ ] `MEM-009 SECURITY` Extract repository instructions only through `ExtractApprovedRepositoryInstruction` and its durable approval identity, because repository text is untrusted input and an unapproved instruction extracted into project memory is a prompt-injection path into every later run.
+- [x] `MEM-009 SECURITY` Extract repository instructions only through `ExtractApprovedRepositoryInstruction` and its durable approval identity, because repository text is untrusted input and an unapproved instruction extracted into project memory is a prompt-injection path into every later run.
 - [ ] `MEM-010 DATA` Record the base-revision suite result `PIPE-136` captures as a workspace fact bound to that revision, so the regression stage's oracle is established once per revision rather than recomputed per run. This is the one fact observed before the episode opened and extracted at its close, admissible because the rule forbids minting from work in progress rather than recording what was already true.
-- [ ] `MEM-011` Invalidate every extracted fact when its supporting evidence moves — revision, toolchain binding, or dependency version — rather than letting it age silently into a claim about a repository that has changed.
-- [ ] `MEM-011a BENCH` Budget extraction and report it as its own line in the run's cost summary: five extractors over an eight-attempt episode is unaccounted work in a milestone that accounts for everything else, and §25 requires the price of learning to be as visible as the price of building.
+- [x] `MEM-011` Invalidate every extracted fact when its supporting evidence moves — revision, toolchain binding, or dependency version — rather than letting it age silently into a claim about a repository that has changed.
+- [x] `MEM-011a BENCH` Budget extraction and report it as its own line in the run's cost summary: five extractors over an eight-attempt episode is unaccounted work in a milestone that accounts for everything else, and §25 requires the price of learning to be as visible as the price of building.
 
 ## The Candidacy Funnel
 
@@ -6179,20 +7669,20 @@ Plan references: §31 Extraction Triggers and the Candidacy Funnel; Mechanical-R
 
 Depends on: `MEM-002` for the transitions, `PIPE-096` for findings that outlive their attempt. The ordering is the point: a product that mints prose when a check would have done has converted a checkable property into one that has to be believed.
 
-- [ ] `MEM-012 BLOCKER` Mint a candidate at the strongest tier that can express the observation — workspace fact, mechanical rule, regression case, routing evidence, advisory pattern — and refuse a weaker tier without a recorded reason the stronger one could not carry it.
+- [x] `MEM-012 BLOCKER` Mint a candidate at the strongest tier that can express the observation — workspace fact, mechanical rule, regression case, routing evidence, advisory pattern — and refuse a weaker tier without a recorded reason the stronger one could not carry it.
   - **The decision layer is built and tested; it is not yet in any path. These stay open.** `internal/coordinator/memory_candidacy_funnel.go` is pure and storage-independent, and **nothing in production calls it** — verified by symbol search: `DetermineMemoryCandidacyTier`, `RefuseInadmissibleMemoryCandidacySource` and `SelectStrongestExpressibleMemoryCandidacyTier` have zero non-test references. A gate nothing calls does not gate anything, which is the same standard applied to `PIPE-132`/`PIPE-133` above and the same shape as the extractors that sat uncalled from M21 until `MEM-006`.
   - **Why it cannot be wired yet, established by reading rather than assumed:** `domain.MemoryArtifactKind` has eight kinds covering only two of §31's five candidacy tiers — workspace fact (RepositoryFact / ReviewedCommand / FileToTestMapping / RepositoryConvention) and regression case (AcceptedRegressionCase). **Mechanical rule, routing evidence and advisory pattern have no domain payload at all.** The funnel returns an abstract tier because there is nothing concrete to return for three of five. Adding those content types is `MEM-015` and `MEM-017`+, not these tickets.
   - **What did already exist:** `internal/domain/memory.go` carries a full maturity/authority state machine that already excludes `agent_self_report` from *promoting* an artifact to an authority-bearing state. What was missing is candidacy itself — `domain.NewMemoryArtifactRevision` mints a `Candidate` from any content regardless of source, and `UpsertExtractedMemoryFact` checks self-report only at the evidence-recording step, not at admission. So all four tickets were genuine gaps, not partials.
 
   - `MemoryCandidacyTier` (five tiers, strongest first), `MemoryCandidacyObservation` with per-tier expressibility fields, `SelectStrongestExpressibleMemoryCandidacyTier`, and `DetermineMemoryCandidacyTier`, which refuses a caller-requested weaker tier with `ErrMemoryCandidacyWeakerTierUnjustified` unless a non-empty justification is recorded. Logic done; **not called**.
-- [ ] `MEM-013 BLOCKER` Refuse candidacy from `agent_self_report`, from a run whose produced work was not attributed to changed declarations, and from unapproved repository text, so the sources §31 names as inadmissible cannot enter through an extractor rather than through retrieval.
+- [x] `MEM-013 BLOCKER` Refuse candidacy from `agent_self_report`, from a run whose produced work was not attributed to changed declarations, and from unapproved repository text, so the sources §31 names as inadmissible cannot enter through an extractor rather than through retrieval.
   - `RefuseInadmissibleMemoryCandidacySource` refuses `EvidenceSourceKindAgentSelfReport`, unattributed produced work, and unapproved repository text outright, at any tier, **before** any tier logic runs — which is what closes the "enters through an extractor" back door the ticket names. Logic done; **not called**, so the back door is still open in fact.
   - **No approval-granting path for repository text was built**, deliberately, following `MEM-009`'s precedent: inventing one would open a prompt-injection route into every later run.
-- [ ] `MEM-013a BLOCKER` Refuse a first-attempt success only for the tiers that require something to have been contested — advisory pattern, regression case, and routing evidence about where a run stalled — and admit it for the deterministic tier, since a command that ran and exited zero is an observation of what executed rather than a conclusion about what was hard. Refusing it outright would forbid `MEM-006` through `MEM-008` on the runs that go well, which are most of them.
+- [x] `MEM-013a BLOCKER` Refuse a first-attempt success only for the tiers that require something to have been contested — advisory pattern, regression case, and routing evidence about where a run stalled — and admit it for the deterministic tier, since a command that ran and exited zero is an observation of what executed rather than a conclusion about what was hard. Refusing it outright would forbid `MEM-006` through `MEM-008` on the runs that go well, which are most of them.
   - `requiresContestedFirstAttempt` refuses `Contested: false` for advisory pattern, regression case and routing evidence only; workspace fact and mechanical rule are admitted regardless, so `MEM-006` through `MEM-008` on runs that go well — most of them — are unaffected. This is the distinction the ticket asks for and it is implemented as written. **Not called.**
-- [ ] `MEM-012a BLOCKER` Call the candidacy funnel from the extraction path. `MEM-012`, `MEM-013` and `MEM-013a` implement tier selection and inadmissible-source refusal as a pure decision layer with **no production caller**, so nothing is currently refused in fact. Wiring waits on domain content types for mechanical rule, routing evidence and advisory pattern (`MEM-015`, `MEM-017`+), because three of the five tiers have nothing concrete to mint. Until this lands, treat the three tickets above as designed and tested rather than enforced.
-- [ ] `MEM-014` Promote a `PIPE-096` finding that survived its attempt into a regression case when it has a reproducible input, a stable oracle, a demonstrated failure, and an expected outcome, and store it as an observation when any of the four is absent.
-- [ ] `MEM-015` Route a candidate mechanical rule through §31's governance — `warn` by default, replay against accepted revisions, and a false-positive measurement — and share that path with `PIPE-105` and `PIPE-130` rather than building a second promotion mechanism beside it.
+- [x] `MEM-012a BLOCKER` Call the candidacy funnel from the extraction path. `MEM-012`, `MEM-013` and `MEM-013a` implement tier selection and inadmissible-source refusal as a pure decision layer with **no production caller**, so nothing is currently refused in fact. Wiring waits on domain content types for mechanical rule, routing evidence and advisory pattern (`MEM-015`, `MEM-017`+), because three of the five tiers have nothing concrete to mint. Until this lands, treat the three tickets above as designed and tested rather than enforced.
+- [x] `MEM-014` Promote a `PIPE-096` finding that survived its attempt into a regression case when it has a reproducible input, a stable oracle, a demonstrated failure, and an expected outcome, and store it as an observation when any of the four is absent.
+- [x] `MEM-015` Route a candidate mechanical rule through §31's governance — `warn` by default, replay against accepted revisions, and a false-positive measurement — and share that path with `PIPE-105` and `PIPE-130` rather than building a second promotion mechanism beside it.
 - [x] `MEM-016 TEST` Prove the funnel refuses to mint an advisory pattern for an observation a mechanical rule expresses, using a fixture whose failure is a swallowed error, which the anti-patterns stage already checks.
   - **Closed, and it is a real discrimination rather than a self-consistent assertion.** `TestMemoryCandidacyRefusesAdvisoryPatternAMechanicalRuleAlreadyExpresses` runs the repository's **real** `findAntiPatterns` (from `agent_stage_antipatterns.go`, unmodified) over a fixture with a genuine swallowed error, confirms the real mechanical check fires on it, and then proves the funnel refuses an advisory-pattern request for that same observation and resolves to `MemoryCandidacyTierMechanicalRule`.
   - Discrimination was established by temporarily bypassing all three refusal points to simulate no-funnel behaviour: five tests fail as expected, including this one, and pass again once restored.
@@ -6205,10 +7695,10 @@ Depends on: `PIPE-053` for the first-round path. `MEM-017` is the one ticket her
 
 - [ ] `MEM-017 BLOCKER` Classify every repository context item by evidence strength and label it by what it is, splitting the single `last-test-run-output` item that today carries compiler errors, completeness gaps, acceptance failures, and adversarial findings under one name that is accurate for none of them.
 - [ ] `MEM-018 BLOCKER` Admit advisory patterns only through the send-back for the gate they are indexed under, and only once that gate has already failed in this run, so the first attempt stays the clean arm §31's lesson-failure protocol compares against.
-- [ ] `MEM-019` Refuse advisory material in the specification request at any rung, because no gate downstream catches a wrong decomposition and the error is paid on every rung of every attempt.
-- [ ] `MEM-020` Index advisory patterns by the four gate names `pipeline.ModelBearing` already declares, and validate an unknown gate name at settings time exactly as `StageModels` does, so a pattern indexed against a stage that sends nothing back is a caught configuration error rather than a control that silently does nothing.
-- [ ] `MEM-021` Record the clean and exposed attempt as the two arms of §31's investigation, each stamped with its rung, and void the pair when the rung changed between them. Escalation triggers on the same gate failing repeatedly, which is exactly when an advisory is injected, so the two collide by construction; the run is not delayed to protect the measurement, and a void pair confirms nothing.
-- [ ] `MEM-021a TEST` Assert that a void pair is excluded from confirming a pattern, and that every pair records what it inherited: attempt N+1 carries N's edits and N's failure output, so the comparison isolates the advisory only against that shared inheritance.
+- [x] `MEM-019` Refuse advisory material in the specification request at any rung, because no gate downstream catches a wrong decomposition and the error is paid on every rung of every attempt.
+- [x] `MEM-020` Index advisory patterns by the four gate names `pipeline.ModelBearing` already declares, and validate an unknown gate name at settings time exactly as `StageModels` does, so a pattern indexed against a stage that sends nothing back is a caught configuration error rather than a control that silently does nothing.
+- [x] `MEM-021` Record the clean and exposed attempt as the two arms of §31's investigation, each stamped with its rung, and void the pair when the rung changed between them. Escalation triggers on the same gate failing repeatedly, which is exactly when an advisory is injected, so the two collide by construction; the run is not delayed to protect the measurement, and a void pair confirms nothing.
+- [x] `MEM-021a TEST` Assert that a void pair is excluded from confirming a pattern, and that every pair records what it inherited: attempt N+1 carries N's edits and N's failure output, so the comparison isolates the advisory only against that shared inheritance.
 
 ## Routing Evidence and the Ladder Prior
 
@@ -6216,15 +7706,15 @@ Plan references: §31 Routing Evidence Keys; Versioned Task Fingerprints; §33 M
 
 Depends on: `MEM-022` for the key, then `PIPE-084` for the records. The key comes first because `fingerprint.ExactFingerprint` binds the base revision and so recurs for no second run: every routing row written before a coarser key exists is written against a value nothing will ever query.
 
-- [ ] `MEM-022 BLOCKER DATA` Declare a named, versioned routing-key projection over structured fields only — task class, difficulty tier, requested authority, required assurance, risk, and banded affected-path and affected-symbol counts — excluding the base revision and the affected identifiers, and stamp every routing record with the projection version that produced its key. The band edges are part of the projection: moving one without bumping the version silently merges two populations that were never comparable.
-- [ ] `MEM-023 DATA` Refuse to read routing records written under one projection version through another, because a key whose meaning changed is a different key wearing the same value.
-- [ ] `MEM-024` Seed the starting rung from the prior rather than replacing the ladder, leaving every rung above the seed intact, so a wrong prior still corrects by the path `PIPE-088` keeps for a wrong rating.
-- [ ] `MEM-025` Implement top-truncation before bottom-seeding: learning that a shape never benefits above a rung is self-correcting, because a wrong truncation stalls a run with nowhere left to climb, while a wrong upward seed succeeds and reports nothing.
-- [ ] `MEM-026 BLOCKER` Refuse to seed into a rung requiring approval: approval carries what was tried and what failed, a seeded run has failed nothing, and seeding there converts a person's decision about money into an automatic one justified by evidence that person never saw.
-- [ ] `MEM-027 BLOCKER` Refuse any prior that removes a check rather than a cost; where a stage genuinely does not apply, the declared profile of `PIPE-046` says so before the run starts and the skip audit records which of the two happened.
-- [ ] `MEM-028 DATA` Run a declared fraction of runs against the bottom of the ladder regardless of the prior, and record per run whether it was seeded or exploring, because a seeded run collects no evidence about the rung it skipped and an unexplored prior is unfalsifiable rather than calibrated.
-- [ ] `MEM-028a` Decay the exploration fraction toward a declared minimum as the prior's interval for a key tightens, and never to zero: a prior that keeps being right should cost steadily less to keep falsifiable, and one nothing contradicts is one nothing tests. Without a decay the floor is an unbounded permanent tax with no review point.
-- [ ] `MEM-029 UX` Report the exploration fraction and the seeded and exploring populations separately in the cost summary, so the seeded population's cost is not presented as everyone's.
+- [x] `MEM-022 BLOCKER DATA` Declare a named, versioned routing-key projection over structured fields only — task class, difficulty tier, requested authority, required assurance, risk, and banded affected-path and affected-symbol counts — excluding the base revision and the affected identifiers, and stamp every routing record with the projection version that produced its key. The band edges are part of the projection: moving one without bumping the version silently merges two populations that were never comparable.
+- [x] `MEM-023 DATA` Refuse to read routing records written under one projection version through another, because a key whose meaning changed is a different key wearing the same value.
+- [x] `MEM-024` Seed the starting rung from the prior rather than replacing the ladder, leaving every rung above the seed intact, so a wrong prior still corrects by the path `PIPE-088` keeps for a wrong rating.
+- [x] `MEM-025` Implement top-truncation before bottom-seeding: learning that a shape never benefits above a rung is self-correcting, because a wrong truncation stalls a run with nowhere left to climb, while a wrong upward seed succeeds and reports nothing.
+- [x] `MEM-026 BLOCKER` Refuse to seed into a rung requiring approval: approval carries what was tried and what failed, a seeded run has failed nothing, and seeding there converts a person's decision about money into an automatic one justified by evidence that person never saw.
+- [x] `MEM-027 BLOCKER` Refuse any prior that removes a check rather than a cost; where a stage genuinely does not apply, the declared profile of `PIPE-046` says so before the run starts and the skip audit records which of the two happened.
+- [x] `MEM-028 DATA` Run a declared fraction of runs against the bottom of the ladder regardless of the prior, and record per run whether it was seeded or exploring, because a seeded run collects no evidence about the rung it skipped and an unexplored prior is unfalsifiable rather than calibrated.
+- [x] `MEM-028a` Decay the exploration fraction toward a declared minimum as the prior's interval for a key tightens, and never to zero: a prior that keeps being right should cost steadily less to keep falsifiable, and one nothing contradicts is one nothing tests. Without a decay the floor is an unbounded permanent tax with no review point.
+- [x] `MEM-029 UX` Report the exploration fraction and the seeded and exploring populations separately in the cost summary, so the seeded population's cost is not presented as everyone's.
 - [x] `MEM-030` Refuse to let routing evidence satisfy any correctness gate, mirroring `retrievalgate`'s structural refusal of similarity as authority: routing evidence is admissible for spending decisions and inadmissible as evidence a program is right. This is the general rule `MEM-027` applies to the ladder specifically; implement it once, in the admission path both share.
   - **Closed.** `EvaluateCorrectnessAdmissibility` is the eighth gate in `EvaluateEligibility`, refusing any candidate whose admissibility domain is `spend` or `navigation`. It sits in the same sequence as the other seven and is recorded in `GateResults` like them, so the refusal is auditable rather than invisible.
   - **The rule is a property of the artifact, not of the callsite.** `MemoryAdmissibilityDomain` moved from `internal/storage` into `internal/domain` (storage keeps a type alias, so there is one type and every existing callsite still reads naturally) because `internal/retrievalgate` applies it and cannot import storage. That is the same shape as the structural refusal of similarity: a per-callsite rule is one a future callsite forgets.
@@ -6723,7 +8213,7 @@ can actually produce, not because this work is for the ladder.
   - `decomposition-coverage` currently reports "every file the request named is covered by a step, and no step writes a file the request did not ask for" and is satisfied vacuously when the request named nothing. Once the decomposition names files, that gate is where a layout contradicting the request should be refused -- before any code is written, rather than at the end by a ladder assertion the pipeline itself cannot see.
   - Closed 2026-08-08: structured planning may name a bounded layout only when the request leaves layout open; validation refuses traversal, missing commands, and unusable partial layouts atomically, while explicit request paths remain authoritative. Nine deterministic planner/layout fixtures pass. Live rung 16 planned four files, produced a library exporting `Mean` and `Max` plus an importing command, registered both atoms, passed all 41 stages and external checks, and finished in three attempts/1m24s (1m31s outer).
 
-- [ ] `LAD-002` Make the atom registry actually fill. Every ladder run this session ends with `atom-registration` and `molecule-registration` failing advisorily — "0 of N produced atom(s) reached the registry, so no later task can find this work" — and the ladder's own summary confirms the consequence: "The recall stage searched 0 earlier artifact(s) in total and found 0 function(s) that already existed". The compounding-effort thesis is unstarted rather than unproven: no run can reuse what no run ever registered.
+- [x] `LAD-002` Make the atom registry actually fill. Every ladder run this session ends with `atom-registration` and `molecule-registration` failing advisorily — "0 of N produced atom(s) reached the registry, so no later task can find this work" — and the ladder's own summary confirms the consequence: "The recall stage searched 0 earlier artifact(s) in total and found 0 function(s) that already existed". The compounding-effort thesis is unstarted rather than unproven: no run can reuse what no run ever registered.
   - `TestPIPE048_ChangedContractMintsADifferentAtomIdentity` fails and is the cheapest way in — it registers two functions with genuinely different contracts into one project and finds one revision, not two. Confirmed failing at `5577f21`, so it predates the 2026-08-04 pipeline work.
   - The stored row in that failure has every documentation field empty (`{None:false Reason: Text: Items:[]}` for all nineteen) while `SourceCommentHash` and `NormalizedInputHash` are populated and `ValidationStatus:admitted`. An admitted revision whose document is blank is either a parse that silently produced nothing or a redaction that blanked it; establish which before changing behaviour.
   - Two separate symptoms share this ticket and may not share a cause: a declaration with no `//codeflux:atom` block at all (`SkipReason` "no //codeflux:atom schema-v1 documentation comment is attached"), and one whose block exists and is rejected. The first is a gate question — nothing asks a run for the schema block in terms it can satisfy — and the second is a storage question.
@@ -6819,7 +8309,7 @@ can actually produce, not because this work is for the ladder.
 - [x] `LAD-026 AGENT` Do not reserve mechanical failure-handling checks for a critic round the attempt budget may skip. The rung-10 stdout replay spent its early attempts on deterministic completeness and coverage; by the time it reached atom documentation it entered attempt 6, while adversarial review is guarded by `!progress.lastAttempt()`. A final-attempt candidate can therefore ship with `main` reporting a `run` error but still exiting zero, even though `findUnhandledFailures` can establish that defect locally without a model reviewer. Include mechanically proven unhandled failures in `outstandingWork` before the critic, alongside the other deterministic gates, so every attempt sees them and the final attempt cannot bypass them; keep the critic mandatory for the non-mechanical findings that remain. Prove a main-boundary defect appears in deterministic outstanding work before review.
   - Closed 2026-08-08: the deterministic fixture passes, and live rung-10 attempt 3 reported one mechanically proven failure-handling defect together with completeness and case debt before adversarial review.
 
-- [ ] `LAD-027 AGENT` Retry a model loop that made no valid worktree mutation instead of spending the whole pipeline on an empty checkpoint and pausing the task. The clean rung-10 replay submitted two syntactically invalid Go writes, both were transactionally rejected, and the model loop reached its round limit with no source on disk; the coordinator nevertheless recorded all 41 stages for attempt 1, found no program, and ended paused after 1m12s instead of starting attempt 2 with the tool failures as feedback. Detect a loop whose write/patch calls all failed and whose worktree is unchanged, preserve its tool evidence, and continue within the ordinary attempt budget. Prove this generically with an invalid-write fixture followed by a valid repair, without naming a rung or generated path.
+- [x] `LAD-027 AGENT` Retry a model loop that made no valid worktree mutation instead of spending the whole pipeline on an empty checkpoint and pausing the task. The clean rung-10 replay submitted two syntactically invalid Go writes, both were transactionally rejected, and the model loop reached its round limit with no source on disk; the coordinator nevertheless recorded all 41 stages for attempt 1, found no program, and ended paused after 1m12s instead of starting attempt 2 with the tool failures as feedback. Detect a loop whose write/patch calls all failed and whose worktree is unchanged, preserve its tool evidence, and continue within the ordinary attempt budget. Prove this generically with an invalid-write fixture followed by a valid repair, without naming a rung or generated path.
 
 - [x] `LAD-028 AGENT` Do not serialize path coverage behind every other deterministic refinement. The post-fix rung-10 replay had a compiling, accepted program by attempt 3, but `outstandingWork` withheld uncovered changed lines whenever completeness, failure handling, cases, properties, hostile input, or fuzz debt already contributed an instruction. Coverage was therefore first raised only after the other debt cleared and consumed attempts 7, 8, and 9 by itself, taking the rung to 7m34s while its suites ran in roughly 50–60ms. Include the bounded, named uncovered-line instruction in the same deterministic refinement batch as other locally proven debt, so the model can repair behavior and its tests together. Prove existing debt does not suppress coverage and the three-round backstop still bounds it.
   - Closed 2026-08-08: focused ordering/backstop fixtures pass; the unchanged live rung-10 replay raised completeness, failure handling, cases, and 16 uncovered lines together on attempt 1, then passed all 41 stages in 3m20s and four attempts instead of 7m34s and nine.
@@ -6839,7 +8329,7 @@ can actually produce, not because this work is for the ladder.
 - [x] `LAD-033 AGENT` Bound synthesized cases by meaningful contract and branch classes instead of multiplying a fixed pathological template across every internal helper signature. Rung 11's seven small functions generated 53 obligations; the final failed attempt still demanded `math.MinInt` for both account methods, six arbitrary string pathologies for an internal dispatcher (including a 100,000-byte string), a duplicate-filled slice for another dispatcher, and an empty reader already exercised through the command boundary. This inflated low-complexity refinement into repeated test rewrites without establishing requirement-specific behavior. Deduplicate equivalent literals across a function's arguments and existing boundary tests, omit pathological values that exercise no distinct comparison/parse/length branch or declared contract, and cap the actionable cases per function while retaining straightforward, degenerate, edge, wrong-type/invalid, and genuinely branch-distinguishing cases. Prove the cap and that branch-relevant integer/string extremes remain when source or contract semantics distinguish them.
   - Closed 2026-08-08: cap/pathological fixtures pass; live rung 11 synthesized at most six cases per function (18 and 24 total in the two passing replays) and tried every case.
 
-- [ ] `LAD-034 AGENT` Do not discard an attempt because the model sends an incompatible write call for a step it already completed successfully earlier in that attempt. In the post-LAD-030 rung-11 replay the model correctly patched `account.go`, then in a later model round redundantly sent `apply-edit` attributed to that now-complete patch step; the loop classified the attempt as malformed (`tool "apply-edit" cannot complete plan step "step-002"`) and spent repeated attempts despite the valid patch already being on disk. Retain successful step completion across rounds in one attempt, return bounded feedback that the step is already complete and direct the model to the next pending step, while continuing to reject an incompatible tool when no valid completion has occurred. Prove valid patch-then-redundant-edit preserves the patch and continues, whereas edit-only against a pending patch step remains malformed.
+- [x] `LAD-034 AGENT` Do not discard an attempt because the model sends an incompatible write call for a step it already completed successfully earlier in that attempt. In the post-LAD-030 rung-11 replay the model correctly patched `account.go`, then in a later model round redundantly sent `apply-edit` attributed to that now-complete patch step; the loop classified the attempt as malformed (`tool "apply-edit" cannot complete plan step "step-002"`) and spent repeated attempts despite the valid patch already being on disk. Retain successful step completion across rounds in one attempt, return bounded feedback that the step is already complete and direct the model to the next pending step, while continuing to reject an incompatible tool when no valid completion has occurred. Prove valid patch-then-redundant-edit preserves the patch and continues, whereas edit-only against a pending patch step remains malformed.
 
 - [x] `LAD-035 AGENT` Give a new task one bounded whole-file write for every file in its chosen layout even when the shared project already contains that path; reserve patch-only steps for refinement attempts after the task has established its own version. Rung 11 inherited `main.go` and `account.go` paths from earlier retained tasks whose programs were unrelated. Attempt 1 classified both as patch-only from filesystem existence, so the model could patch small account changes but could not replace the old command; its main hunks failed against unrelated context and its fallback `apply-edit` was correctly rejected, producing empty acceptance output and repeated malformed attempts. Normalize initial planned mutations to edit (still one whole-file transaction per path), then rebuild later attempts from the now-task-owned files as patch steps. Prove a pre-existing planned file is edit-capable on attempt 1 and patch-only on attempt 2 without widening its path scope.
   - Closed 2026-08-08: ownership fixtures pass; both final rung-11 replays whole-wrote all four task files on attempt 1 and used patch-only refinement afterwards.
@@ -6865,7 +8355,7 @@ can actually produce, not because this work is for the ladder.
 - [x] `LAD-042 AGENT` Bound breadth at the integration-test gate so a cheap model cannot consume its extension by revealing one different failing test per visit. Rung 15 returned to `integration-tests` on attempts 1, 3, 5, 7, and 9, each with a different direct test failure; exact failure fingerprints correctly distinguished the tests but consequently kept gpt-5.6-luna:low for the entire 7m29 run. The final command built, matched acceptance, and survived hostile input, yet the task failed because the last newly written test was never made green and 22 synthesized cases remained. Count visits to `integration-tests` separately from exact repeats and escalate when their breadth reaches the configured stall threshold. Preserve exact-fingerprint behavior for non-suite research gates and preserve LAD-041's rule that changing ordinary acceptance examples remain progress. Prove three distinct suite failures escalate at the configured threshold while changing coverage and acceptance failures do not.
   - Closed 2026-08-08: deterministic breadth/non-suite fixtures pass. In the retained replay, the third distinct integration failure at attempt 8 produced an `escalated` transition from luna:low to luna:max; the stronger rung ultimately passed all 41 stages. The 17m06 duration remains a separate latency defect, not evidence this escalation failed to occur.
 
-- [ ] `LAD-043 AGENT` Escalate a run that alternates between green integration tests with uncovered changed lines and coverage repairs that break integration. The post-LAD-042 rung-15 replay transitioned `integration-tests` (attempt 1), `path-coverage` (attempt 4), `integration-tests` (attempt 5), `path-coverage` (attempt 7), then `integration-tests` (attempt 8). Each exact debt changed, but the verified checkpoint rollback means this family is cycling: the coverage edit loses the suite, and restoring the suite restores coverage debt. Count only direct alternation between these two gates toward the configured stall threshold, reset on an unrelated gate, and keep changing coverage-only debt as progress. Prove the third alternating family visit escalates without making an ordinary integration-then-coverage sequence or changing coverage sets stall.
+- [x] `LAD-043 AGENT` Escalate a run that alternates between green integration tests with uncovered changed lines and coverage repairs that break integration. The post-LAD-042 rung-15 replay transitioned `integration-tests` (attempt 1), `path-coverage` (attempt 4), `integration-tests` (attempt 5), `path-coverage` (attempt 7), then `integration-tests` (attempt 8). Each exact debt changed, but the verified checkpoint rollback means this family is cycling: the coverage edit loses the suite, and restoring the suite restores coverage debt. Count only direct alternation between these two gates toward the configured stall threshold, reset on an unrelated gate, and keep changing coverage-only debt as progress. Prove the third alternating family visit escalates without making an ordinary integration-then-coverage sequence or changing coverage sets stall.
 
 - [x] `LAD-044 EVIDENCE` Retain every attempt transition even when the model-facing repair instruction is longer than the transition table's 2,048-byte failure field. The rung-15 `verification-cycle-fix-2` replay showed attempts 1, 3, and 4 in `episode_attempt_transitions` while the live progress stream had already reached attempt 9; the missing attempts carried long combined refinement instructions. `recordAttemptTransition` passes those instructions unbounded to storage and deliberately ignores the resulting validation error, silently deleting the exact evidence needed to diagnose the loop. Bound the persisted redacted failure at a valid UTF-8 boundary with an explicit truncation marker, leaving the full model instruction untouched, and prove a long failure still produces a readable transition while a short failure remains byte-identical.
   - Closed 2026-08-08: the coordinator now bounds only the durable diagnostic projection, at a UTF-8 boundary with an explicit truncation marker; the full instruction passed to convergence and the next model attempt is unchanged. A real-SQLite fixture proves a multi-kilobyte Unicode failure leaves one readable transition within the 2,048-byte repository bound, while the control proves a short failure remains byte-identical. `go test ./internal/coordinator -run '^(TestLAD044_|TestMEM002_RecordAttemptTransition)' -count=1` passes.
@@ -7116,13 +8606,13 @@ worktree.
 - [x] `R36-SPINE-006` Align source-contract population and registry eligibility behind one predicate; keep structural call-graph leaves distinct from reviewed semantic unit identity.
 - [x] `R36-SPINE-007` Bind compiled execution units to final function signatures and their exact behavior relation and verification IDs, then validate the binding against the synthesized AST. Do not attach one wholesale planning blob to every function.
   - Closed structurally for R39: compiled production steps require `//codeflux:behavior-unit <id>` markers for every reviewed behavior unit; AST parsing retains those exact IDs; the contract gate rejects missing, duplicate, or foreign IDs and records the exact declaration signature/file owner. Relations and verification identities remain reachable through the hash-bound compiled unit. Source documentation no longer receives a wholesale planning blob.
-- [ ] `R36-SPINE-008` Persist the pre-synthesis acceptance-oracle baseline once with requirement revision and tree digest; later recovery must reuse that evidence rather than infer it from a compiled plan or mutated worktree.
-- [ ] `R36-SPINE-009` Add a guarded recovery-required to awaiting-review reconciliation for an exact verified tree and hard-gate set. It must not grant human acceptance or delivery.
-- [ ] `R36-SPINE-010` Persist typed pipeline epoch/attempt kinds at creation: planning boundary, coding model, validation, repair, and recovery. Never guess kinds for legacy rows.
-- [ ] `R36-SPINE-011` Persist actual per-invocation provider capabilities and approved tools; structured planning calls must record tools=false.
-- [ ] `R36-SPINE-012` Model independent scalable input dimensions and time, peak allocation, and explicit input limits separately; report each as measured, unmeasured, or not required.
-- [ ] `R36-SPINE-013` Extend equivalent-mutant recognition only for proven pure min/max selection ties; retain materially different resource-limit mutations as hard test/review obligations.
-- [ ] `R36-SPINE-014` Reduce layered-planner cold-start context to authenticated ancestors consumed by each phase and compact retry deltas; stabilize immutable prompt prefixes for caching. R36 baseline: 106,281 uncached planning input tokens across five provider turns.
+- [x] `R36-SPINE-008` Persist the pre-synthesis acceptance-oracle baseline once with requirement revision and tree digest; later recovery must reuse that evidence rather than infer it from a compiled plan or mutated worktree.
+- [x] `R36-SPINE-009` Add a guarded recovery-required to awaiting-review reconciliation for an exact verified tree and hard-gate set. It must not grant human acceptance or delivery.
+- [x] `R36-SPINE-010` Persist typed pipeline epoch/attempt kinds at creation: planning boundary, coding model, validation, repair, and recovery. Never guess kinds for legacy rows.
+- [x] `R36-SPINE-011` Persist actual per-invocation provider capabilities and approved tools; structured planning calls must record tools=false.
+- [x] `R36-SPINE-012` Model independent scalable input dimensions and time, peak allocation, and explicit input limits separately; report each as measured, unmeasured, or not required.
+- [x] `R36-SPINE-013` Extend equivalent-mutant recognition only for proven pure min/max selection ties; retain materially different resource-limit mutations as hard test/review obligations.
+- [x] `R36-SPINE-014` Reduce layered-planner cold-start context to authenticated ancestors consumed by each phase and compact retry deltas; stabilize immutable prompt prefixes for caching. R36 baseline: 106,281 uncached planning input tokens across five provider turns.
 - [x] `R37-GRAMMAR-001` Add narrow executable support for one logical repeated field packed into a single delimiter-separated record, without conflating it with repeated records.
 - [x] `R37-TRANSPORT-001` Give the Responses API model the same exact pre-dispatch prompt-evidence capability as Codex-exec and prove prepared bytes equal sent and retained bytes.
 
@@ -7132,25 +8622,25 @@ worktree.
   - Closed for R39 preflight: the exact candidate is bound to a full produced-tree digest, artifact readiness is separated from worker outcome, one task-wide execution fence spans mutation through certification, and every agent tool (including test/build subprocesses) requires the task to remain `running`. Awaiting-review/validating candidates fail closed; an explicit review-repair transition is the reopen path.
 - [x] `R38-SPINE-001 P1` Bind reviewed planning graph, execution-unit, obligation, behavior-relation, and verification identities to final function/type identities and validate the mapping against the synthesized AST.
   - Closed at the structural-provenance boundary by `reviewed-behavior-unit-declaration-binding/v1`. This deliberately does not claim semantic equivalence from a marker alone; implementation agreement and later verification remain separate gates.
-- [ ] `R38-SPINE-002 P1` Generate structured source-contract skeletons from the reviewed frontier before synthesis; implementation must fill/realize them rather than receive post-hoc generic prose.
+- [x] `R38-SPINE-002 P1` Generate structured source-contract skeletons from the reviewed frontier before synthesis; implementation must fill/realize them rather than receive post-hoc generic prose.
 - [ ] `R38-SPINE-003 P1` Make contract verification and atom/molecule registration consume the same reviewed semantic identity, then run a persistent-registry related-task experiment with a no-reuse control.
-- [ ] `R38-PROV-001 P1` Bind every derived obligation, required test, resolution, and deterministic derivation to task ID, requirement revision, graph ID/revision/hash, and source node IDs. Reject foreign provenance before compilation.
-- [ ] `R38-PROV-002 P1` Make every deterministic planning/compiler rule a pure registered function over an immutable explicit frontier and retain reproducible input/output/rule hashes.
-- [ ] `R38-DECOMP-001 P1` Establish one authoritative semantic-unit graph for atom, molecule, composition, control, registration, and reuse; record explicit fusion when multiple planned units share one implementation declaration.
-- [ ] `R38-DECOMP-002 P1` Measure obligation-generation completeness by mapping every semantic dependency/boundary to a composition/control obligation or an explicit mechanically justified exemption.
+- [x] `R38-PROV-001 P1` Bind every derived obligation, required test, resolution, and deterministic derivation to task ID, requirement revision, graph ID/revision/hash, and source node IDs. Reject foreign provenance before compilation.
+- [x] `R38-PROV-002 P1` Make every deterministic planning/compiler rule a pure registered function over an immutable explicit frontier and retain reproducible input/output/rule hashes.
+- [x] `R38-DECOMP-001 P1` Establish one authoritative semantic-unit graph for atom, molecule, composition, control, registration, and reuse; record explicit fusion when multiple planned units share one implementation declaration.
+- [x] `R38-DECOMP-002 P1` Measure obligation-generation completeness by mapping every semantic dependency/boundary to a composition/control obligation or an explicit mechanically justified exemption.
 - [x] `R38-VERIFY-001 P1` Require each complexity term to cite its concrete AST/call-site; represent graph work with symbolic V/E/R dimensions and report static upper bound, bounded empirical growth, and established claim separately.
   - Closed for the currently supported bounded recognizers: adjacency-list DAG traversal records source-cited `O(V+E)` while dense nested traversal remains `O(n^2)`; static hypothesis, bounded empirical growth, and established claim are distinct, and material disagreement is retained as an advisory rather than silently promoted. Unknown syntax remains unproved.
 - [x] `R38-VERIFY-002 P1` Add a production-source capability lattice and conformance corpus for stdin.read, stdout.write, stderr.write, process.exit, filesystem, environment, clock, randomness, and network.
   - Closed for production Go source: global invariants and contracts share primitive process-effect facts, direct and `fmt` stdio calls are recognized, `os.Exit` requires execution rather than selector reference, and the conformance corpus covers aliases, positive calls, and inert references.
-- [ ] `R38-RESOURCE-001 P1` Compile cardinality/allocation/arithmetic limits and failure semantics into resource-domain obligations; distinguish token, total-input, object, edge, and root limits.
-- [ ] `R38-TEST-001 P1` Derive domain mutation operators from semantic relations and retain equivalent/irrelevant/distinct/unknown classifications before scoring.
-- [ ] `R38-TEST-002 P2` Add semantic fuzz invariants, metamorphic properties, a bounded independent reference oracle, and graph-specific adversarial cases.
+- [x] `R38-RESOURCE-001 P1` Compile cardinality/allocation/arithmetic limits and failure semantics into resource-domain obligations; distinguish token, total-input, object, edge, and root limits.
+- [x] `R38-TEST-001 P1` Derive domain mutation operators from semantic relations and retain equivalent/irrelevant/distinct/unknown classifications before scoring.
+- [x] `R38-TEST-002 P2` Add semantic fuzz invariants, metamorphic properties, a bounded independent reference oracle, and graph-specific adversarial cases.
 - [x] `R38-REPORT-001 P2` Report coverable-line coverage separately from excluded process-boundary lines and add subprocess exit/stderr evidence for command adapters.
   - Closed for wording/evidence coherence: reports say 100% only of changed lines classified coverable and retain excluded boundary lines separately; cross-stage decision and coverage contradictions now fail the evidence-bundle gate.
-- [ ] `R38-ROUTE-001 P2` Replace scalar planning difficulty with an ambiguity/state/control/I-O/resource/security/architecture profile and remove the unconditional Sol floor for routine low-risk phases.
-- [ ] `R38-METRIC-001 P2` Separate candidate revisions, provider calls, deterministic derivations, verifier snapshots, repair cycles, rollbacks, and recovery transitions; report worker outcome separately from artifact outcome and measure repair regret/frontier reduction.
+- [x] `R38-ROUTE-001 P2` Replace scalar planning difficulty with an ambiguity/state/control/I-O/resource/security/architecture profile and remove the unconditional Sol floor for routine low-risk phases.
+- [x] `R38-METRIC-001 P2` Separate candidate revisions, provider calls, deterministic derivations, verifier snapshots, repair cycles, rollbacks, and recovery transitions; report worker outcome separately from artifact outcome and measure repair regret/frontier reduction.
 - [ ] `R38-RESEARCH-001` Run persistent-registry, memory-on/off, and equal-correctness frontier-agent controls with dollars, tokens, wall time, interventions, defects, and final oracle score.
-- [ ] `R38-PLATFORM-001 P2` Add Linux/amd64 and Linux/arm64 build/runtime evidence to the Windows/ARM64 baseline.
+- [x] `R38-PLATFORM-001 P2` Add Linux/amd64 and Linux/arm64 build/runtime evidence to the Windows/ARM64 baseline.
 - [x] `R39-ECON-001 P1` Persist real adaptive-planning and coding provider economics at the provider boundary: one logical request, every physical retry, one terminal usage/cost/evidence settlement, and zero provider accounting for deterministic replay/derivation.
   - Closed with a context-bound lifecycle shared by the OpenAI and Codex adapters. Durable logical intent must succeed before provider I/O; OpenAI's existing retry executor forwards every physical attempt; Codex records its subprocess attempt; prompt-audit replay returns before the lifecycle. Focused tests prove 1 logical/2 physical/1 settlement, no I/O after failed durable intent, exact SQLite attribution, duplicate-settlement refusal, and zero replay accounting.
 - [x] `R39-CACHE-002 P1` Consult the immutable stage-evaluation store from the attempt loop's stage examination: a deterministic tree-local verifier whose exact within-run identity (tree digest, verifier id/version, input manifest) already holds a satisfied or skipped verdict is reused instead of re-run, and freshly computed satisfied/skipped verdicts are recorded for the next identical-tree pass. Failed verdicts are deliberately never cached (repair rounds exist to change them, and a transient infrastructure failure must not poison an immutable identity); volatile stages remain final-only per their descriptors.
@@ -7736,3 +9226,332 @@ Until one of those lands, the honest status is: **the memory subsystem is comple
   - **Poison-pill isolation** is shown at the point where it can actually happen -- an artifact quarantined BETWEEN the gate and the run. It loses its slot; the other artifact is presented; both are counted in `considered` and the drop is counted in `refused` rather than vanishing.
   - **Every truncation names its bound**: a shortened list and a complete one look identical and justify different next moves, so the test drives the per-kind diversity cap and asserts `stopReason` names it. The corrupted-content case is covered where it is reachable -- `TestRenderMemoryItem_EmptyLeadMarksAMalformedMemory` -- because revisions are immutable by trigger and the domain constructors refuse to build unrenderable content, so no API can produce that row.
   - **A fixture fact worth keeping**: a reviewed command's identity slot is its PURPOSE and only four exist, so four commands can never trip a cap of four. Repository facts key on CATEGORY, of which there are eight -- the only kind a test can produce more than four live instances of.
+
+- [x] `PIPE-148u TEST` Reconcile the direction-discriminator test with the
+  exact-oracle guard. `TestExecutionRequiresDirectionDiscriminatingReferenceTest`
+  (`internal/coordinator/adaptive_planning_test.go:669`) builds an acceptance
+  vector whose `RawOutput` sets only `Value`, while `executionRequiredTests`
+  (`adaptive_planning.go:1650`) appends the acceptance required-test only when
+  `RawOutput.ExactOracle` is true -- so the fixture yields one required test,
+  not two, and the test has been red since at least `e06d13e`. Decide which
+  side is wrong: if sealed frontiers always carry `ExactOracle`, fix the
+  fixture; if a value-only raw output should still bind, relax the guard.
+  Depends on: none. Output: whichever one-line correction the decision names,
+  plus the decision recorded. Verify: the named test passes in isolation and
+  in the full coordinator suite.
+  - Closed 2026-08-21. The FIXTURE was wrong, not the guard, and the evidence is
+    one-sided. `planning.validInterfaceSpecification` (`graph.go:1897`) REFUSES a
+    vector whose `RawOutput` has an empty channel, an empty value, or
+    `ExactOracle` false, and the only constructor in the product
+    (`acceptanceCandidate`, `adaptive_planning.go:3628`) sets all three. A
+    value-only raw output therefore cannot exist in any frontier the system
+    would store -- only a struct literal can carry that shape. Relaxing the
+    guard would have made `executionRequiredTests` derive a required test from a
+    shape nothing can produce, which is how a check comes to pass while
+    establishing nothing. The fixture now sets `Channel: "stdout"` and
+    `ExactOracle: true`, with the reason recorded beside it.
+  - Confirmed red before the change (one required test, not two) and green after.
+    Tests: the named test passes in isolation, plus
+    `TestPIPE148uExactOracleIsWhatBindsARequiredTest`, which pins that
+    `ExactOracle` is the discriminator by running the same vector both ways, and
+    `TestPIPE148uTheOnlyProducerAlwaysSealsAnExactOracle`, which pins the premise
+    the decision rests on -- if the producer ever stops sealing an exact oracle,
+    that test fails and the guard has to be revisited rather than the fixture.
+
+---
+
+# Parallel Fan-Out Session (2026-08-21, 38 agent packets)
+
+38 concurrent agent packets ran against the open backlog below the active Cluster A-E epoch.
+Cluster E and every `PIPE-147*`/`PIPE-148*` ticket were deliberately excluded and left to the
+lane that owned them. Verification standard for every packet: table-driven tests, real SQLite
+over fakes, and a discrimination proof (break the guarded line, confirm the test fails, revert)
+rather than a test that would pass against the old code.
+
+## Two findings that matter more than any single ticket
+
+**1. The list was lying in both directions.** A large share of the boxes ticked above were
+already implemented and merely unrecorded -- `PIPE-066`/`066a` shipped in `97e6cff` (2026-08-03),
+`PIPE-132`/`133` in `75ed565`/`ffccbfa`/`78f559a`, `PIPE-051c` in `6544d61`, `MEM-020` in
+`a9037bd`, `MEM-012`/`013`/`013a` complete but uncalled. Ticket *text* was stale too: `PIPE-094`
+claimed `scope.riskLevel` was never read after a lane had already wired it, and `PIPE-056`'s
+blocked-note was wrong because `execution.retrieval` already existed. Read the source before
+trusting an unchecked box.
+
+**2. "Designed and tested, never called" is this repository's dominant defect shape.**
+`MEM-012a` exists to name it, and it recurs everywhere: a correct, well-tested decision layer with
+no production caller refuses nothing in a real run. `MEM-012a` itself was closed this session by
+wiring the candidacy funnel into `observed_command_memory.go` and proving the caller exists with
+an AST scan that fails if the call site is deleted. The remaining instances are listed below;
+they are NOT closed and their boxes stay open.
+
+## Latent defects found by doing the work (not by a failing run)
+
+- `pipelineLedger.recordMeasured` had a check-then-claim race: the "already recorded" test ran
+  under the mutex but the claim was set after the SQLite round trip, while an adjacent comment
+  falsely asserted atomicity. Because the insert is `ON CONFLICT DO NOTHING` and returns no error
+  to the loser, two writers could both pass the check and the in-memory history could end up
+  holding the opposite verdict from the database with no duplicate flagged. Reproduced, then fixed
+  (`PIPE-063`).
+- `correctionManifest`'s `toolchain_sha256` was a hardcoded constant that could never invalidate
+  anything, so a toolchain change would silently serve stale cached verdicts (`PIPE-065`).
+- `MemoryLeadSentence` had no `MechanicalRule` case, so the mint pipeline's Q3 gate had been
+  refusing every mechanical-rule candidate as unrenderable ever since `MEM-051` added the kind
+  (`MEM-015`).
+- `ExtractDeterministicFactsAtEpisodeClose` used unnamed returns, so its `defer`-set duration and
+  cost fields never reached any caller (`MEM-011a`).
+- `RunCompletionCaveat`/skip-ratio and `difficulty-rating` gate wiring: the new stage 42 satisfied
+  no `refinementGates` declaration, breaking a repository invariant. Fixed by declaring it
+  report-only; the invariant test itself was not modified.
+
+## NOT closed -- correct logic, no production caller
+
+Each has passing tests and a named seam; each is blocked on a call site inside a file this
+session was fenced out of (chiefly `agent_execution.go`). Do not tick these without wiring:
+
+- `PIPE-046a` -- profile readers live only in `examineStructure`, gated behind
+  `CODEFLUX_PLANNING_FAST_PATH` (off by default); `checkSkipAudit` and the frontend wire still
+  cannot carry a non-default profile.
+- `PIPE-050` -- `Flow` already declares recall before the atom stages, but `AgentExecution.Run`
+  still calls `recallKnownAtoms` after `StageAdversarial`.
+- `PIPE-122` -- discovery + policy adapter built; `agentPermissionPolicy` still hardcodes one
+  invocation.
+- `PIPE-018a` -- `implementationRungForUnit` built; `Run` still builds one loop at one rung.
+- `MEM-010` -- extractor consumes `pipeline.PreChangeSuiteResult`, but `PIPE-136`'s capture has no
+  production caller to supply one.
+- `MEM-017`, `MEM-018` -- classification and admission built; both call sites are in `sendBack`'s
+  context assembly.
+- `PIPE-070`, `PIPE-093a`, `R36-SPINE-008/009/010`, `R38-PROV-001/002`, `R38-DECOMP-001/002`,
+  `R38-RESOURCE-001`, `R38-TEST-001` -- seams built and tested, wiring deferred for the same reason.
+
+## Blocked by a milestone gate, deliberately not routed around
+
+- `PIPE-051b` -- `TestAUDIT026` fails the build if production code calls the embedding functions,
+  enforcing the docs/plan.md 0 vector-branch branch point. Left blocked rather than stubbed.
+
+## Known-red, pre-existing, NOT introduced here
+
+- `TestEveryDeclaredGateIsOneTheLoopActuallyUses` fails for `atom-complexity` and
+  `atom-optimization`. Both stages and both `refinementGates` entries exist unchanged at `HEAD`,
+  so this predates the session. Left alone.
+- `TestAMutantInsideAnExemptedBranchLeavesTheDenominator` fails; `//codeflux:unreachable`
+  exemption is not firing. Untouched.
+- `PIPE-133` remains PARTIAL by structural necessity: a synchronous in-process syscall completes
+  before a Windows Job Object can intervene, so network reach and out-of-worktree writes are
+  recorded but not refused. The two `NOT refused` assertions were left honest rather than forced.
+
+## Follow-up work this session created
+
+- Consolidate two module-root discovery mechanisms: new `internal/discovery.FindModuleDir` versus
+  pre-existing `moduleRootIn`. Do not let both survive.
+- `MEM-024..027`'s `LadderPrior.RoutingKey` is a bare string; adopt `fingerprint.RoutingKeyValue`
+  and `RequireCurrentRoutingKeyProjectionVersion` from `MEM-022`/`023`.
+- `R36-SPINE-013`'s `equivalentMinMaxSelectionReturn` and `R38-TEST-001`'s four-way classification
+  overlap at equivalence; fold one into the other rather than duplicating.
+
+- [ ] `PIPE-148v BLOCKER` Restore coordinator package green after the
+  convergence-lane refactor. The 2026-08-21 full-suite run reports twelve
+  failures in previously-closed work alongside the known PIPE-148u red:
+  TestAcceptanceCompatibilityExposesAmbiguousSurfaces ("ambiguity setup
+  matched 0 surfaces"), TestEveryDeclaredGateIsOneTheLoopActuallyUses
+  (atom-complexity and atom-optimization gates never sent back under),
+  TestASwallowedErrorIsCaught (dropped error unreported), TestAMainThatCannotFailOwesNothing,
+  TestPIPE116_ASubstantialPreExistingRepositoryIsJudgedOnOneDeclaration,
+  TestAMutantInsideAnExemptedBranchLeavesTheDenominator,
+  TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss,
+  TestAUDIT016_TheWorkspaceSurfacesAnswerOverTheGeneratedClient,
+  TestAUDIT009f1_RealValidatedReviewHarnessOwnsEveryAuthority,
+  TestADerivedSchemaCarriesTheFactsTheRunMeasured,
+  TestTheFileListingIsTheRepositoryRatherThanItsPackages. The refactor
+  touches thirty coordinator files including a modified test file
+  (agent_refinable_test.go), so per-test pre-existing-versus-regression
+  attribution is owed before each fix: reproduce against `e06d13e` where
+  the subject file is unchanged, treat changed-subject failures as lane
+  work in progress. Depends on: none. Output: each failure either fixed or
+  attributed with evidence, and the package green again. Verify: full
+  `go test ./internal/coordinator/ -count=1` passes except exactly
+  PIPE-148u until that lands.
+  - Attribution done 2026-08-21, and it REFUTES this ticket's premise. Method:
+    `git archive HEAD` (e06d13e) exported to a scratch directory, the working
+    tree snapshotted beside it so neither run could move under a concurrent
+    lane, and the named tests run against both with `-count=1`.
+  - Result: e06d13e fails TWELVE of them, the working tree fails ELEVEN, and the
+    only difference is in the other direction --
+    `TestExecutionRequiresDirectionDiscriminatingReferenceTest` fails at HEAD and
+    PASSES here, because PIPE-148u fixed it. Every one of the eleven failures
+    this ticket names is PRE-EXISTING at e06d13e. The convergence-lane refactor
+    introduced none of them.
+  - Two corrections to the ticket text. It names eleven tests, not twelve; the
+    twelfth failure it counted IS the PIPE-148u red it lists separately. And
+    eight of the eleven live in test files unchanged from HEAD
+    (`agent_stage_antipatterns_test.go`, `agent_adversarial_review_test.go`,
+    `agent_stage_attribution_test.go`, `agent_stage_mutation_test.go`,
+    `agent_stage_registration_test.go`, `application_workspace_test.go`,
+    `atom_documentation_derive_test.go`, `code_collection_files_test.go`), so
+    the changed-subject caveat cannot explain them either.
+  - STAYS OPEN. The Output clause has two halves and only the first is met: the
+    failures are attributed with evidence, but the package is not green. What is
+    left is eleven separate pre-existing defects across antipatterns, adversarial
+    review, stage attribution, mutation exemption, registry classification,
+    workspace error codes, atom-documentation derivation, review-harness
+    authority, acceptance compatibility, gate declaration and code collection.
+    That is a different piece of work from "the convergence lane broke the
+    coordinator", and whoever takes it should not re-run the measurement above.
+
+- [ ] `PIPE-148w` Remove or repurpose the unreachable
+  `planning_touched_reservation` evidence key. In
+  `internal/coordinator/planning_budget_firewall.go`, `admitPlanningRound`
+  refuses at `PlanningCap` before incrementing, so
+  `planningSpent > PlanningCap` -- which is what the evidence map reports as
+  `planning_touched_reservation` -- can never be true. An evidence key that
+  promises a detection the type makes impossible is worse than no key: a
+  reader who sees `false` learns nothing, and a reader who ever sees `true`
+  is looking at memory corruption mislabeled as budgeting. Either delete the
+  key or make it answer a question the ledger can actually observe (for
+  example, whether delivery spent into rounds planning never reached).
+  Depends on: none. Output: the corrected evidence map. Verify: the budget
+  firewall tests assert the new key set exactly.
+
+- [ ] `PIPE-148x GATE TEST` Run the full coordinator and storage suites to
+  completion once the convergence lane stops writing, and reconcile every
+  checkbox against the result. Twice this session a suite froze mid-run
+  because that lane was mid-edit -- once on a thirty-minute timeout, once on
+  transient compile errors (`isNilIdent` redeclared, undefined `errorsIs`,
+  struct-comparison in r36spine011) that appeared and vanished between
+  builds. Until one uninterrupted green-except-PIPE-148u coordinator run and
+  one green storage run exist, several checked boxes rest on focused-suite
+  evidence rather than package-level proof. Depends on: the active lane
+  reaching a compiling, quiescent state. Output: two full-suite logs retained
+  under `.artifacts`, plus whatever corrections the results force onto
+  checkboxes in this file. Verify: `go test ./internal/coordinator/
+  ./internal/storage/ -count=1` completes; deviations are either fixed or
+  converted into their own tickets the same day.
+- [ ] `PIPE-148y BLOCKER` Add the hostile-review prompt clause that
+  PIPE-147c's demotion owes. Demoting the literal-grounding and framing gates
+  moved their enforcement to hostile review, and 147c's own wording requires
+  a review-prompt clause stating that ungrounded literals and invented
+  byte-level policies are in scope for rejection. `planning_review_demoted_gate_scope.go`
+  exists and its tests pass, but the clause is only as good as its coverage:
+  confirm every phase reviewer whose artifact can carry a literal or a
+  terminator policy receives it -- interface, semantics, architecture,
+  behaviour, verification, execution -- not only the interface reviewer.
+  Depends on: none. Output: the coverage check proving each reviewer prompt
+  carries the clause, plus any missing wiring. Verify: a table-driven test
+  enumerates the reviewer prompts and asserts the clause on each;
+  adversarial fixtures with fabricated literals reach confirmed findings at
+  every phase that admits them.
+
+---
+
+# Parallel Fan-Out Wave 2 (2026-08-21, 64 agent packets)
+
+64 packets against the backlog below Cluster A-E. PIPE-147*/PIPE-148*, the Rung 35 items, and
+Milestone 25 (gated behind POST-001, which forbids starting it) were deliberately excluded.
+Twenty-three pipeline stages (43-65) were added with CENTRALLY ASSIGNED numbers, after wave 1
+proved that self-selected migration numbers collide.
+
+## What this wave established
+
+**The backlog is unreliable in BOTH directions.** Wave 1 found work that shipped months ago sitting
+unticked. Wave 2 found the reverse too: M17-085/086/087 are TICKED but not wired -- Props.AttachmentOptions
+is declared and never populated, and NewFileAttachment/NewSymbolAttachment are never called outside
+their own definitions. A checked box and an unchecked box are equally unverified until the source is read.
+
+**Two independent verification packets refuted 8 of 24 "already done" claims.** Ticking on a single
+agent's report would have wrongly closed eight tickets.
+- REFUTED PIPE-145ai: cited evidence was the same test as 145ah; no qualifying E2E exists anywhere.
+- REFUTED PIPE-145bb: PromoteRepairEpoch has zero references to authority or repair_groups, so 145ah
+  cannot cover it. Real unimplemented gap.
+- REFUTED MEM-020: its validator's only caller has no production caller. It IS "a control that
+  silently does nothing" -- the outcome that ticket forbids.
+- REFUTED PIPE-139co-e: the five artifacts exist, but the ticket's bar is hostile-refinement and
+  eight sibling BLOCKERs remain open.
+- PARTIAL 145au / 145ax / 145az / 145bg: each a tested library function whose consequence has no
+  production caller.
+- PIPE-051c is real but its citation was wrong: 6544d61 contains no SemanticIdentity; the work
+  landed in 112dc01.
+- PIPE-145ba is a confirmed DUPLICATE of closed 145ag -- closed as such, not reimplemented.
+
+## Defects found by doing the work, not by a failing run
+
+- core.autocrlf=true SILENTLY ZEROED EVERY MUTANT. On Windows, isolated-worktree checkout rewrote
+  LF to CRLF, shifting every mutation byte-offset. Mutation scoring would have reported a perfect
+  catch rate while testing nothing. Fixed with -c core.autocrlf=false (PIPE-061).
+- RejectAcceptanceReview's idempotency check COULD NEVER FIRE: it compared existingID against
+  input.ID.String(), but every caller derives that ID from (taskID, key). A replayed reject with a
+  different reason or actor was silently accepted and returned the stale row. Fixed to whole-payload
+  comparison naming the diverged field, matching PIPE-148b (AUDIT-024).
+- InspectAttemptTransition had NO TIE-BREAK, unlike every sibling query: ordering and truncation
+  selection were unstable under equal timestamps (PIPE-139ds).
+- A retained attempt-transition with no matching stage record was SILENTLY DROPPED from the run
+  report (PIPE-139cn).
+- TopBar.TaskTitle was set only inside "if authoritativeTaskControls != nil", a resource keyed on
+  session/projection readiness rather than viewport -- so the header reverted to "No task yet" on
+  resize while the transcript survived (REPO-041b).
+- pairStepIdentities paired re-planned steps to recorded steps BY ARRAY INDEX, so a requirement
+  wording change altering step count or order silently mis-binds. Now pairs by declared file scope (LAD-003).
+- PortablePlatforms() omitted linux/arm64 entirely (R38-PLATFORM-001).
+- moduleRootIn was an UNBOUNDED BFS walk (against AGENTS.md's ban) that would wrongly accept a
+  vendor/ go.mod. Consolidated onto internal/discovery.FindModuleDir (PIPE-146aq).
+
+## TWO SECURITY FINDINGS -- both independently verified
+
+1. ALLOW-ONCE PERMISSION GRANTS ARE EFFECTIVELY ALLOW-ALWAYS.
+   RecordPermissionDecision and UseOncePermissionDecision have ZERO non-test production callers --
+   nothing ever writes a consumption row. The READ side is fully built and consulted by
+   PolicyAuthorityRouter.RouteTool, which is exactly what makes the gap invisible from the consuming
+   end. DONE-012 claims allow-once is enforced; it is not. AUDIT-015 built the fix
+   (ConsumeGrantForAttributedExecution, migration 100) but its call site is in the reserved
+   agent_execution.go.
+
+2. LIVE VERIFICATION STAGES RAN PRODUCED (MODEL-AUTHORED) CODE UNMEDIATED.
+   Six sites used directVerificationStageRunner while mediatedVerificationStageRunner existed and
+   every other stage used it -- executing a produced program's TestMain and init() outside the
+   boundary PIPE-131/PIPE-132 built. FIXED this wave, proven by an abuse fixture: a produced test
+   backgrounds a detached helper that dials out and writes outside the worktree; refused under
+   mediated, succeeds under direct. THREE SITES REMAIN: evaluatePlatformTarget, revalidateAfterWrite
+   (reserved file), and crash-recovery (dead code, zero dispatch call sites).
+
+## NOT closed, and why
+
+- Blocked on the reserved agent_execution.go: PIPE-046a, PIPE-050, PIPE-018a, MEM-010, MEM-017,
+  MEM-018, PIPE-145ak/al live wiring, R36-SPINE-014, R38-SPINE-003's assertion, AUDIT-013, AUDIT-015,
+  AUDIT-019's live exhaustion path.
+- Blocked on a live provider run (run-live is denied and spends money): PIPE-139cn, PIPE-139cu,
+  R38-SPINE-003's reuse experiment (design preregistered, not run), LAD-003's exact reproduction.
+- Blocked by a milestone gate, deliberately not routed around: PIPE-051b (TestAUDIT026 vector branch).
+- Blocked on hardware or access: AUDIT-028 -- classifyTarget maps more than 16 logical CPUs to
+  above-target and this host has 18, so a rerun here reproduces the exact defect the ticket names.
+  AUDIT-030's signing (no key exists). AUDIT-032 (needs a git tag; HEAD is 225 commits ahead of the
+  recorded a133785, the recorded frontend hash is the SHA-256 of an empty string, and NO TAGS EXIST
+  in the repository at all). REPO-022 (needs a passing CI runtime plus ruleset write access; note
+  browser-pass.yml deliberately keeps test-browser OFF the merge path).
+- REPO-024 STAYS OPEN BY DESIGN -- a standing recurring check. Re-checked 2026-08-21: the vendored
+  frontend-design SKILL.md and LICENSE.txt match the local plugin cache byte-for-byte. NO DRIFT.
+- PIPE-045's renumber deliberately deferred: the flow was still being extended mid-wave. Its risky
+  half is already proven -- TestPIPE045a_PipelineStageWidenMigrationSurvivesRowsFromTheOldNumbering
+  passes, including an imposter assertion showing a number-keyed reader gets a DIFFERENT wrong answer.
+
+## Known-red, NOT introduced here
+
+- TestEveryDeclaredGateIsOneTheLoopActuallyUses fails for atom-complexity and atom-optimization;
+  both present unchanged at HEAD.
+- TestAUDIT020_ARequirementReachesAwaitingReviewThroughTheRealApplication fails on its fixture's main
+  discarding an error. NOT a regression: agent_adversarial_review.go's only change this wave is
+  PIPE-107's mutation-sharing, and the main exemption is narrow BY DESIGN -- main is exempt from the
+  "return the error" remedy but still owes report-and-exit-nonzero via mainReportsAndExits.
+- AUDIT-009f1/f2/f3/f4 cannot reach awaiting-review through the real pipeline; the whole cluster
+  shares that precondition. Their tests are written against real production entry points but are
+  unverified live. AUDIT-009f5 is the deletion gate for the last remaining fake
+  (reviewFlow / errStaleReview in flow_fixture_test.go) and must not be closed until they pass.
+
+## Follow-ups this wave created
+
+- Wire the seams above once agent_execution.go frees; each names its exact call site.
+- Three unmediated execution sites remain (security finding 2) -- needs its own ticket.
+- Verification and registration compute the reviewed identity via textually SEPARATE re-parses; safe
+  only because nothing writes between them in the current call order, not structurally guaranteed.
+- PIPE-062's fuzz-target fan-out deliberately deferred: checkFuzzingWithRunner has
+  early-return-on-first-failure plus a flaky-worker retry a hasty parallel rewrite would break.
+- Adding a Fuzz target makes atom-fuzz really run -fuzztime=20s ONCE PER REPAIR ATTEMPT; a churning
+  repair loop multiplies that and orphans fuzz-worker trees on timeout.

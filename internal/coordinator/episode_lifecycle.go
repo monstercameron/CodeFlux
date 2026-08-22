@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/storage"
 )
@@ -366,6 +367,87 @@ func boundedAttemptTransitionFailure(value string) string {
 }
 
 // -----------------------------------------------------------------------
+// MEM-007: file-to-test mapping extraction, accept-only.
+// -----------------------------------------------------------------------
+//
+// ExtractDeterministicFactsAtEpisodeClose's own doc comment used to record
+// MEM-007 as deliberately not called: ExtractAttributableFileToTestMappingFromEpisode
+// (internal/storage/memory_fact_extraction_repository.go) requires the exact,
+// real, observed changed-file set for the diff being closed, never inferred,
+// and nothing reachable from an episode alone carries it.
+//
+// AcceptChange (review_mutations.go) is the one call site where that set
+// exists: command.ReportID names the sealed final evidence report the
+// review was actually opened against (internal/evidence's Report, read back
+// through GetFinalEvidenceReport), whose ChangedFiles is exactly the real,
+// already-computed enumeration this extractor requires -- the same report a
+// person reviewed before accepting. command.DiffIdentity is the diff
+// identity validations actually ran against while producing that report
+// (internal/gitwork's diff.Identity, threaded through OpenReview), which is
+// the same identity validation_run_intents.diff_identity carries -- so it is
+// what listAttributableValidationChecks' requireDiffIdentity must be given
+// to attribute a passing check to this specific diff rather than a stale
+// one.
+//
+// RequestRepair, RejectChange, and RollbackTask do not have this: each
+// carries a diff identity but not an unambiguous evidence-report identity to
+// read a real changed-file set from, so they pass the zero value and this
+// extraction is skipped for them -- the same "mint nothing rather than
+// guess" rule MEM-009 follows for repository instructions.
+type mem007FileToTestMappingSource struct {
+	// ReportID names the sealed internal/evidence.Report this decision was
+	// made against (GetFinalEvidenceReport's second key alongside taskID).
+	// Empty means "nothing to extract"; every non-accept caller passes the
+	// zero value.
+	ReportID string
+	// DiffIdentity is the diff identity validations ran against while
+	// producing that report -- the value listAttributableValidationChecks
+	// requires as requireDiffIdentity to attribute a passing check to this
+	// diff specifically.
+	DiffIdentity string
+}
+
+// extractFileToTestMappingOnAccept is MEM-007's call site: it reads the real
+// changed-file set from the sealed evidence report mappingSource.ReportID
+// names, and extracts a file-to-test mapping fact for every one of them that
+// an attributable, actually-passing check unambiguously covers.
+//
+// A no-op -- zero reads, zero extraction calls -- when repositories is nil,
+// episodeID is zero, or mappingSource is the zero value (every non-accept
+// decision). Best-effort like every other extraction call in this file: a
+// failed report read or a failed extraction must never make the
+// already-recorded accept decision look like it did not happen.
+func extractFileToTestMappingOnAccept(
+	ctx context.Context,
+	repositories *storage.Repositories,
+	taskID domain.TaskID,
+	episodeID domain.EpisodeID,
+	mappingSource mem007FileToTestMappingSource,
+) {
+	if repositories == nil || episodeID.IsZero() || taskID.IsZero() {
+		return
+	}
+	if strings.TrimSpace(mappingSource.ReportID) == "" || strings.TrimSpace(mappingSource.DiffIdentity) == "" {
+		return
+	}
+	report, err := repositories.GetFinalEvidenceReport(ctx, taskID, mappingSource.ReportID)
+	if err != nil {
+		return
+	}
+	changedFiles := make([]string, 0, len(report.ChangedFiles))
+	for _, file := range report.ChangedFiles {
+		if strings.TrimSpace(file.Path) != "" {
+			changedFiles = append(changedFiles, file.Path)
+		}
+	}
+	if len(changedFiles) == 0 {
+		return
+	}
+	_, _ = repositories.ExtractAttributableFileToTestMappingFromEpisode(
+		ctx, episodeID, mappingSource.DiffIdentity, changedFiles)
+}
+
+// -----------------------------------------------------------------------
 // MEM-006/MEM-008/MEM-011a: deterministic extraction at episode close.
 // -----------------------------------------------------------------------
 //
@@ -430,6 +512,16 @@ type DeterministicExtractionSummary struct {
 	// unaccounted gap. It is populated even when an extractor returns an
 	// error, since the time was still spent.
 	Duration time.Duration
+	// Cost is MEM-011a's own cost line for this extraction pass, in the same
+	// agentloop.ExactCostSummary shape every other per-mechanism cost figure
+	// in a run uses (see mem011a_extraction_cost.go). Known is false --
+	// never a manufactured zero -- because no infrastructure/compute rate
+	// table prices deterministic extraction work in this codebase yet, and
+	// extraction calls no priced provider at all: §25 asks that the price of
+	// learning be as visible as the price of building, and an explicit
+	// "unknown" line is what makes five extractors running on every closed
+	// episode visible as unaccounted work rather than silently free.
+	Cost agentloop.ExactCostSummary
 }
 
 // ExtractDeterministicFactsAtEpisodeClose runs MEM-006 (build and test
@@ -457,29 +549,43 @@ type DeterministicExtractionSummary struct {
 // evidence is ambiguous -- which is why conventions, whose evidence IS the
 // accepted work, stay behind the gate.
 //
-// MEM-007 (file-to-test mapping) and MEM-009 (approved repository
-// instructions) are deliberately NOT called here. MEM-007's
-// ExtractAttributableFileToTestMappingFromEpisode requires the exact,
-// real, changed-file set for the diff being closed (never inferred), and
-// nothing reachable from an episode alone carries it -- review_mutations.go
-// knows a reportID/diffIdentity at the accept call site but does not pass
-// either into closeReviewDecisionEpisode today, and evidence_report_
-// repository.go's sealed report is keyed by (taskID, reportID), neither of
-// which this function receives. MEM-009's ExtractApprovedRepositoryInstruction
-// requires a real, already-granted domain.ApprovalID naming the SPECIFIC
-// instruction a person approved for durable memory; no call site in this
-// repository today ever creates that approval (the only instruction-
-// approval mechanism that exists, internal/storage/repository_instruction_
-// approval_repository.go's AUDIT-011 table, gates first-use INJECTION into
-// a run's context, not admission into memory, and is a different table).
-// Inventing either input here would be exactly the "mint something wrong"
-// failure mode §31 warns is worse than minting nothing.
+// MEM-007 (file-to-test mapping) is deliberately NOT called here, but IS
+// called by production: extractFileToTestMappingOnAccept, invoked from
+// finalizeReviewDecisionWithStorageErrors immediately after this function,
+// carries the extra evidence-report identity ExtractAttributableFileToTestMappingFromEpisode
+// requires -- the exact, real, changed-file set for the diff being closed,
+// never inferred -- which is available only at the accept call site
+// (review_mutations.go's AcceptChange), not from an episode alone. See that
+// function's doc comment for the full account of what it reads and why
+// RequestRepair/RejectChange/RollbackTask cannot supply the same input.
+//
+// MEM-009's ExtractApprovedRepositoryInstruction requires a real,
+// already-granted domain.ApprovalID naming the SPECIFIC instruction a person
+// approved for durable memory; no call site in this repository today ever
+// creates that approval (the only instruction-approval mechanism that
+// exists, internal/storage/repository_instruction_approval_repository.go's
+// AUDIT-011 table, gates first-use INJECTION into a run's context, not
+// admission into memory, and is a different table). Inventing that approval
+// here would be exactly the "mint something wrong" failure mode §31 warns is
+// worse than minting nothing, and is deliberately left undone -- see MEM-009's
+// own doc comment in memory_fact_extraction_repository.go.
+// The first return value is NAMED (summary), and deliberately so: MEM-011a's
+// Duration and Cost are set by a defer below, and a defer can only mutate an
+// already-evaluated unnamed return value's LOCAL copy, never the value the
+// caller actually receives -- every `return summary, err` statement in this
+// function's body would otherwise hand back a summary whose Duration and
+// Cost were always the zero value, no matter what the defer computed. This
+// was a real, latent bug: TestMEM011a_ExtractDeterministicFactsAtEpisodeCloseReportsItsOwnCostLine
+// caught it directly (it observed Cost.Known false even with a stubbed
+// defaultExtractionPrice returning Known:true), and the pre-existing
+// Duration test (episode_lifecycle_test.go, "duration = ..., want a
+// non-negative measured cost") never could have caught it, because Go's
+// zero-value time.Duration(0) is not negative either.
 func ExtractDeterministicFactsAtEpisodeClose(
 	ctx context.Context,
 	repositories *storage.Repositories,
 	episode storage.Episode,
-) (DeterministicExtractionSummary, error) {
-	var summary DeterministicExtractionSummary
+) (summary DeterministicExtractionSummary, err error) {
 	if repositories == nil || episode.ID.IsZero() {
 		return summary, nil
 	}
@@ -487,7 +593,13 @@ func ExtractDeterministicFactsAtEpisodeClose(
 		return summary, nil
 	}
 	started := time.Now()
-	defer func() { summary.Duration = time.Since(started) }()
+	defer func() {
+		summary.Duration = time.Since(started)
+		// MEM-011a: one call here is one extraction pass; count 1 keeps the
+		// pricing arithmetic exact (see attributeExtractionCost) whether or
+		// not a future ticket ever configures a real rate.
+		summary.Cost = attributeExtractionCost(defaultExtractionPrice(), 1)
+	}()
 
 	// MEM-053: what the gates observed does not depend on what a person later
 	// decided about the run as a whole. This runs for EVERY closed episode,

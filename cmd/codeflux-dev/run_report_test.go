@@ -108,6 +108,70 @@ func TestRunReportRendersAdaptivePlanningAsSeparateAuthorityJournal(t *testing.T
 	}
 }
 
+// TestPIPE139cn_RunReportRendersUnstagedAttemptTransitionsInsteadOfDroppingThem
+// proves a retained attempt-transition whose attempt number has no matching
+// entry in data.Attempts (a real, reachable case: episode_attempt_transitions
+// and pipeline_stage_records are two independent retained tables, see
+// internal/storage/inspection_repository.go's InspectAttemptTransition and
+// ListPipelineStagesForRun) is still rendered, in its own labeled section,
+// rather than silently absent from the text -- found while building the
+// PIPE-139cn run-report assembly harness against a real two-run database
+// fixture, where episode transitions were retained with no matching
+// pipeline-stage attempt at all.
+func TestPIPE139cn_RunReportRendersUnstagedAttemptTransitionsInsteadOfDroppingThem(t *testing.T) {
+	taskID, err := domain.ParseTaskID("tsk_019fe947-6420-7888-93b5-058d8e0a1594")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := runReportData{
+		Task: runReportTask{ID: taskID, State: "running"},
+		Run:  runReportRun{ID: "run-orphan"},
+		Transitions: []runReportTransition{{
+			Attempt: 5, Ordinal: 0, Gate: "unstaged-gate", Outcome: "sent-back",
+			Rung: "gpt-5.6-luna/standard", RoutingActor: "mechanical",
+			RoutingRationale: "no pipeline stage was ever recorded for this attempt",
+		}},
+	}
+	var report bytes.Buffer
+	if err := writeRunReport(&report, data); err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"UNSTAGED ATTEMPT-TRANSITIONS",
+		"never silently absent from the report",
+		"+ ATTEMPT 05 (no retained pipeline stages)",
+		"gate=unstaged-gate outcome=sent-back",
+	} {
+		if !strings.Contains(report.String(), required) {
+			t.Errorf("report missing %q:\n%s", required, report.String())
+		}
+	}
+}
+
+// TestPIPE139cn_RunReportOmitsUnstagedSectionWhenEveryTransitionIsStaged
+// proves the new section is conditional, not always-on noise: a run whose
+// every transition already belongs to a retained attempt never prints the
+// "UNSTAGED ATTEMPT-TRANSITIONS" header.
+func TestPIPE139cn_RunReportOmitsUnstagedSectionWhenEveryTransitionIsStaged(t *testing.T) {
+	taskID, err := domain.ParseTaskID("tsk_019fe947-6420-7888-93b5-058d8e0a1594")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := runReportData{
+		Task:        runReportTask{ID: taskID, State: "running"},
+		Run:         runReportRun{ID: "run-staged"},
+		Attempts:    []runReportAttempt{{Number: 1}},
+		Transitions: []runReportTransition{{Attempt: 1, Gate: "staged-gate", Outcome: "sent-back", Rung: "gpt-5.6-luna/standard"}},
+	}
+	var report bytes.Buffer
+	if err := writeRunReport(&report, data); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(report.String(), "UNSTAGED ATTEMPT-TRANSITIONS") {
+		t.Fatalf("report printed the unstaged section with nothing unstaged:\n%s", report.String())
+	}
+}
+
 func TestRunReportRejectsCrossGraphPlanningAuthorityLinks(t *testing.T) {
 	data := runReportData{
 		PlanningGraphs:  []runReportPlanningGraph{{ID: "graph-a"}, {ID: "graph-b"}},
@@ -218,5 +282,102 @@ func TestRunReportWithoutCandidateDoesNotClaimRenderedSource(t *testing.T) {
 	if !strings.Contains(report.String(), "verified candidate: none") ||
 		!strings.Contains(report.String(), "generated source omitted") {
 		t.Fatalf("unverified source status absent:\n%s", report.String())
+	}
+}
+
+// TestPIPE147b_RunReportRendersGateAnnotationsUnderTheirTurn. The demotions in
+// PIPE-147b and PIPE-147c are only honest if what the gates used to say still
+// reaches the report. A candidate accepted after two host corrections must not
+// read like a candidate that arrived clean.
+func TestPIPE147b_RunReportRendersGateAnnotationsUnderTheirTurn(t *testing.T) {
+	taskID, err := domain.ParseTaskID("tsk_019fe947-6420-7888-93b5-058d8e0a1594")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 8, 21, 9, 0, 0, 0, time.UTC)
+	data := runReportData{
+		Task:           runReportTask{ID: taskID, State: "running", CreatedAt: at},
+		Run:            runReportRun{ID: "run-147", State: "running", CreatedAt: at},
+		PlanningGraphs: []runReportPlanningGraph{{ID: "graph-147", RunID: "run-147", State: "planning", RepositoryRevision: "repo-a", RequirementRevision: 1, CurrentRevision: 2, CreatedAt: at, UpdatedAt: at}},
+		PlanningTurns: []runReportPlanningTurn{
+			{ID: "turn-1", GraphID: "graph-147", Phase: "interface", Subject: "CLI", State: "accepted", DispatchKey: "interface/1", Model: "m", Provider: "p", Lineage: "l", ProducerRank: 1, Effort: "low", RouteBasis: "b", PromptSHA: "a", ReplayPromptSHA: "b", SchemaSHA: "c", PredecessorRevision: 1, AcceptedRevision: 2, CreatedAt: at, UpdatedAt: at},
+		},
+		PlanningAnnotations: []runReportPlanningAnnotation{
+			{ID: "turn-1#gate-0", GraphID: "graph-147", TurnID: "turn-1", Revision: 2, Ordinal: 0, Phase: "interface", Gate: "unauthorized-byte-terminator", Class: "mechanical-correctable", TargetID: "out-value", Field: "terminator_policy", Before: "newline", After: "unspecified", Note: "the requirement states a line, not which bytes end it", CreatedAt: at},
+			{ID: "turn-1#gate-1", GraphID: "graph-147", TurnID: "turn-1", Revision: 2, Ordinal: 1, Phase: "interface", Gate: "literal-grounding", Class: "advisory-annotate", TargetID: "in-separator", Field: "evidence", Before: "---", After: "---", Note: "hostile review decides whether it stands", CreatedAt: at},
+		},
+	}
+	var report bytes.Buffer
+	if err := writeRunReport(&report, data); err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"host gate annotations: 2",
+		"ANNOTATION turn-1#gate-0 [MECHANICAL-CORRECTABLE] revision=2",
+		"gate: unauthorized-byte-terminator",
+		"target/field: out-value / terminator_policy",
+		`before -> after: "newline" -> "unspecified"`,
+		"ANNOTATION turn-1#gate-1 [ADVISORY-ANNOTATE] revision=2",
+		"hostile review decides whether it stands",
+	} {
+		if !strings.Contains(report.String(), required) {
+			t.Errorf("report missing %q:\n%s", required, report.String())
+		}
+	}
+}
+
+// TestPIPE147b_AnAcceptedTurnWithNoAnnotationsSaysSo. Absence and silence have
+// to be distinguishable: "0" means the gates found nothing to correct, whereas
+// an omitted line means the report does not know.
+func TestPIPE147b_AnAcceptedTurnWithNoAnnotationsSaysSo(t *testing.T) {
+	taskID, err := domain.ParseTaskID("tsk_019fe947-6420-7888-93b5-058d8e0a1594")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 8, 21, 9, 0, 0, 0, time.UTC)
+	data := runReportData{
+		Task:           runReportTask{ID: taskID, CreatedAt: at},
+		Run:            runReportRun{ID: "run-147", CreatedAt: at},
+		PlanningGraphs: []runReportPlanningGraph{{ID: "graph-147", RunID: "run-147", State: "planning", CurrentRevision: 2, CreatedAt: at, UpdatedAt: at}},
+		PlanningTurns: []runReportPlanningTurn{
+			{ID: "turn-1", GraphID: "graph-147", Phase: "interface", State: "accepted", PredecessorRevision: 1, AcceptedRevision: 2, CreatedAt: at, UpdatedAt: at},
+		},
+	}
+	var report bytes.Buffer
+	if err := writeRunReport(&report, data); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.String(), "host gate annotations: 0") {
+		t.Fatalf("an accepted turn with no annotations did not say so:\n%s", report.String())
+	}
+}
+
+// TestPIPE147b_RunReportRefusesAMisattributedAnnotation. The schema forbids it
+// with a trigger; the report refuses to draw it either way, because a report
+// that silently renders a mis-linked record is how a schema regression is read
+// as evidence.
+func TestPIPE147b_RunReportRefusesAMisattributedAnnotation(t *testing.T) {
+	data := runReportData{
+		PlanningGraphs: []runReportPlanningGraph{{ID: "graph-a"}},
+		PlanningTurns:  []runReportPlanningTurn{{ID: "turn-a", GraphID: "graph-a", AcceptedRevision: 2}},
+		PlanningAnnotations: []runReportPlanningAnnotation{
+			{ID: "wrong-revision", GraphID: "graph-a", TurnID: "turn-a", Revision: 7},
+		},
+	}
+	var report bytes.Buffer
+	err := writeRunReport(&report, data)
+	if err == nil || !strings.Contains(err.Error(), "inconsistent turn/graph/revision linkage") {
+		t.Fatalf("mis-linked annotation error = %v", err)
+	}
+
+	orphan := runReportData{
+		PlanningGraphs: []runReportPlanningGraph{{ID: "graph-a"}},
+		PlanningAnnotations: []runReportPlanningAnnotation{
+			{ID: "orphan", GraphID: "graph-a", TurnID: "turn-that-does-not-exist", Revision: 2},
+		},
+	}
+	report.Reset()
+	if err := writeRunReport(&report, orphan); err == nil {
+		t.Fatal("an annotation naming no turn was rendered")
 	}
 }

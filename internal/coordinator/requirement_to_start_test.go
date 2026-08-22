@@ -174,8 +174,18 @@ func initializeCoordinatorGitRepository(t *testing.T, path string) {
 	// write Go into it and then run the module's own tests. Without go.mod
 	// nothing an agent writes can compile and no validation command can run, so
 	// a fixture missing it quietly tests a repository no user would ever have.
+	//
+	// PIPE-149f: go.mod carries the dependencies the harder rungs' own
+	// requirements name, and go.sum comes with it. Rung 151 tells the model to
+	// use "the pure-Go driver modernc.org/sqlite, which the repository already
+	// depends on" -- a promise this fixture used to break, so the run wrote a
+	// correct program that could not compile. See
+	// fixture_module_dependencies_test.go for why they are seeded as indirect
+	// and why the versions are read from this repository rather than written
+	// down here.
 	for name, content := range map[string]string{
-		"go.mod":  "module codeflux.test/workspace\n\ngo 1.26.0\n",
+		"go.mod":  fixtureGoMod(t),
+		"go.sum":  fixtureGoSum(t),
 		"main.go": "package main\n\nfunc main() {}\n",
 	} {
 		if err := os.WriteFile(

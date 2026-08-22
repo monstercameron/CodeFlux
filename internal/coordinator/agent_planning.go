@@ -158,6 +158,10 @@ type planningRoute struct {
 	// FallbackCause is the specific failure, in the words the failing path
 	// used, so a degradation names which of the six causes it hit.
 	FallbackCause string
+	// RouteProfile is the ambiguity/state/control/I-O/resource/security/
+	// architecture profile R38-ROUTE-001 derives for every route, scored or
+	// fallback alike. See planning_route_profile.go.
+	RouteProfile PlanningRouteProfile
 }
 
 // choosePlanningRoute spends planning capability in proportion to observable
@@ -167,9 +171,23 @@ type planningRoute struct {
 func choosePlanningRoute(settings pipeline.Settings, requirement string) planningRoute {
 	route := planningRoute{ConfiguredRung: settings.PlanningRung,
 		PolicyVersion: planningRoutingPolicyVersion}
+	route.RouteProfile = DerivePlanningRouteProfile(requirement)
 	analysis, err := storage.AnalyzeTaskRequirement(requirement)
 	if err != nil || len(settings.ModelLadder) == 0 {
-		route.Rung, route.Basis = settings.PlanningRung, "analysis-unavailable"
+		// R38-ROUTE-001: an unavailable structured analysis no longer floors
+		// unconditionally at the configured ceiling (Sol-high by default).
+		// The seven-dimension profile -- derived above from the raw text, so
+		// it stays available on exactly this path -- still distinguishes a
+		// requirement that carries an elevated signal (security or
+		// architecture keywords) from one that is routine and merely failed
+		// the analyzer's length or emptiness check. An empty ladder has no
+		// bottom to start from, so that case alone keeps the ceiling.
+		if len(settings.ModelLadder) == 0 || route.RouteProfile.RequiresElevatedRoute() {
+			route.Rung, route.Basis = settings.PlanningRung, "analysis-unavailable"
+			return route
+		}
+		route.Rung = settings.FirstRung()
+		route.Basis = "analysis-unavailable+routine-low-risk-profile"
 		return route
 	}
 	score := 0

@@ -30,6 +30,12 @@ type RecordPipelineStage struct {
 	// the repository then stores an explicit unknown/default rather than
 	// manufacturing provenance or assurance.
 	Decision PipelineDecisionTelemetry
+	// EvidenceLevel is §10's guarantee-provenance vocabulary for this stage
+	// (PIPE-144), meaningful when State is StateSatisfied. A caller that
+	// leaves it as the zero value records domain.EvidenceLevelUnknown rather
+	// than any positive claim -- the same reading a legacy row written
+	// before this field existed gets back, never the strongest level.
+	EvidenceLevel domain.EvidenceLevel
 	// StartedAt is when this stage began (PIPE-006).
 	//
 	// Both timestamp columns used to receive the write time, so the schema
@@ -85,6 +91,11 @@ type PipelineStageRecord struct {
 	// ambiguity.
 	ElapsedMeasured bool
 	Decision        PipelineDecisionTelemetry
+	// EvidenceLevel is §10's guarantee-provenance vocabulary as actually
+	// recorded (PIPE-144). A row written before this column existed, or by a
+	// caller that never set RecordPipelineStage.EvidenceLevel, reads back as
+	// domain.EvidenceLevelUnknown -- never promoted to the strongest level.
+	EvidenceLevel domain.EvidenceLevel
 }
 
 // Duration reports how long the stage took, or zero when no span was recorded.
@@ -154,6 +165,15 @@ func (repositories *Repositories) RecordPipelineStageResult(
 		return PipelineStageRecord{}, fmt.Errorf("encode stage reproducibility: %w", err)
 	}
 
+	// The column stores the empty string for "no level recorded", matching
+	// the schema's CHECK (migration 86) and what domain.ParseEvidenceLevel
+	// reads back as EvidenceLevelUnknown -- never the level's own "unknown"
+	// display string, which the CHECK deliberately does not admit.
+	evidenceLevelColumn := ""
+	if level, known := input.EvidenceLevel.Level(); known {
+		evidenceLevelColumn = string(level)
+	}
+
 	identity := digestOfStage(input.TaskID.String(), input.Attempt, input.Stage)
 	_, micros := repositories.timestamp()
 	started := micros
@@ -177,8 +197,8 @@ func (repositories *Repositories) RecordPipelineStageResult(
 			rationale_code, decision_rationale_redacted, decision_actor,
 			candidate_model, verification_method, evidence_source,
 			assurance_strength, independence, claims_json,
-			reproducibility_json, telemetry_schema_version
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			reproducibility_json, telemetry_schema_version, evidence_level
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (task_id, attempt, stage_number) DO NOTHING`,
 		identity, input.TaskID, nullableRunID(input.RunID), input.Attempt,
 		int(input.Stage), stage.Name, string(input.State), stage.Gate,
@@ -188,6 +208,7 @@ func (repositories *Repositories) RecordPipelineStageResult(
 		decision.EvidenceSource, decision.AssuranceStrength,
 		decision.Independence, string(claimsJSON),
 		string(reproducibilityJSON), decision.TelemetrySchemaVersion,
+		evidenceLevelColumn,
 	); err != nil {
 		return PipelineStageRecord{}, repositoryWriteError(
 			"record pipeline stage", err)
@@ -200,6 +221,7 @@ func (repositories *Repositories) RecordPipelineStageResult(
 		FinishedAt:      time.UnixMicro(micros).UTC(),
 		ElapsedMeasured: measured,
 		Decision:        decision,
+		EvidenceLevel:   domain.ParseEvidenceLevel(evidenceLevelColumn),
 	}, nil
 }
 
@@ -266,13 +288,14 @@ func normalizePipelineDecisionTelemetry(
 
 // pipelineStageReadLimit bounds one ledger read.
 //
-// The true bound is the schema's own CHECK on stage_number (1 to 64,
-// widened by PIPE-007/migration 000031 to outlive the current thirty-eight
-// stage flow), together with the UNIQUE(task_id, attempt, stage_number)
-// constraint: no task attempt can ever accumulate more than 64 rows. This
-// LIMIT is defense in depth against that invariant rather than the reason
-// the read is bounded, so a client of this repository never has to reason
-// about an unbounded scan even if the schema constraint were ever loosened.
+// The true bound is the schema's own CHECK on stage_number (1 to 128 as of
+// migration 000082, widened from 64 ahead of PIPE-045's renumber to
+// sixty-six stages -- see that migration's header for why 128 rather than
+// 66), together with the UNIQUE(task_id, attempt, stage_number) constraint:
+// no task attempt can ever accumulate more than 128 rows. This LIMIT is
+// defense in depth against that invariant rather than the reason the read is
+// bounded, so a client of this repository never has to reason about an
+// unbounded scan even if the schema constraint were ever loosened.
 const pipelineStageReadLimit = 128
 
 // ListPipelineStages returns one task's flow in order.
@@ -292,7 +315,7 @@ func (repositories *Repositories) ListPipelineStages(
 			rationale_code, decision_rationale_redacted, decision_actor,
 			candidate_model, verification_method, evidence_source,
 			assurance_strength, independence, claims_json,
-			reproducibility_json, telemetry_schema_version
+			reproducibility_json, telemetry_schema_version, evidence_level
 		 FROM pipeline_stage_records
 		 WHERE task_id = ? AND attempt = ?
 		 ORDER BY stage_number
@@ -319,7 +342,7 @@ func scanPipelineStageRows(rows pipelineStageScanner) ([]PipelineStageRecord, er
 		var stageNumber int
 		var startedMicros, finishedMicros int64
 		var measured int
-		var claimsJSON, reproducibilityJSON string
+		var claimsJSON, reproducibilityJSON, evidenceLevel string
 		if err := rows.Scan(&record.TaskID, &record.Attempt, &stageNumber,
 			&record.Name, &record.State, &record.Gate, &record.DetailRedacted,
 			&record.EvidenceJSON, &startedMicros, &finishedMicros,
@@ -328,13 +351,14 @@ func scanPipelineStageRows(rows pipelineStageScanner) ([]PipelineStageRecord, er
 			&record.Decision.CandidateModel, &record.Decision.VerificationMethod,
 			&record.Decision.EvidenceSource, &record.Decision.AssuranceStrength,
 			&record.Decision.Independence, &claimsJSON, &reproducibilityJSON,
-			&record.Decision.TelemetrySchemaVersion); err != nil {
+			&record.Decision.TelemetrySchemaVersion, &evidenceLevel); err != nil {
 			return nil, classify("scan pipeline stage", err)
 		}
 		record.Stage = pipeline.Number(stageNumber)
 		record.StartedAt = time.UnixMicro(startedMicros).UTC()
 		record.FinishedAt = time.UnixMicro(finishedMicros).UTC()
 		record.ElapsedMeasured = measured != 0
+		record.EvidenceLevel = domain.ParseEvidenceLevel(evidenceLevel)
 		if err := json.Unmarshal([]byte(claimsJSON), &record.Decision.Claims); err != nil {
 			return nil, classify("decode pipeline stage claims", err)
 		}
@@ -365,7 +389,7 @@ func (repositories *Repositories) ListPipelineStagesForRun(
 			rationale_code, decision_rationale_redacted, decision_actor,
 			candidate_model, verification_method, evidence_source,
 			assurance_strength, independence, claims_json,
-			reproducibility_json, telemetry_schema_version
+			reproducibility_json, telemetry_schema_version, evidence_level
 		 FROM pipeline_stage_records
 		 WHERE task_id = ? AND run_id = ? AND attempt = ?
 		 ORDER BY stage_number LIMIT ?`, taskID, runID, attempt, pipelineStageReadLimit)

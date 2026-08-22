@@ -547,6 +547,13 @@ func (execution *AgentExecution) persistPreparedRegistration(
 		return record
 	}
 	execution.ensureAtomSourceName(ctx, scope, persisted, prepared.function)
+	// PIPE-056: mirror this admission into the memory-artifact substrate
+	// retrieval.Service.RunPreWorkGate actually searches, so a later run's
+	// recall stage can record an honest, gate-evaluated accept/reject through
+	// the existing retrieval.RecordInfluence path. See
+	// pipe056_atom_memory_bridge.go for why this is needed and what it does
+	// and does not claim.
+	execution.mirrorRegisteredAtomAsMemoryReference(ctx, scope, persisted, prepared.function.Name)
 
 	record.Registered = true
 	record.RevisionID = persisted.RevisionID.String()

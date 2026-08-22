@@ -79,7 +79,7 @@ func (service *ReviewMutationService) AcceptChange(ctx context.Context, command 
 	id := acceptance.AcceptanceID(reviewDigest("accept", command.TaskID.String(), command.IdempotencyKey))
 	decision, err := service.repositories.RecordAcceptance(ctx, storage.RecordAcceptance{ID: id, TaskID: command.TaskID, ReviewID: command.ReviewID, ExpectedReviewRevision: command.ReviewRevision, ExpectedReportID: command.ReportID, ExpectedDiffIdentity: command.DiffIdentity, AcknowledgedCheckIDs: command.Acknowledged, ActorReference: "authenticated-local-user", AuthorityReference: "ReviewService.AcceptChange", ReasonRedacted: command.Reason, IdempotencyKey: command.IdempotencyKey})
 	if err != nil {
-		return transport.ReviewMutationResult{}, err
+		return transport.ReviewMutationResult{}, translateReviewMutationConflict(err)
 	}
 	task, err := service.repositories.GetTask(ctx, command.TaskID)
 	if err != nil {
@@ -97,7 +97,12 @@ func (service *ReviewMutationService) AcceptChange(ctx context.Context, command 
 	if episodeRevision == "" {
 		episodeRevision = command.DiffIdentity
 	}
-	task, err = service.finalizeReviewDecision(ctx, command.TaskID, storage.TaskReviewAccept, episodeRevision, command.Reason, command.IdempotencyKey)
+	// MEM-007: AcceptChange is the one call site that carries both a real
+	// evidence-report identity and the diff identity validations actually ran
+	// against, so it is the one caller that supplies a non-zero
+	// mem007FileToTestMappingSource.
+	task, err = service.finalizeReviewDecisionWithFileToTestMapping(ctx, command.TaskID, storage.TaskReviewAccept, episodeRevision, command.Reason, command.IdempotencyKey,
+		mem007FileToTestMappingSource{ReportID: command.ReportID, DiffIdentity: command.DiffIdentity})
 	if err != nil {
 		return transport.ReviewMutationResult{}, err
 	}
@@ -117,7 +122,7 @@ func (service *ReviewMutationService) RequestRepair(ctx context.Context, command
 	nextPlan.Assumptions = append(nextPlan.Assumptions, "Repair is bounded to explicitly selected review targets.")
 	result, err := service.repairs.RequestRepair(ctx, RequestReviewRepairInput{ID: acceptance.RepairRequestID(reviewDigest("repair", command.TaskID.String(), command.IdempotencyKey)), TaskID: command.TaskID, ThreadID: task.ThreadID, ReviewID: command.ReviewID, ExpectedReviewRevision: command.ReviewRevision, ExpectedReportID: command.ReportID, ExpectedDiffIdentity: command.DiffIdentity, Feedback: command.Feedback, Targets: command.Targets, RequestedBy: "authenticated-local-user", FeedbackMessageID: command.MessageID, FeedbackMessageKey: command.IdempotencyKey + ":message", CheckpointID: command.CheckpointID, CheckpointEvent: task.Revision, CheckpointKey: command.IdempotencyKey + ":checkpoint", NextPlan: storage.RecordPlanRevision{TaskID: command.TaskID, RequirementRevision: plan.RequirementRevision, RepositoryRevision: plan.RepositoryRevision, ContextManifestID: plan.ContextManifestID, PolicyRevision: plan.PolicyRevision, ForecastRevision: plan.ForecastRevision, BudgetID: plan.BudgetID, BudgetLimitRevision: plan.BudgetLimitRevision, BudgetSnapshotRevision: plan.BudgetSnapshotRevision, Plan: nextPlan, IdempotencyKey: command.IdempotencyKey + ":plan"}, IdempotencyKey: command.IdempotencyKey})
 	if err != nil {
-		return transport.ReviewMutationResult{}, err
+		return transport.ReviewMutationResult{}, translateReviewMutationConflict(err)
 	}
 	task, err = service.finalizeReviewDecision(ctx, command.TaskID, storage.TaskReviewRequestRepair, command.DiffIdentity, command.Feedback, command.IdempotencyKey)
 	if err != nil {
@@ -129,7 +134,7 @@ func (service *ReviewMutationService) RequestRepair(ctx context.Context, command
 func (service *ReviewMutationService) RejectChange(ctx context.Context, command transport.ReviewRejectCommand) (transport.ReviewMutationResult, error) {
 	result, err := service.repairs.RejectAndPreserve(ctx, RejectAndPreserveInput{Checkpoint: command.CheckpointID, Rejection: storage.RecordReviewRejection{ID: acceptance.RejectionID(reviewDigest("reject", command.TaskID.String(), command.IdempotencyKey)), TaskID: command.TaskID, ReviewID: command.ReviewID, ExpectedReviewRevision: command.ReviewRevision, ExpectedReportID: command.ReportID, ExpectedDiffIdentity: command.DiffIdentity, PreservePatch: true, ReasonRedacted: command.Reason, RejectedBy: "authenticated-local-user", IdempotencyKey: command.IdempotencyKey}})
 	if err != nil {
-		return transport.ReviewMutationResult{}, err
+		return transport.ReviewMutationResult{}, translateReviewMutationConflict(err)
 	}
 	task, err := service.finalizeReviewDecision(ctx, command.TaskID, storage.TaskReviewAbandon, command.DiffIdentity, command.Reason, command.IdempotencyKey)
 	if err != nil {
@@ -141,13 +146,34 @@ func (service *ReviewMutationService) RejectChange(ctx context.Context, command 
 func (service *ReviewMutationService) RollbackTask(ctx context.Context, command transport.ReviewRollbackCommand) (transport.ReviewMutationResult, error) {
 	outcome, err := service.repairs.RollbackRepair(ctx, RollbackReviewRepairInput{Intent: storage.PrepareRepairRollback{ID: acceptance.RollbackIntentID(reviewDigest("rollback", command.TaskID.String(), command.IdempotencyKey)), RepairRequestID: command.RepairID, TaskID: command.TaskID, TargetCheckpointID: command.CheckpointID, ExpectedRepairDiffIdentity: command.ExpectedDiff, Reason: domain.RollbackReasonUserRequested, RequestedBy: "authenticated-local-user", IdempotencyKey: command.IdempotencyKey}})
 	if err != nil {
-		return transport.ReviewMutationResult{}, err
+		return transport.ReviewMutationResult{}, translateReviewMutationConflict(err)
 	}
 	task, err := service.finalizeReviewDecision(ctx, command.TaskID, storage.TaskReviewRollback, outcome.ObservedDiffIdentity, command.Reason, command.IdempotencyKey)
 	if err != nil {
 		return transport.ReviewMutationResult{}, err
 	}
 	return mutationResult(task, outcome.IntentID.String(), "", outcome.ObservedDiffIdentity, "", "", false, 0, command.CheckpointID), nil
+}
+
+// translateReviewMutationConflict (AUDIT-024) turns a storage-layer replay
+// conflict into the acceptance port's own vocabulary before it leaves this
+// package, the same way finalizeReviewDecision translates ErrStaleRevision
+// into acceptance.ErrStaleReview.
+//
+// Without this, a divergent-payload replay reached transport.mapReviewMutation
+// Error as an ordinary error and was mapped to the same generic
+// FailedPrecondition every other review-mutation failure produces --
+// indistinguishable, over the wire, from a validation failure or a stale
+// binding. The storage layer already refuses the replay and names the field
+// it disagreed on (reviewRejectionDivergence and its RecordAcceptance,
+// RequestAcceptanceRepair, and PrepareAcceptanceRepairRollback siblings); this
+// is what lets that refusal and its detail survive the storage/transport
+// boundary as a distinct, recognizable outcome instead of being discarded.
+func translateReviewMutationConflict(err error) error {
+	if err != nil && errors.Is(err, storage.ErrConflict) {
+		return fmt.Errorf("%w: %w", acceptance.ErrConflictingDecision, err)
+	}
+	return err
 }
 
 func mustReview(ctx context.Context, repositories reviewMutationRepositories, command transport.ReviewRepairCommand) acceptance.Review {
@@ -181,7 +207,17 @@ func reviewDigest(parts ...string) string {
 // revision on accept, a diff identity on repair/reject, an observed diff
 // identity on rollback).
 func (service *ReviewMutationService) finalizeReviewDecision(ctx context.Context, taskID domain.TaskID, decision storage.TaskReviewDecisionKind, episodeRevision, reason, key string) (storage.Task, error) {
-	task, err := service.finalizeReviewDecisionWithStorageErrors(ctx, taskID, decision, episodeRevision, reason, key)
+	return service.finalizeReviewDecisionWithFileToTestMapping(ctx, taskID, decision, episodeRevision, reason, key, mem007FileToTestMappingSource{})
+}
+
+// finalizeReviewDecisionWithFileToTestMapping is finalizeReviewDecision plus
+// MEM-007's file-to-test mapping extraction, which needs an evidence-report
+// identity only the accept call site has to hand (see
+// mem007FileToTestMappingSource's doc comment in episode_lifecycle.go). Every
+// other caller passes the zero value, which skips it exactly like before this
+// existed.
+func (service *ReviewMutationService) finalizeReviewDecisionWithFileToTestMapping(ctx context.Context, taskID domain.TaskID, decision storage.TaskReviewDecisionKind, episodeRevision, reason, key string, mappingSource mem007FileToTestMappingSource) (storage.Task, error) {
+	task, err := service.finalizeReviewDecisionWithStorageErrors(ctx, taskID, decision, episodeRevision, reason, key, mappingSource)
 	if err != nil {
 		if errors.Is(err, storage.ErrStaleRevision) {
 			return storage.Task{}, fmt.Errorf("%w: %w", acceptance.ErrStaleReview, err)
@@ -191,7 +227,7 @@ func (service *ReviewMutationService) finalizeReviewDecision(ctx context.Context
 	return task, nil
 }
 
-func (service *ReviewMutationService) finalizeReviewDecisionWithStorageErrors(ctx context.Context, taskID domain.TaskID, decision storage.TaskReviewDecisionKind, episodeRevision, reason, key string) (storage.Task, error) {
+func (service *ReviewMutationService) finalizeReviewDecisionWithStorageErrors(ctx context.Context, taskID domain.TaskID, decision storage.TaskReviewDecisionKind, episodeRevision, reason, key string, mappingSource mem007FileToTestMappingSource) (storage.Task, error) {
 	task, err := service.repositories.GetTask(ctx, taskID)
 	if err != nil {
 		return storage.Task{}, err
@@ -235,6 +271,12 @@ func (service *ReviewMutationService) finalizeReviewDecisionWithStorageErrors(ct
 		// close above is: a failure to learn from a decision must not make the
 		// decision itself look like it did not happen.
 		ExtractDeterministicFactsAtEpisodeClose(ctx, service.store, closed)
+		// MEM-007: file-to-test mapping needs the exact, real changed-file set
+		// for the diff being closed, which is available ONLY at the accept
+		// call site (see mem007FileToTestMappingSource's doc comment) --
+		// mappingSource is the zero value on every other decision, which
+		// extractFileToTestMappingOnAccept treats as "nothing to extract".
+		extractFileToTestMappingOnAccept(ctx, service.store, taskID, closed.ID, mappingSource)
 	}
 	return service.repositories.GetTask(ctx, taskID)
 }

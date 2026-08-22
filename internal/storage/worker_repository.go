@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -106,6 +107,15 @@ type FinishWorkerLease struct {
 	ExpectedRevision uint64
 	State            WorkerLeaseState
 	ExitCode         *int
+	// DiagnosticsRedacted is the tail of what the worker wrote to stdout and
+	// stderr, already through redact.BoundaryLogPersistence (PIPE-148p).
+	//
+	// It is a pointer so that "the worker said nothing" and "nobody was
+	// watching" stay distinguishable. An empty string means a worker that
+	// exited silently; nil means this lease was finished by a path that never
+	// saw the process, such as recovery reconciling an orphan, and asserting
+	// silence there would be a claim nobody made.
+	DiagnosticsRedacted *string
 }
 
 type RecoveryCandidate struct {
@@ -384,6 +394,17 @@ func (repositories *Repositories) FinishWorkerLease(
 	if input.State != WorkerLeaseExited && input.State != WorkerLeaseCrashed {
 		return WorkerLease{}, errors.New("worker finish state must be exited or crashed")
 	}
+	// PIPE-148p. Bounded here as well as at the writer and in the schema.
+	// Refusing rather than truncating is deliberate: this function cannot tell
+	// a caller that forgot to bound its capture from one whose worker genuinely
+	// produced this much, and silently keeping a prefix would store a
+	// diagnostic that reads as complete.
+	if input.DiagnosticsRedacted != nil &&
+		len(*input.DiagnosticsRedacted) > maximumWorkerDiagnosticsBytes {
+		return WorkerLease{}, fmt.Errorf(
+			"worker diagnostics are %d bytes, above the %d retained; bound them at capture",
+			len(*input.DiagnosticsRedacted), maximumWorkerDiagnosticsBytes)
+	}
 	var lease WorkerLease
 	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
 		current, err := getWorkerLease(ctx, transaction.sql, input.ID)
@@ -401,10 +422,12 @@ func (repositories *Repositories) FinishWorkerLease(
 		result, err := transaction.sql.ExecContext(
 			ctx,
 			`UPDATE worker_leases SET state = ?, exit_code = ?,
+				diagnostics_redacted = ?,
 				ended_at_unix_micros = ?, updated_at_unix_micros = ?,
 				revision = revision + 1
 			 WHERE id = ? AND revision = ?`,
-			input.State, nullableInt(input.ExitCode), micros, micros,
+			input.State, nullableInt(input.ExitCode),
+			nullableString(input.DiagnosticsRedacted), micros, micros,
 			input.ID, input.ExpectedRevision,
 		)
 		if err != nil {
@@ -591,3 +614,13 @@ func scanWorkerLease(row rowScanner) (WorkerLease, error) {
 	lease.UpdatedAt = repositoryTime(updated)
 	return lease, nil
 }
+
+// maximumWorkerDiagnosticsBytes bounds what one lease may retain.
+//
+// It exceeds internal/worker's own 16 KiB tail so the writer's truncation
+// marker fits without pushing the row over the limit, and it matches the
+// schema CHECK in migration 000081. Three bounds for one value is not
+// belt-and-braces: the writer's is the real cap, this one catches a caller
+// that bypasses the writer, and the schema's catches a caller that bypasses
+// this function.
+const maximumWorkerDiagnosticsBytes = 20480

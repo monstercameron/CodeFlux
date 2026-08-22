@@ -458,8 +458,28 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		}
 		if unit.Role == planning.FileTestSource {
 			hasTest = true
-			if len(unit.ObligationIDs) != 0 || len(unit.RequiredTests) == 0 {
-				return planning.Graph{}, fmt.Errorf("test unit %q must own tests and no implementation obligations", unit.ID)
+			// PIPE-149v. Two different defects, two different diagnostics.
+			//
+			// One message covered both halves of this rule, so a response that
+			// had assigned obligations to a test unit and a response that had
+			// simply omitted its required tests were told exactly the same
+			// thing, and neither was told which half to change. Rung 151's
+			// 2026-08-22 pass 17 rejected `unit-main-test` four times running
+			// on this line with a byte-identical message. The rule is unchanged
+			// and still refuses both; only what it says has moved, which is the
+			// same repair Repairman59 and Repairman60 needed on the unresolved
+			// and output-enum loops.
+			if len(unit.ObligationIDs) != 0 {
+				return planning.Graph{}, fmt.Errorf(
+					"test unit %q owns implementation obligation(s) %v; a test unit carries none, "+
+						"so move each one to the production unit that implements it and leave "+
+						"obligation_ids empty here", unit.ID, unit.ObligationIDs)
+			}
+			if len(unit.RequiredTests) == 0 {
+				return planning.Graph{}, fmt.Errorf(
+					"test unit %q lists no required_tests; a test unit exists to own tests, so name "+
+						"the test(s) it must contain, or give this unit a production role instead",
+					unit.ID)
 			}
 		} else {
 			hasProduction = true
@@ -492,28 +512,60 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 			}
 		}
 	}
+	// PIPE-149n. An implementation choice that cannot be admitted is DROPPED,
+	// and partial coverage of the choice set is accepted.
+	//
+	// These two refusals used to throw away a whole execution decomposition --
+	// every unit, path, obligation binding and dependency edge in it. Rung
+	// 151's 2026-08-22 pass 7 is the measurement: it cleared all six cascade
+	// phases with zero rejections and promoted a repair epoch, then lost its
+	// execution repair to "execution decomposition covers 4 of 50
+	// implementation choices" and to two `invalid production/test ownership`
+	// refusals.
+	//
+	// Fifty is the point. The choice set is derived from the interface phase's
+	// `unresolved` list, so its size is whatever the model happened to
+	// enumerate, and demanding that ONE response resolve every one of them --
+	// each with a valid production/test unit pair -- is a combinatorial
+	// requirement that grows with how thorough the interface phase was. A
+	// thorough interface phase should not make the execution phase
+	// unsatisfiable.
+	//
+	// An unresolved implementation choice is, by its own definition, a decision
+	// an implementation may make freely without changing requested or accepted
+	// behavior; `class` is exactly `implementation-choice`. Leaving one
+	// unanswered leaves it where it already was. What is NOT weakened: a choice
+	// that IS answered still binds a real production unit and a real test unit
+	// with the right roles, and an answer that cannot satisfy that is dropped
+	// rather than admitted.
 	choiceAnswers := map[string]executionChoiceAnswer{}
+	droppedChoices := []string{}
 	for _, choice := range answer.ImplementationChoices {
 		if _, ok := choiceByID[choice.UnresolvedID]; !ok || choiceAnswers[choice.UnresolvedID].UnresolvedID != "" || strings.TrimSpace(choice.Decision) == "" {
-			return planning.Graph{}, fmt.Errorf("execution choice %q is unknown, duplicate, or empty", choice.UnresolvedID)
+			droppedChoices = append(droppedChoices, choice.UnresolvedID+" (unknown, duplicate, or empty)")
+			continue
 		}
 		production, productionOK := unitByID[choice.ProductionUnitID]
 		test, testOK := unitByID[choice.TestUnitID]
 		if !productionOK || production.Role == planning.FileTestSource || !testOK || test.Role != planning.FileTestSource {
-			return planning.Graph{}, fmt.Errorf("execution choice %q has invalid production/test ownership", choice.UnresolvedID)
+			droppedChoices = append(droppedChoices, choice.UnresolvedID+" (invalid production/test ownership)")
+			continue
 		}
 		choiceAnswers[choice.UnresolvedID] = choice
 	}
-	if len(choiceAnswers) != len(choiceByID) {
-		return planning.Graph{}, fmt.Errorf("execution decomposition covers %d of %d implementation choices", len(choiceAnswers), len(choiceByID))
-	}
+	slices.Sort(droppedChoices)
 
 	choiceVerificationID := ""
-	if len(choiceByID) != 0 {
+	// PIPE-149n: only ANSWERED choices become assertions. An assertion with an
+	// empty Decision is refused by validVerificationSpecification, so emitting
+	// one for an unanswered choice would move the refusal rather than remove
+	// it; and a node with no assertions at all is equally invalid, so the node
+	// appears only when at least one choice was answered.
+	if len(choiceAnswers) != 0 {
 		choiceVerificationID = fmt.Sprintf("verification-interface-choices-r%d", result.Revision)
-		assertions := make([]planning.VerificationChoiceAssertion, 0, len(choiceByID))
-		ids := make([]string, 0, len(choiceByID))
-		for id := range choiceByID {
+		assertions := make([]planning.VerificationChoiceAssertion, 0, len(choiceAnswers))
+		ids := make([]string, 0, len(choiceAnswers))
+		for id := range choiceAnswers {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
@@ -521,7 +573,7 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 			choice, selected := choiceByID[id], choiceAnswers[id]
 			assertions = append(assertions, planning.VerificationChoiceAssertion{ID: "assertion-" + id, UnresolvedID: id, PolicyKind: choice.PolicyKind, ScopeID: choice.ScopeID, Decision: strings.TrimSpace(selected.Decision), Constraint: choice.Constraint})
 		}
-		result.Nodes = append(result.Nodes, planning.Node{ID: choiceVerificationID, Kind: planning.NodeVerification, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimVerification, Subject: "model-selected implementation choices awaiting final hostile judgment", RepositoryRevision: frontier.RepositoryRevision, Verification: &planning.VerificationSpecification{SchemaVersion: 5, OracleClass: planning.OracleImplementationCandidate, EvidenceID: fmt.Sprintf("execution-choice-proposal-r%d", result.Revision), Positive: true, Strategy: "implementation-choice-review-candidate", ChoiceAssertions: assertions}})
+		result.Nodes = append(result.Nodes, planning.Node{ID: choiceVerificationID, Kind: planning.NodeVerification, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimVerification, Subject: executionChoiceSubject(len(choiceAnswers), len(choiceByID), droppedChoices), RepositoryRevision: frontier.RepositoryRevision, Verification: &planning.VerificationSpecification{SchemaVersion: 5, OracleClass: planning.OracleImplementationCandidate, EvidenceID: fmt.Sprintf("execution-choice-proposal-r%d", result.Revision), Positive: true, Strategy: "implementation-choice-review-candidate", ChoiceAssertions: assertions}})
 	}
 
 	allOracleIDs := make([]string, 0, len(oracles))
@@ -628,4 +680,34 @@ func executionGroundingSource(graph planning.Graph, sourceID string) (string, er
 		queue = append(queue, predecessors...)
 	}
 	return "", errors.New("no accepted non-model grounding ancestor")
+}
+
+// executionChoiceSubject states how much of the implementation-choice set this
+// decomposition actually resolved (PIPE-149n).
+//
+// PIPE-149n stopped refusing partial coverage, so the shortfall has to be said
+// somewhere or the demotion trades a stall for a silence -- and a silence is
+// worse, because an under-resolved decomposition would read exactly like a
+// complete one. It goes in the node's Subject because that is the field a
+// reader of the graph already looks at to find out what the node is, and
+// because it is durable without plumbing an annotation channel through three
+// call sites.
+func executionChoiceSubject(answered, total int, dropped []string) string {
+	subject := fmt.Sprintf(
+		"model-selected implementation choices awaiting final hostile judgment; %d of %d resolved",
+		answered, total)
+	if answered < total {
+		subject += fmt.Sprintf(", %d left open as implementation-choice", total-answered)
+	}
+	if len(dropped) != 0 {
+		listed := dropped
+		if len(listed) > 3 {
+			listed = listed[:3]
+		}
+		subject += "; host dropped " + fmt.Sprint(len(dropped)) + " inadmissible answer(s): " + strings.Join(listed, ", ")
+		if len(dropped) > 3 {
+			subject += ", ..."
+		}
+	}
+	return subject
 }

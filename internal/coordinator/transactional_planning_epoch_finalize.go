@@ -111,6 +111,32 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	if err := json.Unmarshal([]byte(mergedJSON), &graph); err != nil {
 		return preparedPlanningRepairCandidate{}, err
 	}
+	// PIPE-149r. The integrated candidate is ONE revision past the batch base,
+	// whatever the staged patches happened to be numbered.
+	//
+	// A batch's groups do not stage as siblings. Each completes and integrates
+	// before the next dispatches, so group 2 is staged on group 1's integrated
+	// result and its Revision has advanced twice. When the barrier completes,
+	// this function re-merges every group patch against the BATCH base, so the
+	// merged document carries the last patch's Revision -- base+2, or base+N
+	// for N groups -- while ValidateTransition requires exactly base+1 and
+	// refuses.
+	//
+	// Rung 151's 2026-08-22 pass 10 is the measurement. Its interface epoch's
+	// second batch staged root rev 6, patch rev 7, integration rev 7, patch rev
+	// 8, and died on `planning frontier identity changed outside revision
+	// advancement`. Its first batch survived only because each of its three
+	// groups integrated singly against an advancing base, which is the
+	// one-patch path.
+	//
+	// The CONTENT is already correct and is not touched: sequential staging
+	// means the later patch already contains the earlier one's changes, so the
+	// merge resolves to the full accumulated document. Only the revision
+	// counter is wrong, and it is wrong in a way with one right answer --
+	// promotion replaces the batch base with exactly one new revision, and the
+	// intermediate staged numbers were never promoted. Setting it is a no-op
+	// whenever the merge already produced base+1.
+	graph.Revision = baseGraph.Revision + 1
 	canonicalJSON, err := graph.CanonicalJSON()
 	if err != nil {
 		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)

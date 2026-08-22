@@ -1,9 +1,12 @@
 package storage
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
 )
@@ -229,5 +232,101 @@ func TestAUDIT011_AGrantIsValidatedBeforeItIsStored(t *testing.T) {
 				t.Fatal("an invalid grant was stored")
 			}
 		})
+	}
+}
+
+// TestAUDIT011a_GrantedApprovalSurvivesADatabaseReload proves the approval
+// this ticket's success branch depends on is a durable database row, not a
+// value that happens to live only as long as the process or connection that
+// granted it.
+//
+// AUDIT-011 stores an approval as an immutable SQLite row and AUDIT-011a
+// wires production context selection to read it through
+// InstructionApprovalResolverFor. Both proofs so far grant and consume the
+// approval on the same open *Database as the rest of the test, which would
+// pass identically for a value that was only ever cached in memory. This
+// test closes the database entirely after granting, reopens the same file
+// path fresh (a distinct *Database, a distinct *Repositories, a distinct
+// resolver instance -- nothing carried over in Go state), and shows the
+// grant still resolves and admits.
+func TestAUDIT011a_GrantedApprovalSurvivesADatabaseReload(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "codeflux.sqlite3")
+	backups := filepath.Join(t.TempDir(), "backups")
+
+	openAndMigrate := func(t *testing.T) *Repositories {
+		t.Helper()
+		database, err := Open(ctx, OpenOptions{Path: path})
+		if err != nil {
+			t.Fatalf("open the database: %v", err)
+		}
+		t.Cleanup(func() {
+			if err := database.Close(ctx); err != nil {
+				t.Errorf("close the database: %v", err)
+			}
+		})
+		if _, err := database.Migrate(ctx, MigrationOptions{
+			ApplicationVersion: "audit011a-reload-test",
+			BackupDirectory:    backups,
+			AvailableBytes: func(string) (uint64, error) {
+				return ^uint64(0), nil
+			},
+		}); err != nil {
+			t.Fatalf("migrate the database: %v", err)
+		}
+		repositories, err := NewRepositories(database, func() time.Time {
+			return time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+		})
+		if err != nil {
+			t.Fatalf("construct repositories: %v", err)
+		}
+		return repositories
+	}
+
+	projectID := testProjectID(t, 6160)
+	repositoryID := testRepositoryID(t, 6161)
+
+	func() {
+		// The database that grants the approval is closed (via t.Cleanup on
+		// this subtest) before anything below reopens the same file. If
+		// durability depended on the open connection or on Go-side state,
+		// closing here would lose it.
+		t.Run("grant on the first connection", func(t *testing.T) {
+			repositories := openAndMigrate(t)
+			mustCreateProjectRepository(t, repositories, projectID, repositoryID)
+			if _, err := repositories.GrantRepositoryInstructionApproval(ctx,
+				GrantRepositoryInstructionApproval{
+					ID: "approval-reload", ProjectID: projectID, RepositoryID: repositoryID,
+					RepositoryRevision: approvalRevision, InstructionPath: "AGENTS.md",
+					ContentSHA256: approvalDigest, Scope: InstructionApprovalRevision,
+					ReasonRedacted: "reviewed before a reload",
+				}); err != nil {
+				t.Fatalf("grant on the first connection: %v", err)
+			}
+		})
+	}()
+
+	// A fresh *Database, *Repositories, and resolver over the same file --
+	// nothing here is the object that granted the approval above.
+	reopened := openAndMigrate(t)
+	approval, found, err := reopened.FindRepositoryInstructionApproval(
+		ctx, projectID, repositoryID, approvalRevision, "AGENTS.md", approvalDigest)
+	if err != nil {
+		t.Fatalf("find after reload: %v", err)
+	}
+	if !found {
+		t.Fatal("a granted approval did not survive closing and reopening the database")
+	}
+	if !approval.Usable() {
+		t.Fatal("the reloaded approval is not usable")
+	}
+
+	resolver := reopened.InstructionApprovalResolverFor(projectID, repositoryID, "audit011a-reload-manifest")
+	approved, err := resolver.InstructionApproved(ctx, approvalRevision, "AGENTS.md", approvalDigest)
+	if err != nil {
+		t.Fatalf("resolve after reload: %v", err)
+	}
+	if !approved {
+		t.Fatal("the resolver refused a real approval that survived a database reload")
 	}
 }

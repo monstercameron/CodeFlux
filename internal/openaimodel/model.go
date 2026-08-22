@@ -196,6 +196,16 @@ func (model *Model) ObserveThink(
 		if err := lifecycle.BeginLogicalRequest(ctx, identity, model.price.Price); err != nil {
 			return agent.ModelTurn{}, fmt.Errorf("persist model request before provider I/O: %w", err)
 		}
+		// R36-SPINE-011: record what THIS invocation actually had, not what
+		// the adapter is generally capable of. A structured planning call
+		// carries no ApprovedTools, so this records tools=false for it, and
+		// the exact approved set for an ordinary tool-bearing turn.
+		if recorder, ok := lifecycle.(providers.InvocationCapabilityRecorder); ok {
+			capabilities := providers.InvocationCapabilitiesFromApprovedTools(input.ApprovedTools)
+			if err := recorder.RecordInvocationCapabilities(ctx, requestID, capabilities); err != nil {
+				return agent.ModelTurn{}, fmt.Errorf("persist invocation capabilities before provider I/O: %w", err)
+			}
+		}
 	}
 
 	var reply responsesReply

@@ -676,9 +676,37 @@ func TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss(t *testing.T) {
 	execution, scope := recallFixture(t)
 	execution.redactor = registrationTestRedactionPipeline(t)
 
-	// First: register NeverBuiltAgain's exact contract into the structured
-	// registry via one run, under a different, unrelated task so recall's
-	// own task-exclusion logic does not filter it out.
+	// The registry-only entry this test needs cannot come from a bare seeding
+	// run any more: registration stores the atom's source text as a project
+	// artifact, and the artifact-based search then finds the rebuild by
+	// contract hash on its own -- a legitimate reuse, not a regret. What makes
+	// a real recall-miss is a registry row whose source text the artifact
+	// search cannot see, so the seed source is recorded under the SECOND
+	// run's own task before anything registers: the search excludes the
+	// current task's artifacts by definition, while the registry keeps the
+	// contract hash the seeding run writes.
+	secondTaskID, err := domain.NewTaskID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The artifact's task_id column carries a real foreign key, so the
+	// second task must exist as a row before anything is recorded against
+	// it -- the same constraint production always satisfies.
+	secondRepositoryID, err := domain.NewRepositoryID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execution.repositories.CreateRepository(context.Background(), storage.CreateRepository{
+		ID: secondRepositoryID, ProjectID: scope.projectID,
+		CanonicalPath: "/fixture/" + secondRepositoryID.String(),
+		GitIdentity:   "git-" + secondRepositoryID.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustCreateForecastFixtureTask(t, execution.repositories, scope.projectID, secondRepositoryID, secondTaskID)
+	storeKnownArtifactUnderTask(t, execution, scope.projectID,
+		semanticRecallSource("NeverBuiltAgain"), secondTaskID)
+
 	seedScope := scope
 	seedScope.revision = "seed-fixture-revision"
 	seedWorktree := recallWorktree(t, semanticRecallSource("NeverBuiltAgain"))
@@ -694,14 +722,10 @@ func TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss(t *testing.T) {
 	// Second: a fresh task in the same project, needing two functions
 	// neither the artifact search nor (for one of them) the registry has
 	// ever seen, plus a rebuild of NeverBuiltAgain's exact contract under a
-	// brand-new name -- which the registry (not the artifact search) does
-	// recognise.
+	// brand-new name -- which only the structured registry recognises,
+	// because the artifact search cannot see the seed's stored source.
 	secondScope := scope
-	newTaskID, err := domain.NewTaskID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondScope.taskID = newTaskID
+	secondScope.taskID = secondTaskID
 
 	rebuildSource := strings.TrimPrefix(
 		semanticRecallSource("RebuildsTheRegisteredContract"), "package reserve\n\n")

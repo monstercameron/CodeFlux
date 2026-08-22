@@ -274,11 +274,32 @@ func recallFixture(t *testing.T) (*AgentExecution, agentScope) {
 // the way a previous run's produced artifacts are stored.
 func storeKnownArtifact(t *testing.T, execution *AgentExecution, projectID domain.ProjectID, content string) {
 	t.Helper()
-	if _, err := execution.repositories.RecordProducedArtifact(context.Background(), storage.RecordArtifact{
+	storeKnownArtifactUnderTask(t, execution, projectID, content, domain.TaskID{})
+}
+
+// storeKnownArtifactUnderTask is storeKnownArtifact with the producing task
+// named. A source recorded under a task is invisible to every later recall
+// for that same task -- ListProjectSourceArtifactsExcludingTask excludes the
+// current task's own artifacts -- while the registry rows any registration
+// wrote stay readable, which is how a registry-only entry (a contract the
+// structured registry holds but no searchable artifact carries) is built.
+func storeKnownArtifactUnderTask(
+	t *testing.T,
+	execution *AgentExecution,
+	projectID domain.ProjectID,
+	content string,
+	taskID domain.TaskID,
+) {
+	t.Helper()
+	input := storage.RecordArtifact{
 		ProjectID: projectID, Type: "produced-source", Path: "reserve/funds.go",
 		Content: []byte(content), MediaType: "text/x-go",
 		StorageClass: storage.ArtifactPermanentSemantic,
-	}); err != nil {
+	}
+	if !taskID.IsZero() {
+		input.TaskID = &taskID
+	}
+	if _, err := execution.repositories.RecordProducedArtifact(context.Background(), input); err != nil {
 		t.Fatalf("recording known artifact: %v", err)
 	}
 }

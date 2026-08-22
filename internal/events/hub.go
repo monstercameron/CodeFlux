@@ -372,9 +372,26 @@ func (subscription *Subscription) enqueueLocked(
 	if event.DeliveryClass() == DeliveryEphemeralCoalescible {
 		for index := len(subscription.queue) - 1; index >= 0; index-- {
 			if sameEphemeralStream(subscription.queue[index], event) {
-				copy(subscription.queue[index:], subscription.queue[index+1:])
-				subscription.queue = subscription.queue[:len(subscription.queue)-1]
-				subscription.queue = append(subscription.queue, event)
+				// PIPE-148r. REPLACED IN PLACE, NOT MOVED TO THE TAIL.
+				//
+				// This used to remove the superseded delta and append its
+				// replacement at the end of the queue. When a MATERIAL event
+				// sat between the two -- a message-committed finalising the
+				// very message the delta belongs to -- the commit was
+				// delivered first and a stale-text delta arrived after it.
+				//
+				// Whether that corrupts a rendered transcript depends on the
+				// reducer's tolerance for post-commit deltas, which is a
+				// tolerance nothing pins. Rather than depend on it, the
+				// ordering is made safe here: the replacement occupies the
+				// superseded delta's slot, so it stays BEFORE the commit it
+				// preceded. A pre-commit delta is ignorable by any reducer; a
+				// post-commit one is the case that needs an opinion.
+				//
+				// Coalescing semantics are unchanged -- the newer delta still
+				// supersedes the older, one queue slot is still used, and the
+				// caller still learns it coalesced.
+				subscription.queue[index] = event
 				subscription.notifyLocked()
 				return true, true
 			}

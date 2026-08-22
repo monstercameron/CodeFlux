@@ -427,12 +427,27 @@ func (repositories *Repositories) RejectAcceptanceReview(ctx context.Context, in
 		var existingID string
 		err := transaction.sql.QueryRowContext(ctx, `SELECT id FROM acceptance_rejections WHERE task_id = ? AND idempotency_key = ?`, input.TaskID, input.IdempotencyKey).Scan(&existingID)
 		if err == nil {
-			if existingID != input.ID.String() {
-				return typedError(ErrConflict, "reject acceptance review", errors.New("idempotency key belongs to another rejection"))
+			// AUDIT-024/PIPE-148b: existingID alone cannot detect a divergent
+			// replay, because RejectChange derives input.ID deterministically
+			// from (taskID, idempotencyKey) at every call site -- the same key
+			// always recomputes the same ID, so existingID != input.ID.String()
+			// can never be true. Before this, a replay carrying the same key
+			// but a different reason, actor, or review binding was silently
+			// accepted and the OLD row returned, exactly the failure mode
+			// PIPE-148b closed for episode attempt transitions: idempotency
+			// means "this exact event, again", and anything else is a
+			// conflict that names the field it tripped on.
+			existingRejectionID, parseErr := acceptance.ParseRejectionID(existingID)
+			if parseErr != nil {
+				return classify("find review rejection", parseErr)
 			}
-			loaded, loadErr := loadReviewRejection(ctx, transaction.sql, input.TaskID, input.ID)
+			loaded, loadErr := loadReviewRejection(ctx, transaction.sql, input.TaskID, existingRejectionID)
 			if loadErr != nil {
 				return loadErr
+			}
+			if divergence := reviewRejectionDivergence(loaded, input); divergence != "" {
+				return typedError(ErrConflict, "reject acceptance review",
+					fmt.Errorf("idempotency key belongs to a different rejection: %s", divergence))
 			}
 			value = loaded
 			return nil
@@ -718,6 +733,43 @@ func loadReviewRejection(ctx context.Context, queries acceptanceQuerier, taskID 
 	value.ExpectedReportID, value.ExpectedDiffIdentity = value.ReportID, value.DiffIdentity
 	value.CreatedAt = repositoryTime(micros)
 	return value, nil
+}
+
+// reviewRejectionDivergence reports the first field on which a redelivered
+// rejection disagrees with the row already stored under its idempotency key,
+// or "" when the two describe the same decision (AUDIT-024, PIPE-148b's
+// pattern). Every field a caller supplies is checked: ReviewID and
+// ExpectedReviewRevision are the binding the rejection was made against,
+// ExpectedReportID/ExpectedDiffIdentity are what was seen, PreservePatch is
+// the one destructive-vs-safe switch this decision has, and ReasonRedacted
+// and RejectedBy are who decided and why. A replay that agrees on the key but
+// disagrees on any of these is a different decision wearing the same key, not
+// a retry of the same request.
+func reviewRejectionDivergence(existing ReviewRejection, input RecordReviewRejection) string {
+	for _, field := range []struct {
+		name                string
+		stored, redelivered string
+	}{
+		{"review_id", existing.ReviewID.String(), input.ReviewID.String()},
+		{"report_id", existing.ExpectedReportID, input.ExpectedReportID},
+		{"diff_identity", existing.ExpectedDiffIdentity, input.ExpectedDiffIdentity},
+		{"reason_redacted", existing.ReasonRedacted, input.ReasonRedacted},
+		{"rejected_by", existing.RejectedBy, input.RejectedBy},
+	} {
+		if field.stored != field.redelivered {
+			return fmt.Sprintf("%s stored %q, redelivered %q",
+				field.name, field.stored, field.redelivered)
+		}
+	}
+	if existing.ExpectedReviewRevision != input.ExpectedReviewRevision {
+		return fmt.Sprintf("expected_review_revision stored %d, redelivered %d",
+			existing.ExpectedReviewRevision, input.ExpectedReviewRevision)
+	}
+	if existing.PreservePatch != input.PreservePatch {
+		return fmt.Sprintf("preserve_patch stored %t, redelivered %t",
+			existing.PreservePatch, input.PreservePatch)
+	}
+	return ""
 }
 
 func validateRecordAcceptance(input RecordAcceptance) error {

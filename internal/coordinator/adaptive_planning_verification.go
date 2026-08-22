@@ -148,7 +148,16 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhaseWith(ctx co
 	answer, decodeErr := decodeVerificationPhaseAnswer(turn.PromptEvidence.ReplyRedacted)
 	var proposed planning.Graph
 	var semanticErr error
+	var gateAnnotations []interfaceGateAnnotation
 	if decodeErr == nil {
+		// PIPE-149d: an assertion naming an ID the sealed input does not
+		// contain is pruned to what exists rather than refusing the whole
+		// plan. Repairs are excluded for the same reason the interface
+		// corrections exclude them: a repair holds a lease on named artifacts.
+		if options.RepairBinding == nil {
+			obligations, artifacts := planning.VerificationScopeUniverse(frontier)
+			answer, gateAnnotations = normalizeVerificationAssertions(answer, obligations, artifacts)
+		}
 		proposed, semanticErr = applyModelVerificationPhase(frontier, answer, options.RepairBinding)
 	}
 	decodeAccepted := decodeErr == nil
@@ -183,10 +192,29 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhaseWith(ctx co
 	if options.RepairBinding != nil {
 		return execution.finishCanonicalPlanningRepairTurn(ctx, scope, *options.RepairBinding, turnID, planning.PhaseVerification, prepared.SchemaRedactedJSON, textSHA(turn.PromptEvidence.ReplyRedacted), proposed)
 	}
-	if err := execution.repositories.AcceptPlanningPhase(ctx, turnID, frontier.Revision, proposed, nil); err != nil {
+	// PIPE-149d: under-coverage no longer refuses, so it has to be recorded.
+	// The shortfall is computed against the graph that was actually accepted,
+	// not against the answer, because pruning can remove the assertion that
+	// was carrying an obligation's only coverage.
+	for _, node := range proposed.Nodes {
+		if node.Phase != planning.PhaseVerification || node.Verification == nil ||
+			node.Verification.Strategy != "property-feasibility-optimality" {
+			continue
+		}
+		gateAnnotations = append(gateAnnotations, annotateVerificationCoverageShortfall(
+			node.ID, node.Verification.RequirementAssertions, node.InputObligationIDs)...)
+	}
+	if err := execution.repositories.AcceptPlanningPhaseWithAnnotations(
+		ctx, turnID, frontier.Revision, proposed, nil,
+		durablePlanningGateAnnotations(turnID, string(planning.PhaseVerification), gateAnnotations),
+	); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("model-authored verification revision %d with %d requirement assertion(s) awaiting hostile review", proposed.Revision, len(answer.RequirementAssertions)), nil
+	report := fmt.Sprintf("model-authored verification revision %d with %d requirement assertion(s) awaiting hostile review", proposed.Revision, len(answer.RequirementAssertions))
+	if summary := summarizeInterfaceGateAnnotations(gateAnnotations); summary != "" {
+		report += " " + summary
+	}
+	return report, nil
 }
 
 func decodeVerificationPhaseAnswer(raw string) (verificationPhaseAnswer, error) {

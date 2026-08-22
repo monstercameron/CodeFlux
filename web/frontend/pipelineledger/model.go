@@ -256,8 +256,14 @@ func ComputeSkipSummaryWithProfile(rows []StageRow, profile pipeline.RunProfile)
 // reads server-side -- combined with this row's own wire-reported state. See
 // Classification's doc comment for what it cannot recover: the run's own
 // free-text detail, which stays server-side.
+//
+// Keyed by row.Name rather than row.Number (PIPE-045a): a row's Number is
+// only guaranteed to mean what it meant when the run that wrote it was
+// built. Its Name is what survives a renumber, so this is the same
+// reconciliation classifySkipAuditEntry performs server-side, applied here
+// to the wire's own StageRow instead of a storage.PipelineStageRecord.
 func classifyDecline(row StageRow, profile pipeline.RunProfile) ClassifiedStage {
-	class, ticket := pipeline.ClassifyDeclineForProfile(row.Number, row.State, profile)
+	class, ticket := pipeline.ClassifyDeclineForProfile(row.Name, row.State, profile)
 	return ClassifiedStage{
 		Stage:          row,
 		Classification: Classification(class),
@@ -273,6 +279,20 @@ type Props struct {
 	Attempt      uint64
 	Rows         []StageRow
 	OnRetry      func()
+	// Profile is the run's declared pipeline.RunProfile, consulted when
+	// classifying Rows the same way classifySkipAuditEntry consults it
+	// server-side (PIPE-046a). Its zero value carries an empty Declines
+	// slice, so it classifies identically to pipeline.ProfileDefault for
+	// every stage -- an unset Profile is exactly "nothing was declared,"
+	// never a silent, different decision.
+	//
+	// PipelineStageView does not carry a run's declared profile on the wire
+	// today (see docs/plan.md's "Integration status" note under "Declared
+	// Run Profiles"), so no caller populating Props from a real mounted page
+	// can set this to anything but the zero value yet; it exists so that
+	// wire change, whenever it lands, only has to populate one field rather
+	// than also wire LedgerCard's own classification path.
+	Profile pipeline.RunProfile
 }
 
 // stateOrUnavailable normalizes an unset zero-valued LoadState to Unavailable

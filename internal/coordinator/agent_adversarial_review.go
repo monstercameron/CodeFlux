@@ -214,7 +214,15 @@ func (execution *AgentExecution) findUnkilledMutants(
 	// checkMutations treats as "attribution not established" and falls back
 	// to its prior whole-file behaviour (PIPE-114) rather than silently
 	// mutating nothing.
-	outcome := execution.checkMutations(ctx, worktree, changeAttribution{})
+	//
+	// Routed through checkMutationsShared rather than checkMutations
+	// directly (PIPE-107): the pipeline ledger's atom-mutation gate
+	// (agent_stage_runner.go) asks this same worktree the identical
+	// question whenever attribution is unresolved on both sides, and this
+	// lets that second call reuse the one whole-suite execution already
+	// performed here instead of paying for its own.
+	outcome, _ := execution.checkMutationsShared(
+		ctx, worktree, changeAttribution{}, mutationResultConsumerCritic)
 	survivors, present := outcome.Evidence["survivors"].([]string)
 	if !present || len(survivors) == 0 {
 		return nil
@@ -852,7 +860,17 @@ func mainReportsAndExits(
 			break
 		}
 	}
+	// The implicit-stdout print family is not what makes an entry point
+	// fallible here. Those calls are the dedicated DiscardedEffects check's
+	// subject above; counting them in the coarse obligation as well faulted
+	// every program whose main merely prints a pure result — a main calling
+	// nothing that can actually fail was told it owed an exit status it had
+	// no failure to report.
 	for _, effect := range main.Effects {
+		if effect == "fmt.Print" || effect == "fmt.Printf" ||
+			effect == "fmt.Println" {
+			continue
+		}
 		if knownFallibleStdlibCalls[effect] {
 			fallible = true
 			break

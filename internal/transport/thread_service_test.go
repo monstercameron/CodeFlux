@@ -133,6 +133,33 @@ func TestThreadServiceRejectsLegacyAndInvalidAttachments(t *testing.T) {
 	if !errors.As(err, &validation) || validation.Field != "attachment_ids" {
 		t.Fatalf("wrong-kind attachment error = %#v", err)
 	}
+
+	// AUDIT-023: the specific confusion the composer's repository picker must
+	// not be able to make. A file attachment (composer.NewFileAttachment)
+	// carries a domain.ArtifactID; a symbol attachment
+	// (composer.NewSymbolAttachment) carries a domain.AtomID -- PIPE-051c's
+	// exact semantic-contract identity, distinct from a file path or the
+	// artifact scheme. attachment_ids is a generic StableIdentity envelope,
+	// so nothing at the wire syntax level stops an atom identity from being
+	// sent where a file attachment belongs; ArtifactIDFromProto's Kind check
+	// is what stops it, and this proves it does, refusing rather than
+	// silently reinterpreting the atom as an artifact.
+	atomID, err := domain.NewAtomID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	atomIdentity, err := AtomIDToProto(atomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.SendMessage(t.Context(), &codefluxv1.SendMessageRequest{
+		Control:       &codefluxv1.MutationControl{ExpectedRevision: new(uint64)},
+		ThreadId:      threadIdentity,
+		AttachmentIds: []*codefluxv1.StableIdentity{atomIdentity},
+	})
+	if !errors.As(err, &validation) || validation.Field != "attachment_ids" {
+		t.Fatalf("atom-identity-as-file-attachment error = %#v, want a RequestValidationError naming attachment_ids", err)
+	}
 }
 
 func TestThreadServiceRequiresRevisionAndMapsStaleError(t *testing.T) {

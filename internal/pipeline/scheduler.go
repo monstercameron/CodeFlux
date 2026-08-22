@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -254,6 +255,44 @@ func RunConcurrently(
 		}
 	}
 
+	// PIPE-148e. THE SWEEP THAT KEEPS THE CONTRACT TRUE.
+	//
+	// A stage whose requirements are decidable-but-never-decided is neither
+	// ready nor blocked: nextRoundStages leaves it in neither list, on the
+	// reasonable assumption that a later round will decide its dependency. In a
+	// CYCLE no later round ever does. The loop then exits with nothing runnable
+	// and the stage still pending -- so it was never given a Decision and
+	// silently vanished from the results.
+	//
+	// That contradicts this function's own documented contract directly: a
+	// malformed table is supposed to "show up in the ledger instead of as a
+	// stage that silently vanished from the results". Vanishing is the one
+	// outcome the contract rules out, and it was the outcome.
+	//
+	// RestrictToStages cannot produce a cycle today, so this is unreachable
+	// through the ordinary path -- but PlanWaves reports the same hole, and a
+	// caller building a table by hand is explicitly supported. A stage that
+	// disappears is worse than one recorded blocked: a reader counting stages
+	// finds the count short and has nothing to attribute it to.
+	//
+	// The details are computed for EVERY swept stage before any of them is
+	// written. Writing as it goes would make each stage's diagnostic depend on
+	// map iteration order: the second stage of a two-stage cycle would find its
+	// dependency already decided by the sweep itself and report "no requirement
+	// remained undecided", which is both untrue and unreproducible between
+	// runs. What each stage describes is the state at the moment the loop gave
+	// up, which is the same state for all of them.
+	swept := make(map[Number]string, len(pending))
+	for stage := range pending {
+		swept[stage] = cyclicDetail(stage, requiresOf[stage], decisions)
+	}
+	for stage, detail := range swept {
+		decisions[stage] = Decision{
+			Stage: stage, State: StateBlocked, Detail: detail,
+			Evidence: map[string]any{}, Measured: false,
+		}
+	}
+
 	results := make([]Decision, 0, len(decisions))
 	for stage, decision := range decisions {
 		if !declared[stage] {
@@ -396,4 +435,38 @@ func PlanWaves(
 	}
 	RunConcurrently(context.Background(), requirements, classes, holdEverything, options)
 	return waves
+}
+
+// cyclicDetail names why a stage was still pending when nothing was left to
+// run (PIPE-148e).
+//
+// It names the undecided requirements rather than asserting "cycle", because
+// the sweep cannot distinguish a true cycle from a requirement whose decider
+// was removed from the table -- and a detail that claims the wrong cause sends
+// the reader looking for the wrong thing. What it can say for certain is which
+// dependencies never got decided, which is the fact that actually points at the
+// defect.
+func cyclicDetail(stage Number, requires []Number, decisions map[Number]Decision) string {
+	undecided := make([]string, 0, len(requires))
+	for _, dependency := range requires {
+		if _, decided := decisions[dependency]; !decided {
+			named, found := StageByNumber(dependency)
+			if found {
+				undecided = append(undecided, fmt.Sprintf("%d (%s)", dependency, named.Name))
+				continue
+			}
+			undecided = append(undecided, fmt.Sprintf("%d", dependency))
+		}
+	}
+	if len(undecided) == 0 {
+		// Reachable only if a dependency was decided after the readiness pass
+		// that left this stage pending, which the single-threaded sweep makes
+		// impossible today. Saying so is better than an empty detail.
+		return "stage never became runnable and no requirement remained undecided; " +
+			"the requirements table is malformed in a way this diagnostic cannot name"
+	}
+	return fmt.Sprintf(
+		"stage never became runnable: requirement(s) %s were never decided, which is "+
+			"a dependency cycle or a requirement naming a stage nothing decides",
+		strings.Join(undecided, ", "))
 }

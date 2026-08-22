@@ -208,7 +208,13 @@ func classifySkipAuditEntry(
 	// the wire because the classification is not carried on it. Two copies
 	// drifted apart the day the second was written; see
 	// pipeline.ClassifyDeclineForProfile.
-	class, ticket := pipeline.ClassifyDeclineForProfile(record.Stage, record.State, profile)
+	//
+	// Keyed by record.Name rather than record.Stage (PIPE-045a): the record's
+	// persisted Number is only guaranteed accurate as of the run that wrote
+	// it, while its Name is what a renumber leaves untouched, and
+	// ClassifyDeclineForProfile now resolves through the name for exactly
+	// that reason.
+	class, ticket := pipeline.ClassifyDeclineForProfile(record.Name, record.State, profile)
 	entry.Classification = SkipAuditClassification(class)
 	switch {
 	case class == pipeline.DeclineByProfile:

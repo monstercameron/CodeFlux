@@ -155,10 +155,13 @@ func discoverASTMutationCandidates(
 			if equivalentReason == "" && exempted[file][position.Line] {
 				// `exempted` now holds only PROVEN claims -- markUnreachable
 				// Directives refuses the rest -- so this says the language
-				// establishes the branch cannot run, not that the model said so.
-				equivalentReason = "the expression sits inside a branch the " +
-					"language itself makes unreachable, so no test can drive " +
-					"the operand state that distinguishes the mutant"
+				// establishes the branch cannot run, not that the model said
+				// so. The directive is named in the evidence so a reviewer can
+				// trace the exemption back to the claim it came from.
+				equivalentReason = "the expression sits inside a " +
+					unreachableDirective + " branch the language itself makes " +
+					"unreachable, so no test can drive the operand state that " +
+					"distinguishes the mutant"
 			}
 			candidates = append(candidates, astMutationCandidate{
 				File: file, Function: function.Name.Name,
@@ -182,7 +185,102 @@ func equivalentBoundaryMutation(body *ast.BlockStmt, binary *ast.BinaryExpr) str
 	if reason := equivalentBoundaryAssignment(body, binary); reason != "" {
 		return reason
 	}
+	if reason := equivalentMinMaxSelectionReturn(body, binary); reason != "" {
+		return reason
+	}
 	return equivalentTerminalLoopUpdate(body, binary)
+}
+
+// equivalentMinMaxSelectionReturn extends the boundary-tie proof
+// (equivalentBoundaryAssignment) to the RETURN-based shape of a two-way
+// min/max selection (R36-SPINE-013):
+//
+//	if a < b {
+//	    return a
+//	}
+//	return b
+//
+// Widening the comparison to <= only changes which branch runs when a == b;
+// both branches return the same value at that tie, so no test can observe
+// the difference.
+//
+// The proof is deliberately as narrow as equivalentBoundaryAssignment's: the
+// if-branch must be exactly one `return <identifier>`, with a single result,
+// immediately followed -- as the very next statement in the SAME block, with
+// nothing between them -- by a second `return <identifier>` with a single
+// result, and the two identifiers must be exactly the binary's own two
+// operands. Anything else stays a live mutant on purpose. In particular this
+// is what keeps a resource-limit check from being excused by accident: a
+// guard shaped like
+//
+//	if count > maxAllowed {
+//	    return errors.New("limit exceeded")
+//	}
+//	return nil
+//
+// fails at the very first requirement -- the returned value inside the
+// if-branch is a function call, not a bare identifier equal to one of the
+// compared operands -- so it is never recognized as equivalent and remains
+// exactly the hard test/review obligation R36-SPINE-013 requires it to stay.
+// The same refusal applies to any additional statement in either branch (a
+// log call before the return, a second return value, a differently-named
+// variable): each is a possible side effect or a value the tie proof cannot
+// account for, so the narrower match simply does not fire.
+func equivalentMinMaxSelectionReturn(body *ast.BlockStmt, binary *ast.BinaryExpr) string {
+	if body == nil || binary == nil ||
+		!((binary.Op == token.GTR && operatorMutations[binary.Op].To == token.GEQ) ||
+			(binary.Op == token.LSS && operatorMutations[binary.Op].To == token.LEQ)) {
+		return ""
+	}
+	left, leftOK := binary.X.(*ast.Ident)
+	right, rightOK := binary.Y.(*ast.Ident)
+	if !leftOK || !rightOK {
+		return ""
+	}
+	reason := ""
+	ast.Inspect(body, func(node ast.Node) bool {
+		if reason != "" {
+			return false
+		}
+		block, ok := node.(*ast.BlockStmt)
+		if !ok {
+			return true
+		}
+		for index, statement := range block.List {
+			branch, ok := statement.(*ast.IfStmt)
+			if !ok || branch.Cond != binary {
+				continue
+			}
+			if branch.Else != nil || branch.Body == nil || len(branch.Body.List) != 1 {
+				return false
+			}
+			ifReturn, ok := branch.Body.List[0].(*ast.ReturnStmt)
+			if !ok || len(ifReturn.Results) != 1 {
+				return false
+			}
+			ifIdent, ok := ifReturn.Results[0].(*ast.Ident)
+			if !ok || index+1 >= len(block.List) {
+				return false
+			}
+			fallthroughReturn, ok := block.List[index+1].(*ast.ReturnStmt)
+			if !ok || len(fallthroughReturn.Results) != 1 {
+				return false
+			}
+			fallthroughIdent, ok := fallthroughReturn.Results[0].(*ast.Ident)
+			if !ok {
+				return false
+			}
+			if (ifIdent.Name == left.Name && fallthroughIdent.Name == right.Name) ||
+				(ifIdent.Name == right.Name && fallthroughIdent.Name == left.Name) {
+				reason = "the widened comparison only changes which identical " +
+					"tied operand is returned; both branches return the same " +
+					"value when the compared operands are equal"
+			}
+			return false
+		}
+		return true
+	})
+	return reason
 }
 
 // equivalentMapCapacityHintMutation excludes an arithmetic change that can
@@ -547,11 +645,40 @@ func mutateAtOffset(path string, candidate astMutationCandidate) (original, muta
 // attribution could not be established, every produced source line is
 // eligible, which is the prior whole-file behaviour and the correct
 // fail-toward-inclusion default.
-func (execution *AgentExecution) checkMutations(
-	ctx context.Context,
-	worktree string,
-	attribution changeAttribution,
-) stageOutcome {
+// mutationSampleThreshold is the mutation-score pass threshold both
+// checkMutations and checkMutationsParallel (PIPE-061) hold their sample to.
+const mutationSampleThreshold = 50.0
+
+// maximumMutationSample bounds how many mutations reach the suite, because
+// each one that does costs a full test run and the answer stops changing
+// shape well before the budget is spent.
+const maximumMutationSample = 12
+
+// mutationPreparation is what checkMutations and checkMutationsParallel
+// (PIPE-061) share before they diverge on HOW each sampled candidate is
+// evaluated -- serially, mutating and restoring the shared worktree in
+// place, or in parallel on isolated worktree copies (PIPE-061). Both must
+// discover, filter and sample candidates identically and check the same
+// unmutated baseline first, or a score computed one way could not be
+// trusted to mean the same thing as one computed the other way.
+type mutationPreparation struct {
+	sample           []astMutationCandidate
+	discoveredCount  int
+	equivalent       []string
+	baselineDuration time.Duration
+	suiteBudget      time.Duration
+	// early is non-nil when nothing needs to be evaluated at all -- a skip
+	// or an infrastructure failure discovered before any mutant would be
+	// tried. The caller returns it directly rather than evaluating anything.
+	early *stageOutcome
+}
+
+// prepareMutationSample discovers this run's mutation candidates, samples
+// them, and checks the unmutated baseline once -- identically for the
+// serial and the isolated-parallel evaluators.
+func (execution *AgentExecution) prepareMutationSample(
+	ctx context.Context, worktree string, attribution changeAttribution,
+) mutationPreparation {
 	// Scanned from attribution's own file set when established, rather than
 	// from producedGoFiles directly: producedGoFiles reads `git status`,
 	// which only sees uncommitted edits and goes blind the moment a run
@@ -560,7 +687,8 @@ func (execution *AgentExecution) checkMutations(
 	// caution).
 	files, err := attributionOrProducedFiles(worktree, attribution)
 	if err != nil {
-		return broke("the produced source could not be read: "+err.Error(), nil)
+		early := broke("the produced source could not be read: "+err.Error(), nil)
+		return mutationPreparation{early: &early}
 	}
 	var sources []string
 	for _, file := range files {
@@ -569,7 +697,8 @@ func (execution *AgentExecution) checkMutations(
 		}
 	}
 	if len(sources) == 0 {
-		return skipped("the run produced no source to mutate")
+		early := skipped("the run produced no source to mutate")
+		return mutationPreparation{early: &early}
 	}
 
 	var discovered []astMutationCandidate
@@ -597,7 +726,7 @@ func (execution *AgentExecution) checkMutations(
 	}
 	if len(candidates) == 0 {
 		if len(equivalent) > 0 {
-			return skippedWith(fmt.Sprintf(
+			early := skippedWith(fmt.Sprintf(
 				"all %d discovered mutation(s) were mechanically proven equivalent",
 				len(equivalent)), map[string]any{
 				"mutations_candidates":            len(discovered),
@@ -605,32 +734,55 @@ func (execution *AgentExecution) checkMutations(
 				"equivalent_mutants":              equivalent,
 				"mutation_policy":                 "ast-operator-sample-v2",
 			})
+			return mutationPreparation{early: &early}
 		}
+		var early stageOutcome
 		if attribution.Established {
-			return skipped(
+			early = skipped(
 				"none of this run's changed lines held anything worth mutating")
+		} else {
+			early = skipped("the produced source held nothing worth mutating")
 		}
-		return skipped("the produced source held nothing worth mutating")
+		return mutationPreparation{early: &early}
 	}
 
-	// A bounded number of mutations, because each one that reaches the suite
-	// costs a full test run and the answer stops changing shape well before
-	// the budget is spent.
-	const maximumMutations = 12
-	sample := sampleMutationCandidatesAcrossAttributedLines(candidates, maximumMutations)
-	const threshold = 50.0
+	sample := sampleMutationCandidatesAcrossAttributedLines(candidates, maximumMutationSample)
 	baselineStarted := time.Now()
 	if execution.suiteRejectsWithin(ctx, worktree, mutationSuiteTimeout) {
-		return broke("the unmutated baseline suite failed, so mutation evidence cannot distinguish a planted defect", nil)
+		early := broke("the unmutated baseline suite failed, so mutation evidence cannot distinguish a planted defect", nil)
+		return mutationPreparation{early: &early}
 	}
 	baselineDuration := time.Since(baselineStarted)
 	suiteBudget := adaptiveMutationSuiteTimeout(baselineDuration)
 
-	applied, caught, discardedUncompilable, evaluated := 0, 0, 0, 0
-	var survivors []string
-	var survivorSites []string
-	for _, candidate := range sample {
-		evaluated++
+	return mutationPreparation{
+		sample: sample, discoveredCount: len(discovered), equivalent: equivalent,
+		baselineDuration: baselineDuration, suiteBudget: suiteBudget,
+	}
+}
+
+// mutationEvaluationTally is what evaluating prep.sample -- serially or in
+// parallel on isolated copies -- produced, before it is turned into a
+// stageOutcome by aggregateMutationOutcome.
+type mutationEvaluationTally struct {
+	applied, caught, discardedUncompilable, evaluated int
+	survivors                                         []string
+	survivorSites                                     []string
+}
+
+func (execution *AgentExecution) checkMutations(
+	ctx context.Context,
+	worktree string,
+	attribution changeAttribution,
+) stageOutcome {
+	prep := execution.prepareMutationSample(ctx, worktree, attribution)
+	if prep.early != nil {
+		return *prep.early
+	}
+
+	var tally mutationEvaluationTally
+	for _, candidate := range prep.sample {
+		tally.evaluated++
 		path := filepath.Join(worktree, candidate.File)
 		original, mutated, mutateErr := mutateAtOffset(path, candidate)
 		if mutateErr != nil {
@@ -646,7 +798,7 @@ func (execution *AgentExecution) checkMutations(
 		// anything; it is the compiler refusing to hand them a program to
 		// run at all.
 		if !execution.worktreeBuilds(ctx, worktree) {
-			discardedUncompilable++
+			tally.discardedUncompilable++
 			if restoreErr := os.WriteFile(path, original, 0o600); restoreErr != nil {
 				return broke("a mutation could not be undone, so the worktree "+
 					"may hold deliberately broken code: "+restoreErr.Error(), nil)
@@ -654,13 +806,13 @@ func (execution *AgentExecution) checkMutations(
 			continue
 		}
 
-		applied++
-		if execution.suiteRejectsWithin(ctx, worktree, suiteBudget) {
-			caught++
+		tally.applied++
+		if execution.suiteRejectsWithin(ctx, worktree, prep.suiteBudget) {
+			tally.caught++
 		} else {
-			survivorSites = append(survivorSites,
+			tally.survivorSites = append(tally.survivorSites,
 				fmt.Sprintf("%s:%d", candidate.File, candidate.Line))
-			survivors = append(survivors, fmt.Sprintf(
+			tally.survivors = append(tally.survivors, fmt.Sprintf(
 				"%s:%d in %s: %s; original `%s`; mutant `%s`",
 				candidate.File, candidate.Line, candidate.Function, candidate.Why,
 				candidate.Original, candidate.Mutated))
@@ -674,6 +826,28 @@ func (execution *AgentExecution) checkMutations(
 		}
 	}
 
+	return aggregateMutationOutcome(worktree, attribution, prep, tally)
+}
+
+// aggregateMutationOutcome turns prep + tally into the one stageOutcome
+// shape both checkMutations and checkMutationsParallel (PIPE-061) report,
+// byte-identically, regardless of how the sample was evaluated.
+func aggregateMutationOutcome(
+	worktree string,
+	attribution changeAttribution,
+	prep mutationPreparation,
+	tally mutationEvaluationTally,
+) stageOutcome {
+	sample := prep.sample
+	discoveredCount := prep.discoveredCount
+	equivalent := prep.equivalent
+	suiteBudget := prep.suiteBudget
+	baselineDuration := prep.baselineDuration
+	applied, caught := tally.applied, tally.caught
+	discardedUncompilable, evaluated := tally.discardedUncompilable, tally.evaluated
+	survivors, survivorSites := tally.survivors, tally.survivorSites
+	threshold := mutationSampleThreshold
+
 	lowerBound := float64(caught) / float64(len(sample)) * 100
 	operatorCounts := make(map[string]int)
 	mutationClasses := make(map[string]int)
@@ -683,7 +857,7 @@ func (execution *AgentExecution) checkMutations(
 	}
 	conclusivePass := evaluated == len(sample)
 	evidenceBase := map[string]any{
-		"mutations_candidates":                len(discovered),
+		"mutations_candidates":                discoveredCount,
 		"mutations_sampled":                   len(sample),
 		"mutations_evaluated":                 evaluated,
 		"mutations_unrun":                     len(sample) - evaluated,
@@ -848,9 +1022,20 @@ func (execution *AgentExecution) suiteRejectsWithin(
 	worktree string,
 	timeout time.Duration,
 ) bool {
+	// PIPE-126: routed through testselection, but always resolves to the
+	// same `./...` command. Mutation's claim is per-defect -- did the tests
+	// catch this one planted mutation -- which only needs the packages
+	// whose tests can reach the mutated line, but answering that soundly
+	// needs a verified reverse-dependency graph this repository does not
+	// have yet. An unverified one built to save this stage's suite runs
+	// would risk silently dropping the one test that would have caught the
+	// planted defect, which is the exact failure mode this ticket exists to
+	// prevent. See stage_test_selection.go's file doc comment.
+	arguments, _ := wholeSuiteSelection(
+		[]string{"test", suiteTimeout, "-count=1", "./..."})
+	full := append([]string{"go"}, arguments...)
 	result, err := execution.runMediatedVerificationCommand(
 		ctx, worktree, worktree, "mutation-suite",
-		[]string{"go", "test", suiteTimeout, "-count=1", "./..."}, "",
-		timeout, goToolchainEnvironmentNames)
+		full, "", timeout, goToolchainEnvironmentNames)
 	return err != nil || !result.Succeeded
 }

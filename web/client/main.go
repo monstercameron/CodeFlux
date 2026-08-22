@@ -558,11 +558,14 @@ func productApplication() ui.Node {
 			}
 		}
 	}
+	// TaskTitle follows the selected thread on every render, not only the
+	// ones where the task-controls resource happens to be ready (REPO-041b):
+	// see composeTaskTopBar's comment for the mechanism this replaced.
+	store = store.ReduceRemote(frontendstate.TopBarChanged{
+		TopBar: composeTaskTopBar(store.Snapshot().TopBar, selectedThread.Get().Title(), authoritativeTaskControls),
+	})
 	if authoritativeTaskControls != nil {
 		instrumentTaskControlTelemetry(authoritativeTaskControls, emitBrowserFrontendTelemetry)
-		topBar := taskControlsTopBar(store.Snapshot().TopBar, *authoritativeTaskControls)
-		topBar.TaskTitle = selectedThread.Get().Title()
-		store = store.ReduceRemote(frontendstate.TopBarChanged{TopBar: topBar})
 		if authoritativeTaskControls.OnResume != nil {
 			onPauseRequested = authoritativeTaskControls.OnResume
 		} else {

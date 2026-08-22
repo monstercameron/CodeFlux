@@ -27,6 +27,8 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/fingerprint"
 	"codeflux.dev/codeflux/internal/forecast"
+	"codeflux.dev/codeflux/internal/policy"
+	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -85,6 +87,39 @@ type TaskIntakeRequest struct {
 	BaselineModelRevision string
 	SettingsRevision      uint64
 	IdempotencyKey        string
+
+	// ModelOverride, HardBudgetOverride, and ReasoningEffortOverride are
+	// explicit, attributable choices a person made in the composer before
+	// this task existed (AUDIT-022, M17-082, M17-083, M17-084). Each is
+	// nil/zero exactly when no override was requested; IntakeTask never
+	// substitutes a default value in an unset override's place, and an
+	// override that cannot be resolved (an unregistered provider, an
+	// invalid amount) fails the whole intake rather than being silently
+	// dropped.
+	ModelOverride      *ComposerModelOverride
+	HardBudgetOverride *domain.Money
+	// ReasoningEffortOverride is deliberately a separate field from the
+	// legacy ReasoningEffort above: ReasoningEffort always carries a value
+	// (defaulted to standard by applyIntakeDefaults) because it is also the
+	// declared task shape read elsewhere, while ReasoningEffortOverride
+	// stays empty unless a person actually asked for a different reasoning
+	// effort than the fixed baseline's. The persisted evidence of which
+	// happened is policy.Snapshot.Source (fixed-baseline vs
+	// manual-override), not this field's mere presence on the request.
+	ReasoningEffortOverride domain.ReasoningEffort
+}
+
+// ComposerModelOverride is the model choice a person can express without
+// knowing adapter-internal facts: which provider, which model, which
+// revision. TaskPreflightService.resolveManualOverride resolves the adapter
+// name/version and provider wire version from the provider's own registered
+// configuration (storage.GetLatestProviderConfiguration) before this becomes
+// the full providers.ModelIdentity policy.ManualOverride requires -- a
+// partial identity is never guessed at.
+type ComposerModelOverride struct {
+	ProviderID domain.ProviderID
+	Model      string
+	Revision   string
 }
 
 // TaskIntakeResult is the created task and its prepared preflight, ready to
@@ -215,12 +250,98 @@ func (service *TaskPreflightService) IntakeTask(
 		PolicyIdempotencyKey:     "intake-policy:" + request.IdempotencyKey,
 		ForecastIdempotencyKey:   "intake-forecast:" + request.IdempotencyKey,
 	}
+	// AUDIT-022 (M17-083, M17-084): resolved BEFORE forecasting, so an
+	// override that cannot be resolved (an unregistered provider, an
+	// invalid identity) fails the intake rather than silently forecasting
+	// against the fixed baseline and reporting success.
+	manualOverride, err := service.resolveManualOverride(ctx, request)
+	if err != nil {
+		return TaskIntakeResult{}, fmt.Errorf("resolve manual policy override: %w", err)
+	}
+	forecastInput.Override = manualOverride
 	forecasted, err := service.ForecastTask(ctx, forecastInput)
 	if err != nil {
 		return TaskIntakeResult{}, err
 	}
 
+	// AUDIT-022 (M17-082): the hard budget override replaces only the
+	// materialized hard-stop cost; every other budget dimension the
+	// selected policy set stays exactly what ForecastTask already recorded.
+	if request.HardBudgetOverride != nil {
+		requested, err := forecasted.Selected.BudgetDefaults.Materialize(forecasted.Budget.BudgetID)
+		if err != nil {
+			return TaskIntakeResult{}, fmt.Errorf("materialize budget for hard budget override: %w", err)
+		}
+		requested.HardStopCost = *request.HardBudgetOverride
+		if err := requested.Validate(); err != nil {
+			return TaskIntakeResult{}, fmt.Errorf("hard budget override: %w", err)
+		}
+		_, snapshot, err := service.store.AdjustBudgetBeforeApproval(ctx, storage.AdjustPreApprovalBudget{
+			BudgetID:               forecasted.Budget.BudgetID,
+			ExpectedBudgetRevision: forecasted.Budget.Revision,
+			ExpectedLimitRevision:  forecasted.Budget.LimitRevision,
+			Requested:              requested,
+			Actor:                  "task-composer",
+			AuthorityReference:     request.IdempotencyKey,
+			Reason:                 "hard budget override requested via task composer at creation",
+			IdempotencyKey:         "intake-budget-override:" + request.IdempotencyKey,
+		})
+		if err != nil {
+			return TaskIntakeResult{}, fmt.Errorf("apply hard budget override: %w", err)
+		}
+		forecasted.Budget = snapshot
+	}
+
 	return TaskIntakeResult{Task: task, Budget: forecasted.Budget, Forecasted: forecasted}, nil
+}
+
+// resolveManualOverride turns a composer-level model and/or reasoning-effort
+// override into the policy.ManualOverride the fixed-policy engine
+// understands, or returns nil when neither was requested.
+//
+// A reasoning-only override (no model chosen) keeps the fixed baseline
+// model identity so only reasoning effort changes; an explicit model
+// override is resolved against the provider's own registered configuration
+// rather than trusting a caller-supplied adapter/version, because a browser
+// inventing those facts is exactly the guess TaskIntakeRequest's own design
+// doc comment refuses to make.
+func (service *TaskPreflightService) resolveManualOverride(
+	ctx context.Context,
+	request TaskIntakeRequest,
+) (*policy.ManualOverride, error) {
+	if request.ModelOverride == nil && request.ReasoningEffortOverride == "" {
+		return nil, nil
+	}
+	reasoning := request.ReasoningEffortOverride
+	if reasoning == "" {
+		reasoning = policy.FixedBaselineReasoning
+	}
+	model := providers.ModelIdentity{
+		Provider: providers.ProviderIdentity{
+			Adapter: policy.FixedBaselineAdapter, AdapterVersion: policy.FixedBaselineAdapterVersion,
+			Provider: policy.FixedBaselineProvider, ProviderVersion: policy.FixedBaselineProviderVersion,
+		},
+		Model: policy.FixedBaselineModel, Revision: request.BaselineModelRevision,
+	}
+	if request.ModelOverride != nil {
+		configuration, err := service.store.GetLatestProviderConfiguration(ctx, request.ModelOverride.ProviderID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve model override provider configuration: %w", err)
+		}
+		model = providers.ModelIdentity{
+			Provider: providers.ProviderIdentity{
+				Adapter: configuration.AdapterName, AdapterVersion: configuration.AdapterVersion,
+				Provider: request.ModelOverride.ProviderID.String(), ProviderVersion: configuration.ProviderVersion,
+			},
+			Model: request.ModelOverride.Model, Revision: request.ModelOverride.Revision,
+		}
+	}
+	return &policy.ManualOverride{
+		Model: model, Reasoning: reasoning,
+		Actor:              "task-composer",
+		AuthorityReference: request.IdempotencyKey,
+		Reason:             "requested via task composer at creation",
+	}, nil
 }
 
 // applyIntakeDefaults fills the fields with a safe conventional default.

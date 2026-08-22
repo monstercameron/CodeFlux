@@ -42,22 +42,39 @@ const (
 // differently depending on who was reading it. One implementation is the fix;
 // keeping the copies in step by discipline is what failed.
 //
-// It takes the stage number and state rather than a record type, so neither
+// It takes the stage's NAME rather than its number (PIPE-045a; before this it
+// took Number). A stage's number orders the flow and moves when a stage is
+// inserted -- renumbering the flow is PIPE-045's own job -- while its name is
+// what RecordPipelineStageResult bakes onto a row once, at write time, and
+// what stays true of that row forever after. Keying this function by the
+// number a row happened to persist meant that after any renumber, a row
+// recorded under the old numbering would keep its correct stage_name while
+// this function silently answered with whatever the row's stale number means
+// in the CURRENT binary's tables -- the row's name and its reported reason
+// would disagree, on the same row, with nothing to notice. Resolving through
+// StageByName/CheckForName instead means a caller reading an old row by its
+// name gets the classification that name's stage actually has today, exactly
+// as intended, regardless of which number the row was written under.
+//
+// It takes the stage's name and state rather than a record type, so neither
 // caller has to depend on the other's storage or wire shape.
 //
 // Ticket is the governing TODO when one applies, and empty otherwise. It is
 // returned separately from the class because a reader wants both: the class
 // says what kind of gap this is, the ticket says who owns closing it.
-func ClassifyDecline(stage Number, state State) (class DeclineClass, ticket string) {
-	check, bound := CheckFor(stage)
-	if !bound {
-		// No declared check at all. That is not a decline anyone made — it is a
-		// stage the flow gained without a performer, which ValidateChecks exists
-		// to catch and which should never reach a reader as "by design".
+func ClassifyDecline(name string, state State) (class DeclineClass, ticket string) {
+	stage, known := StageByName(name)
+	check, bound := CheckForName(name)
+	if !known || !bound {
+		// No stage the current flow declares carries this name, or the flow
+		// declares it but nothing performs it. Neither is a decline anyone
+		// made — it is a stage the flow gained without a performer (or lost
+		// entirely), which ValidateChecks exists to catch and which should
+		// never reach a reader as "by design".
 		return DeclineUnimplemented, ""
 	}
 	if !check.MaySatisfy {
-		if resolved, ok := Section33Resolved[stage]; ok {
+		if resolved, ok := Section33Resolved[stage.Number]; ok {
 			return DeclinePrincipled, resolved
 		}
 		return DeclineNoCheckByDesign, ""
@@ -66,7 +83,7 @@ func ClassifyDecline(stage Number, state State) (class DeclineClass, ticket stri
 		// Historical and genuinely inapplicable outcomes from a repaired §33
 		// stage still need the ticket that changed its contract, even though the
 		// repaired check may now satisfy on runs where evidence is available.
-		if resolved, ok := Section33Resolved[stage]; ok {
+		if resolved, ok := Section33Resolved[stage.Number]; ok {
 			return DeclinePrincipled, resolved
 		}
 		return DeclinePrincipled, check.Unestablished
@@ -75,7 +92,7 @@ func ClassifyDecline(stage Number, state State) (class DeclineClass, ticket stri
 }
 
 // ClassifyDeclineForProfile is ClassifyDecline, extended with the run's
-// declared profile (PIPE-046).
+// declared profile (PIPE-046, rekeyed to name by PIPE-045a).
 //
 // A stage the profile declines classifies as DeclineByProfile regardless of
 // what ClassifyDecline alone would have said about it and regardless of
@@ -86,13 +103,23 @@ func ClassifyDecline(stage Number, state State) (class DeclineClass, ticket stri
 // unchanged, which is what keeps this an additive extension rather than a
 // second, divergent rule: a caller passing ProfileDefault, which declines
 // nothing, gets exactly ClassifyDecline's answer for every stage.
+//
+// profile.Declines is keyed by Number, not name -- deliberately: it is a
+// literal declared fresh in this same binary's source (see profiles.go), so
+// it is never stale the way a persisted row can be. name is resolved to
+// today's Number via StageByName before consulting it, so a row read by its
+// old, persisted name is checked against the profile's opinion of the stage
+// that name means TODAY, exactly the same reconciliation ClassifyDecline
+// itself performs.
 func ClassifyDeclineForProfile(
-	stage Number,
+	name string,
 	state State,
 	profile RunProfile,
 ) (class DeclineClass, ticket string) {
-	if reason, declined := profile.DeclinedReason(stage); declined {
-		return DeclineByProfile, reason
+	if stage, known := StageByName(name); known {
+		if reason, declined := profile.DeclinedReason(stage.Number); declined {
+			return DeclineByProfile, reason
+		}
 	}
-	return ClassifyDecline(stage, state)
+	return ClassifyDecline(name, state)
 }

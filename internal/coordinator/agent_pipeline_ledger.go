@@ -284,13 +284,25 @@ func (ledger *pipelineLedger) recordMeasured(
 	// in the caller, not a state change, and is refused here rather than sent
 	// to storage to be silently dropped.
 	//
-	// The check precedes the storage guard deliberately: whether a caller
-	// wrote twice is a fact about the caller, not about whether a database
-	// happened to be attached. It is also what makes concurrent writers safe
-	// to have racing at all: two goroutines deciding the same stage at once
-	// — which should never happen given a correct scheduler, but this is the
-	// backstop if it did — cannot both win, because the check-and-mark below
-	// happens under the same lock as every other caller's.
+	// The check and the claim happen under the same lock acquisition
+	// (PIPE-063): a stage is marked recorded here, before this call ever
+	// reaches storage, rather than only after a successful write returns.
+	// That used to be two separate critical sections — check now, mark
+	// later — with storage's own round trip in between. Storage's insert is
+	// itself first-write-wins (`ON CONFLICT (task_id, attempt, stage_number)
+	// DO NOTHING`) and reports no error to the loser, so two goroutines
+	// racing to decide the same stage — a failed gate's cancelled dependent
+	// racing a stray computed verdict for it, the case PIPE-063 exists to
+	// close — could both pass the old check before either claimed it, both
+	// write, and both then race to set ledger.history: the DB kept
+	// whichever wrote first, but history recorded whichever of the two
+	// goroutines happened to finish last, independent of which write
+	// storage actually kept. That divergence was invisible: neither call
+	// counted as a duplicate, because both had checked "not yet recorded"
+	// before either had marked it so. Claiming the stage before the storage
+	// call closes that window: only the first caller to acquire this lock
+	// ever proceeds past it, and every other caller for the same stage is
+	// unconditionally the duplicate the comment already claimed it would be.
 	ledger.mutex.Lock()
 	if ledger.recorded[stage] {
 		ledger.duplicates = append(ledger.duplicates,
@@ -298,11 +310,18 @@ func (ledger *pipelineLedger) recordMeasured(
 		ledger.mutex.Unlock()
 		return
 	}
-	candidateModel := ledger.candidateModel
-	ledger.mutex.Unlock()
 	if ledger.repositories == nil {
+		// No storage is attached, so there is nothing for the claim below to
+		// protect: this call could never race a real write. Leaving the
+		// stage unclaimed here matches the pre-PIPE-063 behavior a caller
+		// with no repository already depends on (TestPIPE002 drives the
+		// marker by hand for exactly this case).
+		ledger.mutex.Unlock()
 		return
 	}
+	ledger.recorded[stage] = true
+	candidateModel := ledger.candidateModel
+	ledger.mutex.Unlock()
 	// A stage belongs to a task; the run is how it is attributed. A ledger
 	// holding no run identity records against the task alone rather than
 	// failing the whole write on a foreign key, which matches this type's
@@ -313,26 +332,50 @@ func (ledger *pipelineLedger) recordMeasured(
 		owned := ledger.runID
 		runID = &owned
 	}
+	// The evidence map may carry PIPE-143's cause and PIPE-144's evidence
+	// level under two reserved keys (see extractGateFailureBookkeeping):
+	// decide, satisfied, and their siblings stash a stageOutcome's Cause and
+	// EvidenceLevel there rather than widening every ledger method's
+	// signature between a check and this one true chokepoint. Both are
+	// stripped here so neither leaks into the persisted evidence_json blob.
+	recordedLevel, gateFailureCause, cleanedEvidence := extractGateFailureBookkeeping(evidence)
 	if _, err := ledger.repositories.RecordPipelineStageResult(
 		ctx, storage.RecordPipelineStage{
 			TaskID: ledger.taskID, RunID: runID, Attempt: ledger.attempt,
 			Stage: stage, State: state, DetailRedacted: detail,
-			Evidence: evidence, StartedAt: started,
-			Decision: stageDecisionTelemetry(stage, state, detail, evidence, candidateModel),
+			Evidence: cleanedEvidence, StartedAt: started,
+			EvidenceLevel: recordedLevel,
+			Decision:      stageDecisionTelemetry(stage, state, detail, cleanedEvidence, candidateModel),
 		},
 	); err != nil {
 		// A ledger that cannot be written must not stop the work it is
 		// describing. The gap shows up as a missing stage row, which is itself
-		// readable as "this run's record is incomplete".
+		// readable as "this run's record is incomplete". The claim taken
+		// above is released rather than left standing: a write that never
+		// reached storage must not permanently block a legitimate later
+		// write for the same stage the way a genuine first write would.
+		ledger.mutex.Lock()
+		ledger.recorded[stage] = false
+		ledger.mutex.Unlock()
 		return
 	}
 	traceStage(stage, state, detail, started)
 	ledger.mutex.Lock()
-	ledger.recorded[stage] = true
 	ledger.history[stage] = decidedStage{
-		state: state, detail: detail, evidence: evidence, started: started,
+		state: state, detail: detail, evidence: cleanedEvidence, started: started,
 	}
 	ledger.mutex.Unlock()
+	// PIPE-143/PIPE-144 obligation bookkeeping runs after the stage's own
+	// record is durable, and its own failure never unwinds that record: a
+	// gate failure obligation that could not be raised, or an earlier one
+	// that could not be discharged, is a gap in the obligation ledger, not a
+	// reason to make the stage's own recorded verdict disappear.
+	switch state {
+	case pipeline.StateFailed:
+		ledger.recordGateFailureObligation(ctx, stage, gateFailureCause, detail)
+	case pipeline.StateSatisfied:
+		ledger.dischargeGateFailureObligations(ctx, stage, detail)
+	}
 }
 
 // recordDecision writes one stage outcome computed by
@@ -452,10 +495,20 @@ func (ledger *pipelineLedger) decide(
 		ledger.record(ctx, stage, pipeline.StateSkipped, outcome.Detail,
 			outcome.Evidence)
 	case outcome.Held:
-		ledger.satisfied(ctx, stage, outcome.Detail, outcome.Evidence)
+		// outcome.EvidenceLevel (PIPE-144) travels to recordMeasured under a
+		// reserved evidence key rather than as a new parameter on satisfied,
+		// record, and every other method between here and there — most of
+		// which other tickets' call sites also use directly and must not
+		// have to change. See extractGateFailureBookkeeping.
+		evidence := withEvidenceLevelBookkeeping(outcome.Evidence, outcome.EvidenceLevel)
+		ledger.satisfied(ctx, stage, outcome.Detail, evidence)
 	default:
+		// outcome.Cause (PIPE-143) travels the same way as EvidenceLevel
+		// above, so a gate failure can be raised as a durable proof
+		// obligation with a stable identity once it reaches recordMeasured.
+		evidence := withGateFailureCauseBookkeeping(outcome.Evidence, outcome.Cause)
 		ledger.record(ctx, stage, pipeline.StateFailed, outcome.Detail,
-			outcome.Evidence)
+			evidence)
 	}
 }
 

@@ -16,8 +16,8 @@ import "testing"
 // That is the failure the skip audit exists to prevent, reproduced inside the
 // audit's own reporting.
 func TestClassifyDeclineTreatsAnUnboundStageAsUnimplemented(t *testing.T) {
-	// A number no stage in the flow uses, so CheckFor cannot bind it.
-	var unbound Number = 9999
+	// A name no stage in the flow uses, so CheckForName cannot bind it.
+	const unbound = "no-such-stage-9999"
 	for _, state := range []State{StateSkipped, StateNotImplemented} {
 		class, ticket := ClassifyDecline(unbound, state)
 		if class != DeclineUnimplemented {
@@ -37,7 +37,7 @@ func TestClassifyDeclineTreatsAnUnboundStageAsUnimplemented(t *testing.T) {
 // distinction the whole audit exists to preserve.
 func TestClassifyDeclineSeparatesThePrincipledFromTheUnbuilt(t *testing.T) {
 	// A stage §33 records as resolved by making its check unable to claim.
-	class, ticket := ClassifyDecline(StageAtomOptimization, StateSkipped)
+	class, ticket := ClassifyDecline(stageName(t, StageAtomOptimization), StateSkipped)
 	if class != DeclinePrincipled {
 		t.Errorf("atom-optimization classified %q, want %q", class, DeclinePrincipled)
 	}
@@ -47,16 +47,29 @@ func TestClassifyDeclineSeparatesThePrincipledFromTheUnbuilt(t *testing.T) {
 	}
 
 	// A stage nothing can perform, because it is a person's decision.
-	class, _ = ClassifyDecline(StageHumanAcceptance, StateSkipped)
+	class, _ = ClassifyDecline(stageName(t, StageHumanAcceptance), StateSkipped)
 	if class != DeclineNoCheckByDesign {
 		t.Errorf("human-acceptance classified %q, want %q",
 			class, DeclineNoCheckByDesign)
 	}
 
 	// A stage whose check may satisfy and simply did not run.
-	class, _ = ClassifyDecline(StageAtoms, StateNotImplemented)
+	class, _ = ClassifyDecline(stageName(t, StageAtoms), StateNotImplemented)
 	if class != DeclineUnimplemented {
 		t.Errorf("an unimplemented atoms row classified %q, want %q",
 			class, DeclineUnimplemented)
 	}
+}
+
+// stageName resolves a stage constant to the name Flow currently binds it
+// to, so tests read by name (matching how the production code under test
+// now keys everything) without hand-copying string literals that could
+// silently drift from Flow's own declarations.
+func stageName(t *testing.T, number Number) string {
+	t.Helper()
+	stage, ok := StageByNumber(number)
+	if !ok {
+		t.Fatalf("stage %d is not declared in Flow", number)
+	}
+	return stage.Name
 }

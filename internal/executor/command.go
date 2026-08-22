@@ -383,36 +383,64 @@ func minimalEnvironment(
 		"COMSPEC": {}, "TMP": {}, "TEMP": {}, "TMPDIR": {},
 		"HOME": {}, "USERPROFILE": {}, "LOCALAPPDATA": {},
 	}
+	// PIPE-148t. TWO DIFFERENT COMPARISONS, ON PURPOSE.
+	//
+	// The SENSITIVITY check stays case-insensitive on every platform: a
+	// lowercase `npm_token` is exactly as much of a credential as NPM_TOKEN,
+	// and a denylist that missed it because POSIX is case-sensitive would be a
+	// security hole dressed as correctness.
+	//
+	// The ALLOWLIST comparison and the emitted name follow the platform.
+	// Everything used to be uppercased before matching AND emitted uppercased,
+	// which is harmless on Windows -- where names are case-insensitive -- and
+	// silently RENAMES variables everywhere else. `http_proxy`, `https_proxy`
+	// and `no_proxy` are lowercase by convention on macOS and Linux, so a
+	// mediated command that depends on one received `HTTP_PROXY` or nothing at
+	// all. The platform matrix runs those systems, so mediated commands there
+	// already behaved differently from the dev host and nothing said so.
+	windows := runtime.GOOS == "windows"
 	for _, name := range allowed {
-		normalized := strings.ToUpper(strings.TrimSpace(name))
-		if normalized == "" || sensitiveEnvironmentName(normalized) {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" || sensitiveEnvironmentName(strings.ToUpper(trimmed)) {
 			return nil, errors.New("environment allowlist contains a sensitive name")
 		}
-		allow[normalized] = struct{}{}
+		allow[environmentNameKey(trimmed, windows)] = struct{}{}
 	}
 	values := make(map[string]string)
 	for _, entry := range parent {
 		name, value, found := strings.Cut(entry, "=")
-		normalized := strings.ToUpper(name)
-		if !found || sensitiveEnvironmentName(normalized) {
+		if !found || sensitiveEnvironmentName(strings.ToUpper(name)) {
 			continue
 		}
-		if _, ok := allow[normalized]; ok {
-			values[normalized] = value
+		if _, ok := allow[environmentNameKey(name, windows)]; ok {
+			// The parent's own spelling is kept. On POSIX that is the whole
+			// point; on Windows it is equally correct, because a child there
+			// looks names up case-insensitively anyway.
+			values[name] = value
 		}
 	}
 	for name, value := range requested {
-		normalized := strings.ToUpper(strings.TrimSpace(name))
-		if sensitiveEnvironmentName(normalized) {
+		trimmed := strings.TrimSpace(name)
+		if sensitiveEnvironmentName(strings.ToUpper(trimmed)) {
 			return nil, errors.New("command environment contains a sensitive name")
 		}
-		if _, ok := allow[normalized]; !ok {
+		if _, ok := allow[environmentNameKey(trimmed, windows)]; !ok {
 			return nil, errors.New("command environment name is not allowlisted")
 		}
 		if strings.ContainsRune(value, 0) {
 			return nil, errors.New("command environment value is invalid")
 		}
-		values[normalized] = value
+		// A requested value overrides the parent's, including when the two
+		// differ only in case on Windows: the parent entry is removed so the
+		// child cannot receive the same variable twice under two spellings.
+		if windows {
+			for existing := range values {
+				if strings.EqualFold(existing, trimmed) && existing != trimmed {
+					delete(values, existing)
+				}
+			}
+		}
+		values[trimmed] = value
 	}
 	names := make([]string, 0, len(values))
 	for name := range values {
@@ -434,6 +462,33 @@ func sensitiveEnvironmentName(name string) bool {
 		return true
 	}
 	for _, suffix := range []string{
+		// PIPE-148s. `_TOKEN` covers the whole family; the three longer token
+		// suffixes below it are now redundant and are kept because removing
+		// them would make this list read as if those spellings had been
+		// considered and dropped.
+		//
+		// THE GAP THIS CLOSES. The list matched `_ACCESS_TOKEN`, `_AUTH_TOKEN`
+		// and `_BEARER_TOKEN`, plus three exact names -- so GITHUB_TOKEN was
+		// refused and NPM_TOKEN, HF_TOKEN, SLACK_TOKEN, DIGITALOCEAN_TOKEN and
+		// every other ordinary `*_TOKEN` spelling passed as non-sensitive and
+		// could be admitted into a worker's environment through
+		// AdditionalAllowed. Workers must not receive raw credentials, and an
+		// enumerated denylist meets that boundary only for the names somebody
+		// happened to enumerate.
+		//
+		// The exact-match list above is now belt-and-braces for the same
+		// reason: every name on it also ends in one of these suffixes, and a
+		// denylist that depends on a name being spelled the way its vendor
+		// spells it is a denylist one vendor rename away from leaking.
+		//
+		// NO ESCAPE HATCH IS PROVIDED, and that is deliberate. A variable that
+		// genuinely needs to reach a worker and happens to end in `_TOKEN` --
+		// a feature flag, a CSRF token that is not a credential -- should be
+		// renamed rather than exempted, because an exemption mechanism is a
+		// mechanism an attacker names their variable to match. If a real case
+		// arrives that renaming cannot solve, it belongs in the exact-match
+		// list above as a reviewed, named exception, not as a pattern.
+		"_TOKEN",
 		"_API_KEY", "_ACCESS_TOKEN", "_AUTH_TOKEN", "_BEARER_TOKEN",
 		"_SECRET", "_PASSWORD",
 	} {
@@ -448,4 +503,23 @@ func publishProgress(ctx context.Context, sink ToolProgressSink, progress ToolPr
 	if sink != nil {
 		_ = sink.PublishToolProgress(ctx, progress)
 	}
+}
+
+// environmentNameKey is the comparison key for one environment-variable name
+// (PIPE-148t).
+//
+// Windows resolves environment names case-insensitively, so PATH and Path are
+// the same variable there and must compare equal. POSIX resolves them
+// case-sensitively, so `http_proxy` and `HTTP_PROXY` are two different
+// variables and folding them together loses one.
+//
+// The platform is a parameter rather than a package-level runtime.GOOS read so
+// both behaviours can be tested from either host. The ticket asks for a
+// Linux-targeted assertion and a Windows one; without this, only the host's own
+// semantics would be reachable by a test.
+func environmentNameKey(name string, windows bool) string {
+	if windows {
+		return strings.ToUpper(name)
+	}
+	return name
 }

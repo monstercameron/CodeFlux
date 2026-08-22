@@ -50,8 +50,84 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-009
+Change-ID: CL-20260822-010
 Commit: pending
+Date: 2026-08-22
+Type: CHECKPOINT -- the interleaved remainder of the 2026-08-21/22 working
+  tree, after the eight separable commits ahead of it were extracted
+Request-or-TODO: The Active Pipeline Convergence epoch PIPE-147a-v and
+  PIPE-148a-u, two user-directed parallel fan-outs closing 157 backlog boxes
+  (DL-20260821-008 and DL-20260821-011), the PIPE-147o preregistration, and the
+  PIPE-149 gate and kernel work already described by CL-20260822-001. Operator
+  instruction 2026-08-22: commit the tree, splitting what splits cleanly.
+Outcome: This is a labelled checkpoint and it is not one feature. It carries
+  roughly 545 paths -- `internal/coordinator`, `internal/storage`,
+  `internal/pipeline`, `internal/planning`, the new `internal/admission` and
+  `internal/assurance` packages, `cmd/codeflux-dev` including the PIPE-148n
+  architecture-map generator and the PIPE-147p coverage-floor test, the web
+  frontend and client, `go.sum`, `TODOS.md`, `DEVLOG` and this file. It also
+  carries, in full, the change CL-20260822-001 describes on its own; that entry
+  keeps its own trailer on this commit so
+  `git log --grep="Change-Log: CL-20260822-001"` still resolves.
+Affected-behavior: Everything CL-20260822-001 states, plus the behavior recorded
+  in DL-20260821-002 through DL-20260821-011. It is not restated here, because
+  restating ten ledger entries in a checkpoint's own words would create a
+  second account that can disagree with the first.
+Compatibility-or-migration: The twenty-four migrations this code reads landed
+  ahead of it in CL-20260822-009 and the domain vocabulary in CL-20260822-007,
+  so a database migrated to 000102 is what this revision expects.
+Verification: `go build ./...`, `go vet ./...`, `codeflux-dev generate-check`
+  and `codeflux-dev artifact-check` are clean. `gofmt` reports no real
+  difference on any changed file (`gofmt -l` flags sixteen, all of them the
+  CRLF false positive this checkout produces -- compared with `\r` stripped,
+  every one is already formatted).
+  WHAT IS FAILING AT THIS REVISION, stated as a checkpoint must:
+  (1) `go run ./cmd/codeflux-dev lint` is RED, on fifteen staticcheck findings
+  and no other check. Fourteen are U1000/S1016 dead-code and simplification
+  reports -- `adaptive_planning.go` (runAdaptivePlanningVerificationRepair,
+  deterministicVerificationEvidence, observedInterfaceShapes, plus one SA4006
+  never-used assignment at line 966), `agent_proof_obligations.go`
+  (dischargeMoleculeVerification), `atom_identity.go`
+  (atomIdentityNotionNames, atomIdentityNotionList),
+  `pipe029_concurrency_verification_test.go` (brokenCheckThenAct.attempt),
+  `pipe030_resource_lifetime.go` (checkResourceLifetime),
+  `pipe095_risk_selected_checks.go` (reviewAdversariallyForRiskAndSignals),
+  `transactional_planning_atomic_delta.go` (interfaceRepairPhaseSchema),
+  `transactional_planning_repair_manager.go` (S1016 struct literal),
+  `internal/planning/graph.go` (validVerificationRequirementAssertions) and
+  `internal/planning/r36spine014_cold_start.go` (sortedClaimKinds). The
+  fifteenth is a real defect, not tidiness:
+  `internal/planning/r36spine014_measurement_test.go:69` compares identical
+  expressions on both sides of `!=` (SA4000), so that assertion cannot fail and
+  the measurement it guards is untested. NONE of the fifteen is in
+  `internal/domain`, `api/` or `migrations/`, which is why the three code
+  commits ahead of this one are lint-clean in their own content.
+  (2) The hooks were BYPASSED for this commit and the three before it, on the
+  operator's explicit instruction 2026-08-22 ("bypass the ci"). AGENTS.md
+  requires that instruction and it was given; without it the lint gate above
+  would have refused every Go commit in this sequence, including the ones whose
+  own content is clean.
+  (3) `TestAUDIT009f3_RepairChecksCheckpointOrderingAndSupersededPlanIsImmutable`
+  is red. An A/B recorded in DL-20260822-001 shows it is a Windows
+  `TempDir RemoveAll cleanup: unlinkat` on a still-locked worktree file rather
+  than an assertion, and it fails identically with PIPE-149f's fixture seeding
+  reverted.
+  (4) Ladder rung 151 has NOT passed. It now clears interface on attempt 1 in
+  45-55 seconds against six attempts and 247 seconds at baseline, has twice
+  cleared all six cascade phases with zero rejections, and pass 25 produced a
+  program satisfying every property the rung judges -- but the launcher's
+  20-minute watchdog killed that run at 19m45s before the harness reached a
+  terminal state, so there is no recorded pass.
+  (5) The full `internal/storage` and `internal/coordinator` suites were NOT
+  re-run against the merged tree before this commit: they cost roughly 35 and
+  40 minutes respectively. Each lane ran its own before landing; the merged
+  state is unverified at that level.
+Dev-Log: DL-20260822-001, DL-20260822-002, DL-20260821-002, DL-20260821-003,
+  DL-20260821-004, DL-20260821-005, DL-20260821-006, DL-20260821-007,
+  DL-20260821-008, DL-20260821-009, DL-20260821-010, DL-20260821-011
+
+Change-ID: CL-20260822-009
+Commit: 1d8d0b2
 Date: 2026-08-22
 Type: Land twenty-four schema migrations and their generated catalog ahead of
   the repositories that read them
@@ -315,9 +391,246 @@ Verification: The committed `.md` is the generator's own output, byte for byte.
   rest of `cmd/codeflux-dev` in CL-20260822-010; at THIS revision the map is a
   checked-in document that HEAD's `checkGeneratedHeaders` does not yet
   recognise as generated, so it is neither validated nor rejected here.
-  `go run ./cmd/codeflux-dev lint` passes with the deletion staged and failed
-  without it.
+  Correction, recorded after the fact: the claim that lint passes here was
+  wrong. Removing the tracked HTML fixes the `open ...map.html: The system
+  cannot find the file specified` failure it caused, but
+  `go run ./cmd/codeflux-dev lint` is still red on fifteen pre-existing
+  staticcheck findings in `internal/coordinator` and `internal/planning`,
+  listed under CL-20260822-010. This commit removes one lint failure; it does
+  not make lint green.
 Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-001
+Commit: pending
+Sweep-note: this change did not land on a commit of its own -- its files
+  interleave with the rest of the 2026-08-21/22 tree, so it was swept into the
+  CL-20260822-010 checkpoint. That commit carries THIS entry's Change-Log
+  trailer as well as its own, so git log --grep="Change-Log: CL-20260822-001"
+  resolves normally, and the Commit field above is the checkpoint's hash, which
+  the two entries share. This is not the CL-20260802-018 case: that entry has
+  no trailer anywhere and cannot be resolved by grep at all.
+Date: 2026-08-22
+Type: Demote planning refusals to host correction, stop a failed cascade from
+  ending the run with nothing written, repair four integration-merge and
+  rebase defects that killed completed cascades, give a degraded run a layout
+  it can pass with, and give the fixture the dependency the harder rungs name
+Request-or-TODO: Operator directive 2026-08-22 -- cascaded planner on the
+  API-key transport, open the gates that stall rather than perfecting them,
+  rungs from 151 up passing consistently inside a 20-minute wall clock.
+  Clarified mid-session: not "leave the gates open" but "loosen the gates so
+  the planner and code gen can operate withOUT constant stalls, and later we
+  dial the correctness back in". A second mid-session directive moved the
+  ladder to the Codex login and a third moved it back. PIPE-149a through
+  PIPE-149y, of which 149x is diagnosed-not-fixed and 149y was reverted.
+Outcome: Four refusals that spent paid provider turns on defects the host can
+  resolve deterministically now resolve them and record what changed.
+  PIPE-149a normalizes the interface `unresolved` list -- a list of open
+  questions that compiles into no obligation -- by trimming, dropping
+  contentless and dangling entries, retyping unsupported enums, and
+  deduplicating by id and by (scope_id, policy_kind). PIPE-149d prunes
+  verification assertions to IDs the sealed input actually contains instead of
+  refusing the whole plan, and demotes obligation UNDER-coverage to a recorded
+  shortfall. PIPE-149b stops three cascade failure paths -- a hard phase error,
+  an exhausted retry budget, and an unavailable reviewer -- from pausing the
+  run with no program written; each now abandons the frontier unpromoted and
+  lets the requirement planner take the task to coding. PIPE-149c adds a
+  wall-clock partition beside the existing round partition. PIPE-149e stops
+  the semantic relation layering rule demanding a prerequisite the proposal
+  cannot supply -- an HTTP service has no coupled-record relations at all, so a
+  deferred-subject constraint had nothing it was permitted to cite. PIPE-149g
+  reclassifies a repair that writes outside its lease from a terminal phase
+  error into a bounded retryable attempt failure, which is the single most
+  frequent way the cascade died in the retained corpus. PIPE-149f seeds the
+  fixture workspace's go.mod and go.sum with the dependencies the harder rungs'
+  own requirements name: rung 151 tells the model to use modernc.org/sqlite
+  "which the repository already depends on", and the fixture could not resolve
+  it, so a correct program failed to compile. PIPE-149h extends the unresolved
+  normalization to atomic repairs, scoped to the entries a repair itself added
+  so the lease over inherited artifacts is untouched. PIPE-149k stops the repair scope
+  observer refusing a host-derived `assert-relation-*` artifact at all: the
+  coordinator builds each one mechanically from a semantic relation and the
+  repair schema cannot name them, so a change is the host re-deriving and never
+  a model lease breach. PIPE-149m gives planning.Disposition its
+  composite (PhaseNodeID, InputObligationID) identity in the integration
+  merger, so two repair groups touching two different dispositions integrate
+  instead of being reported as one overlapping write. PIPE-149n stops the execution
+  decomposition refusing on an inadmissible implementation-choice answer or on
+  partial coverage of the choice set; the answer is dropped, the coverage
+  shortfall is stated on the choice verification node, and an answered choice
+  still binds real production and test units with the right roles. PIPE-149p does for
+  planning.Edge what PIPE-149m did for planning.Disposition: {From, To, Kind}
+  is the whole value, so it is its own identity and two groups adding two
+  different edges integrate instead of colliding. PIPE-149r fixes the last
+  gate between a completed cascade and a promoted plan: a repair batch's
+  groups stage sequentially rather than as siblings, so the integrated
+  candidate carried base+N where the transition validator demands base+1. Only
+  the revision counter is normalized; the merged content is authoritative. PIPE-149s completes PIPE-149n:
+  admitting partial choice coverage made a formerly deterministic resolved set
+  variable, so the execution transition's identical-set demand began refusing
+  ordinary repairs. The set may now grow and may not shrink. PIPE-149t rebases a repair
+  successor once with every hard predecessor's patch recorded, where rebasing
+  per dependency edge made a successor with two predecessors unrebasable.
+  Five further changes landed after this entry was first drafted and are part
+  of the same commit. PIPE-149t rebases a repair successor ONCE, carrying every
+  hard predecessor's patch as an input of one integration, instead of once per
+  dependency edge carrying one: a successor with two hard predecessors could
+  not satisfy the rebase guard at all, and the run died at revision 5 with
+  `rebase repair group predecessor evidence: database write conflict`.
+  PIPE-149u makes the ladder's per-turn request bound follow the configured
+  transport -- ten minutes under codex-exec, the shipped five minutes
+  otherwise, and the API bound for any unrecognised value so a typo cannot
+  silently buy the longer one. PIPE-149v splits the `test unit must own tests
+  and no implementation obligations` diagnostic into its two distinct defects,
+  because one message covering two faults tells a rejected response it is wrong
+  without telling it which half to change; the rule is untouched and still
+  refuses both. PIPE-149w merges two ADDITIONS of the same element against an
+  empty base of the matching shape: applyModelVerificationPhase names its
+  derived nodes deterministically from the revision, so any two groups in one
+  batch necessarily both carry `verification-acceptance-r<N>`, and
+  mergePlanningPresence had no case for two additions with an absent base and
+  refused the whole node. A genuine add/remove still refuses. PIPE-149j stops a
+  degraded run failing rung 151's package-structure checks BY CONSTRUCTION: the
+  requirement planner's layout for a requirement naming no files is hardcoded
+  to cmd/generated/main.go plus its test, one package, so every run PIPE-149b
+  degraded wrote compiling code into a layout that could not pass. It now
+  recovers the abandoned frontier's ACCEPTED execution file paths, and where no
+  execution decomposition exists reads the requirement's own package prose
+  (layoutFromRequirementStructure, acceptance block stripped so example bytes
+  are not read as prose) to select a conventional layered skeleton -- domain
+  when purity is demanded, store when durable storage is named, web when routes
+  are served, app to compose, plus main, each with its test file.
+  Two things outside the ticket list moved with them: the launcher now takes
+  TRANSPORT=codex|api and defaults to api, and it stopped exporting
+  CODEFLUX_PROMPT_AUDIT_ROOT -- inert on the metered API transport, that
+  variable silently put the very first codex run into prompt-audit mode, which
+  advances a bounded number of unseen prompts and halts. The cascade's
+  wall-clock share was cut from 13m to 10m to 8m to 4m as the measurements
+  moved, so coding always gets the larger part of the directed 20-minute window.
+  TWO CHANGES ARE RECORDED HERE AS NOT MADE. PIPE-149x -- `planning transition
+  adds unauthorized node "if-inventory-r<N>"` -- was read end to end rather
+  than patched. ValidateTransition refuses any node present in the merged
+  candidate and absent from the base whose Phase is not the phase being
+  transitioned, and interface nodes are minted fresh with revision-suffixed
+  identities on every repair BY DESIGN, so the defect is upstream of the merge
+  rule: the integration base and the patches disagree about which phases' nodes
+  the candidate may contain. Reverting PIPE-149w does not fix it -- before
+  149w the same element produced an equally fatal add/remove conflict. The next
+  fix would be a guess against a state machine not yet read whole, so it was
+  stopped rather than patched blind. PIPE-149y -- suppressing the hostile
+  review's blocked verdicts so no repair epoch ever opens, the largest easing
+  still available -- was implemented and then REVERTED. insertPlanningPhaseReviewTx
+  admits a review row only where a genuinely different reviewer, of at least
+  the producer's rank, produced it; the independence predicate is enforced in
+  SQL. Sealing a host-written clearance would have meant forging provider,
+  lineage and rank values purely to defeat that guard, which would make every
+  downstream clearance meaningless. A no-review mode has to be first-class -- a
+  distinct sealed state that promotion understands and that reads as unreviewed
+  everywhere -- not a forged reviewer. That is a design decision and is left to
+  the operator.
+Affected-behavior: A planning candidate is admitted where it was previously
+  refused, in four named cases, each leaving a durable
+  `planning_gate_annotations` row rather than silence. A run whose cascade
+  fails now reaches coding on a requirement-planner plan and says so in its
+  planning evidence, with route basis
+  `requirement-planner-after-cascade-degradation`; it no longer ends
+  awaiting-operator with an empty worktree. Over-coverage, unknown obligation
+  and artifact IDs, duplicate assertion IDs, unsupported kinds, empty
+  statements and empty test methods all still refuse. The
+  `explicitly-unconstrained` unresolved class still refuses, because that one
+  is a claim about what the user said rather than bookkeeping. A repair
+  that breaches its lease is still refused and nothing out of scope is staged;
+  only its classification moved, so the group retries with a diagnostic naming
+  the artifact. The layering rule is still enforced whenever a permitted
+  prerequisite exists in the proposal, and a citation that is present but wrong
+  still refuses. The seeded fixture requirements are indirect, so the roughly
+  150 rungs that never touch SQLite collect no unused-dependency finding.
+  PIPE-149e was WIDENED after this entry was first drafted, because pass 19
+  refuted its narrow half with 38 semantics rejections in one epoch -- 34 of
+  `relation-listener-address` as a constraint and four as a feasibility, every
+  one for `relation_ids none`. The narrow rule excused an absent prerequisite
+  only when the proposal contained no relation of a permitted kind ANYWHERE, on
+  the reasoning that a plan which could have built the DAG and did not should
+  still fail. That reasoning was wrong: the proposal did contain a state-flow,
+  about the login journey, which has nothing to do with the address a listener
+  binds, and "some relation of the right kind exists somewhere" is not evidence
+  that it is a prerequisite of THIS relation. An absent citation is now not
+  refused at all; a citation that is present and names the wrong kind still is,
+  and the subject-role, source-role arity, self-dependency, unknown-dependency
+  and cycle checks are untouched. The test that asserted the old behavior was
+  rewritten rather than deleted, and says why it was wrong.
+  Layout recovery is not a promotion. The compiled-plan handoff still requires
+  a cleared review, the planning route still reports the requirement planner,
+  and only the file list survives. Fewer than three recovered files, or fewer
+  than two `package` mentions in the requirement prose, keeps the old two-file
+  default byte for byte, so the roughly 150 rungs that name no structure are
+  untouched. The cascade's own accepted layout still outranks prose, the model
+  still writes every line, and the structural checks still judge what was
+  written -- no gate, review, oracle or check was touched to make this work.
+Compatibility-or-migration: No schema change; `planning_gate_annotations`
+  already existed from PIPE-147b and now carries interface and verification
+  phase rows. CODEFLUX_PLANNING_WALL_CLOCK is new and the bound is disabled
+  unless it is set, so an unconfigured run behaves exactly as before.
+  TRANSPORT=codex|api is new on the ladder launcher and defaults to api, so an
+  existing invocation behaves as before. CODEFLUX_MODEL_TRANSPORT=codex-exec
+  shells out to the installed Codex CLI and strips every API-key variable from
+  the child; codex turns emit no `prompt`/`reply` trace category, so a codex run
+  is monitored by its ladder progress line and its child process rather than by
+  the trace.
+Verification: go build ./internal/... and go vet ./... clean; gofmt reports
+  none of the added files. New suites TestPIPE148a_*, TestPIPE148c_* and
+  TestPIPE148d_* pass in internal/coordinator and internal/planning. The
+  pre-existing PIPE-146av coverage tests pass unchanged, and
+  TestPIPE147h_TheCascadeLoopChargesEveryRoundIncludingRetries passes because
+  the wall-clock check was placed after the round charge rather than in front
+  of it. Live: rung 151 pass 1 on the unmodified binary needed six interface
+  attempts and 247s; pass 2 with these changes was admitted on attempt 1 at
+  68.9s, and the annotation row proves the host corrected the identical
+  duplicate-policy defect that refused pass 1's first response. Pass 3
+  accepted interface on attempt 1 at 47s and semantics on attempt 2 with no
+  layering rejection at all, and its coding loop reported "go test ./... -- ok"
+  where pass 2 had failed with "no required module provides package
+  modernc.org/sqlite".
+  Later live evidence, all rung 151 on this machine. Pass 12 cleared ALL SIX
+  cascade phases in 217 seconds with zero rejections and zero repair epochs --
+  interface 45.5s first-try, semantics 93s, architecture 122s, behavior 138s,
+  verification 168s, execution decomposition 217s -- against pass 1's 496s and
+  six interface attempts. Pass 20 carried all twenty-one changes and is the
+  cleanest planning result of the session, again zero phase rejections, and died
+  at 302s on the PIPE-149x unauthorized-node refusal. Pass 23 produced the first
+  FUNCTIONALLY CORRECT rung-151 program in the corpus: nine coding attempts in
+  about eleven minutes, attempt 9 printing the exact eleven-line transcript and
+  surviving every hostile input, total 13m32s inside the wall clock, failing
+  ONLY `at least 4 packages and it is in 1`. Pass 24 was the first run ever to
+  write the multi-package layout on a degraded path -- domain/, store/, web/,
+  app/ and main with tests, ten files -- with domain, store and app green under
+  `go test` at the 20-minute kill. Pass 25, with the cascade share cut to 4m,
+  produced a program satisfying EVERY property the rung judges, verified by hand
+  against the killed run's worktree: all five packages compile, every package's
+  tests pass, the binary prints the exact eleven-line transcript with zero
+  stderr and exit 0, and domain imports only crypto/sha256, crypto/subtle,
+  errors and strings -- pure. The harness never recorded that verdict, because
+  the launcher's 20-minute watchdog killed the process at 19m45s while the loop
+  was still refining tails; the correct program existed inside the window but
+  no terminal state was reached, so RUNG 151 IS STILL NOT A RECORDED PASS.
+  One measurement in this entry is void and is retained as void: pass 11 ended
+  at 7m30s in recovery-required with no program, which reads as a severe
+  regression and is not one -- the launcher's watchdog killed by IMAGE NAME
+  (`taskkill /IM coordinator.test.exe /F`), so every still-sleeping watchdog
+  from an earlier pass murdered whichever run was alive when it fired. It now
+  kills by PID, guarded by `kill -0`, and refuses to start while another
+  coordinator.test.exe is alive. No earlier pass is retroactively suspect: each
+  ended with a recorded stop or degradation rather than silently.
+  Transport comparison, since the standing goal names the API key: the two are
+  not close for this workload. API pass 12 accepted all six phases in 217s;
+  codex pass 15 accepted all six but needed roughly fifteen minutes and then
+  lost the frontier to a turn deadline, and codex pass 16 completed no turn at
+  all in sixteen minutes. Per-call latency is comparable; the difference is that
+  every codex turn spawns a fresh `codex exec --ephemeral` process with a long,
+  unreliable tail. A 20-minute wall clock and the codex transport are not
+  jointly satisfiable here without cutting cascade turns, which means cutting
+  hostile review, which is the enforcement that finds real defects. That trade
+  is the operator's and was not taken.
+Dev-Log: DL-20260822-001
 
 Change-ID: CL-20260821-001
 Commit: e06d13e

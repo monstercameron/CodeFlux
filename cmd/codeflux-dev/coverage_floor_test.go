@@ -136,3 +136,63 @@ func TestPrePushDefaultFloorMatchesRatchetConstant(t *testing.T) {
 		)
 	}
 }
+
+// agentsCoverageFloorClaim matches the one number AGENTS.md states as the
+// currently enforced floor.
+var agentsCoverageFloorClaim = regexp.MustCompile(`single-sourced in ` + "`" + `cmd/codeflux-dev/coverage_floor\.go` + "`" + ` and currently ([0-9]+(?:\.[0-9]+)?)%`)
+
+// TestPIPE147p_AgentsDocumentedFloorMatchesTheEnforcedFloor closes the third
+// side of the triangle.
+//
+// TestPrePushDefaultFloorMatchesRatchetConstant already ties the hook to the
+// constant, and the CI quality job parses the constant out of source rather
+// than restating it. AGENTS.md was the remaining copy, and it is the one a
+// person actually reads before pushing: it promised 80% unconditionally while
+// enforcement sat at the 60.0 ratchet. A documented floor that is not the
+// enforced floor is worse than no documentation, because it is discovered
+// mid-bisect by somebody who trusted it.
+//
+// So the prose now names the enforced number, and this test keeps naming it.
+func TestPIPE147p_AgentsDocumentedFloorMatchesTheEnforcedFloor(t *testing.T) {
+	root := repositoryRootForCommandGraph(t)
+	instructions, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read AGENTS.md: %v", err)
+	}
+	match := agentsCoverageFloorClaim.FindStringSubmatch(string(instructions))
+	if match == nil {
+		t.Fatal("AGENTS.md no longer states the enforced coverage floor in the expected shape; " +
+			"it must name the number cmd/codeflux-dev/coverage_floor.go enforces")
+	}
+	documented, err := strconv.ParseFloat(match[1], 64)
+	if err != nil {
+		t.Fatalf("parse the AGENTS.md floor: %v", err)
+	}
+	if documented != coverageFloorPercent {
+		t.Fatalf(
+			"AGENTS.md documents a %v%% floor but coverageFloorPercent is %v; "+
+				"raise both together, or the documented floor is a lie",
+			documented, coverageFloorPercent,
+		)
+	}
+}
+
+// TestPIPE147p_CIDerivesTheFloorFromSourceRatherThanRestatingIt proves the
+// quality job has no second literal to drift. It reads the constant out of
+// coverage_floor.go at run time, so there is nothing for this test to compare
+// -- only a duplicate to forbid.
+func TestPIPE147p_CIDerivesTheFloorFromSourceRatherThanRestatingIt(t *testing.T) {
+	workflow := readWorkflow(t)
+	if !strings.Contains(workflow, "coverage_floor.go") ||
+		!strings.Contains(workflow, "coverageFloorPercent") {
+		t.Fatal("the CI quality job no longer derives the coverage floor from coverage_floor.go")
+	}
+	literal := regexp.MustCompile(`--min-coverage\s+[0-9]`).FindString(workflow)
+	if literal != "" {
+		t.Fatalf(
+			"CI passes a hardcoded floor (%q); it must pass the value parsed from coverage_floor.go "+
+				"so the hook, CI, and AGENTS.md cannot disagree",
+			literal,
+		)
+	}
+}

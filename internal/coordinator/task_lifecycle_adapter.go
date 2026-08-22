@@ -221,6 +221,25 @@ func (adapter *TaskLifecycleAdapter) CreateTaskFromRequirement(
 		AffectedSymbols:          command.AffectedSymbols,
 		IdempotencyKey:           command.IdempotencyKey,
 	}
+	// AUDIT-022 (M17-081..M17-084). Presence carries through unchanged: an
+	// absent command field leaves the corresponding TaskIntakeRequest field
+	// nil/zero, so "no override requested" is never turned into a chosen one.
+	if command.PolicyPreset != nil {
+		request.PolicyPreset = domain.PolicyPreset(*command.PolicyPreset)
+	}
+	if command.HardBudgetOverride != nil {
+		request.HardBudgetOverride = command.HardBudgetOverride
+	}
+	if command.ModelOverride != nil {
+		request.ModelOverride = &ComposerModelOverride{
+			ProviderID: command.ModelOverride.ProviderID,
+			Model:      command.ModelOverride.Model,
+			Revision:   command.ModelOverride.Revision,
+		}
+	}
+	if command.ReasoningEffortOverride != nil {
+		request.ReasoningEffortOverride = domain.ReasoningEffort(*command.ReasoningEffortOverride)
+	}
 	if adapter.environment != nil {
 		observed, observeErr := adapter.environment.Observe(ctx, command.ThreadID)
 		if observeErr != nil {

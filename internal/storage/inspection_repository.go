@@ -36,6 +36,7 @@ const (
 	InspectPlanningPhaseReview      InspectionEntity = "planning-phase-review"
 	InspectPlanningHostileReview    InspectionEntity = "planning-hostile-review"
 	InspectPlanningReviewResolution InspectionEntity = "planning-review-resolution"
+	InspectPlanningGateAnnotation   InspectionEntity = "planning-gate-annotation"
 	InspectVerificationCoverage     InspectionEntity = "verification-coverage"
 	InspectProjectLessonKey         InspectionEntity = "project-lesson-key-observation"
 )
@@ -50,7 +51,7 @@ func AllInspectionEntities() []InspectionEntity {
 		InspectAgentToolResult,
 		InspectPlanningGraph, InspectPlanningPhaseTurn,
 		InspectPlanningPhaseReview, InspectPlanningHostileReview,
-		InspectPlanningReviewResolution,
+		InspectPlanningReviewResolution, InspectPlanningGateAnnotation,
 		InspectVerificationCoverage, InspectProjectLessonKey,
 	}
 }
@@ -364,7 +365,7 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 			JOIN episodes ON episodes.id = transition.episode_id
 			WHERE (? = '' OR transition.id = ?) AND (? = '' OR episodes.task_id = ?)
 			  AND (? = '' OR EXISTS (SELECT 1 FROM runs WHERE runs.id = ? AND runs.task_id = episodes.task_id))
-			ORDER BY transition.recorded_at_unix_micros DESC LIMIT ?`
+			ORDER BY transition.recorded_at_unix_micros DESC, transition.attempt DESC, transition.ordinal DESC LIMIT ?`
 		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
 
 	case InspectAgentToolResult:
@@ -426,6 +427,28 @@ func inspectionStatement(query InspectionQuery) (string, []any, []string, error)
 			WHERE (? = '' OR turn.id = ?) AND (? = '' OR graph.task_id = ?)
 			  AND (? = '' OR graph.run_id = ?)
 			ORDER BY turn.predecessor_revision, turn.created_at_unix_micros, turn.id LIMIT ?`
+		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
+
+	case InspectPlanningGateAnnotation:
+		// PIPE-147b. Without this the durable record of what the host changed
+		// to admit a candidate exists in the database and appears in no
+		// report, which is the same silence as not recording it.
+		columns := []string{
+			"id", "graph_id", "task_id", "revision", "turn_id", "ordinal",
+			"phase", "gate", "class", "target_id", "field", "before_value",
+			"after_value", "note_redacted", "created_at_unix_micros",
+		}
+		statement := `SELECT annotation.id, annotation.graph_id, graph.task_id,
+			annotation.revision, annotation.turn_id, annotation.ordinal,
+			annotation.phase, annotation.gate, annotation.class,
+			annotation.target_id, annotation.field, annotation.before_value,
+			annotation.after_value, annotation.note_redacted,
+			annotation.created_at_unix_micros
+			FROM planning_gate_annotations AS annotation
+			JOIN planning_graphs AS graph ON graph.id = annotation.graph_id
+			WHERE (? = '' OR annotation.id = ?) AND (? = '' OR graph.task_id = ?)
+			  AND (? = '' OR graph.run_id = ?)
+			ORDER BY annotation.revision, annotation.ordinal, annotation.id LIMIT ?`
 		return statement, []any{query.ID, query.ID, query.TaskID, query.TaskID, query.RunID, query.RunID}, columns, nil
 
 	case InspectPlanningPhaseReview:

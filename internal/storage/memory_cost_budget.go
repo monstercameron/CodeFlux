@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -195,6 +196,32 @@ func (repositories *Repositories) RecordMemoryCost(
 		return errors.New("episode ID must not be empty")
 	case !input.Component.isDeclared():
 		return errors.New("memory cost component is not declared")
+	case input.Tokens > math.MaxInt64:
+		// PIPE-148a. THIS IS THE ONLY WAY A COST LINE CAN GO BACKWARDS.
+		//
+		// TokenCount is unsigned, so no caller can hand this function a
+		// negative. What a caller CAN hand it is a value above MaxInt64,
+		// which the int64 conversion below wraps to a negative -- 2^63+400
+		// arrives as -9223372036854775408 -- and the accumulator is
+		// `tokens = tokens + excluded.tokens`, so that subtracts.
+		//
+		// The column's CHECK (tokens >= 0) catches only the case where the
+		// RESULT goes below zero. A run that had recorded 1,000 tokens and
+		// receives a wrapped -400 lands on 600, passes the CHECK, and
+		// silently under-reports its spend -- which is exactly when
+		// Breached() is being asked whether a live budget breach exists.
+		//
+		// Every sibling boundary rejects rather than clamps
+		// (providers.ValidateUsage, internal/providers/accounting.go), and
+		// rejecting is right here too: a token count this large is a defect
+		// in the caller, and clamping it would record a number nobody
+		// measured.
+		return fmt.Errorf(
+			"memory cost tokens %d exceeds the %d the ledger can represent; "+
+				"a count this large is a caller defect, and converting it would "+
+				"subtract from recorded spend",
+			uint64(input.Tokens), int64(math.MaxInt64),
+		)
 	}
 	_, micros := repositories.timestamp()
 	_, err := repositories.database.sql.ExecContext(

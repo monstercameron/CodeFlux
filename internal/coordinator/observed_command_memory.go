@@ -55,11 +55,30 @@ func (execution *AgentExecution) recordObservedCommand(
 	if scope.projectID.IsZero() || scope.repositoryID.IsZero() || len(argv) == 0 {
 		return
 	}
-	if scope.revision == "" {
-		// An unbound reviewed command is one nothing can ever check for
-		// staleness, so it is worse than no fact at all.
+
+	// MEM-012a: every candidate this function would mint is routed through
+	// the §31 candidacy funnel (MEM-012/MEM-013/MEM-013a) before it becomes a
+	// domain.MemoryArtifactContent -- this is the funnel's first production
+	// caller. observedCommandCandidacyObservation is a named, independently
+	// testable function precisely so a test can prove this exact
+	// observation-construction discriminates admissible from inadmissible
+	// runtime input, rather than trusting an inline literal that a later edit
+	// could silently weaken.
+	if _, err := DetermineMemoryCandidacyTier(MemoryCandidacyProposal{
+		Observation:   observedCommandCandidacyObservation(scope),
+		RequestedTier: MemoryCandidacyTierWorkspaceFact,
+	}); err != nil {
+		// Refused before anything is minted. An unbound revision is the only
+		// refusal reachable from this call site today (ticket-checked at
+		// MEM-012a: the other MEM-013 refusal reasons have no runtime path
+		// through this function's construction above, since Source and the two
+		// tri-state fields are invariants of this call site rather than
+		// caller-supplied) -- silent, matching every other memory write on
+		// this path: memory must never be the reason a task that would
+		// otherwise succeed does not.
 		return
 	}
+
 	content, err := domain.NewReviewedCommandMemoryContent(domain.ReviewedCommandContent{
 		Repository:       scope.repositoryID,
 		Purpose:          purpose,
@@ -116,6 +135,41 @@ func (execution *AgentExecution) recordObservedCommand(
 		execution.say(ctx, scope, events.KindMessageFinal,
 			"Memory could not record the observed "+string(purpose)+
 				" command, so a later run will not inherit it: "+err.Error())
+	}
+}
+
+// observedCommandCandidacyObservation builds the MEM-012a candidacy
+// observation for one recordObservedCommand call, from what this call site
+// actually knows rather than an asserted default:
+//
+//   - Source is always EvidenceSourceKindAutomatedValidationRun: every
+//     caller of recordObservedCommand (agent_execution.go) reaches it only
+//     after a real subprocess it ran exited zero, never from a model's own
+//     narrative about what happened.
+//   - ProducedWorkAttributed is NotApplicable: a build/test command is a
+//     fact about how the repository is invoked, not a claim about produced
+//     declarations.
+//   - RepositoryTextApproval is NotSourced, for the same reason.
+//   - WorkspaceFactExpressible is the one field genuine runtime data
+//     decides: an unbound revision (scope.revision == "") is not a
+//     deterministic, attributable observation -- nothing could ever check
+//     it for staleness -- so it is not workspace-fact-expressible.
+//
+// Extracted to its own function, rather than inlined, so a test can call the
+// exact construction production uses and assert on the resulting
+// observation directly: that assertion fails the moment this function's
+// WorkspaceFactExpressible line stops tracking scope.revision, which an
+// end-to-end mint/no-mint assertion alone cannot discriminate (domain-level
+// RevisionBinding validation independently refuses an empty ExactRevision
+// downstream, so an end-to-end "was a row written" check alone would still
+// pass even if this function's own logic silently regressed).
+func observedCommandCandidacyObservation(scope agentScope) MemoryCandidacyObservation {
+	return MemoryCandidacyObservation{
+		Source:                   domain.EvidenceSourceKindAutomatedValidationRun,
+		ProducedWorkAttributed:   MemoryCandidacyProducedWorkNotApplicable,
+		RepositoryTextApproval:   MemoryCandidacyRepositoryTextNotSourced,
+		Contested:                false,
+		WorkspaceFactExpressible: scope.revision != "",
 	}
 }
 

@@ -561,6 +561,16 @@ func TestMEM006_ExtractDeterministicFactsAtEpisodeCloseExtractsBuildAndTestComma
 	if summary.Duration < 0 {
 		t.Fatalf("duration = %s, want a non-negative measured cost (MEM-011a)", summary.Duration)
 	}
+	// The cost LINE itself must be present (never simply absent/never-set)
+	// and, since no infrastructure rate prices deterministic extraction yet,
+	// must read unknown rather than a manufactured zero -- see
+	// mem011a_extraction_cost_test.go for the decisive proof that this field
+	// actually reaches the caller (ExtractDeterministicFactsAtEpisodeClose's
+	// return values are named specifically so this defer-set field survives
+	// every early return in the function above).
+	if summary.Cost.Known {
+		t.Fatalf("cost = %+v, want Known: false (MEM-011a: unknown, never a manufactured zero)", summary.Cost)
+	}
 }
 
 // TestMEM008_ExtractDeterministicFactsAtEpisodeCloseExtractsRepositoryConventionsWhenAccepted

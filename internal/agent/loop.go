@@ -89,7 +89,7 @@ func NewExecutionLoop(
 func (loop *ExecutionLoop) Run(
 	ctx context.Context,
 	input LoopInput,
-) (LoopOutcome, error) {
+) (outcome LoopOutcome, err error) {
 	if loop == nil {
 		return LoopOutcome{}, errors.New("agent execution loop is unavailable")
 	}
@@ -125,7 +125,19 @@ func (loop *ExecutionLoop) Run(
 		tokens               domain.TokenCount
 		previousResults      []ToolFeedback
 		patchRoutingReminder bool
+		// materialWriteAttempts and materialWriteSuccesses feed
+		// LoopOutcome.MaterialWriteAttempts/MaterialWriteSuccesses through
+		// the deferred stamp below, so every return path -- not only the
+		// ones that think to set it -- carries whether this attempt tried a
+		// material write and whether any of them landed. See
+		// NoValidMutationAttempt for why the distinction matters.
+		materialWriteAttempts  uint32
+		materialWriteSuccesses uint32
 	)
+	defer func() {
+		outcome.MaterialWriteAttempts = materialWriteAttempts
+		outcome.MaterialWriteSuccesses = materialWriteSuccesses
+	}()
 	// writesSinceLastTest is whether a material edit has landed that no test run
 	// has seen since, and lastTestFailed what the most recent run of the suite
 	// said. Together they decide whether an attempt may end. emptyTurnRetries
@@ -825,6 +837,12 @@ func (loop *ExecutionLoop) Run(
 				return LoopOutcome{}, err
 			}
 			succeeded := result.State == "succeeded"
+			if tool.MaterialEdit {
+				materialWriteAttempts++
+				if succeeded {
+					materialWriteSuccesses++
+				}
+			}
 			if succeeded {
 				completedThisAttempt[boundStepID] = true
 			}

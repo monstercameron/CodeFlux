@@ -87,7 +87,37 @@ func (authority deliverySpendAuthority) requiresPersonalApproval() bool {
 func reviewableWorkDeliveryDecision(
 	sealedPlanReviewed bool,
 	spend deliverySpendAuthority,
+	ownership workspaceOwnership,
 ) (deliveryGateDecision, deliveryGateDecision) {
+	// PIPE-147j. OWNERSHIP FIRST, AND IT IS NOT NEGOTIABLE BY PRICE.
+	//
+	// The spend rule below answers "is this expensive enough to be somebody's
+	// decision". It was the only rule, which meant a cheap run against a
+	// person's own repository accepted and released their code on the strength
+	// of having been cheap. That is the wrong question to have asked first.
+	//
+	// A user repository is never delivered automatically at any cost. The check
+	// is here rather than folded into requiresPersonalApproval so that it
+	// cannot be traded off against the threshold by a later edit that adjusts
+	// the price: there is no price at which somebody else's repository becomes
+	// the run's to hand over.
+	if !ownership.permitsAutomaticDelivery() {
+		acceptanceDetail := "the implementation passed its required checks and is " +
+			"ready for user review; acceptance is a person's decision here because " +
+			"this run operated in a workspace the coordinator does not own, and no " +
+			"cost is low enough to make somebody else's repository the run's to accept"
+		if sealedPlanReviewed {
+			acceptanceDetail += "; the sealed independent review cleared the plan, " +
+				"not the final implementation"
+		}
+		return deliveryGateDecision{
+				State: pipeline.StateBlocked, Detail: acceptanceDetail,
+			}, deliveryGateDecision{
+				State: pipeline.StateBlocked,
+				Detail: "nothing in a workspace the coordinator does not own is " +
+					"delivered before the user accepts the final implementation",
+			}
+	}
 	if spend.requiresPersonalApproval() {
 		reason := fmt.Sprintf("this run charged %d %s in minor units, above the %d "+
 			"that deliver themselves", spend.ChargedMinorUnits, spend.Currency,

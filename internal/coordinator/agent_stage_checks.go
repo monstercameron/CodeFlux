@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"codeflux.dev/codeflux/internal/discovery"
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/storage"
@@ -30,10 +31,21 @@ import (
 // program with nothing to fuzz has not failed fuzzing, and recording it as a
 // failure would make the ledger useless for the case it exists to describe.
 type stageOutcome struct {
-	Held     bool
-	Skipped  bool
-	Detail   string
-	Evidence map[string]any
+	Held    bool
+	Skipped bool
+	Detail  string
+	// Cause is an optional stable classifier for a gate failure (PIPE-143),
+	// distinct from Detail's free-text prose. Two failures of the same
+	// stage with different causes must not be tracked as one obligation;
+	// left empty, every failure of one stage shares one coarser identity
+	// rather than a fabricated distinction. See NewGateFailureIdentity.
+	Cause string
+	// EvidenceLevel is the §10 guarantee-provenance level a Held outcome
+	// carries (PIPE-144). Zero value is domain.EvidenceLevelUnknown, which
+	// is what a check that has not adopted this field records -- never a
+	// positive claim by default.
+	EvidenceLevel domain.EvidenceLevel
+	Evidence      map[string]any
 }
 
 // verificationStageRunner gives deep checks an outer wall-clock/process-tree
@@ -126,6 +138,13 @@ func hostPlatform() []platformTarget {
 func PortablePlatforms() []platformTarget {
 	return []platformTarget{
 		{System: "linux", Architecture: "amd64"},
+		// R38-PLATFORM-001: linux/arm64 was missing from the portability
+		// matrix even though this repository's own development host is
+		// windows/arm64 and its module has no cgo dependency (see
+		// r38platform001_cross_platform_evidence.go), so there was no
+		// architectural reason a program claiming portability was never
+		// asked to prove itself here.
+		{System: "linux", Architecture: "arm64"},
 		{System: "darwin", Architecture: "arm64"},
 		{System: "windows", Architecture: "amd64"},
 	}
@@ -147,42 +166,56 @@ func checkPlatformMatrix(
 		targets = hostPlatform()
 	}
 
+	// PIPE-122/PIPE-123: the module is not assumed to sit at the worktree
+	// root, and its suite is not assumed to run untagged. A repository with
+	// no discoverable module records that explicitly, as a skip with a
+	// reason, rather than letting `go test ./...` fail against an empty
+	// worktree root and reporting that as a gate failure for a repository
+	// that in fact builds correctly elsewhere in its own tree.
+	discovered, discoverErr := discovery.DiscoverGoCommands(worktree)
+	if discoverErr != nil {
+		return broke("could not discover the module's build and test invocation: "+
+			discoverErr.Error(), map[string]any{"discover_error": discoverErr.Error()})
+	}
+	if !discovered.Found {
+		return skippedWith(
+			"no Go module was found beneath the worktree root, so the platform "+
+				"matrix has no build or test invocation to run: "+discovered.FallbackReason,
+			map[string]any{"fallback_reason": discovered.FallbackReason})
+	}
+	moduleDir, dirErr := discovered.Test.Dir(worktree)
+	if dirErr != nil {
+		return broke("the discovered module directory was refused: "+dirErr.Error(),
+			map[string]any{"refusal": dirErr.Error()})
+	}
+	// discovered.Tags already passed discovery.Command.Validate inside
+	// DiscoverGoCommands before Found was set true, so it is safe to splice
+	// directly into the hand-built argument lists below without
+	// re-validating here.
+	var tagsArguments []string
+	if len(discovered.Tags) > 0 {
+		tagsArguments = []string{"-tags", strings.Join(discovered.Tags, ",")}
+	}
+
 	// The gate used to say the program passes everywhere it claims to run,
 	// and the check only compiled. Compiling for a platform says nothing
 	// about whether the program works there, and a cross-compiled binary
 	// cannot be executed by this host at all, so the two claims are recorded
 	// separately and each target says which one it answered (PIPE-012).
-	var (
-		failures []string
-		ran      []string
-		compiled []string
-	)
-	for _, target := range targets {
-		if isHostPlatform(target) {
-			// The host can do better than compile: it can run the suite.
-			command := exec.CommandContext(ctx, "go", "test", suiteTimeout, "-count=1", "./...")
-			command.Dir = worktree
-			output, err := command.CombinedOutput()
-			if err != nil {
-				failures = append(failures, target.String()+" (running): "+
-					firstLineOf(strings.TrimSpace(string(output))))
-				continue
-			}
-			ran = append(ran, target.String())
-			continue
-		}
-		build := exec.CommandContext(ctx, "go", "build", "./...")
-		build.Dir = worktree
-		build.Env = append(os.Environ(),
-			"GOOS="+target.System, "GOARCH="+target.Architecture)
-		output, err := build.CombinedOutput()
-		if err != nil {
-			failures = append(failures, target.String()+" (compiling): "+
-				firstLineOf(strings.TrimSpace(string(output))))
-			continue
-		}
-		compiled = append(compiled, target.String())
+	//
+	// PIPE-062: every declared target is independent of every other -- the
+	// host runs the suite, every cross target only compiles, and neither
+	// writes to the shared worktree -- so they are evaluated concurrently,
+	// bounded by platformMatrixParallelism, through fanOutPlatformTargets
+	// (pipe062_platform_and_unit_fanout.go) rather than one at a time.
+	scratchRoot, scratchErr := os.MkdirTemp("", "codeflux-platform-matrix-*")
+	if scratchErr != nil {
+		return broke("could not prepare isolated build output directories for "+
+			"the platform matrix: "+scratchErr.Error(), nil)
 	}
+	defer os.RemoveAll(scratchRoot)
+	ran, compiled, failures := fanOutPlatformTargets(
+		ctx, moduleDir, scratchRoot, tagsArguments, targets)
 
 	names := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -196,6 +229,8 @@ func checkPlatformMatrix(
 		"compiled_only": compiled,
 		"failures":      failures,
 		"host":          runtime.GOOS + "/" + runtime.GOARCH,
+		"module_dir":    discovered.ModuleDir,
+		"tags":          discovered.Tags,
 		"claim_per_target": "the host platform answers by running the suite; " +
 			"a cross target answers only that it compiles, because this host " +
 			"cannot execute it",
@@ -238,13 +273,27 @@ func isHostPlatform(target platformTarget) bool {
 // correct one, and intermittent is the harder failure to find later. Repeating
 // it is the cheapest way to turn "the tests passed" into "the tests pass".
 func checkRepetition(ctx context.Context, worktree string) stageOutcome {
-	return checkRepetitionWithRunner(ctx, worktree, directVerificationStageRunner)
+	// PIPE-131 follow-up: this repeats `go test ./...` over the produced
+	// tree, i.e. runs a produced TestMain/init/test repeatedly, so it goes
+	// through the mediated boundary rather than a direct exec.Command. There
+	// is no run-scoped AgentExecution here -- this is recheck.go's
+	// no-run-context diagnostic path -- so a bare *AgentExecution is used
+	// only for its mediated routing, exactly the fallback
+	// verificationRedactor documents for a fixture built the same way.
+	return checkRepetitionWithRunner(ctx, worktree,
+		(&AgentExecution{}).mediatedVerificationStageRunner)
 }
 
 func checkRepetitionWithRunner(
 	ctx context.Context, worktree string, runner verificationStageRunner,
 ) stageOutcome {
 	const runs = 3
+	// PIPE-126: routed through testselection, but always resolves to the
+	// same `./...` command -- flake detection is a property of the suite as
+	// a whole, not of coverage for a particular changed line, so narrowing
+	// it would change what is being measured (see stage_test_selection.go).
+	arguments, selection := wholeSuiteSelection(
+		[]string{"test", suiteTimeout, "-count=1", "./..."})
 	outcomes := make([]bool, 0, runs)
 	timeouts := 0
 	for attempt := range runs {
@@ -252,7 +301,7 @@ func checkRepetitionWithRunner(
 		// the build cache, which would make every repeat after the first a
 		// reading of the first one's answer.
 		_, succeeded, timedOut, err := runner(ctx, worktree, "repetition",
-			[]string{"test", suiteTimeout, "-count=1", "./..."}, 75*time.Second)
+			arguments, 75*time.Second)
 		outcomes = append(outcomes, err == nil && succeeded)
 		if timedOut {
 			timeouts++
@@ -265,7 +314,11 @@ func checkRepetitionWithRunner(
 			passes++
 		}
 	}
-	evidence := map[string]any{"runs": runs, "passes": passes, "timeouts": timeouts}
+	evidence := map[string]any{
+		"runs": runs, "passes": passes, "timeouts": timeouts,
+		"test_selection_policy_version": selection.PolicyVersion,
+		"test_selection_scope":          "whole-suite: flake detection is a suite-wide property (PIPE-126)",
+	}
 	if timeouts > 0 {
 		return broke(fmt.Sprintf(
 			"%d of %d suite repetition(s) exceeded the 75s outer wall-clock bound",
@@ -292,13 +345,23 @@ var capabilityOfImport = map[string]string{
 	// net/url and path/filepath are deliberately absent: both are string
 	// manipulation and neither touches anything. Counting them would report a
 	// capability on almost every program and make the report worthless.
-	"net":       pipeline.CapabilityNetwork,
-	"net/http":  pipeline.CapabilityNetwork,
-	"os/exec":   pipeline.CapabilityProcesses,
+	"net":      pipeline.CapabilityNetwork,
+	"net/http": pipeline.CapabilityNetwork,
+	"os/exec":  pipeline.CapabilityProcesses,
+	// io/ioutil is deprecated (PIPE-134); its functions are documented
+	// aliases for their modern replacements -- ReadFile/WriteFile/ReadDir/
+	// ReadAll/TempFile/TempDir now live on os and io. Every one of those
+	// modern equivalents is a filesystem operation, so this entry maps
+	// io/ioutil to its modern equivalent's capability rather than to a
+	// capability derived from ioutil's own (deprecated) name.
 	"io/ioutil": pipeline.CapabilityFilesystem,
 	"syscall":   pipeline.CapabilitySyscalls,
 	"unsafe":    pipeline.CapabilityUnsafe,
 	"plugin":    pipeline.CapabilityUnsafe,
+	// PIPE-134 completes this table with io/fs, net/rpc, database/sql,
+	// os/user and runtime/debug, merged in from pipe134_capability_map.go's
+	// init() rather than listed here directly -- see that file's package
+	// comment for why an init-time merge and not a literal edit in this map.
 }
 
 // capabilityMeaning says what taking a capability lets a program do, in the
@@ -374,6 +437,14 @@ func checkGlobalInvariants(
 			}
 			if path == "os" && fileUsesOSFilesystem(parsed) {
 				taken[pipeline.CapabilityFilesystem] = append(taken[pipeline.CapabilityFilesystem], file)
+			}
+			// PIPE-134: os.Args is read separately from fileUsesOSFilesystem so
+			// a program that only reads its own arguments is never reported as
+			// touching the filesystem, and a program that touches the
+			// filesystem is never reported as merely reading arguments -- see
+			// fileUsesOSArguments in pipe134_capability_map.go.
+			if path == "os" && fileUsesOSArguments(parsed) {
+				taken[pipeline.CapabilityArguments] = append(taken[pipeline.CapabilityArguments], file)
 			}
 		}
 	}
@@ -541,15 +612,24 @@ func checkNonFunctionalWithRunner(
 	scope nonFunctionalScope,
 	runner verificationStageRunner,
 ) stageOutcome {
+	// PIPE-126: routed through testselection, but always resolves to the
+	// same `./...` command -- duration is compared against a baseline
+	// calibrated on the whole suite, and a narrowed subset almost always
+	// runs faster for reasons unrelated to any regression, which would make
+	// this gate silently blind (see stage_test_selection.go).
+	arguments, selection := wholeSuiteSelection(
+		[]string{"test", suiteTimeout, "-count=1", "./..."})
 	started := time.Now()
 	_, succeeded, timedOut, err := runner(ctx, worktree, "non-functional",
-		[]string{"test", suiteTimeout, "-count=1", "./..."}, 75*time.Second)
+		arguments, 75*time.Second)
 	elapsed := time.Since(started)
 
 	host := runtime.GOOS + "/" + runtime.GOARCH
 	evidence := map[string]any{
-		"elapsed_ms": elapsed.Milliseconds(),
-		"host":       host,
+		"elapsed_ms":                    elapsed.Milliseconds(),
+		"host":                          host,
+		"test_selection_policy_version": selection.PolicyVersion,
+		"test_selection_scope":          "whole-suite: duration is a suite-wide property compared against a whole-suite baseline (PIPE-126)",
 	}
 	if timedOut {
 		return skipped("the suite exceeded the 75s outer wall-clock bound, so its duration measures a timeout rather than performance")
@@ -651,7 +731,12 @@ type nonFunctionalScope struct {
 // than failed. One that has a boundary and no fuzz target has a gap, and the
 // gate says so instead of quietly passing.
 func checkFuzzing(ctx context.Context, worktree string) stageOutcome {
-	return checkFuzzingWithRunner(ctx, worktree, directVerificationStageRunner)
+	// PIPE-131 follow-up: `go test -fuzz=...` runs the produced tree's own
+	// fuzz target -- produced code -- against generated input, so this goes
+	// through the mediated boundary. See checkRepetition's identical note on
+	// why a bare *AgentExecution is used here rather than a run-scoped one.
+	return checkFuzzingWithRunner(ctx, worktree,
+		(&AgentExecution{}).mediatedVerificationStageRunner)
 }
 
 func checkFuzzingWithRunner(

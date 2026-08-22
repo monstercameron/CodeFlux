@@ -111,9 +111,9 @@ func TestPIPE046_LibraryProfileDeclinesFewerStagesThanDefault(t *testing.T) {
 		t.Fatalf("the default profile's applicable set has %d stages, want all %d",
 			len(defaultStages), len(Flow))
 	}
-	if want := len(Flow) - 2; len(libraryStages) != want {
+	if want := len(Flow) - 3; len(libraryStages) != want {
 		t.Fatalf("the library profile's applicable set has %d stages, want %d "+
-			"(the flow minus adversarial and platform-matrix)",
+			"(the flow minus adversarial, platform-matrix, and crash-recovery)",
 			len(libraryStages), want)
 	}
 
@@ -121,7 +121,7 @@ func TestPIPE046_LibraryProfileDeclinesFewerStagesThanDefault(t *testing.T) {
 	for _, stage := range libraryStages {
 		inLibrary[stage] = true
 	}
-	for _, declined := range []Number{StageAdversarial, StagePlatformMatrix} {
+	for _, declined := range []Number{StageAdversarial, StagePlatformMatrix, StageCrashRecovery} {
 		if inLibrary[declined] {
 			t.Errorf("stage %d is declined by the library profile and still "+
 				"appears in its applicable set", declined)
@@ -130,13 +130,68 @@ func TestPIPE046_LibraryProfileDeclinesFewerStagesThanDefault(t *testing.T) {
 	// Every other stage the default carries must survive into the library
 	// profile's set unchanged — this is a narrowing, not a different flow.
 	for _, stage := range defaultStages {
-		if stage == StageAdversarial || stage == StagePlatformMatrix {
+		if stage == StageAdversarial || stage == StagePlatformMatrix || stage == StageCrashRecovery {
 			continue
 		}
 		if !inLibrary[stage] {
 			t.Errorf("stage %d is not declined by the library profile but is "+
 				"missing from its applicable set", stage)
 		}
+	}
+}
+
+// TestPIPE046_LibraryProfileDeclinesCrashRecoveryInAdvance is the ticket's
+// own named example, checked directly: "so a library run declines
+// crash-recovery in advance rather than skipping it at runtime."
+// StageCrashRecovery did not exist in the flow when ProfileLibrary was first
+// written (docs/plan.md §33's example was applied only to the two stages the
+// then-41-stage flow already reached); this pins that the profile now names
+// it the moment the flow does, rather than leaving the ticket's headline
+// example unimplemented indefinitely.
+func TestPIPE046_LibraryProfileDeclinesCrashRecoveryInAdvance(t *testing.T) {
+	reason, declined := ProfileLibrary.DeclinedReason(StageCrashRecovery)
+	if !declined {
+		t.Fatal("ProfileLibrary does not decline StageCrashRecovery; " +
+			"the ticket's own example is not satisfied")
+	}
+	if reason == "" {
+		t.Fatal("ProfileLibrary declines crash-recovery with an empty reason; " +
+			"a decline declared without a reason is indistinguishable from a " +
+			"stage a check simply never got to")
+	}
+
+	applicable := ProfileLibrary.ApplicableStages()
+	for _, stage := range applicable {
+		if stage == StageCrashRecovery {
+			t.Fatal("StageCrashRecovery is declined by ProfileLibrary but still " +
+				"appears in its applicable stage set")
+		}
+	}
+
+	// Declined-by-profile is DECIDED BEFORE THE RUN, which is the whole
+	// distinction PIPE-046's ticket draws against a runtime skip: classifying
+	// the stage under this profile must report DeclineByProfile regardless of
+	// what state the run happened to record for it.
+	for _, state := range []State{StateSkipped, StateNotImplemented} {
+		class, ticket := ClassifyDeclineForProfile("crash-recovery", state, ProfileLibrary)
+		if class != DeclineByProfile {
+			t.Errorf("ClassifyDeclineForProfile(%q, state=%q, library) = %q, want %q",
+				"crash-recovery", state, class, DeclineByProfile)
+		}
+		if ticket != reason {
+			t.Errorf("ClassifyDeclineForProfile ticket = %q, want the profile's own reason %q",
+				ticket, reason)
+		}
+	}
+
+	// Contrast: under the default profile, the same (name, state) pair falls
+	// through to ordinary classification instead — the distinguishing proof
+	// that this is a profile decision, not a hardcoded special case for
+	// crash-recovery's name.
+	classDefault, _ := ClassifyDeclineForProfile("crash-recovery", StateSkipped, ProfileDefault)
+	if classDefault == DeclineByProfile {
+		t.Fatal("ClassifyDeclineForProfile classified crash-recovery as declined-by-profile " +
+			"even under ProfileDefault, which declines nothing")
 	}
 }
 
@@ -179,16 +234,16 @@ func TestPIPE046_AProfileSelectsADifferentStageSetFromTheSchedulerItself(t *test
 		t.Fatalf("the default profile's run invoked %d stages, want all %d",
 			len(defaultInvoked), len(Flow))
 	}
-	if len(libraryInvoked) != len(Flow)-2 {
+	if len(libraryInvoked) != len(Flow)-3 {
 		t.Fatalf("the library profile's run invoked %d stages, want %d",
-			len(libraryInvoked), len(Flow)-2)
+			len(libraryInvoked), len(Flow)-3)
 	}
 
 	invokedUnderLibrary := make(map[Number]bool, len(libraryInvoked))
 	for _, stage := range libraryInvoked {
 		invokedUnderLibrary[stage] = true
 	}
-	for _, declined := range []Number{StageAdversarial, StagePlatformMatrix} {
+	for _, declined := range []Number{StageAdversarial, StagePlatformMatrix, StageCrashRecovery} {
 		if invokedUnderLibrary[declined] {
 			t.Errorf("the scheduler invoked the Runner for stage %d under the "+
 				"library profile, which declines it", declined)
@@ -205,7 +260,7 @@ func TestPIPE046_ClassifyDeclineForProfileOverridesTheOrdinaryClassification(t *
 	// classifies by the ordinary rule: adversarial's check may satisfy, and
 	// not-implemented is not the runtime skip ClassifyDecline treats as a
 	// principled decline, so it reads as a gap nobody built.
-	class, _ := ClassifyDeclineForProfile(StageAdversarial, StateNotImplemented, ProfileDefault)
+	class, _ := ClassifyDeclineForProfile(stageName(t, StageAdversarial), StateNotImplemented, ProfileDefault)
 	if class != DeclineUnimplemented {
 		t.Errorf("adversarial not-implemented under the default profile classified %q, want %q",
 			class, DeclineUnimplemented)
@@ -213,7 +268,7 @@ func TestPIPE046_ClassifyDeclineForProfileOverridesTheOrdinaryClassification(t *
 
 	// Under the library profile, the same stage in the same state classifies
 	// as a decision made before the run started.
-	class, reason := ClassifyDeclineForProfile(StageAdversarial, StateNotImplemented, ProfileLibrary)
+	class, reason := ClassifyDeclineForProfile(stageName(t, StageAdversarial), StateNotImplemented, ProfileLibrary)
 	if class != DeclineByProfile {
 		t.Errorf("adversarial skipped under the library profile classified %q, want %q",
 			class, DeclineByProfile)
@@ -225,7 +280,7 @@ func TestPIPE046_ClassifyDeclineForProfileOverridesTheOrdinaryClassification(t *
 	// The override applies even to not-implemented, and even to a stage that
 	// would otherwise be no-check-by-design — the profile's answer comes
 	// first regardless of what the stage's own check would have said.
-	class, _ = ClassifyDeclineForProfile(StagePlatformMatrix, StateNotImplemented, ProfileLibrary)
+	class, _ = ClassifyDeclineForProfile(stageName(t, StagePlatformMatrix), StateNotImplemented, ProfileLibrary)
 	if class != DeclineByProfile {
 		t.Errorf("platform-matrix not-implemented under the library profile "+
 			"classified %q, want %q", class, DeclineByProfile)
@@ -234,8 +289,8 @@ func TestPIPE046_ClassifyDeclineForProfileOverridesTheOrdinaryClassification(t *
 	// A stage the profile does not decline falls through to ClassifyDecline
 	// unchanged.
 	forProfile, forProfileTicket := ClassifyDeclineForProfile(
-		StageAtomOptimization, StateSkipped, ProfileLibrary)
-	plain, plainTicket := ClassifyDecline(StageAtomOptimization, StateSkipped)
+		stageName(t, StageAtomOptimization), StateSkipped, ProfileLibrary)
+	plain, plainTicket := ClassifyDecline(stageName(t, StageAtomOptimization), StateSkipped)
 	if forProfile != plain || forProfileTicket != plainTicket {
 		t.Errorf("a stage the library profile does not decline classified "+
 			"(%q, %q) with a profile and (%q, %q) without, want them equal",
@@ -252,8 +307,8 @@ func TestPIPE046_DefaultProfileNeverOverridesAnything(t *testing.T) {
 	for _, stage := range Flow {
 		for _, state := range states {
 			forProfile, forProfileTicket := ClassifyDeclineForProfile(
-				stage.Number, state, ProfileDefault)
-			plain, plainTicket := ClassifyDecline(stage.Number, state)
+				stage.Name, state, ProfileDefault)
+			plain, plainTicket := ClassifyDecline(stage.Name, state)
 			if forProfile != plain || forProfileTicket != plainTicket {
 				t.Errorf("stage %d (%s) state %q: with ProfileDefault = (%q, %q), "+
 					"without = (%q, %q)", stage.Number, stage.Name, state,

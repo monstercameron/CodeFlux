@@ -85,6 +85,22 @@ type RequirementAnalysis struct {
 
 const requirementClassifierVersion = "deterministic-requirement-v1"
 
+// ErrRequirementAnalysisInvalid marks a refusal that originates in
+// AnalyzeTaskRequirement itself: an empty or oversized body, or a derived
+// analysis that fails its own Validate(). Before PIPE-019a, one of these
+// refusals -- an untrimmed body -- was silent at its only caller
+// (agent_execution.go's ambiguity check swallowed the error outright), and
+// the run stalled several stages later with an opaque plan-store constraint
+// error instead of failing where the real cause was known. That specific
+// refusal is gone now that the body is normalized here before anything is
+// derived from it, but the remaining refusals (empty, oversized, or an
+// internally inconsistent analysis) were still plain errors indistinguishable
+// from any other failure a caller might see. Wrapping them in this sentinel
+// lets every caller recognise "the analysis boundary refused this body" with
+// errors.Is, at the point where that is true, rather than only being able to
+// infer it from a later, unrelated-looking failure.
+var ErrRequirementAnalysisInvalid = errors.New("requirement analysis refused")
+
 var (
 	// A path is only a file when its last segment carries a known extension.
 	// Requiring one everywhere is what keeps a module path out: "example.com/demo"
@@ -117,8 +133,10 @@ var (
 func AnalyzeTaskRequirement(body string) (RequirementAnalysis, error) {
 	body = strings.TrimSpace(body)
 	if body == "" || len(body) > 131_072 {
-		return RequirementAnalysis{},
-			errors.New("requirement body must be non-empty and bounded")
+		return RequirementAnalysis{}, fmt.Errorf(
+			"%w: requirement body must be non-empty and bounded",
+			ErrRequirementAnalysisInvalid,
+		)
 	}
 	lower := strings.ToLower(body)
 	analysis := RequirementAnalysis{
@@ -142,7 +160,9 @@ func AnalyzeTaskRequirement(body string) (RequirementAnalysis, error) {
 	analysis.RiskLevel = classifyRequirementRisk(lower, analysis)
 	analysis.ValidationProfile = validationProfileForRisk(analysis.RiskLevel)
 	if err := analysis.Validate(); err != nil {
-		return RequirementAnalysis{}, err
+		return RequirementAnalysis{}, fmt.Errorf(
+			"%w: %v", ErrRequirementAnalysisInvalid, err,
+		)
 	}
 	return analysis, nil
 }

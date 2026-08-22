@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/redact"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/worker"
 )
@@ -76,6 +77,26 @@ type Supervisor struct {
 	lifecycleErr        error
 	shutdownCheckpoints GracefulShutdownCheckpointer
 	checkpointTimeout   time.Duration
+	// redactor scrubs a crashed worker's captured output before it is stored
+	// (PIPE-148p). Nil when the supervisor was built without one, in which case
+	// diagnostics are DROPPED rather than stored raw: process output is exactly
+	// the class of text that carries a leaked token or a customer path, and
+	// storing it unscrubbed to avoid losing it would trade a diagnostic gap for
+	// a disclosure.
+	redactor *redact.Pipeline
+}
+
+// SetWorkerDiagnosticRedactor supplies the pipeline a crashed worker's captured
+// output crosses before it is persisted (PIPE-148p).
+//
+// It is a setter rather than a constructor argument because NewSupervisor has
+// callers that legitimately have no redaction pipeline -- test fixtures, most
+// often -- and those runs behave exactly as they did before this existed: the
+// capture happens, and it is discarded at the boundary instead of stored.
+func (supervisor *Supervisor) SetWorkerDiagnosticRedactor(redactor *redact.Pipeline) {
+	supervisor.mu.Lock()
+	defer supervisor.mu.Unlock()
+	supervisor.redactor = redactor
 }
 
 func (supervisor *Supervisor) SetCompletionObserver(
@@ -267,6 +288,10 @@ func (supervisor *Supervisor) reap(
 	if current, exists := supervisor.gateway.SnapshotLease(owned.runID); exists {
 		lease = current
 	}
+	// PIPE-148p. Read once, before the retry loop: the process has exited, the
+	// tail is final, and re-reading it per attempt would only invite a
+	// difference between attempts that nothing could explain.
+	diagnostics := supervisor.redactedWorkerDiagnostics(owned)
 	var finishErr error
 	for attempt := 0; attempt < 4; attempt++ {
 		if current, exists := supervisor.gateway.SnapshotLease(owned.runID); exists {
@@ -277,6 +302,7 @@ func (supervisor *Supervisor) reap(
 			storage.FinishWorkerLease{
 				ID: lease.ID, ExpectedRevision: lease.Revision,
 				State: state, ExitCode: &exitCode,
+				DiagnosticsRedacted: diagnostics,
 			},
 		)
 		if finishErr == nil {
@@ -420,4 +446,34 @@ func (supervisor *Supervisor) ActiveCount() int {
 	supervisor.mu.Lock()
 	defer supervisor.mu.Unlock()
 	return len(supervisor.active)
+}
+
+// redactedWorkerDiagnostics returns the crashed worker's captured output,
+// scrubbed, or nil when there is nothing safe to store (PIPE-148p).
+//
+// Nil and empty are different answers and both are used. Empty says the worker
+// exited without writing anything, which is a real observation. Nil says nobody
+// observed it -- no process, or no redaction pipeline to scrub what it wrote --
+// and it is the honest value when this function cannot make the claim.
+//
+// A redaction failure returns nil rather than the raw text. The whole point of
+// the boundary is that unscrubbed process output does not reach storage, and
+// "we could not scrub it, so we kept it" is the one outcome that defeats it.
+func (supervisor *Supervisor) redactedWorkerDiagnostics(owned *supervisedWorker) *string {
+	if owned == nil || owned.process == nil {
+		return nil
+	}
+	captured := owned.process.Diagnostics()
+	supervisor.mu.Lock()
+	redactor := supervisor.redactor
+	supervisor.mu.Unlock()
+	if redactor == nil {
+		return nil
+	}
+	result, err := redactor.Redact(redact.BoundaryLogPersistence, captured)
+	if err != nil {
+		return nil
+	}
+	scrubbed := result.Text
+	return &scrubbed
 }

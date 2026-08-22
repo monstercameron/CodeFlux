@@ -272,6 +272,16 @@ func mapReviewMutationError(err error) error {
 	switch {
 	case errors.Is(err, acceptance.ErrStaleReview):
 		return status.Error(codes.Aborted, "review binding changed; open the renewed review")
+	case errors.Is(err, acceptance.ErrConflictingDecision):
+		// AUDIT-024: a replayed idempotency key whose payload diverges from
+		// the decision already recorded under it. AlreadyExists is
+		// deliberately distinct from every other code this switch returns,
+		// and err.Error() (unlike the other branches below) is passed
+		// through rather than replaced, because it carries the field the
+		// storage layer's replay comparison named -- the detail a caller
+		// needs to tell "this exact decision, replayed" apart from "a
+		// different decision under the same key".
+		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, acceptance.ErrValidationRunning), errors.Is(err, acceptance.ErrAcknowledgementNeeded), errors.Is(err, acceptance.ErrRequiredCheckBlocked):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	default:

@@ -762,6 +762,23 @@ func (execution *AgentExecution) outstandingWork(
 			"The acceptance examples match exactly, byte for byte.")
 	}
 
+	// PIPE-149aa, widened after the operator asked for the full inventory: in
+	// essential mode, a run whose ESSENTIALS hold owes nothing more. Reaching
+	// this function at all means the package built; testsPassed means the
+	// project's own suite is green; and the acceptance examples are checked
+	// and sent back upstream of here, so a run standing at this line with
+	// passing tests has already matched them byte for byte. Every category
+	// below -- completeness, contracts, failure-handling, anti-patterns,
+	// arithmetic-safety, global-invariants, the atom pipeline, path-coverage,
+	// adversarial, fuzz -- is quality polish over a program the rung's own
+	// external checks will still judge, and each was one more round the
+	// measured runs spent after the transcript was already exact. One early
+	// return replaces fourteen per-site guards, so the inventory cannot leak
+	// one category at a time.
+	if refinementEssentialOnly() && testsPassed {
+		return outstanding{}
+	}
+
 	attribution := execution.resolveAttribution(ctx, scope)
 	if gaps, err := findCompletenessGaps(
 		scope.worktree, execution.settings, attribution,

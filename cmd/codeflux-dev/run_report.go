@@ -115,6 +115,21 @@ type runReportPlanningResolution struct {
 	CreatedAt                                   time.Time
 }
 
+// runReportPlanningAnnotation is one host-side correction or demoted-gate note
+// retained with an accepted planning revision (PIPE-147b, PIPE-147c).
+//
+// It appears in the journal beneath the turn that produced it. Without it the
+// report shows a candidate that was accepted and says nothing about the two
+// gates that stopped refusing to accept it, which reads as a clean answer.
+type runReportPlanningAnnotation struct {
+	ID, GraphID, TurnID            string
+	Phase, Gate, Class             string
+	TargetID, Field, Before, After string
+	Note                           string
+	Revision, Ordinal              uint64
+	CreatedAt                      time.Time
+}
+
 type runReportData struct {
 	DatabasePath        string
 	SourceRoot          string
@@ -128,6 +143,7 @@ type runReportData struct {
 	PlanningReviews     []runReportPlanningReview
 	PlanningFindings    []runReportPlanningFinding
 	PlanningResolutions []runReportPlanningResolution
+	PlanningAnnotations []runReportPlanningAnnotation
 	Sources             []runReportSource
 	SourceNotes         []string
 	VerifiedCandidate   *runReportVerifiedCandidate
@@ -504,6 +520,22 @@ func loadRunReportPlanningJournal(ctx context.Context, repositories *storage.Rep
 			data.PlanningTurns = append(data.PlanningTurns, runReportPlanningTurn{ID: f["id"], GraphID: f["graph_id"], Phase: f["phase"], Subject: f["subject"], State: f["state"], DispatchKey: f["dispatch_key"], RepairReviewID: nullableReportText(f["repair_review_id"]), Model: f["model_identifier"], Provider: f["producer_provider"], Lineage: f["producer_lineage"], Effort: f["model_effort"], RouteBasis: f["route_basis_redacted"], PromptSHA: f["provider_prompt_sha256"], ReplayPromptSHA: f["replay_prompt_sha256"], SchemaSHA: f["schema_sha256"], ReplySHA: nullableReportText(f["reply_sha256"]), EventSHA: nullableReportText(f["event_sha256"]), UsageJSON: nullableReportText(f["usage_redacted_json"]), DecodeResult: nullableReportText(f["decode_result"]), SemanticResult: nullableReportText(f["semantic_result"]), Rejection: nullableReportText(f["rejection_redacted"]), TurnSource: f["turn_source"], DerivationRuleID: nullableReportText(f["derivation_rule_id"]), DerivationRuleVersion: nullableReportText(f["derivation_rule_version"]), ProducerRank: rank, PredecessorRevision: predecessor, AcceptedRevision: accepted, CreatedAt: created, UpdatedAt: updated})
 			return nil
 		}},
+		{storage.InspectPlanningGateAnnotation, "planning gate annotations", func(f map[string]string) error {
+			created, err := parseReportMicros(f["created_at_unix_micros"])
+			if err != nil {
+				return err
+			}
+			revision, err := parseReportUint(f["revision"])
+			if err != nil {
+				return err
+			}
+			ordinal, err := parseReportUint(f["ordinal"])
+			if err != nil {
+				return err
+			}
+			data.PlanningAnnotations = append(data.PlanningAnnotations, runReportPlanningAnnotation{ID: f["id"], GraphID: f["graph_id"], TurnID: f["turn_id"], Phase: f["phase"], Gate: f["gate"], Class: f["class"], TargetID: f["target_id"], Field: f["field"], Before: f["before_value"], After: f["after_value"], Note: f["note_redacted"], Revision: revision, Ordinal: ordinal, CreatedAt: created})
+			return nil
+		}},
 		{storage.InspectPlanningPhaseReview, "planning phase reviews", func(f map[string]string) error {
 			created, err := parseReportMicros(f["created_at_unix_micros"])
 			if err != nil {
@@ -786,6 +818,53 @@ func writeRunReport(output io.Writer, data runReportData) error {
 		}
 	}
 
+	// PIPE-139cn: a retained attempt-transition whose attempt has no
+	// matching retained pipeline-stage attempt (e.g. a route that recorded
+	// episode transitions without ever recording a pipeline_stage_records
+	// row for that attempt) was previously invisible here -- the loops
+	// above only ever walk data.Attempts, so transitionsByAttempt entries
+	// for an unknown attempt number were silently dropped from the
+	// rendered report while still sitting, unrendered, in data.Transitions.
+	// A hostile reviewer reading only the text would never learn they
+	// existed. This makes that case an explicit, labeled section instead
+	// of a silent gap.
+	knownReportAttempts := make(map[uint64]bool, len(data.Attempts))
+	for _, attempt := range data.Attempts {
+		knownReportAttempts[attempt.Number] = true
+	}
+	var unstagedReportAttempts []uint64
+	for attempt := range transitionsByAttempt {
+		if !knownReportAttempts[attempt] {
+			unstagedReportAttempts = append(unstagedReportAttempts, attempt)
+		}
+	}
+	sort.Slice(unstagedReportAttempts, func(i, j int) bool { return unstagedReportAttempts[i] < unstagedReportAttempts[j] })
+	if len(unstagedReportAttempts) != 0 {
+		if err := write("\nUNSTAGED ATTEMPT-TRANSITIONS\n----------------------------\nRetained attempt-transitions with no matching retained pipeline-stage attempt. Listed here so they are never silently absent from the report.\n"); err != nil {
+			return err
+		}
+		for _, attempt := range unstagedReportAttempts {
+			if err := write("\n+ ATTEMPT %02d (no retained pipeline stages)\n", attempt); err != nil {
+				return err
+			}
+			for _, transition := range transitionsByAttempt[attempt] {
+				if err := write("| transition[%d]: gate=%s outcome=%s rung=%s next=%s at=%s\n|   routing actor: %s\n|   routing rationale: %s\n",
+					transition.Ordinal, transition.Gate, transition.Outcome, transition.Rung, valueOrDash(transition.NextRung),
+					transition.RecordedAt.Format(time.RFC3339Nano), transition.RoutingActor, transition.RoutingRationale); err != nil {
+					return err
+				}
+				if transition.Failure != "" {
+					if err := write("|   failure: %s\n", transition.Failure); err != nil {
+						return err
+					}
+				}
+				if err := write("|   progress: %s\n", canonicalReportJSON(transition.ProgressVectorJSON)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
 	if err := write("\nADAPTIVE PLANNING JOURNAL\n-------------------------\nThese records belong to run %s. They are not pipeline attempts; pipeline attempt: unrecorded.\n", valueOrDash(data.Run.ID)); err != nil {
 		return err
 	}
@@ -813,6 +892,10 @@ func writeRunReport(output io.Writer, data runReportData) error {
 	for _, turn := range data.PlanningTurns {
 		turnsByGraph[turn.GraphID] = append(turnsByGraph[turn.GraphID], turn)
 	}
+	annotationsByTurn := make(map[string][]runReportPlanningAnnotation)
+	for _, annotation := range data.PlanningAnnotations {
+		annotationsByTurn[annotation.TurnID] = append(annotationsByTurn[annotation.TurnID], annotation)
+	}
 	for _, graph := range data.PlanningGraphs {
 		if err := write("\n+ GRAPH %s [%s]\n| run: %s\n| repository revision: %s\n| requirement revision: %d\n| frontier: %d\n| created/updated: %s / %s\n| frontier provenance: phase acceptance is linked below; other revision origins are unrecorded by schema\n",
 			graph.ID, strings.ToUpper(graph.State), graph.RunID, graph.RepositoryRevision,
@@ -839,6 +922,26 @@ func writeRunReport(output io.Writer, data runReportData) error {
 				valueOrDash(turn.Rejection),
 				turn.CreatedAt.Format(time.RFC3339Nano), turn.UpdatedAt.Format(time.RFC3339Nano)); err != nil {
 				return err
+			}
+			// PIPE-147b/147c. The gates that stopped refusing say here what they
+			// would have said, bound to the turn whose acceptance they annotate.
+			// A turn with none states none rather than omitting the line: absence
+			// and silence have to be distinguishable, and the whole point of a
+			// demotion is that it leaves a record.
+			annotations := annotationsByTurn[turn.ID]
+			if turn.AcceptedRevision != 0 {
+				if err := write("|   host gate annotations: %d\n", len(annotations)); err != nil {
+					return err
+				}
+			}
+			for _, annotation := range annotations {
+				if err := write("|   +-- ANNOTATION %s [%s] revision=%d\n|       gate: %s\n|       target/field: %s / %s\n|       before -> after: %q -> %q\n|       note: %s\n|       at: %s\n",
+					annotation.ID, strings.ToUpper(annotation.Class), annotation.Revision,
+					annotation.Gate, valueOrDash(annotation.TargetID), annotation.Field,
+					annotation.Before, annotation.After, annotation.Note,
+					annotation.CreatedAt.Format(time.RFC3339Nano)); err != nil {
+					return err
+				}
 			}
 			for _, review := range reviewsByTurn[turn.ID] {
 				if err := write("|   +-- REVIEW %s [%s] frontier=%d\n|       reviewer: %s provider=%s lineage=%s rank=%d\n|       report sha256: %s\n|       report: %s\n|       at: %s\n",
@@ -949,6 +1052,20 @@ func validateRunReportPlanningLinks(data runReportData) error {
 		resolver, resolverOK := turns[resolution.ResolverTurnID]
 		if !ok || !resolverOK || finding.GraphID != resolution.GraphID || resolver.GraphID != resolution.GraphID {
 			return fmt.Errorf("planning resolution for %q has inconsistent finding/resolver/graph linkage", resolution.ReviewID)
+		}
+	}
+	// PIPE-147b. An annotation whose turn did not accept the revision it names
+	// would attribute a host correction to the wrong model answer. The schema
+	// forbids it with a trigger; the report refuses to render it either way,
+	// because a report that quietly draws a mis-linked record is how a schema
+	// regression gets read as evidence.
+	for _, annotation := range data.PlanningAnnotations {
+		turn, ok := turns[annotation.TurnID]
+		if !ok || turn.GraphID != annotation.GraphID || turn.AcceptedRevision != annotation.Revision {
+			return fmt.Errorf(
+				"planning gate annotation %q has inconsistent turn/graph/revision linkage",
+				annotation.ID,
+			)
 		}
 	}
 	return nil

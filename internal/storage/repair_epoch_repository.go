@@ -208,12 +208,24 @@ func (repositories *Repositories) ListAuthorityItems(ctx context.Context, projec
 	if err := rows.Close(); err != nil {
 		return nil, classify("close authority items", err)
 	}
+	// PIPE-148g. ONE QUERY FOR EVERY SURFACE, NOT ONE PER ITEM.
+	//
+	// This used to call listAuthoritySurfaces inside the loop: an authority set
+	// of 400 items issued 401 queries, against the AGENTS.md rule forbidding
+	// unbounded database reads. The cost is not the row count -- it is that the
+	// query count grows with the data, so a set that is merely large behaves
+	// like a set that is pathological.
+	//
+	// The replacement reads every surface for the project and kind in one
+	// statement and distributes them in memory. The join is on the same
+	// predicate the item query already used, so the two cannot select different
+	// items.
+	surfaces, err := repositories.authoritySurfacesByItem(ctx, projectID, kind)
+	if err != nil {
+		return nil, err
+	}
 	for index := range result {
-		surfaces, err := repositories.listAuthoritySurfaces(ctx, result[index].ID)
-		if err != nil {
-			return nil, err
-		}
-		result[index].AffectedSurfaces = surfaces
+		result[index].AffectedSurfaces = surfaces[result[index].ID]
 		valid, err := domain.NewAuthorityItem(result[index])
 		if err != nil {
 			return nil, fmt.Errorf("scan authority item: %w", ErrCorrupt)
@@ -223,21 +235,58 @@ func (repositories *Repositories) ListAuthorityItems(ctx context.Context, projec
 	return result, nil
 }
 
-func (repositories *Repositories) listAuthoritySurfaces(ctx context.Context, id domain.AuthorityItemID) ([]string, error) {
-	rows, err := repositories.database.sql.QueryContext(ctx, `SELECT surface FROM repair_authority_surfaces WHERE authority_item_id=? ORDER BY ordinal`, id)
+// maximumAuthoritySurfaceRows bounds one set-valued surface read.
+//
+// A cap is required by the same rule the N+1 violated: a single query that
+// returns without limit is unbounded too, it is just unbounded once instead of
+// per row. The bound is high enough that no realistic authority set reaches it
+// and low enough that a corrupted table cannot exhaust memory, and hitting it
+// is an ERROR rather than a truncation -- a silently short surface list would
+// make an authority item look narrower in scope than it is, which is the
+// direction that admits a repair it should refuse.
+const maximumAuthoritySurfaceRows = 100_000
+
+// authoritySurfacesByItem reads every affected surface for one project and
+// authority kind in a single query, grouped by item.
+func (repositories *Repositories) authoritySurfacesByItem(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	kind domain.AuthorityKind,
+) (map[domain.AuthorityItemID][]string, error) {
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT surface.authority_item_id, surface.surface
+		   FROM repair_authority_surfaces AS surface
+		   JOIN repair_authority_items AS item ON item.id = surface.authority_item_id
+		  WHERE item.project_id = ? AND item.kind = ?
+		  ORDER BY surface.authority_item_id, surface.ordinal
+		  LIMIT ?`,
+		projectID, kind, maximumAuthoritySurfaceRows+1)
 	if err != nil {
 		return nil, classify("list authority surfaces", err)
 	}
 	defer rows.Close()
-	var values []string
+	grouped := map[domain.AuthorityItemID][]string{}
+	total := 0
 	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
+		var rawID, surface string
+		if err := rows.Scan(&rawID, &surface); err != nil {
+			return nil, classify("scan authority surface", err)
 		}
-		values = append(values, value)
+		total++
+		if total > maximumAuthoritySurfaceRows {
+			return nil, fmt.Errorf(
+				"authority surfaces for this project exceed the %d-row read bound; "+
+					"the set is larger than any realistic authority manifest and is "+
+					"refused rather than truncated",
+				maximumAuthoritySurfaceRows)
+		}
+		itemID, parseErr := domain.ParseAuthorityItemID(rawID)
+		if parseErr != nil {
+			return nil, fmt.Errorf("scan authority surface: %w", ErrCorrupt)
+		}
+		grouped[itemID] = append(grouped[itemID], surface)
 	}
-	return values, rows.Err()
+	return grouped, rows.Err()
 }
 
 type GoodLifecycleTransition struct {
@@ -806,9 +855,50 @@ func (repositories *Repositories) PromoteRepairEpoch(ctx context.Context, input 
 		if _, err = tx.sql.ExecContext(ctx, `INSERT INTO planning_frontier_revisions(graph_id,revision,predecessor_revision,graph_sha256,graph_redacted_json,created_at_unix_micros) VALUES(?,?,?,?,?,?)`, graphID, revision+1, revision, value.CandidateHash, input.CandidateGraphRedactedJSON, micros); err != nil {
 			return repositoryWriteError("record promoted repair frontier", err)
 		}
+		// PIPE-148c. SELECTED BY STATUS, ORDERED DETERMINISTICALLY, AND
+		// REFUSING AMBIGUITY.
+		//
+		// This used to select by content hash alone, with no status filter and
+		// no ordering, and then stamp a hardcoded 'cleared'->'promoted'
+		// transition on whatever row came back. Duplicate hashes ARE reachable
+		// -- RecordOrLoadCanonicalRepairRevision can produce them -- and the
+		// barrier above only proves that SOME row with this hash is cleared, not
+		// that the row this query returns is the one. So promotion could stamp
+		// an arbitrary row, and stamp it as having come from 'cleared' when it
+		// had not: a fabricated state transition in an append-only history.
+		//
+		// The filter is now the same predicate the barrier checks -- the row
+		// whose LATEST status is cleared -- so the row that satisfied the
+		// barrier is the row that gets stamped.
+		//
+		// Two cleared rows sharing a hash are REFUSED rather than resolved by
+		// ordering. Ordering makes the choice deterministic, which is worth
+		// having, but determinism is not correctness: picking the lowest id
+		// reproducibly would still be picking one of two candidates for reasons
+		// unrelated to which is right. A refusal says so and stops.
 		var stagedID string
 		var statusSequence int
-		if err := tx.sql.QueryRowContext(ctx, `SELECT s.id,(SELECT max(sequence) FROM repair_staged_revision_status_history WHERE staged_revision_id=s.id) FROM repair_staged_revisions s WHERE s.epoch_id=? AND s.content_sha256=?`, value.EpochID, value.CandidateHash).Scan(&stagedID, &statusSequence); err != nil {
+		var clearedCount int
+		if err := tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM repair_staged_revisions s
+			WHERE s.epoch_id=? AND s.content_sha256=?
+			  AND (SELECT h.to_status FROM repair_staged_revision_status_history h
+			        WHERE h.staged_revision_id=s.id ORDER BY h.sequence DESC LIMIT 1)='cleared'`,
+			value.EpochID, value.CandidateHash).Scan(&clearedCount); err != nil {
+			return classify("count cleared staged revisions", err)
+		}
+		if clearedCount != 1 {
+			return typedError(ErrConflict, "load promoted staged revision",
+				fmt.Errorf(
+					"%d staged revisions in epoch %s share candidate hash %s with a cleared "+
+						"status; promotion refuses to choose between them",
+					clearedCount, value.EpochID, value.CandidateHash))
+		}
+		if err := tx.sql.QueryRowContext(ctx, `SELECT s.id,(SELECT max(sequence) FROM repair_staged_revision_status_history WHERE staged_revision_id=s.id)
+			FROM repair_staged_revisions s
+			WHERE s.epoch_id=? AND s.content_sha256=?
+			  AND (SELECT h.to_status FROM repair_staged_revision_status_history h
+			        WHERE h.staged_revision_id=s.id ORDER BY h.sequence DESC LIMIT 1)='cleared'
+			ORDER BY s.id LIMIT 1`, value.EpochID, value.CandidateHash).Scan(&stagedID, &statusSequence); err != nil {
 			return fmt.Errorf("load promoted staged revision: %w", ErrConflict)
 		}
 		if _, err = tx.sql.ExecContext(ctx, `INSERT INTO repair_staged_revision_status_history(staged_revision_id,sequence,from_status,to_status,gate_result_id,evidence_sha256,created_at_unix_micros) VALUES(?,?,'cleared','promoted',NULL,?,?)`, stagedID, statusSequence+1, value.ProvenanceHash, micros); err != nil {

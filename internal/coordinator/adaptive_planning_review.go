@@ -245,6 +245,7 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"exact bytes; it does not by itself authorize promoting those bytes into " +
 		"a general interface policy. When the proposal follows the host rule, " +
 		"attack a different provable defect or clear the frontier.\n\n" +
+		planningReviewDemotedGateScope(phase) +
 		"IF YOU CANNOT BREAK IT, CLEAR IT. Return verdict \"cleared\" with an empty " +
 		"findings list. Inventing a finding to appear thorough stops correct work, " +
 		"and you are in the path of every phase of every run."

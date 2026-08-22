@@ -71,6 +71,13 @@ type taskPreflightStore interface {
 		context.Context,
 		storage.RecordTaskExactFingerprintBinding,
 	) (storage.TaskExactFingerprintBinding, error)
+	// GetLatestProviderConfiguration resolves an explicit composer model
+	// override's adapter/version facts (AUDIT-022, M17-083) -- see
+	// resolveManualOverride in task_intake.go.
+	GetLatestProviderConfiguration(
+		context.Context,
+		domain.ProviderID,
+	) (storage.ProviderConfigurationRevision, error)
 }
 
 // TaskForecastInput contains the fixed-policy features and stable identities
@@ -119,6 +126,13 @@ type ForecastedTask struct {
 	// explicit completion-turn used/adapted/rejected report against its
 	// episode.
 	Retrieval retrieval.PreWorkGateResult
+	// Selected is the exact policy.Snapshot policy.Select produced,
+	// including its BudgetDefaults -- kept here (rather than only the
+	// persisted storage.ExecutionPolicyRevision's opaque CanonicalJSON) so a
+	// caller can materialize a further budget adjustment (AUDIT-022,
+	// M17-082) against the SAME defaults ForecastTask itself already used,
+	// instead of recomputing a possibly-drifted approximation.
+	Selected policy.Snapshot
 }
 
 // PrepareTaskPreflight adds a ready-task revision and presentation identity to
@@ -285,7 +299,7 @@ func (service *TaskPreflightService) ForecastTask(
 	}
 	return ForecastedTask{
 		Policy: policyRevision, Forecast: forecastRevision, Budget: snapshot,
-		Retrieval: retrievalResult,
+		Retrieval: retrievalResult, Selected: selected,
 	}, nil
 }
 

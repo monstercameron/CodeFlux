@@ -437,6 +437,436 @@ var Requirements = []Requirement{
 		StageMoleculeVerification,
 		StageAtomRegistration,
 	}},
+
+	{StageDifficultyRating, []Number{
+		// The rating is produced from the contract (PIPE-086): signature,
+		// preconditions, postconditions, declared effects, and error cases.
+		// There is nothing to rate before contracts exists, and nothing
+		// later in the numbered flow is a genuine input to it.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after contracts,
+		// because PIPE-085 appended it rather than renumbering, which
+		// PIPE-045 owns — the same divergence between declared order and
+		// dependency order StageAcceptanceOracle's own entry above
+		// documents. A single edge to StageContracts is the whole
+		// declaration: the append-only numbering this table enforces (no
+		// requirement may point at a stage numbered the same or later)
+		// means an earlier stage cannot be made to depend on this one
+		// while it is numbered 42, so "inside the reviewed set" is
+		// recorded here as an upper bound on what this stage may itself
+		// depend on, and in Phase (phases.go), not as a forward edge onto
+		// atom-case-synthesis.
+		StageContracts,
+	}},
+
+	{StageSecurityVerification, []Number{
+		// PIPE-037's own dependency section (docs/plan.md, "Program,
+		// Environment, and Failure") says every stage there runs the
+		// produced program, which is what StageProgram is: the point a
+		// build artifact exists to run. This stage does not itself execute
+		// that artifact — it is pure over a caller-captured set of output
+		// channels and the produced source, per its own doc comment — but
+		// those channels are only meaningful once the program that
+		// produced them exists, the same reasoning StageGlobalInvariants
+		// and StageAdversarial already give for depending on StageProgram
+		// rather than on StageIntegrationTests or StageEndToEndTests.
+		//
+		// It also depends on StageThreatModel (PIPE-024, appended as 46):
+		// pipe037_security_verification.go's own performer,
+		// VerifySecurityAgainstThreatModel, consumes ThreatModel's own
+		// accessors (TrustBoundaries, UntrustedInputs, Secrets) directly —
+		// PIPE-024 landed in this same wave, so this is a real edge rather
+		// than the placeholder this comment originally described before
+		// that landed. 46 is strictly less than 59, so the edge is legal
+		// under this table's own no-forward-pointing rule.
+		StageProgram,
+		StageThreatModel,
+	}},
+
+	{StageDataModel, []Number{
+		// The data model records the types a specification introduces and
+		// what each rules out, which follows from the units decomposition-
+		// coverage already confirmed are neither missing a criterion nor
+		// carrying one no criterion asked for (PIPE-022) — the same
+		// dependency StageContracts' own entry above declares on
+		// decomposition-coverage, for the same reason: there is nothing to
+		// name types for before the unit set is settled.
+		//
+		// This is the one stage in this appended batch whose conceptual
+		// position is BEFORE contracts rather than after it: docs/plan.md
+		// §33's refined flow places data-model at stage 6 and contracts at
+		// stage 7, "written in the types of stage six". Every sibling
+		// appended alongside it (difficulty-rating, specification-review,
+		// resource-and-effect-declaration, concurrency-model,
+		// dependency-budget) instead declares a single edge TO
+		// StageContracts, because each of those conceptually follows
+		// contracts. This stage cannot do that and still be honest about
+		// its own position: contracts is meant to depend on THIS stage's
+		// output ("write the contracts stage in those types"), and the
+		// append-only rule that forbids a requirement from pointing at a
+		// stage numbered the same or later means that edge cannot be
+		// expressed here regardless of which stage this one names — see
+		// TestPIPE022_SitsAfterDecompositionCoverageAndBeforeContracts for
+		// the direct proof that nothing before this stage's own number
+		// wrongly depends on it, and pipe022_data_model.go's own
+		// ResolveContractTypes for the seam that carries the intent
+		// forward without a Requirements edge to carry it.
+		StageDecompositionCover,
+	}},
+
+	{StageSpecificationReview, []Number{
+		// The review decides on the contracts, data model, and threat model
+		// a specification declares, so it needs contracts to have produced
+		// something to decide on and nothing else — no atom, molecule, or
+		// program work is a genuine input to a decision made before any of
+		// it exists.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after contracts, for
+		// the same reason StageDifficultyRating's own entry above gives:
+		// PIPE-045 owns renumbering, not this ticket. A single edge to
+		// StageContracts is the whole declaration, the same shape
+		// StageDifficultyRating's entry takes.
+		StageContracts,
+	}},
+
+	{StageResourceAndEffectDeclaration, []Number{
+		// Which resources the work acquires, and where each is released,
+		// follows from the contracts (PIPE-023): the preconditions,
+		// postconditions, and declared effects a contract states are what
+		// names a resource in the first place. There is nothing to declare
+		// before contracts exists, and nothing later in the numbered flow
+		// is a genuine input to it — the same reasoning
+		// StageDifficultyRating's and StageDependencyBudget's own entries
+		// above give for their identical single edge.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after difficulty-rating
+		// (docs/plan.md §33's refined flow places it as stage 9, right after
+		// stage 8), because PIPE-023 appended it rather than renumbering,
+		// which PIPE-045 owns.
+		StageContracts,
+	}},
+
+	{StageThreatModel, []Number{
+		// Which inputs are untrusted, which boundaries validate them, and
+		// what must never be emitted all follow from the contracts
+		// (PIPE-024): a contract's declared effects and preconditions are
+		// what name a value as reaching this run from outside it in the
+		// first place. There is nothing to model before contracts exists,
+		// and nothing later in the numbered flow is a genuine input to it —
+		// the same reasoning StageResourceAndEffectDeclaration's and
+		// StageDependencyBudget's own entries above give for their
+		// identical single edge.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after
+		// resource-and-effect-declaration (docs/plan.md §33's refined flow
+		// places it as stage 10, right after stage 9), because PIPE-024
+		// appended it rather than renumbering, which PIPE-045 owns.
+		StageContracts,
+	}},
+
+	{StageConcurrencyModel, []Number{
+		// What must be ordered or kept atomic follows from the contracts
+		// (PIPE-025): a contract's declared effects are what name a piece
+		// of state as something concurrent units could contend over in the
+		// first place. There is nothing to model before contracts exists,
+		// and nothing later in the numbered flow is a genuine input to it
+		// — the same reasoning StageResourceAndEffectDeclaration's and
+		// StageDependencyBudget's own entries above give for their
+		// identical single edge.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after threat-model
+		// (docs/plan.md §33's refined flow places it as stage 11), because
+		// PIPE-025 appended it rather than renumbering, which PIPE-045
+		// owns.
+		StageContracts,
+	}},
+
+	{StageDependencyBudget, []Number{
+		// Which third-party code is worth admitting follows from what the
+		// contracts actually need (PIPE-026); there is nothing to budget
+		// before contracts exists, and nothing later in the numbered flow
+		// is a genuine input to it — the same reasoning
+		// StageDifficultyRating's own entry above gives for its identical
+		// single edge.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after contracts,
+		// because PIPE-026 appended it rather than renumbering, which
+		// PIPE-045 owns.
+		StageContracts,
+	}},
+
+	{StageMoleculePropertyTests, []Number{
+		// A property is stated over what composition actually produced, so
+		// it needs the molecule to exist and the obligation it is a
+		// property of to already be raised -- the identical pair of edges
+		// StageMoleculeVerification's own entry above declares for the
+		// same reason.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after molecules (20)
+		// and before molecule-verification (21) (docs/plan.md §33's
+		// refined flow places it as row 30, between molecules and
+		// molecule-verification), because PIPE-027 appended it rather than
+		// renumbering, which PIPE-045 owns.
+		StageMolecules,
+		StageCompositionObligations,
+	}},
+
+	{StageMoleculeMutation, []Number{
+		// A composition mutant is planted inside a verified molecule's own
+		// wiring, so mutation needs the molecule to exist, its obligations
+		// discharged, and the property tests PIPE-027 requires already
+		// written -- one more kind of composition test this stage is asking
+		// whether the mutant survives, alongside molecule-tests.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after
+		// molecule-verification (21) (docs/plan.md §33's refined flow places
+		// it as row 32, immediately after molecule-verification), because
+		// PIPE-028 appended it rather than renumbering, which PIPE-045 owns.
+		StageMoleculeVerification,
+		StageMoleculePropertyTests,
+	}},
+
+	{StageFaultInjection, []Number{
+		// Every scenario this stage runs is against this program's own
+		// machinery (a real SQLite transaction boundary, a real mediated
+		// command boundary) rather than against anything decomposition,
+		// contracts, or the ordinary suites established, the same
+		// "nothing about doing that requires the ordinary suites to have
+		// run first" reasoning StageAdversarial and StageCrashRecovery's
+		// own entries give. A build artifact existing is still the
+		// necessary condition docs/plan.md's own dependency note for this
+		// section states ("every stage here runs the produced program"),
+		// so this stage names StageProgram rather than declaring itself a
+		// root.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position beside adversarial (31), because
+		// PIPE-035 appended it rather than renumbering, which PIPE-045
+		// owns.
+		StageProgram,
+	}},
+
+	{StageCrashRecovery, []Number{
+		// The produced program is killed and restarted; nothing about doing
+		// that requires the ordinary suites to have run first, the same
+		// reasoning StageAdversarial's own entry above gives for its
+		// identical single edge.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position beside adversarial (31), because
+		// PIPE-036 appended it rather than renumbering, which PIPE-045 owns.
+		StageProgram,
+	}},
+
+	{StageConcurrencyVerification, []Number{
+		// There is nothing to test under interleaving before PIPE-025 has
+		// named what runs concurrently, what is shared, and what ordering
+		// or atomicity that sharing requires -- an ordering claim's own
+		// Requirement is what an interleaving probe is checked against, so
+		// the model has to exist first. This is the accessor PIPE-025's own
+		// doc comment in pipe025_concurrency_model.go names this stage as
+		// consuming: ConcurrencyModel and ValidateConcurrencyModel.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after path-coverage
+		// (25), inside "Phase D: Control, Concurrency, and Failure",
+		// because PIPE-029 appended it rather than renumbering, which
+		// PIPE-045 owns.
+		StageConcurrencyModel,
+	}},
+
+	{StageReproducibleBuild, []Number{
+		// There is nothing to build twice and hash before a build artifact
+		// exists, and this stage answers a question about that artifact
+		// (and the toolchain that produced it), not about the tests that
+		// ran against it -- so it depends on the program, the same single
+		// edge platform-matrix declares for the identical reason.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after non-functional
+		// (34), inside "Phase F: verification depth", because PIPE-034
+		// appended it rather than renumbering, which PIPE-045 owns.
+		StageProgram,
+	}},
+
+	{StageRegression, []Number{
+		// "The pre-existing suite" this stage runs at the produced revision
+		// is the executable-level suite -- integration and end-to-end --
+		// the same pair StageRepetition and StageNonFunctional depend on
+		// for the identical reason: it is timing/comparing the suite a
+		// built program actually runs, not the atom- and molecule-level
+		// tests already verified in their own phases. A produced revision
+		// worth comparing against the base also implies a program that
+		// built and ran, which both stages already establish.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after end-to-end (29),
+		// inside "Fit With What Already Exists", because PIPE-039 appended
+		// it rather than renumbering, which PIPE-045 owns.
+		StageIntegrationTests,
+		StageEndToEndTests,
+	}},
+
+	{StageChangedLineCoverage, []Number{
+		// This is a separate claim from StageRegression's, not a
+		// consequence of it: a regression can hold while a changed line
+		// still has no covering test (the suite that already existed
+		// simply never reached it), so this stage must not be blocked by
+		// StageRegression's own result. It depends on the same pair for
+		// the same reason StageRegression's own entry above gives -- a
+		// produced revision worth measuring coverage of implies a program
+		// that built and ran.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after StageRegression,
+		// inside "Fit With What Already Exists", because PIPE-039a appended
+		// it rather than renumbering, which PIPE-045 owns.
+		StageIntegrationTests,
+		StageEndToEndTests,
+	}},
+
+	{StageAPISurface, []Number{
+		// Both of this stage's claims need a settled produced revision: the
+		// minimal claim reads the produced tree's own exported declarations
+		// and their cross-package references, and the unbroken claim
+		// compares that same produced tree's surface against the base
+		// revision's -- the identical pair StageRegression and
+		// StageChangedLineCoverage's own entries above depend on for the
+		// same reason, a produced revision worth examining implies a
+		// program that built and ran.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position beside StageRegression and
+		// StageChangedLineCoverage, inside "Fit With What Already Exists",
+		// because PIPE-040 appended it rather than renumbering, which
+		// PIPE-045 owns.
+		StageIntegrationTests,
+		StageEndToEndTests,
+	}},
+
+	{StageCompatibility, []Number{
+		// Every one of this stage's three checks examines a settled
+		// produced revision: reading data against the current schema,
+		// applying a migration, and comparing a wire contract all need a
+		// built program to examine -- the identical single edge
+		// StageAdversarial, StageObservability, and StageFaultInjection's
+		// own entries give for the same reason, and nothing about any of
+		// the three requires the ordinary suites to have run first.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position beside StageSecurityVerification
+		// (59), inside Phase F, because PIPE-041 appended it rather than
+		// renumbering, which PIPE-045 owns.
+		StageProgram,
+	}},
+
+	{StageObservability, []Number{
+		// Every scenario this stage probes is fed to a built program, the
+		// same single edge StageAdversarial declares for the identical
+		// reason: nothing about running a designed failure scenario against
+		// the binary requires the ordinary suites to have run first.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position beside StageAdversarial (31),
+		// inside "Phase F: verification depth", because PIPE-038 appended
+		// it rather than renumbering, which PIPE-045 owns.
+		StageProgram,
+	}},
+
+	{StageFailurePathInjection, []Number{
+		// A declared failure path is atomdoc's per-atom FailureCase, and
+		// nothing writes one into the durable registry this stage reads
+		// until an atom or a molecule is registered with its semantic
+		// contract; the produced tests forcing must be examined the same
+		// way this program's Requires the produced tests examined by
+		// control-tests -- the identical pair of concerns StageControlTests
+		// depends on StageControlObligations for, applied here one level
+		// up, against a declaration instead of an inferred branch.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after path-coverage
+		// (25), inside "Phase D: Control, Concurrency, and Failure",
+		// because PIPE-031 appended it rather than renumbering, which
+		// PIPE-045 owns.
+		StageControlTests,
+		StageAtomRegistration,
+		StageMoleculeRegistration,
+	}},
+
+	{StageIndependentReview, []Number{
+		// The reviewer judges the diff against the specification, so it
+		// needs the specification to exist (StageContracts is the base
+		// every later specification stage -- data model, threat model --
+		// is itself required to trace back to, the same anchor
+		// StageDifficultyRating's and StageSpecificationReview's own
+		// entries use) and it needs a diff to judge, which is StageProgram
+		// -- the same reasoning StageGlobalInvariants, StageAdversarial,
+		// and StageSecurityVerification already give for depending on
+		// StageProgram rather than on integration or end-to-end tests.
+		// Nothing later in the numbered flow is a genuine input to it.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position beside StageAdversarial (31),
+		// inside "Phase F: verification depth", because PIPE-043 appended
+		// it rather than renumbering, which PIPE-045 owns.
+		StageContracts,
+		StageProgram,
+	}},
+
+	{StageProgramFuzz, []Number{
+		// The fuzz driver builds and executes the run's own produced
+		// commands, exactly as adversarial does; there is nothing to fuzz
+		// before a build artifact exists.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately beside adversarial
+		// (31), because PIPE-032 appended it rather than renumbering,
+		// which PIPE-045 owns — the same divergence StageAcceptanceOracle's
+		// own entry above documents.
+		StageProgram,
+	}},
+
+	{StageResourceLifetime, []Number{
+		// There is nothing to prove released before PIPE-023 has named which
+		// resources the work acquires and where each is released — a
+		// resource's own Requirement is what this stage's static analysis
+		// and repeated verification are checked against, so the declaration
+		// has to exist first. This is the accessor PIPE-023's own doc
+		// comment in pipe023_resource_declaration.go names this stage as
+		// consuming: ResourceAndEffectDeclaration.DeclaredResources — the
+		// same single-edge shape StageConcurrencyVerification's own entry
+		// above takes against StageConcurrencyModel for the identical
+		// reason.
+		//
+		// This stage's number is the flow's highest rather than its
+		// conceptually correct position immediately after
+		// concurrency-verification (40), inside "Phase D: Control,
+		// Concurrency, and Failure," because PIPE-030 appended it rather
+		// than renumbering, which PIPE-045 owns.
+		StageResourceAndEffectDeclaration,
+	}},
+
+	{StageDependencyAudit, []Number{
+		// There is nothing to audit before the module compiles: pinning,
+		// use, licence compatibility, and vulnerability exposure are all
+		// checked against the go.mod/go.sum/source the assembled program
+		// actually carries, not against the request or the contracts.
+		StageAssembly,
+		// The examined dependency set is checked against the admitted
+		// budget stage 48 recorded — the same accessor relationship
+		// StageResourceLifetime's own entry above takes against
+		// StageResourceAndEffectDeclaration: DependencyBudget.Entries is
+		// what this stage consumes rather than re-deriving the budget.
+		StageDependencyBudget,
+	}},
 }
 
 // RequirementFor returns the declared dependency entry for one stage.

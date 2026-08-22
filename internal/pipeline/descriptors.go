@@ -43,20 +43,56 @@ const (
 // durable registry/obligation state, user state, timing, or final aggregation
 // is volatile and may be evaluated only for the final candidate.
 var deterministicTreeLocalStages = map[Number]bool{
-	StageDecompositionCover: true,
-	StageContracts:          true,
-	StageAtomCaseSynthesis:  true,
-	StageAtomExampleTests:   true,
-	StageAtomPropertyTests:  true,
-	StageAtoms:              true,
-	StageAntiPatterns:       true,
-	StageAtomOptimization:   true,
-	StageAtomDocumentation:  true,
-	StageMoleculeTests:      true,
-	StageMolecules:          true,
-	StageControlTests:       true,
-	StageGlobalInvariants:   true,
+	StageDecompositionCover:           true,
+	StageContracts:                    true,
+	StageAtomCaseSynthesis:            true,
+	StageAtomExampleTests:             true,
+	StageAtomPropertyTests:            true,
+	StageAtoms:                        true,
+	StageAntiPatterns:                 true,
+	StageAtomOptimization:             true,
+	StageAtomDocumentation:            true,
+	StageMoleculeTests:                true,
+	StageMolecules:                    true,
+	StageControlTests:                 true,
+	StageGlobalInvariants:             true,
+	StageDifficultyRating:             true,
+	StageDataModel:                    true,
+	StageThreatModel:                  true,
+	StageDependencyBudget:             true,
+	StageResourceAndEffectDeclaration: true,
+	StageConcurrencyModel:             true,
+	StageMoleculePropertyTests:        true,
+	// StageAPISurface (PIPE-040): ComputeUnusedExports is a pure function of
+	// the produced tree's own bytes, and JudgeAPISurfaceUnbroken is a pure
+	// function of two already-captured ExportedSymbol slices -- neither
+	// calls exec.Command or reads a worktree file directly, unlike
+	// StageRegression and StageChangedLineCoverage, which is exactly why
+	// neither of those two is in this table.
+	StageAPISurface: true,
 }
+
+// StageProgramFuzz (PIPE-032) is deliberately absent from
+// deterministicTreeLocalStages above: it runs a subprocess -- the produced
+// program itself, under a randomized, time-bounded driver -- so its
+// verdict is not a pure function of the tree's bytes even at a fixed seed,
+// the same reason StageAtomFuzz and StageAdversarial are absent too. It
+// falls through buildStageDescriptors below to CacheVolatileFinalOnly, the
+// correct default for an unlisted stage, with nothing further to add here.
+
+// StageCompatibility (PIPE-041) is also deliberately absent from
+// deterministicTreeLocalStages above, for a narrower reason than
+// StageProgramFuzz's: ValidateCompatibility itself is a pure function of the
+// FieldSurfaceEntry, LegacyReadEntry, and MigrationDirectionEvidence values
+// its caller supplies -- the same pure-decision shape StageAPISurface's
+// entry above has. What is not tree-bytes-deterministic is where those
+// LegacyReadEntry values come from: a legacy row's Resolved value is read
+// from durable database state (a stored column's actual bytes), not from
+// the produced tree's own source -- exactly the "durable registry ...
+// state" this table's own top comment names as volatile. Marking the stage
+// deterministic-tree-local would let a cached verdict from one produced
+// tree be reused for a different database, which is the wrong cache key for
+// half of what this stage checks.
 
 // Descriptors is the authoritative performed-stage descriptor catalog.
 // Checks remains the source of which stages have performers; constructing the

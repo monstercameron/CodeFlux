@@ -54,7 +54,11 @@ func LedgerCard(props Props) ui.Node {
 	}
 	rows := append([]StageRow(nil), props.Rows...)
 	sort.Slice(rows, func(first, second int) bool { return rows[first].Number < rows[second].Number })
-	summary := ComputeSkipSummary(rows)
+	// PIPE-046a: consults props.Profile rather than always ComputeSkipSummary's
+	// pipeline.ProfileDefault, so a caller that does carry a declared profile
+	// gets a real classification through the same path a caller that does not
+	// (Profile's zero value) already got.
+	summary := ComputeSkipSummaryWithProfile(rows, props.Profile)
 	return html.Article(html.Props{
 		Aria: map[string]string{"label": "Pipeline stage ledger, attempt " + strconv.FormatUint(props.Attempt, 10)},
 		Data: map[string]string{
@@ -185,6 +189,11 @@ func declineBreakdown(mode primitives.Mode, summary SkipSummary) ui.Node {
 		classification Classification
 		status         design.Status
 	}{
+		// Declined-by-profile is listed first: it is a decision made before
+		// the run started (PIPE-046a), which is the one category this
+		// breakdown groups by decision rather than by gap, so it is ordered
+		// with the decisions rather than folded in among them.
+		{ClassificationDeclinedByProfile, design.StatusPlan},
 		{ClassificationPrincipledDecline, design.StatusWarning},
 		{ClassificationNoCheckByDesign, design.StatusNeutral},
 		{ClassificationUnimplemented, design.StatusPending},

@@ -668,8 +668,17 @@ func TestExplicitReferenceDirectionNeedsNoChoice(t *testing.T) {
 
 func TestExecutionRequiresDirectionDiscriminatingReferenceTest(t *testing.T) {
 	frontier := planning.Graph{Nodes: []planning.Node{{State: planning.NodeAccepted, Interface: &planning.InterfaceSpecification{
-		Surfaces:          []planning.InterfaceSurface{{Unresolved: []planning.InterfaceUnresolved{{ID: "unresolved-reference-direction"}}}},
-		AcceptanceVectors: []planning.InterfaceAcceptanceVector{{RawInput: &planning.InterfaceAcceptanceRawInput{Value: "6\n1 2\n2 3\n4 5\n?\n1\n"}, RawOutput: &planning.InterfaceAcceptanceRawOutput{Value: "3 3"}}},
+		Surfaces: []planning.InterfaceSurface{{Unresolved: []planning.InterfaceUnresolved{{ID: "unresolved-reference-direction"}}}},
+		AcceptanceVectors: []planning.InterfaceAcceptanceVector{{RawInput: &planning.InterfaceAcceptanceRawInput{Value: "6\n1 2\n2 3\n4 5\n?\n1\n"}, RawOutput: &planning.InterfaceAcceptanceRawOutput{
+			// PIPE-148u. Channel and ExactOracle are not decoration here.
+			// planning.validInterfaceSpecification REFUSES a vector whose
+			// RawOutput lacks either one, so a value-only raw output cannot
+			// exist in any frontier the system would store; only a hand-built
+			// struct can carry that shape. The fixture was the thing that was
+			// wrong, not executionRequiredTests -- relaxing the guard would
+			// have made it bind a transcript from a shape nothing can produce.
+			Channel: "stdout", Value: "3 3", ExactOracle: true,
+		}}},
 	}}}}
 	tests := executionRequiredTests(frontier)
 	if !slices.Contains(tests, "stdin \"2\\n1 2\\n?\\n1\\n\" must produce stdout \"2 0\"") {
@@ -1351,8 +1360,29 @@ func TestAtomicInterfaceEvidenceDoesNotInventLiteralAuthority(t *testing.T) {
 		if len(normalized.Interfaces[0].Inputs[0].Evidence) != 1 {
 			t.Fatalf("requirement %q manufactured literal authority: %#v", requirement, normalized.Interfaces[0].Inputs[0].Evidence)
 		}
-		if err := validateInterfaceEvidence(requirement, normalized); err == nil {
-			t.Fatalf("requirement %q accepted ungrounded literal", requirement)
+		// PIPE-147c: the gate no longer REFUSES an ungrounded literal, it
+		// annotates one and hands the judgement to hostile review. So the
+		// assertion moved with the enforcement: what must still be true is
+		// that the objection survives, not that it blocks.
+		//
+		// The first assertion above is the one this test is really about and
+		// is unchanged: atomic normalization must not manufacture authority
+		// the requirement never gave. That is a different property from what
+		// the validator does with an unauthorised literal afterwards.
+		annotations, err := validateInterfaceEvidenceWithAnnotations(requirement, normalized)
+		if err != nil {
+			t.Fatalf("requirement %q refused after the demotion: %v", requirement, err)
+		}
+		grounded := false
+		for _, annotation := range annotations {
+			if annotation.Gate == "literal-grounding" && annotation.TargetID == "in-route" {
+				grounded = true
+				break
+			}
+		}
+		if !grounded {
+			t.Fatalf("requirement %q left the ungrounded literal unannotated, so the "+
+				"objection vanished rather than moving to review: %#v", requirement, annotations)
 		}
 	}
 }
@@ -1529,7 +1559,7 @@ func TestInterfaceEvidenceRejectsInventedDelimiterAuthority(t *testing.T) {
 func TestAcceptanceCompatibilityExposesAmbiguousSurfaces(t *testing.T) {
 	example := acceptanceExample{Stdin: "1\n", Expected: "1"}
 	makeSurface := func(suffix string) interfaceAnswer {
-		return interfaceAnswer{ID: "if-" + suffix, Inputs: []interfaceInputAnswer{{ID: "in-" + suffix, Transport: "stdin", Domain: "integer"}}, Outputs: []interfaceOutputAnswer{{ID: "out-" + suffix, Channel: "stdout", Domain: "integer"}}, Grammars: []interfaceGrammarAnswer{{ID: "grammar-" + suffix, FinalTerminatorPolicy: "unspecified", Segments: []interfaceGrammarSegmentAnswer{{ID: "segment-" + suffix, Order: 0, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-" + suffix}, FieldDelimiter: "none", RecordDelimiter: "line"}}}}}
+		return interfaceAnswer{ID: "if-" + suffix, Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-" + suffix, Transport: "stdin", Domain: "integer"}}, Outputs: []interfaceOutputAnswer{{ID: "out-" + suffix, Channel: "stdout", Domain: "integer"}}, Grammars: []interfaceGrammarAnswer{{ID: "grammar-" + suffix, FinalTerminatorPolicy: "unspecified", Segments: []interfaceGrammarSegmentAnswer{{ID: "segment-" + suffix, Order: 0, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-" + suffix}, FieldDelimiter: "none", RecordDelimiter: "line"}}}}}
 	}
 	compatible := 0
 	for _, item := range []interfaceAnswer{makeSurface("one"), makeSurface("two")} {
@@ -1948,10 +1978,10 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	const requirement = "Create a CLI that reads one integer command-line argument and prints it on stdout."
 	model := &scriptedEngineModel{turns: []func(agentloop.ModelInput) agentloop.ModelTurn{
 		func(input agentloop.ModelInput) agentloop.ModelTurn {
+			// The newline terminator lacks byte authority in this requirement.
+			// PIPE-147b: the host corrects it mechanically and accepts, so one
+			// scripted interface turn reaches the frontier without a retry.
 			return agentloop.ModelTurn{MessageRedacted: `{"interfaces":[{"id":"if-cli","kind":"cli","inputs":[{"id":"in-value","name":"integer","transport":"argv","position":0,"key":"","cardinality":"required-one","domain":"integer","constraints":[],"missing_policy":"unspecified","malformed_policy":"unspecified","evidence":["one integer command-line argument"]}],"outputs":[{"id":"out-value","channel":"stdout","domain":"integer","cardinality":"required-one","framing":"one value","condition":"prints it","additional_output_policy":"unspecified","terminator_policy":"newline","constraints":[],"evidence":["prints it on stdout"]}],"statuses":[],"grammars":[],"deferred_semantics":[],"unresolved":[]}],"evidence":"one integer command-line argument and prints it on stdout","inapplicable_reason":""}`}
-		},
-		func(input agentloop.ModelInput) agentloop.ModelTurn {
-			return agentloop.ModelTurn{MessageRedacted: `{"interfaces":[{"id":"if-cli","kind":"cli","inputs":[{"id":"in-value","name":"integer","transport":"argv","position":0,"key":"","cardinality":"required-one","domain":"integer","constraints":[],"missing_policy":"unspecified","malformed_policy":"unspecified","evidence":["one integer command-line argument"]}],"outputs":[{"id":"out-value","channel":"stdout","domain":"integer","cardinality":"required-one","framing":"one value","condition":"prints it","additional_output_policy":"unspecified","terminator_policy":"unspecified","constraints":[],"evidence":["prints it on stdout"]}],"statuses":[],"grammars":[],"deferred_semantics":[],"unresolved":[]}],"evidence":"one integer command-line argument and prints it on stdout","inapplicable_reason":""}`}
 		},
 		func(input agentloop.ModelInput) agentloop.ModelTurn {
 			var projection struct {
@@ -2019,14 +2049,15 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	for time.Now().Before(deadline) && !(engine.rows("planning_phase_turns") == 1 && strings.Contains(engine.narration(), "durably paused")) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if engine.rows("planning_phase_turns") != 2 || !strings.Contains(engine.narration(), "durably paused") {
+	if engine.rows("planning_phase_turns") != 1 || !strings.Contains(engine.narration(), "durably paused") {
 		t.Fatalf("stage did not stop after one durable turn: model=%d turns=%d frontiers=%d plans=%d\n%s", model.round, engine.rows("planning_phase_turns"), engine.rows("planning_frontier_revisions"), engine.rows("agent_plan_revisions"), engine.narration())
 	}
-	// Still two. A named-phase audit stops at the phase the operator asked to
-	// inspect, so the in-run frontier review — which would otherwise carry the
-	// cascade straight past it — does not run here. See agent_execution.go.
-	if model.round != 2 {
-		t.Fatalf("provider turns=%d, want rejected interface plus one bounded retry", model.round)
+	// One provider turn. A named-phase audit stops at the phase the operator
+	// asked to inspect, so the in-run frontier review -- which would otherwise
+	// carry the cascade straight past it -- does not run here. See
+	// agent_execution.go.
+	if model.round != 1 {
+		t.Fatalf("provider turns=%d, want host-corrected interface accepted on the first turn (PIPE-147b: no provider retry for a mechanical fix)", model.round)
 	}
 	if got := engine.rows("agent_plan_revisions"); got != 0 {
 		t.Fatalf("legacy planner ran after semantics boundary: %d plan revisions", got)
@@ -2049,7 +2080,7 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	turns, err := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningPhaseTurn, TaskID: created.TaskID.String(), RunID: runText, Limit: 2})
-	if err != nil || len(turns.Rows) != 2 {
+	if err != nil || len(turns.Rows) != 1 {
 		t.Fatalf("planning turn inspection = %#v, %v", turns, err)
 	}
 	acceptedTurnID := ""
@@ -2094,7 +2125,7 @@ func TestSemanticsStagePersistsOneTurnAndStopsForReview(t *testing.T) {
 	if err := agent.pauseForAdaptivePlanningReview(ctx, scope, created.TaskID, runID); err != nil {
 		t.Fatalf("lost-response pause replay failed: %v", err)
 	}
-	if model.round != 3 || engine.rows("planning_phase_turns") != 3 || engine.rows("planning_graphs") != 1 || engine.rows("agent_plan_revisions") != 0 || !strings.Contains(resumedReport, "semantics revision") {
+	if model.round != 2 || engine.rows("planning_phase_turns") != 2 || engine.rows("planning_graphs") != 1 || engine.rows("agent_plan_revisions") != 0 || !strings.Contains(resumedReport, "semantics revision") {
 		t.Fatalf("reviewed resume model=%d turns=%d graphs=%d plans=%d report=%q", model.round, engine.rows("planning_phase_turns"), engine.rows("planning_graphs"), engine.rows("agent_plan_revisions"), resumedReport)
 	}
 }

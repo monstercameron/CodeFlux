@@ -39,8 +39,26 @@ func ValidateTransition(previous, proposed Graph, phase PhaseKind) error {
 		for _, resolution := range proposed.InterfaceResolutions {
 			newChoices[resolution.UnresolvedID] = true
 		}
-		if !mapsEqualStringBool(oldChoices, newChoices) {
-			return fmt.Errorf("execution transition changes the resolved interface choice set")
+		// PIPE-149s completes PIPE-149n. This rule demanded an IDENTICAL
+		// resolved choice set across execution revisions, which was free to
+		// satisfy while the set was always "every implementation choice":
+		// deterministic input, deterministic set, so a repair trivially
+		// matched. PIPE-149n made partial coverage admissible, and the set
+		// became whatever that attempt happened to resolve -- so a repair that
+		// resolved a different subset was refused for changing the set, and
+		// rung 151's 2026-08-22 pass 12 lost execution attempts 3 and 4 to
+		// exactly that, then spent the rest of its cascade budget on it.
+		//
+		// Growth is not the harm this rule guards against. A repair that
+		// resolves MORE choices than the revision before it has improved the
+		// plan; the loss of a previously resolved choice is the regression,
+		// because a decision the graph had recorded would silently stop being
+		// recorded. So the set may grow and may not shrink, and every choice
+		// resolved before must still be resolved now.
+		for id := range oldChoices {
+			if !newChoices[id] {
+				return fmt.Errorf("execution transition drops resolved interface choice %q", id)
+			}
 		}
 	}
 	oldNodes := indexNodes(previous.Nodes)

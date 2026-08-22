@@ -57,10 +57,8 @@ var ProfileDefault = RunProfile{
 
 // ProfileLibrary fits a task whose deliverable is an importable package with
 // no runnable command of its own and no declared cross-compilation target —
-// exactly the docs/plan.md §33 example, applied to the two stages of the
-// current 41-stage flow that example already reaches rather than to
-// crash-recovery or compatibility, neither of which the flow has a number
-// for yet (PIPE-045).
+// exactly the docs/plan.md §33 example: "A pure library does not need
+// crash-recovery."
 //
 // It declines:
 //
@@ -75,6 +73,15 @@ var ProfileDefault = RunProfile{
 //     answered." A library that declares no cross-compilation target claims
 //     no platform beyond the host it was built on, so there is nothing this
 //     stage exists to answer for.
+//   - crash-recovery (PIPE-046, once StageCrashRecovery/PIPE-036 existed for
+//     it to name): the gate kills the produced program at arbitrary points
+//     and requires a safe, idempotent restart. Killing and restarting
+//     presumes the same runnable command adversarial's decline already
+//     established a library does not produce, so the same fact declines a
+//     second stage rather than being rediscovered as a runtime skip once
+//     PIPE-036's performer ships. This is the docs/plan.md §33 example this
+//     profile is named for, made concrete the moment the flow had a number
+//     for the stage it names.
 var ProfileLibrary = RunProfile{
 	Name: "library",
 	Description: "An importable package with no runnable command of its own " +
@@ -82,14 +89,151 @@ var ProfileLibrary = RunProfile{
 	Declines: []ProfileDecline{
 		{StageAdversarial, "no runnable command exists for hostile input to reach"},
 		{StagePlatformMatrix, "no cross-compilation target is declared to answer for"},
+		{StageCrashRecovery, "no runnable command exists for a crash to interrupt and restart"},
 	},
+}
+
+// ProfileTrivialSurface fits a task whose deliverable is one runnable surface
+// satisfying one acceptance example -- the shape of every rung the ladder has
+// actually been run against (PIPE-147f, PIPE-147g).
+//
+// WHAT IT DECLINES, AND WHY THE LIST IS SHORT ON PURPOSE.
+//
+// The temptation with a fast path is to decline everything that looks like
+// overhead for a small program, which converts a profile into a way of not
+// running gates. A declined stage is a stage that never establishes anything,
+// and on a run that then delivers, the difference between "declined because it
+// could not apply" and "declined because we were in a hurry" is the difference
+// between a fast path and a hole.
+//
+// So this profile declines only what is STRUCTURALLY impossible for the task
+// class, on the same standard ProfileLibrary is held to:
+//
+//   - platform-matrix: the gate is "every platform the program claims is
+//     answered". A single-surface task with no declared cross-compilation
+//     target claims no platform beyond its build host, so there is nothing for
+//     the stage to answer for. This is the identical argument ProfileLibrary
+//     makes, applied to a different task class.
+//
+// Everything else the flow declares still applies, including every atom and
+// molecule stage. A trivial surface may still decompose into atoms, and the
+// registration stages in particular must keep running -- PIPE-147m depends on
+// a fast-path delivery reaching them, and a profile that declined them would
+// make the reuse bet unmeasurable on exactly the runs that reach delivery.
+//
+// Widening this list is ordinary work and requires the same thing PIPE-147u
+// required of a validator demotion: a measurement showing the stage cannot
+// apply, not an argument that it probably does not matter.
+var ProfileTrivialSurface = RunProfile{
+	Name: "trivial-surface",
+	Description: "One runnable surface satisfying one acceptance example, with no " +
+		"declared cross-compilation target.",
+	Declines: []ProfileDecline{
+		{StagePlatformMatrix, "no cross-compilation target is declared to answer for"},
+	},
+}
+
+// ProfileNonGoRepository is PIPE-125's recorded SPIKE decision, given a
+// profile rather than left as prose, so PIPE-046's mechanism can carry it the
+// same way it carries every other declared scope choice.
+//
+// THE QUESTION. Point a run at a repository outside this product's declared
+// scope and, before this profile existed, every stage still attempted its
+// work: `go build ./...` against a repository with no buildable Go package,
+// `go/parser` walks that find zero Go source, coverage and mutation over a
+// suite that does not exist. Each of those attempts reports StateFailed or
+// StateNotImplemented for a reason that has nothing to do with the run's own
+// correctness — the repository was never a fit for this flow — and a reader
+// of the ledger sees forty-one rows of failure that look exactly like forty-
+// one defects. docs/plan.md's frozen prototype contract already answers the
+// scope question directly: "Repository intelligence is Go-first. ... Non-Go
+// repositories may be opened only as explicitly labeled experimental inputs
+// until a language-specific mapping and validation contract exists."
+// (`M00-006`, `M00-007`). What was missing was a place for that answer to
+// reach the ledger.
+//
+// THE DECISION. Record it as a profile, and decline every stage the flow
+// currently declares, not a chosen subset. This is deliberately unlike
+// ProfileTrivialSurface, whose own doc comment warns against declining
+// "everything that looks like overhead" — that warning is about a profile
+// narrowing checks on work that is otherwise in scope, which turns
+// convenience into a hole. Here there is no in-scope work to narrow: every
+// check in the current forty-one-stage flow either shells out to the Go
+// toolchain directly (build, vet, test, coverage, mutation) or parses
+// produced source with go/parser (atoms, molecules, contracts, completeness,
+// anti-patterns) — there is no stage this repository class could satisfy,
+// because PIPE-122, the ticket that would let the flow discover a
+// repository's own build and test commands instead of assuming Go's, has
+// not shipped. Declining everything here is therefore the same
+// "structurally impossible for the task class" standard ProfileLibrary and
+// ProfileTrivialSurface are held to, applied to the one case where it
+// happens to cover the whole flow rather than one or two stages of it.
+//
+// Declines is built from Flow itself, at package initialization, rather than
+// written out stage by stage: a hand-maintained list silently stops
+// declining "every stage" the moment a new stage is appended to Flow and
+// nobody remembers to add it here, which is exactly the kind of gap this
+// profile exists to close. ValidateProfiles still checks the result the same
+// way it checks a hand-written list — every stage named, no duplicate, every
+// reason non-empty — so a defect in the generator is still caught, not
+// merely assumed away by construction.
+//
+// WHAT CLOSES THIS DECISION. Once PIPE-122 (repository-command discovery)
+// and PIPE-123 (a module not at the worktree root, and build tags) land, at
+// least some stages become answerable for a non-Go repository — though
+// likely not the Go-source-shaped ones (atoms, molecules, contracts), which
+// may need a language-specific mapping M00-007 also names as still missing.
+// Narrowing this profile's Declines at that point, the same way widening
+// ProfileTrivialSurface's requires a measurement rather than an argument, is
+// the follow-up; it is not this SPIKE's decision to make in advance of that
+// work existing.
+//
+// INTEGRATION STATUS, same caveat PIPE-046/PIPE-047 recorded for
+// ProfileLibrary and ProfileTrivialSurface (docs/plan.md §33, "Declared Run
+// Profiles, As Shipped"): this profile is declared and provably correct
+// against ApplicableStages and ClassifyDeclineForProfile in isolation, but
+// nothing yet selects it for a run based on the repository's detected
+// language — that selection, and the three production call sites
+// (agent_stage_runner.go, skip_audit.go, pipelineledger/model.go) that would
+// make any declared profile live for a real run, are PIPE-046a's scope, not
+// this ticket's.
+var ProfileNonGoRepository = RunProfile{
+	Name: "non-go-repository",
+	Description: "A repository outside this product's Go-first prototype " +
+		"boundary (docs/plan.md M00-006/M00-007), for which no stage in the " +
+		"current flow has a language-specific mapping and validation contract.",
+	Declines: declineEveryFlowStage(nonGoRepositoryDeclineReason),
+}
+
+// nonGoRepositoryDeclineReason is the one sentence every stage's decline
+// carries under ProfileNonGoRepository. It is a single scope decision, not
+// forty-one independent ones, so it reads the same on every declined row: a
+// reader comparing two rows sees the same reason rather than wondering
+// whether they differ.
+const nonGoRepositoryDeclineReason = "this repository is outside the Go-" +
+	"first prototype boundary (docs/plan.md M00-006/M00-007); PIPE-122's " +
+	"repository-command discovery has not shipped, so no stage in the " +
+	"current flow can execute against it"
+
+// declineEveryFlowStage builds a ProfileDecline for every stage Flow
+// currently declares, all carrying the same reason — the shape
+// ProfileNonGoRepository needs and no other shipped profile does, since
+// every other profile declines a small, explicitly named subset.
+func declineEveryFlowStage(reason string) []ProfileDecline {
+	declines := make([]ProfileDecline, 0, len(Flow))
+	for _, stage := range Flow {
+		declines = append(declines, ProfileDecline{Stage: stage.Number, Reason: reason})
+	}
+	return declines
 }
 
 // Profiles is every profile the product ships (PIPE-046). ProfileDefault is
 // always first, so a caller that wants "the profile" for a task carrying no
 // explicit choice can take Profiles[0] rather than special-casing an empty
 // name.
-var Profiles = []RunProfile{ProfileDefault, ProfileLibrary}
+var Profiles = []RunProfile{
+	ProfileDefault, ProfileLibrary, ProfileTrivialSurface, ProfileNonGoRepository,
+}
 
 // ProfileFor returns the shipped profile of the given name.
 func ProfileFor(name string) (RunProfile, bool) {

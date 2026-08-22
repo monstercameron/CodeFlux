@@ -632,6 +632,18 @@ func (store *taskPreflightStoreFixture) RecordTaskExactFingerprintBinding(
 	}, nil
 }
 
+// GetLatestProviderConfiguration backs resolveManualOverride's explicit
+// model-override resolution (AUDIT-022, task_intake.go). No preflight test
+// in this file exercises a model override, so it is never called; it exists
+// to satisfy taskPreflightStore.
+func (store *taskPreflightStoreFixture) GetLatestProviderConfiguration(
+	_ context.Context,
+	_ domain.ProviderID,
+) (storage.ProviderConfigurationRevision, error) {
+	store.calls = append(store.calls, "provider-configuration")
+	return storage.ProviderConfigurationRevision{}, storage.ErrNotFound
+}
+
 // GetThread and CreateTask back IntakeTask (task_intake.go). The fixture
 // records the call and returns deterministic values so preflight tests stay
 // focused on policy/forecast/binding rather than task creation.

@@ -113,6 +113,33 @@ func (accounting *agentModelAccounting) BeginLogicalRequest(
 	return nil
 }
 
+// RecordInvocationCapabilities durably attaches what this one invocation
+// actually had -- tools approved or not, and the exact set when they were --
+// to its already-planned logical request (R36-SPINE-011). It implements
+// providers.InvocationCapabilityRecorder, the optional extension a model
+// adapter calls right after BeginLogicalRequest succeeds; the durable record
+// says what THIS call actually had, never what the adapter is generally
+// capable of.
+func (accounting *agentModelAccounting) RecordInvocationCapabilities(
+	ctx context.Context,
+	requestID domain.ModelRequestID,
+	capabilities providers.InvocationCapabilities,
+) error {
+	if accounting == nil || accounting.repositories == nil {
+		return errors.New("agent model accounting is unavailable")
+	}
+	if err := capabilities.Validate(); err != nil {
+		return err
+	}
+	_, err := accounting.repositories.RecordProviderInvocationCapabilities(
+		ctx, storage.RecordProviderInvocationCapabilities{
+			LogicalRequestID:  requestID,
+			ToolsApproved:     capabilities.ToolsApproved,
+			ApprovedToolNames: capabilities.ApprovedToolNames,
+		})
+	return err
+}
+
 func (accounting *agentModelAccounting) PrepareProviderAttempt(
 	ctx context.Context,
 	attempt providers.PhysicalAttempt,
