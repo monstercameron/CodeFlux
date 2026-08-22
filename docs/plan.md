@@ -8193,6 +8193,17 @@ A per-unit rating cannot select a per-unit build model while the implementation 
 
 Every rating is recorded beside what actually happened: the tier predicted, the rung it seeded, and the rung the run finished on. Without that pairing the rubric can never be calibrated, and a rubric nobody can calibrate drifts upward forever under the asymmetry above. The question it has to be able to answer is: of the units rated Structural, how many did the cheapest rung handle unaided?
 
+Which tier seeds which rung is declared once, by ordinal position in the ladder rather than by naming a specific model, so seeding survives a ladder whose models or efforts changed shape and a shorter or longer ladder still resolves every tier to some rung:
+
+```text
+direct       -> rung 0
+conditional  -> rung 1
+structural   -> rung 2
+algorithmic  -> rung 3
+```
+
+A ladder shorter than four rungs clamps to its top rung rather than indexing past it (PIPE-088). `internal/pipeline.TierSeedRungIndex` is this same mapping in code — the only place it is declared — because a rubric change and a cost change have to be the same edit and must not be able to drift apart (PIPE-092). `TestPIPE092_CodeMappingMatchesTheDocumentedTable` reads the table above out of this file and fails if the code's map disagrees with it.
+
 ### The Prior
 
 The ladder learns inside a run and forgets at the end of it. The rating is derived fresh from each contract and carries nothing forward either. A project therefore pays the same stalls to discover the same thing indefinitely, and the third source of model selection — what runs of this shape have actually finished on — is the only one that compounds.

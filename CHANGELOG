@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-005
+Change-ID: CL-20260822-006
 Commit: pending
+Date: 2026-08-22
+Type: Write the tier-to-rung seeding table into docs/plan.md so the rubric and
+  the cost it selects cannot drift apart
+Request-or-TODO: PIPE-088 and PIPE-092
+Outcome: §33 now declares which difficulty tier seeds which ladder rung, by
+  ORDINAL POSITION rather than by naming a model: direct -> rung 0,
+  conditional -> rung 1, structural -> rung 2, algorithmic -> rung 3. Position
+  rather than model name is what lets a ladder whose models or efforts changed
+  shape still resolve every tier, and a ladder shorter than four rungs clamps
+  to its top rung rather than indexing past it (PIPE-088).
+Affected-behavior: Documentation only at this revision. The paragraph names
+  `internal/pipeline.TierSeedRungIndex` as the single place the mapping is
+  declared in code, and `TestPIPE092_CodeMappingMatchesTheDocumentedTable`
+  reads the table out of this file and fails if the code disagrees -- so a
+  rubric change and a cost change become the same edit. Neither the code nor
+  that test exists yet at this revision; both land in CL-20260822-010.
+Compatibility-or-migration: None.
+Verification: Prose only; nothing to run here. The table is written in the
+  fenced `text` block shape the PIPE-092 test parses, so the test lands green
+  against it rather than needing the document edited afterwards.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-005
+Commit: 1d60e94
 Date: 2026-08-22
 Type: Make AGENTS.md state the coverage floor that is actually enforced
 Request-or-TODO: PIPE-147p
