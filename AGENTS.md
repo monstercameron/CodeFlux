@@ -605,7 +605,9 @@ For each changed behavior:
 
 ### Coverage floor
 
-**Statement coverage must be at least 80% before Go changes are pushed to `dev`.** `.githooks/pre-push` measures it and refuses the push below the floor.
+**Statement coverage must be at or above the enforced floor before Go changes are pushed to `dev`.** `.githooks/pre-push` measures it and refuses the push below the floor.
+
+The enforced floor is a ratchet, single-sourced in `cmd/codeflux-dev/coverage_floor.go` and currently 60.0% — set from the measured baseline of August 2026 rather than the 80% this section once promised unconditionally. The floor only moves up: a change that would lower it fails `TestCoverageFloorNeverDecreases`, and the CI quality job parses the same constant so the hook and CI cannot disagree. Raising the floor toward the 80% target is ordinary work: land coverage above the current value in the packages you touch, then move the constant.
 
 It is checked on push rather than on commit because coverage is a property of the branch you are publishing, not of every step along the way. A commit that lowers coverage mid-refactor is fine; pushing it is what makes it everyone else's problem.
 

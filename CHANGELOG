@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-004
+Change-ID: CL-20260822-005
 Commit: pending
+Date: 2026-08-22
+Type: Make AGENTS.md state the coverage floor that is actually enforced
+Request-or-TODO: PIPE-147p
+Outcome: The "Coverage floor" section promised 80% unconditionally while
+  `cmd/codeflux-dev/coverage_floor.go` has enforced 60.0 since REPO-028 set it
+  from the August 2026 baseline. The prose now says the floor is a ratchet,
+  single-sourced in that file, currently 60.0%, that it only moves up, that
+  `TestCoverageFloorNeverDecreases` fails a change lowering it, that the CI
+  quality job parses the same constant so hook and CI cannot disagree, and that
+  raising it toward 80% is ordinary work.
+Affected-behavior: Documentation only. No gate, constant or threshold moved --
+  the enforced number did not change, the sentence describing it did.
+Compatibility-or-migration: None.
+Verification: The 60.0 figure was read out of
+  `cmd/codeflux-dev/coverage_floor.go` at this revision, not recalled. The test
+  that will keep the two in step,
+  `TestPIPE147p_AgentsDocumentedFloorMatchesTheEnforcedFloor`, parses this exact
+  sentence shape out of AGENTS.md and lands with the rest of `cmd/codeflux-dev`
+  in CL-20260822-010; the prose is written to the shape that test matches, so
+  editing the number here without editing the constant will fail there.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-004
+Commit: 4cbc65a
 Date: 2026-08-22
 Type: Add a scheduled browser pass so the frontend rule that a change must be
   driven in a real browser is enforced somewhere automatic
