@@ -2285,6 +2285,73 @@ func (x *ModelView) GetDefaultTimeout() *durationpb.Duration {
 	return nil
 }
 
+// ModelOverrideInput is the explicit model choice a person can express
+// without knowing adapter-internal facts (AUDIT-022, M17-083): which
+// provider, which model, which model revision. The server resolves the
+// adapter name/version and provider wire version from the provider's own
+// registered configuration before this becomes a binding policy override --
+// a partial identity is never guessed at, and an unregistered provider
+// refuses the request rather than silently falling back to the baseline.
+type ModelOverrideInput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProviderId    *StableIdentity        `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	Model         string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	Revision      string                 `protobuf:"bytes,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModelOverrideInput) Reset() {
+	*x = ModelOverrideInput{}
+	mi := &file_codeflux_v1_resources_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelOverrideInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelOverrideInput) ProtoMessage() {}
+
+func (x *ModelOverrideInput) ProtoReflect() protoreflect.Message {
+	mi := &file_codeflux_v1_resources_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelOverrideInput.ProtoReflect.Descriptor instead.
+func (*ModelOverrideInput) Descriptor() ([]byte, []int) {
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ModelOverrideInput) GetProviderId() *StableIdentity {
+	if x != nil {
+		return x.ProviderId
+	}
+	return nil
+}
+
+func (x *ModelOverrideInput) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ModelOverrideInput) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
 type PolicyView struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Preset            string                 `protobuf:"bytes,1,opt,name=preset,proto3" json:"preset,omitempty"`
@@ -2298,7 +2365,7 @@ type PolicyView struct {
 
 func (x *PolicyView) Reset() {
 	*x = PolicyView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[21]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2310,7 +2377,7 @@ func (x *PolicyView) String() string {
 func (*PolicyView) ProtoMessage() {}
 
 func (x *PolicyView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[21]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2323,7 +2390,7 @@ func (x *PolicyView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyView.ProtoReflect.Descriptor instead.
 func (*PolicyView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{21}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PolicyView) GetPreset() string {
@@ -2374,7 +2441,7 @@ type ProviderView struct {
 
 func (x *ProviderView) Reset() {
 	*x = ProviderView{}
-	mi := &file_codeflux_v1_resources_proto_msgTypes[22]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2386,7 +2453,7 @@ func (x *ProviderView) String() string {
 func (*ProviderView) ProtoMessage() {}
 
 func (x *ProviderView) ProtoReflect() protoreflect.Message {
-	mi := &file_codeflux_v1_resources_proto_msgTypes[22]
+	mi := &file_codeflux_v1_resources_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2399,7 +2466,7 @@ func (x *ProviderView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderView.ProtoReflect.Descriptor instead.
 func (*ProviderView) Descriptor() ([]byte, []int) {
-	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{22}
+	return file_codeflux_v1_resources_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ProviderView) GetProviderId() *StableIdentity {
@@ -2696,7 +2763,12 @@ const file_codeflux_v1_resources_proto_rawDesc = "" +
 	"\bmodel_id\x18\x02 \x01(\tR\amodelId\x12<\n" +
 	"\fdisplay_name\x18\x03 \x01(\v2\x19.codeflux.v1.RedactedTextR\vdisplayName\x12\x1c\n" +
 	"\tavailable\x18\x04 \x01(\bR\tavailable\x12B\n" +
-	"\x0fdefault_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x0edefaultTimeout\"\xae\x01\n" +
+	"\x0fdefault_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x0edefaultTimeout\"\x84\x01\n" +
+	"\x12ModelOverrideInput\x12<\n" +
+	"\vprovider_id\x18\x01 \x01(\v2\x1b.codeflux.v1.StableIdentityR\n" +
+	"providerId\x12\x14\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\tR\brevision\"\xae\x01\n" +
 	"\n" +
 	"PolicyView\x12\x16\n" +
 	"\x06preset\x18\x01 \x01(\tR\x06preset\x12)\n" +
@@ -2726,7 +2798,7 @@ func file_codeflux_v1_resources_proto_rawDescGZIP() []byte {
 	return file_codeflux_v1_resources_proto_rawDescData
 }
 
-var file_codeflux_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_codeflux_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_codeflux_v1_resources_proto_goTypes = []any{
 	(*WorkspaceView)(nil),           // 0: codeflux.v1.WorkspaceView
 	(*RepositorySummary)(nil),       // 1: codeflux.v1.RepositorySummary
@@ -2749,117 +2821,119 @@ var file_codeflux_v1_resources_proto_goTypes = []any{
 	(*ValidationItemView)(nil),      // 18: codeflux.v1.ValidationItemView
 	(*ValidationReportView)(nil),    // 19: codeflux.v1.ValidationReportView
 	(*ModelView)(nil),               // 20: codeflux.v1.ModelView
-	(*PolicyView)(nil),              // 21: codeflux.v1.PolicyView
-	(*ProviderView)(nil),            // 22: codeflux.v1.ProviderView
-	(*StableIdentity)(nil),          // 23: codeflux.v1.StableIdentity
-	(*SafePath)(nil),                // 24: codeflux.v1.SafePath
-	(*GitStateView)(nil),            // 25: codeflux.v1.GitStateView
-	(*RedactedText)(nil),            // 26: codeflux.v1.RedactedText
-	(*timestamppb.Timestamp)(nil),   // 27: google.protobuf.Timestamp
-	(*Money)(nil),                   // 28: codeflux.v1.Money
-	(*TokenAmount)(nil),             // 29: codeflux.v1.TokenAmount
-	(*durationpb.Duration)(nil),     // 30: google.protobuf.Duration
+	(*ModelOverrideInput)(nil),      // 21: codeflux.v1.ModelOverrideInput
+	(*PolicyView)(nil),              // 22: codeflux.v1.PolicyView
+	(*ProviderView)(nil),            // 23: codeflux.v1.ProviderView
+	(*StableIdentity)(nil),          // 24: codeflux.v1.StableIdentity
+	(*SafePath)(nil),                // 25: codeflux.v1.SafePath
+	(*GitStateView)(nil),            // 26: codeflux.v1.GitStateView
+	(*RedactedText)(nil),            // 27: codeflux.v1.RedactedText
+	(*timestamppb.Timestamp)(nil),   // 28: google.protobuf.Timestamp
+	(*Money)(nil),                   // 29: codeflux.v1.Money
+	(*TokenAmount)(nil),             // 30: codeflux.v1.TokenAmount
+	(*durationpb.Duration)(nil),     // 31: google.protobuf.Duration
 }
 var file_codeflux_v1_resources_proto_depIdxs = []int32{
-	23, // 0: codeflux.v1.WorkspaceView.workspace_id:type_name -> codeflux.v1.StableIdentity
-	23, // 1: codeflux.v1.WorkspaceView.repository_id:type_name -> codeflux.v1.StableIdentity
-	24, // 2: codeflux.v1.WorkspaceView.root:type_name -> codeflux.v1.SafePath
-	25, // 3: codeflux.v1.WorkspaceView.git:type_name -> codeflux.v1.GitStateView
-	26, // 4: codeflux.v1.WorkspaceView.warnings:type_name -> codeflux.v1.RedactedText
-	27, // 5: codeflux.v1.WorkspaceView.observed_at:type_name -> google.protobuf.Timestamp
-	23, // 6: codeflux.v1.RepositorySummary.repository_id:type_name -> codeflux.v1.StableIdentity
-	26, // 7: codeflux.v1.RepositorySummary.display_name:type_name -> codeflux.v1.RedactedText
-	24, // 8: codeflux.v1.RepositorySummary.root:type_name -> codeflux.v1.SafePath
-	25, // 9: codeflux.v1.RepositorySummary.git:type_name -> codeflux.v1.GitStateView
-	23, // 10: codeflux.v1.ProjectSummary.project_id:type_name -> codeflux.v1.StableIdentity
-	26, // 11: codeflux.v1.ProjectSummary.name:type_name -> codeflux.v1.RedactedText
-	26, // 12: codeflux.v1.ProjectSummary.description:type_name -> codeflux.v1.RedactedText
+	24, // 0: codeflux.v1.WorkspaceView.workspace_id:type_name -> codeflux.v1.StableIdentity
+	24, // 1: codeflux.v1.WorkspaceView.repository_id:type_name -> codeflux.v1.StableIdentity
+	25, // 2: codeflux.v1.WorkspaceView.root:type_name -> codeflux.v1.SafePath
+	26, // 3: codeflux.v1.WorkspaceView.git:type_name -> codeflux.v1.GitStateView
+	27, // 4: codeflux.v1.WorkspaceView.warnings:type_name -> codeflux.v1.RedactedText
+	28, // 5: codeflux.v1.WorkspaceView.observed_at:type_name -> google.protobuf.Timestamp
+	24, // 6: codeflux.v1.RepositorySummary.repository_id:type_name -> codeflux.v1.StableIdentity
+	27, // 7: codeflux.v1.RepositorySummary.display_name:type_name -> codeflux.v1.RedactedText
+	25, // 8: codeflux.v1.RepositorySummary.root:type_name -> codeflux.v1.SafePath
+	26, // 9: codeflux.v1.RepositorySummary.git:type_name -> codeflux.v1.GitStateView
+	24, // 10: codeflux.v1.ProjectSummary.project_id:type_name -> codeflux.v1.StableIdentity
+	27, // 11: codeflux.v1.ProjectSummary.name:type_name -> codeflux.v1.RedactedText
+	27, // 12: codeflux.v1.ProjectSummary.description:type_name -> codeflux.v1.RedactedText
 	3,  // 13: codeflux.v1.ProjectSummary.counts:type_name -> codeflux.v1.ProjectCounts
-	27, // 14: codeflux.v1.ProjectSummary.created_at:type_name -> google.protobuf.Timestamp
-	27, // 15: codeflux.v1.ProjectSummary.updated_at:type_name -> google.protobuf.Timestamp
-	23, // 16: codeflux.v1.ThreadView.thread_id:type_name -> codeflux.v1.StableIdentity
-	23, // 17: codeflux.v1.ThreadView.workspace_id:type_name -> codeflux.v1.StableIdentity
-	26, // 18: codeflux.v1.ThreadView.title:type_name -> codeflux.v1.RedactedText
-	27, // 19: codeflux.v1.ThreadView.updated_at:type_name -> google.protobuf.Timestamp
-	23, // 20: codeflux.v1.ThreadView.session_id:type_name -> codeflux.v1.StableIdentity
-	23, // 21: codeflux.v1.ThreadView.task_id:type_name -> codeflux.v1.StableIdentity
-	23, // 22: codeflux.v1.ThreadView.project_id:type_name -> codeflux.v1.StableIdentity
-	23, // 23: codeflux.v1.MessageView.message_id:type_name -> codeflux.v1.StableIdentity
-	23, // 24: codeflux.v1.MessageView.thread_id:type_name -> codeflux.v1.StableIdentity
-	26, // 25: codeflux.v1.MessageView.body:type_name -> codeflux.v1.RedactedText
-	24, // 26: codeflux.v1.MessageView.attachments:type_name -> codeflux.v1.SafePath
-	27, // 27: codeflux.v1.MessageView.created_at:type_name -> google.protobuf.Timestamp
-	23, // 28: codeflux.v1.MessageView.attachment_ids:type_name -> codeflux.v1.StableIdentity
-	23, // 29: codeflux.v1.TaskView.task_id:type_name -> codeflux.v1.StableIdentity
-	23, // 30: codeflux.v1.TaskView.thread_id:type_name -> codeflux.v1.StableIdentity
-	23, // 31: codeflux.v1.TaskView.session_id:type_name -> codeflux.v1.StableIdentity
-	26, // 32: codeflux.v1.TaskView.summary:type_name -> codeflux.v1.RedactedText
-	28, // 33: codeflux.v1.TaskView.actual_cost:type_name -> codeflux.v1.Money
-	28, // 34: codeflux.v1.TaskView.hard_budget:type_name -> codeflux.v1.Money
-	29, // 35: codeflux.v1.TaskView.actual_tokens:type_name -> codeflux.v1.TokenAmount
-	30, // 36: codeflux.v1.TaskView.elapsed:type_name -> google.protobuf.Duration
-	27, // 37: codeflux.v1.TaskView.updated_at:type_name -> google.protobuf.Timestamp
+	28, // 14: codeflux.v1.ProjectSummary.created_at:type_name -> google.protobuf.Timestamp
+	28, // 15: codeflux.v1.ProjectSummary.updated_at:type_name -> google.protobuf.Timestamp
+	24, // 16: codeflux.v1.ThreadView.thread_id:type_name -> codeflux.v1.StableIdentity
+	24, // 17: codeflux.v1.ThreadView.workspace_id:type_name -> codeflux.v1.StableIdentity
+	27, // 18: codeflux.v1.ThreadView.title:type_name -> codeflux.v1.RedactedText
+	28, // 19: codeflux.v1.ThreadView.updated_at:type_name -> google.protobuf.Timestamp
+	24, // 20: codeflux.v1.ThreadView.session_id:type_name -> codeflux.v1.StableIdentity
+	24, // 21: codeflux.v1.ThreadView.task_id:type_name -> codeflux.v1.StableIdentity
+	24, // 22: codeflux.v1.ThreadView.project_id:type_name -> codeflux.v1.StableIdentity
+	24, // 23: codeflux.v1.MessageView.message_id:type_name -> codeflux.v1.StableIdentity
+	24, // 24: codeflux.v1.MessageView.thread_id:type_name -> codeflux.v1.StableIdentity
+	27, // 25: codeflux.v1.MessageView.body:type_name -> codeflux.v1.RedactedText
+	25, // 26: codeflux.v1.MessageView.attachments:type_name -> codeflux.v1.SafePath
+	28, // 27: codeflux.v1.MessageView.created_at:type_name -> google.protobuf.Timestamp
+	24, // 28: codeflux.v1.MessageView.attachment_ids:type_name -> codeflux.v1.StableIdentity
+	24, // 29: codeflux.v1.TaskView.task_id:type_name -> codeflux.v1.StableIdentity
+	24, // 30: codeflux.v1.TaskView.thread_id:type_name -> codeflux.v1.StableIdentity
+	24, // 31: codeflux.v1.TaskView.session_id:type_name -> codeflux.v1.StableIdentity
+	27, // 32: codeflux.v1.TaskView.summary:type_name -> codeflux.v1.RedactedText
+	29, // 33: codeflux.v1.TaskView.actual_cost:type_name -> codeflux.v1.Money
+	29, // 34: codeflux.v1.TaskView.hard_budget:type_name -> codeflux.v1.Money
+	30, // 35: codeflux.v1.TaskView.actual_tokens:type_name -> codeflux.v1.TokenAmount
+	31, // 36: codeflux.v1.TaskView.elapsed:type_name -> google.protobuf.Duration
+	28, // 37: codeflux.v1.TaskView.updated_at:type_name -> google.protobuf.Timestamp
 	7,  // 38: codeflux.v1.TaskView.forecast:type_name -> codeflux.v1.TaskForecastView
-	28, // 39: codeflux.v1.TaskView.remaining_hard_budget:type_name -> codeflux.v1.Money
-	28, // 40: codeflux.v1.TaskView.warning_threshold:type_name -> codeflux.v1.Money
-	23, // 41: codeflux.v1.TaskView.latest_checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	28, // 42: codeflux.v1.TaskForecastView.cost_p50:type_name -> codeflux.v1.Money
-	28, // 43: codeflux.v1.TaskForecastView.cost_p90:type_name -> codeflux.v1.Money
-	27, // 44: codeflux.v1.TaskForecastView.price_captured_at:type_name -> google.protobuf.Timestamp
-	23, // 45: codeflux.v1.PlanRevisionView.task_id:type_name -> codeflux.v1.StableIdentity
-	26, // 46: codeflux.v1.PlanRevisionView.summary:type_name -> codeflux.v1.RedactedText
-	23, // 47: codeflux.v1.BudgetView.budget_id:type_name -> codeflux.v1.StableIdentity
-	23, // 48: codeflux.v1.BudgetView.task_id:type_name -> codeflux.v1.StableIdentity
-	28, // 49: codeflux.v1.BudgetView.hard_limit:type_name -> codeflux.v1.Money
-	28, // 50: codeflux.v1.BudgetView.reserved:type_name -> codeflux.v1.Money
-	28, // 51: codeflux.v1.BudgetView.actual:type_name -> codeflux.v1.Money
-	23, // 52: codeflux.v1.GraphNodeView.node_id:type_name -> codeflux.v1.StableIdentity
-	26, // 53: codeflux.v1.GraphNodeView.label:type_name -> codeflux.v1.RedactedText
-	24, // 54: codeflux.v1.GraphNodeView.source_path:type_name -> codeflux.v1.SafePath
-	26, // 55: codeflux.v1.GraphNodeView.contract_purpose:type_name -> codeflux.v1.RedactedText
-	26, // 56: codeflux.v1.GraphNodeView.contract_inputs:type_name -> codeflux.v1.RedactedText
-	26, // 57: codeflux.v1.GraphNodeView.contract_outputs:type_name -> codeflux.v1.RedactedText
-	26, // 58: codeflux.v1.GraphNodeView.contract_effects:type_name -> codeflux.v1.RedactedText
-	23, // 59: codeflux.v1.GraphNodeView.related_message_ids:type_name -> codeflux.v1.StableIdentity
-	23, // 60: codeflux.v1.GraphNodeView.event_ids:type_name -> codeflux.v1.StableIdentity
+	29, // 39: codeflux.v1.TaskView.remaining_hard_budget:type_name -> codeflux.v1.Money
+	29, // 40: codeflux.v1.TaskView.warning_threshold:type_name -> codeflux.v1.Money
+	24, // 41: codeflux.v1.TaskView.latest_checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	29, // 42: codeflux.v1.TaskForecastView.cost_p50:type_name -> codeflux.v1.Money
+	29, // 43: codeflux.v1.TaskForecastView.cost_p90:type_name -> codeflux.v1.Money
+	28, // 44: codeflux.v1.TaskForecastView.price_captured_at:type_name -> google.protobuf.Timestamp
+	24, // 45: codeflux.v1.PlanRevisionView.task_id:type_name -> codeflux.v1.StableIdentity
+	27, // 46: codeflux.v1.PlanRevisionView.summary:type_name -> codeflux.v1.RedactedText
+	24, // 47: codeflux.v1.BudgetView.budget_id:type_name -> codeflux.v1.StableIdentity
+	24, // 48: codeflux.v1.BudgetView.task_id:type_name -> codeflux.v1.StableIdentity
+	29, // 49: codeflux.v1.BudgetView.hard_limit:type_name -> codeflux.v1.Money
+	29, // 50: codeflux.v1.BudgetView.reserved:type_name -> codeflux.v1.Money
+	29, // 51: codeflux.v1.BudgetView.actual:type_name -> codeflux.v1.Money
+	24, // 52: codeflux.v1.GraphNodeView.node_id:type_name -> codeflux.v1.StableIdentity
+	27, // 53: codeflux.v1.GraphNodeView.label:type_name -> codeflux.v1.RedactedText
+	25, // 54: codeflux.v1.GraphNodeView.source_path:type_name -> codeflux.v1.SafePath
+	27, // 55: codeflux.v1.GraphNodeView.contract_purpose:type_name -> codeflux.v1.RedactedText
+	27, // 56: codeflux.v1.GraphNodeView.contract_inputs:type_name -> codeflux.v1.RedactedText
+	27, // 57: codeflux.v1.GraphNodeView.contract_outputs:type_name -> codeflux.v1.RedactedText
+	27, // 58: codeflux.v1.GraphNodeView.contract_effects:type_name -> codeflux.v1.RedactedText
+	24, // 59: codeflux.v1.GraphNodeView.related_message_ids:type_name -> codeflux.v1.StableIdentity
+	24, // 60: codeflux.v1.GraphNodeView.event_ids:type_name -> codeflux.v1.StableIdentity
 	12, // 61: codeflux.v1.GraphNodeView.plan_steps:type_name -> codeflux.v1.GraphPlanStepLinkView
 	13, // 62: codeflux.v1.GraphNodeView.source_locations:type_name -> codeflux.v1.GraphSourceLocationView
 	14, // 63: codeflux.v1.GraphNodeView.layout:type_name -> codeflux.v1.GraphLayoutHintView
-	23, // 64: codeflux.v1.GraphEdgeView.edge_id:type_name -> codeflux.v1.StableIdentity
-	23, // 65: codeflux.v1.GraphEdgeView.from_node_id:type_name -> codeflux.v1.StableIdentity
-	23, // 66: codeflux.v1.GraphEdgeView.to_node_id:type_name -> codeflux.v1.StableIdentity
-	23, // 67: codeflux.v1.GraphEdgeView.event_ids:type_name -> codeflux.v1.StableIdentity
+	24, // 64: codeflux.v1.GraphEdgeView.edge_id:type_name -> codeflux.v1.StableIdentity
+	24, // 65: codeflux.v1.GraphEdgeView.from_node_id:type_name -> codeflux.v1.StableIdentity
+	24, // 66: codeflux.v1.GraphEdgeView.to_node_id:type_name -> codeflux.v1.StableIdentity
+	24, // 67: codeflux.v1.GraphEdgeView.event_ids:type_name -> codeflux.v1.StableIdentity
 	12, // 68: codeflux.v1.GraphEdgeView.plan_steps:type_name -> codeflux.v1.GraphPlanStepLinkView
-	23, // 69: codeflux.v1.GraphSourceLocationView.repository_id:type_name -> codeflux.v1.StableIdentity
-	24, // 70: codeflux.v1.GraphSourceLocationView.repository_relative_path:type_name -> codeflux.v1.SafePath
-	23, // 71: codeflux.v1.GraphSliceView.graph_id:type_name -> codeflux.v1.StableIdentity
-	23, // 72: codeflux.v1.GraphSliceView.graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	23, // 73: codeflux.v1.GraphSliceView.task_id:type_name -> codeflux.v1.StableIdentity
+	24, // 69: codeflux.v1.GraphSourceLocationView.repository_id:type_name -> codeflux.v1.StableIdentity
+	25, // 70: codeflux.v1.GraphSourceLocationView.repository_relative_path:type_name -> codeflux.v1.SafePath
+	24, // 71: codeflux.v1.GraphSliceView.graph_id:type_name -> codeflux.v1.StableIdentity
+	24, // 72: codeflux.v1.GraphSliceView.graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	24, // 73: codeflux.v1.GraphSliceView.task_id:type_name -> codeflux.v1.StableIdentity
 	10, // 74: codeflux.v1.GraphSliceView.nodes:type_name -> codeflux.v1.GraphNodeView
 	11, // 75: codeflux.v1.GraphSliceView.edges:type_name -> codeflux.v1.GraphEdgeView
-	27, // 76: codeflux.v1.GraphSliceView.created_at:type_name -> google.protobuf.Timestamp
-	23, // 77: codeflux.v1.GraphSliceView.parent_graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	28, // 76: codeflux.v1.GraphSliceView.created_at:type_name -> google.protobuf.Timestamp
+	24, // 77: codeflux.v1.GraphSliceView.parent_graph_revision_id:type_name -> codeflux.v1.StableIdentity
 	10, // 78: codeflux.v1.GraphRevisionChangeView.before_node:type_name -> codeflux.v1.GraphNodeView
 	10, // 79: codeflux.v1.GraphRevisionChangeView.after_node:type_name -> codeflux.v1.GraphNodeView
 	11, // 80: codeflux.v1.GraphRevisionChangeView.before_edge:type_name -> codeflux.v1.GraphEdgeView
 	11, // 81: codeflux.v1.GraphRevisionChangeView.after_edge:type_name -> codeflux.v1.GraphEdgeView
-	23, // 82: codeflux.v1.DiffSummaryView.task_id:type_name -> codeflux.v1.StableIdentity
-	26, // 83: codeflux.v1.DiffSummaryView.summary:type_name -> codeflux.v1.RedactedText
-	23, // 84: codeflux.v1.ValidationItemView.validation_id:type_name -> codeflux.v1.StableIdentity
-	26, // 85: codeflux.v1.ValidationItemView.summary:type_name -> codeflux.v1.RedactedText
-	23, // 86: codeflux.v1.ValidationReportView.task_id:type_name -> codeflux.v1.StableIdentity
+	24, // 82: codeflux.v1.DiffSummaryView.task_id:type_name -> codeflux.v1.StableIdentity
+	27, // 83: codeflux.v1.DiffSummaryView.summary:type_name -> codeflux.v1.RedactedText
+	24, // 84: codeflux.v1.ValidationItemView.validation_id:type_name -> codeflux.v1.StableIdentity
+	27, // 85: codeflux.v1.ValidationItemView.summary:type_name -> codeflux.v1.RedactedText
+	24, // 86: codeflux.v1.ValidationReportView.task_id:type_name -> codeflux.v1.StableIdentity
 	18, // 87: codeflux.v1.ValidationReportView.items:type_name -> codeflux.v1.ValidationItemView
-	26, // 88: codeflux.v1.ValidationReportView.summary:type_name -> codeflux.v1.RedactedText
-	23, // 89: codeflux.v1.ModelView.provider_id:type_name -> codeflux.v1.StableIdentity
-	26, // 90: codeflux.v1.ModelView.display_name:type_name -> codeflux.v1.RedactedText
-	30, // 91: codeflux.v1.ModelView.default_timeout:type_name -> google.protobuf.Duration
-	23, // 92: codeflux.v1.ProviderView.provider_id:type_name -> codeflux.v1.StableIdentity
-	26, // 93: codeflux.v1.ProviderView.display_name:type_name -> codeflux.v1.RedactedText
-	94, // [94:94] is the sub-list for method output_type
-	94, // [94:94] is the sub-list for method input_type
-	94, // [94:94] is the sub-list for extension type_name
-	94, // [94:94] is the sub-list for extension extendee
-	0,  // [0:94] is the sub-list for field type_name
+	27, // 88: codeflux.v1.ValidationReportView.summary:type_name -> codeflux.v1.RedactedText
+	24, // 89: codeflux.v1.ModelView.provider_id:type_name -> codeflux.v1.StableIdentity
+	27, // 90: codeflux.v1.ModelView.display_name:type_name -> codeflux.v1.RedactedText
+	31, // 91: codeflux.v1.ModelView.default_timeout:type_name -> google.protobuf.Duration
+	24, // 92: codeflux.v1.ModelOverrideInput.provider_id:type_name -> codeflux.v1.StableIdentity
+	24, // 93: codeflux.v1.ProviderView.provider_id:type_name -> codeflux.v1.StableIdentity
+	27, // 94: codeflux.v1.ProviderView.display_name:type_name -> codeflux.v1.RedactedText
+	95, // [95:95] is the sub-list for method output_type
+	95, // [95:95] is the sub-list for method input_type
+	95, // [95:95] is the sub-list for extension type_name
+	95, // [95:95] is the sub-list for extension extendee
+	0,  // [0:95] is the sub-list for field type_name
 }
 
 func init() { file_codeflux_v1_resources_proto_init() }
@@ -2878,7 +2952,7 @@ func file_codeflux_v1_resources_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_codeflux_v1_resources_proto_rawDesc), len(file_codeflux_v1_resources_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

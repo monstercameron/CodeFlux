@@ -50,8 +50,41 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-007
+Change-ID: CL-20260822-008
 Commit: pending
+Date: 2026-08-22
+Type: Add the composer's explicit, attributable task overrides to the product
+  API contract
+Request-or-TODO: AUDIT-022 (M17-081 through M17-084)
+Outcome: The task-creation input gains four optional overrides a person chooses
+  in the composer before the task exists: `policy_preset`,
+  `hard_budget_override`, `model_override` and `reasoning_effort_override`,
+  with a new `ModelOverrideInput` message carrying provider identity, model and
+  revision. Every one is optional and presence-distinguished, so an absent
+  field means no override was requested and the fixed baseline policy applies
+  -- never a default value silently substituted for a choice nobody made.
+Affected-behavior: Contract only at this revision. The fields are declared and
+  the generated Go is regenerated; no server reads them yet. The declared
+  semantics that the server must honor are written into the proto beside the
+  fields: `hard_budget_override` replaces the fixed policy's hard-stop cost and
+  nothing else -- tokens, wall clock, provider calls, repair rounds and tool
+  executions still come from the selected policy -- and requires
+  `decimal_places = 0`, because a task budget is exact integer minor units and
+  never a float. A partial model identity is resolved from the provider's own
+  registered configuration rather than guessed at, and an unregistered provider
+  refuses the request rather than falling back to the baseline.
+Compatibility-or-migration: Wire-compatible. New field numbers 13 through 16 on
+  an existing message and one new message; no field was renumbered, retyped or
+  removed. An older client omits them and gets the baseline policy, which is
+  the same behavior it has today.
+Verification: `go build ./api/...` clean, and `api/gen` is regenerated output
+  rather than hand-edited -- `codeflux-dev generate-check` compares the
+  committed `.pb.go` against a fresh generation and is green on the full tree.
+  The server side that reads these fields lands in CL-20260822-010.
+Dev-Log: DL-20260822-002
+
+Change-ID: CL-20260822-007
+Commit: cecc242
 Date: 2026-08-22
 Type: Land the leaf domain vocabulary the August backlog added, ahead of the
   storage and coordinator code that consumes it

@@ -290,6 +290,19 @@ message ModelView {
   google.protobuf.Duration default_timeout = 5;
 }
 
+// ModelOverrideInput is the explicit model choice a person can express
+// without knowing adapter-internal facts (AUDIT-022, M17-083): which
+// provider, which model, which model revision. The server resolves the
+// adapter name/version and provider wire version from the provider's own
+// registered configuration before this becomes a binding policy override --
+// a partial identity is never guessed at, and an unregistered provider
+// refuses the request rather than silently falling back to the baseline.
+message ModelOverrideInput {
+  StableIdentity provider_id = 1;
+  string model = 2;
+  string revision = 3;
+}
+
 message PolicyView {
   string preset = 1;
   string reasoning_effort = 2;

@@ -310,6 +310,21 @@ message CreateTaskRequest {
   repeated string affected_paths = 10;
   repeated string affected_packages = 11;
   repeated string affected_symbols = 12;
+
+  // AUDIT-022 (M17-081..M17-084). Explicit, attributable overrides a person
+  // chose in the composer before this task existed. Every one of these is
+  // optional and presence-distinguished: an absent field means no override
+  // was requested and the fixed baseline policy applies, never a default
+  // value silently substituted in its place.
+  optional string policy_preset = 13;
+  // hard_budget_override replaces the fixed policy's hard-stop cost only;
+  // every other budget dimension (tokens, wall clock, provider calls, repair
+  // rounds, tool executions) still comes from the selected policy. Servers
+  // require decimal_places = 0: task budgets are exact integer minor units,
+  // never a float.
+  Money hard_budget_override = 14;
+  ModelOverrideInput model_override = 15;
+  optional string reasoning_effort_override = 16;
 }
 
 message CreateTaskResponse {

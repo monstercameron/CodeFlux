@@ -2159,8 +2159,22 @@ type CreateTaskRequest struct {
 	AffectedPaths    []string `protobuf:"bytes,10,rep,name=affected_paths,json=affectedPaths,proto3" json:"affected_paths,omitempty"`
 	AffectedPackages []string `protobuf:"bytes,11,rep,name=affected_packages,json=affectedPackages,proto3" json:"affected_packages,omitempty"`
 	AffectedSymbols  []string `protobuf:"bytes,12,rep,name=affected_symbols,json=affectedSymbols,proto3" json:"affected_symbols,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// AUDIT-022 (M17-081..M17-084). Explicit, attributable overrides a person
+	// chose in the composer before this task existed. Every one of these is
+	// optional and presence-distinguished: an absent field means no override
+	// was requested and the fixed baseline policy applies, never a default
+	// value silently substituted in its place.
+	PolicyPreset *string `protobuf:"bytes,13,opt,name=policy_preset,json=policyPreset,proto3,oneof" json:"policy_preset,omitempty"`
+	// hard_budget_override replaces the fixed policy's hard-stop cost only;
+	// every other budget dimension (tokens, wall clock, provider calls, repair
+	// rounds, tool executions) still comes from the selected policy. Servers
+	// require decimal_places = 0: task budgets are exact integer minor units,
+	// never a float.
+	HardBudgetOverride      *Money              `protobuf:"bytes,14,opt,name=hard_budget_override,json=hardBudgetOverride,proto3" json:"hard_budget_override,omitempty"`
+	ModelOverride           *ModelOverrideInput `protobuf:"bytes,15,opt,name=model_override,json=modelOverride,proto3" json:"model_override,omitempty"`
+	ReasoningEffortOverride *string             `protobuf:"bytes,16,opt,name=reasoning_effort_override,json=reasoningEffortOverride,proto3,oneof" json:"reasoning_effort_override,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *CreateTaskRequest) Reset() {
@@ -2275,6 +2289,34 @@ func (x *CreateTaskRequest) GetAffectedSymbols() []string {
 		return x.AffectedSymbols
 	}
 	return nil
+}
+
+func (x *CreateTaskRequest) GetPolicyPreset() string {
+	if x != nil && x.PolicyPreset != nil {
+		return *x.PolicyPreset
+	}
+	return ""
+}
+
+func (x *CreateTaskRequest) GetHardBudgetOverride() *Money {
+	if x != nil {
+		return x.HardBudgetOverride
+	}
+	return nil
+}
+
+func (x *CreateTaskRequest) GetModelOverride() *ModelOverrideInput {
+	if x != nil {
+		return x.ModelOverride
+	}
+	return nil
+}
+
+func (x *CreateTaskRequest) GetReasoningEffortOverride() string {
+	if x != nil && x.ReasoningEffortOverride != nil {
+		return *x.ReasoningEffortOverride
+	}
+	return ""
 }
 
 type CreateTaskResponse struct {
@@ -13346,7 +13388,7 @@ const file_codeflux_v1_product_api_proto_rawDesc = "" +
 	"\tthread_id\x18\x02 \x01(\v2\x1b.codeflux.v1.StableIdentityR\bthreadId\x12\x1a\n" +
 	"\barchived\x18\x03 \x01(\bR\barchived\"H\n" +
 	"\x15ArchiveThreadResponse\x12/\n" +
-	"\x06thread\x18\x01 \x01(\v2\x17.codeflux.v1.ThreadViewR\x06thread\"\xf3\x04\n" +
+	"\x06thread\x18\x01 \x01(\v2\x17.codeflux.v1.ThreadViewR\x06thread\"\x9c\a\n" +
 	"\x11CreateTaskRequest\x126\n" +
 	"\acontrol\x18\x01 \x01(\v2\x1c.codeflux.v1.MutationControlR\acontrol\x128\n" +
 	"\tthread_id\x18\x02 \x01(\v2\x1b.codeflux.v1.StableIdentityR\bthreadId\x12G\n" +
@@ -13361,7 +13403,13 @@ const file_codeflux_v1_product_api_proto_rawDesc = "" +
 	"\x0eaffected_paths\x18\n" +
 	" \x03(\tR\raffectedPaths\x12+\n" +
 	"\x11affected_packages\x18\v \x03(\tR\x10affectedPackages\x12)\n" +
-	"\x10affected_symbols\x18\f \x03(\tR\x0faffectedSymbols\"?\n" +
+	"\x10affected_symbols\x18\f \x03(\tR\x0faffectedSymbols\x12(\n" +
+	"\rpolicy_preset\x18\r \x01(\tH\x00R\fpolicyPreset\x88\x01\x01\x12D\n" +
+	"\x14hard_budget_override\x18\x0e \x01(\v2\x12.codeflux.v1.MoneyR\x12hardBudgetOverride\x12F\n" +
+	"\x0emodel_override\x18\x0f \x01(\v2\x1f.codeflux.v1.ModelOverrideInputR\rmodelOverride\x12?\n" +
+	"\x19reasoning_effort_override\x18\x10 \x01(\tH\x01R\x17reasoningEffortOverride\x88\x01\x01B\x10\n" +
+	"\x0e_policy_presetB\x1c\n" +
+	"\x1a_reasoning_effort_override\"?\n" +
 	"\x12CreateTaskResponse\x12)\n" +
 	"\x04task\x18\x01 \x01(\v2\x15.codeflux.v1.TaskViewR\x04task\"F\n" +
 	"\x0eGetTaskRequest\x124\n" +
@@ -14652,29 +14700,30 @@ var file_codeflux_v1_product_api_proto_goTypes = []any{
 	(*ThreadView)(nil),                            // 202: codeflux.v1.ThreadView
 	(*MessageView)(nil),                           // 203: codeflux.v1.MessageView
 	(*TaskView)(nil),                              // 204: codeflux.v1.TaskView
-	(*PlanRevisionView)(nil),                      // 205: codeflux.v1.PlanRevisionView
-	(*Money)(nil),                                 // 206: codeflux.v1.Money
-	(*BudgetView)(nil),                            // 207: codeflux.v1.BudgetView
-	(*GraphSliceView)(nil),                        // 208: codeflux.v1.GraphSliceView
-	(*GraphNodeView)(nil),                         // 209: codeflux.v1.GraphNodeView
-	(*GraphRevisionChangeView)(nil),               // 210: codeflux.v1.GraphRevisionChangeView
-	(*SafePath)(nil),                              // 211: codeflux.v1.SafePath
-	(*timestamppb.Timestamp)(nil),                 // 212: google.protobuf.Timestamp
-	(*DiffSummaryView)(nil),                       // 213: codeflux.v1.DiffSummaryView
-	(*ValidationReportView)(nil),                  // 214: codeflux.v1.ValidationReportView
-	(*durationpb.Duration)(nil),                   // 215: google.protobuf.Duration
-	(*ModelView)(nil),                             // 216: codeflux.v1.ModelView
-	(*PolicyView)(nil),                            // 217: codeflux.v1.PolicyView
-	(*ProviderView)(nil),                          // 218: codeflux.v1.ProviderView
-	(*PlanEvent)(nil),                             // 219: codeflux.v1.PlanEvent
-	(*ApprovalEvent)(nil),                         // 220: codeflux.v1.ApprovalEvent
-	(*BudgetEvent)(nil),                           // 221: codeflux.v1.BudgetEvent
-	(*ValidationEvent)(nil),                       // 222: codeflux.v1.ValidationEvent
-	(*CheckpointEvent)(nil),                       // 223: codeflux.v1.CheckpointEvent
-	(*RecoveryRequiredEvent)(nil),                 // 224: codeflux.v1.RecoveryRequiredEvent
-	(*ChangeAcceptanceEvent)(nil),                 // 225: codeflux.v1.ChangeAcceptanceEvent
-	(*ToolEvent)(nil),                             // 226: codeflux.v1.ToolEvent
-	(*SessionEvent)(nil),                          // 227: codeflux.v1.SessionEvent
+	(*Money)(nil),                                 // 205: codeflux.v1.Money
+	(*ModelOverrideInput)(nil),                    // 206: codeflux.v1.ModelOverrideInput
+	(*PlanRevisionView)(nil),                      // 207: codeflux.v1.PlanRevisionView
+	(*BudgetView)(nil),                            // 208: codeflux.v1.BudgetView
+	(*GraphSliceView)(nil),                        // 209: codeflux.v1.GraphSliceView
+	(*GraphNodeView)(nil),                         // 210: codeflux.v1.GraphNodeView
+	(*GraphRevisionChangeView)(nil),               // 211: codeflux.v1.GraphRevisionChangeView
+	(*SafePath)(nil),                              // 212: codeflux.v1.SafePath
+	(*timestamppb.Timestamp)(nil),                 // 213: google.protobuf.Timestamp
+	(*DiffSummaryView)(nil),                       // 214: codeflux.v1.DiffSummaryView
+	(*ValidationReportView)(nil),                  // 215: codeflux.v1.ValidationReportView
+	(*durationpb.Duration)(nil),                   // 216: google.protobuf.Duration
+	(*ModelView)(nil),                             // 217: codeflux.v1.ModelView
+	(*PolicyView)(nil),                            // 218: codeflux.v1.PolicyView
+	(*ProviderView)(nil),                          // 219: codeflux.v1.ProviderView
+	(*PlanEvent)(nil),                             // 220: codeflux.v1.PlanEvent
+	(*ApprovalEvent)(nil),                         // 221: codeflux.v1.ApprovalEvent
+	(*BudgetEvent)(nil),                           // 222: codeflux.v1.BudgetEvent
+	(*ValidationEvent)(nil),                       // 223: codeflux.v1.ValidationEvent
+	(*CheckpointEvent)(nil),                       // 224: codeflux.v1.CheckpointEvent
+	(*RecoveryRequiredEvent)(nil),                 // 225: codeflux.v1.RecoveryRequiredEvent
+	(*ChangeAcceptanceEvent)(nil),                 // 226: codeflux.v1.ChangeAcceptanceEvent
+	(*ToolEvent)(nil),                             // 227: codeflux.v1.ToolEvent
+	(*SessionEvent)(nil),                          // 228: codeflux.v1.SessionEvent
 }
 var file_codeflux_v1_product_api_proto_depIdxs = []int32{
 	194, // 0: codeflux.v1.OpenWorkspaceRequest.control:type_name -> codeflux.v1.MutationControl
@@ -14729,478 +14778,480 @@ var file_codeflux_v1_product_api_proto_depIdxs = []int32{
 	194, // 49: codeflux.v1.CreateTaskRequest.control:type_name -> codeflux.v1.MutationControl
 	195, // 50: codeflux.v1.CreateTaskRequest.thread_id:type_name -> codeflux.v1.StableIdentity
 	195, // 51: codeflux.v1.CreateTaskRequest.source_message_id:type_name -> codeflux.v1.StableIdentity
-	204, // 52: codeflux.v1.CreateTaskResponse.task:type_name -> codeflux.v1.TaskView
-	195, // 53: codeflux.v1.GetTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 54: codeflux.v1.GetTaskResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 55: codeflux.v1.BuildPlanRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 56: codeflux.v1.BuildPlanRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 57: codeflux.v1.BuildPlanResponse.task:type_name -> codeflux.v1.TaskView
-	205, // 58: codeflux.v1.BuildPlanResponse.plan:type_name -> codeflux.v1.PlanRevisionView
-	194, // 59: codeflux.v1.RevisePlanRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 60: codeflux.v1.RevisePlanRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 61: codeflux.v1.RevisePlanRequest.source_message_id:type_name -> codeflux.v1.StableIdentity
-	204, // 62: codeflux.v1.RevisePlanResponse.task:type_name -> codeflux.v1.TaskView
-	205, // 63: codeflux.v1.RevisePlanResponse.plan:type_name -> codeflux.v1.PlanRevisionView
-	194, // 64: codeflux.v1.ApprovePlanRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 65: codeflux.v1.ApprovePlanRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 66: codeflux.v1.ApprovePlanResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 67: codeflux.v1.StartTaskRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 68: codeflux.v1.StartTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 69: codeflux.v1.StartTaskResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 70: codeflux.v1.PauseTaskRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 71: codeflux.v1.PauseTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 72: codeflux.v1.PauseTaskResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 73: codeflux.v1.ResumeTaskRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 74: codeflux.v1.ResumeTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 75: codeflux.v1.ResumeTaskResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 76: codeflux.v1.CancelTaskRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 77: codeflux.v1.CancelTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	204, // 78: codeflux.v1.CancelTaskResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 79: codeflux.v1.ApproveActionRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 80: codeflux.v1.ApproveActionRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 81: codeflux.v1.ApproveActionRequest.approval_id:type_name -> codeflux.v1.StableIdentity
-	204, // 82: codeflux.v1.ApproveActionResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 83: codeflux.v1.SetBudgetRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 84: codeflux.v1.SetBudgetRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	206, // 85: codeflux.v1.SetBudgetRequest.hard_limit:type_name -> codeflux.v1.Money
-	207, // 86: codeflux.v1.SetBudgetResponse.budget:type_name -> codeflux.v1.BudgetView
-	194, // 87: codeflux.v1.RequestRepairRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 88: codeflux.v1.RequestRepairRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 89: codeflux.v1.RequestRepairRequest.evidence_ids:type_name -> codeflux.v1.StableIdentity
-	59,  // 90: codeflux.v1.RequestRepairRequest.targets:type_name -> codeflux.v1.ReviewRepairTarget
-	195, // 91: codeflux.v1.RequestRepairRequest.checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	195, // 92: codeflux.v1.RequestRepairRequest.feedback_message_id:type_name -> codeflux.v1.StableIdentity
-	204, // 93: codeflux.v1.RequestRepairResponse.task:type_name -> codeflux.v1.TaskView
-	195, // 94: codeflux.v1.RequestRepairResponse.pre_repair_checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	194, // 95: codeflux.v1.RollbackTaskRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 96: codeflux.v1.RollbackTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 97: codeflux.v1.RollbackTaskRequest.checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	200, // 98: codeflux.v1.RollbackTaskRequest.reason:type_name -> codeflux.v1.RedactedText
-	204, // 99: codeflux.v1.RollbackTaskResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 100: codeflux.v1.PreserveRecoveryPatchRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 101: codeflux.v1.PreserveRecoveryPatchRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 102: codeflux.v1.PreserveRecoveryPatchResponse.task_id:type_name -> codeflux.v1.StableIdentity
-	194, // 103: codeflux.v1.ReconcileRecoveryRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 104: codeflux.v1.ReconcileRecoveryRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 105: codeflux.v1.ReconcileRecoveryResponse.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 106: codeflux.v1.ReconcileRecoveryResponse.checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	194, // 107: codeflux.v1.SafeResumeRecoveryRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 108: codeflux.v1.SafeResumeRecoveryRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 109: codeflux.v1.SafeResumeRecoveryResponse.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 110: codeflux.v1.SafeResumeRecoveryResponse.checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	195, // 111: codeflux.v1.GetGraphSliceRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 112: codeflux.v1.GetGraphSliceRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 113: codeflux.v1.GetGraphSliceRequest.expected_graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	208, // 114: codeflux.v1.GetGraphSliceResponse.graph:type_name -> codeflux.v1.GraphSliceView
-	195, // 115: codeflux.v1.ExpandGraphRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 116: codeflux.v1.ExpandGraphRequest.root_node_ids:type_name -> codeflux.v1.StableIdentity
-	195, // 117: codeflux.v1.ExpandGraphRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 118: codeflux.v1.ExpandGraphRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	208, // 119: codeflux.v1.ExpandGraphResponse.graph:type_name -> codeflux.v1.GraphSliceView
-	195, // 120: codeflux.v1.GetNodeRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 121: codeflux.v1.GetNodeRequest.node_id:type_name -> codeflux.v1.StableIdentity
-	195, // 122: codeflux.v1.GetNodeRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 123: codeflux.v1.GetNodeRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	209, // 124: codeflux.v1.GetNodeResponse.node:type_name -> codeflux.v1.GraphNodeView
-	195, // 125: codeflux.v1.GetNodeResponse.related_message_ids:type_name -> codeflux.v1.StableIdentity
-	195, // 126: codeflux.v1.GetNodeResponse.evidence_ids:type_name -> codeflux.v1.StableIdentity
-	195, // 127: codeflux.v1.SearchGraphRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 128: codeflux.v1.SearchGraphRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 129: codeflux.v1.SearchGraphRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	208, // 130: codeflux.v1.SearchGraphResponse.graph:type_name -> codeflux.v1.GraphSliceView
-	195, // 131: codeflux.v1.ExplainNodeRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 132: codeflux.v1.ExplainNodeRequest.node_id:type_name -> codeflux.v1.StableIdentity
-	195, // 133: codeflux.v1.ExplainNodeRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 134: codeflux.v1.ExplainNodeRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	209, // 135: codeflux.v1.ExplainNodeResponse.node:type_name -> codeflux.v1.GraphNodeView
-	200, // 136: codeflux.v1.ExplainNodeResponse.explanation:type_name -> codeflux.v1.RedactedText
-	195, // 137: codeflux.v1.CompareGraphRevisionsRequest.from_graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 138: codeflux.v1.CompareGraphRevisionsRequest.to_graph_revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 139: codeflux.v1.CompareGraphRevisionsRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 140: codeflux.v1.CompareGraphRevisionsRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	209, // 141: codeflux.v1.CompareGraphRevisionsResponse.added_nodes:type_name -> codeflux.v1.GraphNodeView
-	209, // 142: codeflux.v1.CompareGraphRevisionsResponse.changed_nodes:type_name -> codeflux.v1.GraphNodeView
-	195, // 143: codeflux.v1.CompareGraphRevisionsResponse.removed_node_ids:type_name -> codeflux.v1.StableIdentity
-	210, // 144: codeflux.v1.CompareGraphRevisionsResponse.changes:type_name -> codeflux.v1.GraphRevisionChangeView
-	195, // 145: codeflux.v1.CompareGraphRevisionsResponse.from_graph_id:type_name -> codeflux.v1.StableIdentity
-	195, // 146: codeflux.v1.CompareGraphRevisionsResponse.to_graph_id:type_name -> codeflux.v1.StableIdentity
-	195, // 147: codeflux.v1.GetDiffSummaryRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 148: codeflux.v1.TaskArtifactSummary.artifact_id:type_name -> codeflux.v1.StableIdentity
-	211, // 149: codeflux.v1.TaskArtifactSummary.repository_relative_path:type_name -> codeflux.v1.SafePath
-	212, // 150: codeflux.v1.TaskArtifactSummary.created_at:type_name -> google.protobuf.Timestamp
-	195, // 151: codeflux.v1.ListTaskArtifactsRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	197, // 152: codeflux.v1.ListTaskArtifactsRequest.page:type_name -> codeflux.v1.PageRequest
-	82,  // 153: codeflux.v1.ListTaskArtifactsResponse.artifacts:type_name -> codeflux.v1.TaskArtifactSummary
-	199, // 154: codeflux.v1.ListTaskArtifactsResponse.page:type_name -> codeflux.v1.PageInfo
-	195, // 155: codeflux.v1.GetTaskArtifactRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 156: codeflux.v1.GetTaskArtifactRequest.artifact_id:type_name -> codeflux.v1.StableIdentity
-	82,  // 157: codeflux.v1.GetTaskArtifactResponse.summary:type_name -> codeflux.v1.TaskArtifactSummary
-	200, // 158: codeflux.v1.GetTaskArtifactResponse.content:type_name -> codeflux.v1.RedactedText
-	58,  // 159: codeflux.v1.ReviewServiceRequestRepairRequest.request:type_name -> codeflux.v1.RequestRepairRequest
-	60,  // 160: codeflux.v1.ReviewServiceRequestRepairResponse.result:type_name -> codeflux.v1.RequestRepairResponse
-	61,  // 161: codeflux.v1.ReviewServiceRollbackTaskRequest.request:type_name -> codeflux.v1.RollbackTaskRequest
-	62,  // 162: codeflux.v1.ReviewServiceRollbackTaskResponse.result:type_name -> codeflux.v1.RollbackTaskResponse
-	213, // 163: codeflux.v1.GetDiffSummaryResponse.diff:type_name -> codeflux.v1.DiffSummaryView
-	195, // 164: codeflux.v1.GetValidationReportRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	214, // 165: codeflux.v1.GetValidationReportResponse.report:type_name -> codeflux.v1.ValidationReportView
-	195, // 166: codeflux.v1.GetEvidenceReportRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 167: codeflux.v1.ReviewValidationLinkView.validation_id:type_name -> codeflux.v1.StableIdentity
-	200, // 168: codeflux.v1.ReviewValidationLinkView.label:type_name -> codeflux.v1.RedactedText
-	200, // 169: codeflux.v1.ReviewValidationLinkView.summary:type_name -> codeflux.v1.RedactedText
-	211, // 170: codeflux.v1.ReviewDiffFileView.path:type_name -> codeflux.v1.SafePath
-	211, // 171: codeflux.v1.ReviewDiffFileView.previous_path:type_name -> codeflux.v1.SafePath
-	200, // 172: codeflux.v1.ReviewDiffFileView.line_counts_unknown_reason:type_name -> codeflux.v1.RedactedText
-	200, // 173: codeflux.v1.ReviewDiffFileView.scope_unknown_reason:type_name -> codeflux.v1.RedactedText
-	95,  // 174: codeflux.v1.ReviewDiffFileView.plan_steps:type_name -> codeflux.v1.ReviewPlanStepLinkView
-	195, // 175: codeflux.v1.ReviewDiffFileView.tool_event_ids:type_name -> codeflux.v1.StableIdentity
-	96,  // 176: codeflux.v1.ReviewDiffFileView.validations:type_name -> codeflux.v1.ReviewValidationLinkView
-	195, // 177: codeflux.v1.ReviewDiffView.task_id:type_name -> codeflux.v1.StableIdentity
-	200, // 178: codeflux.v1.ReviewDiffView.unified_diff:type_name -> codeflux.v1.RedactedText
-	97,  // 179: codeflux.v1.ReviewDiffView.files:type_name -> codeflux.v1.ReviewDiffFileView
-	98,  // 180: codeflux.v1.GetEvidenceReportResponse.diff:type_name -> codeflux.v1.ReviewDiffView
-	194, // 181: codeflux.v1.AcceptChangeRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 182: codeflux.v1.AcceptChangeRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	200, // 183: codeflux.v1.AcceptChangeRequest.commit_message:type_name -> codeflux.v1.RedactedText
-	200, // 184: codeflux.v1.AcceptChangeRequest.reason:type_name -> codeflux.v1.RedactedText
-	204, // 185: codeflux.v1.AcceptChangeResponse.task:type_name -> codeflux.v1.TaskView
-	200, // 186: codeflux.v1.AcceptChangeResponse.acceptance_summary:type_name -> codeflux.v1.RedactedText
-	194, // 187: codeflux.v1.RejectChangeRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 188: codeflux.v1.RejectChangeRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 189: codeflux.v1.RejectChangeRequest.checkpoint_id:type_name -> codeflux.v1.StableIdentity
-	204, // 190: codeflux.v1.RejectChangeResponse.task:type_name -> codeflux.v1.TaskView
-	194, // 191: codeflux.v1.OpenInEditorRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 192: codeflux.v1.OpenInEditorRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	211, // 193: codeflux.v1.OpenInEditorResponse.path:type_name -> codeflux.v1.SafePath
-	212, // 194: codeflux.v1.PipelineStageView.finished_at:type_name -> google.protobuf.Timestamp
-	215, // 195: codeflux.v1.PipelineStageView.elapsed:type_name -> google.protobuf.Duration
-	195, // 196: codeflux.v1.ListPipelineStagesRequest.task_id:type_name -> codeflux.v1.StableIdentity
-	106, // 197: codeflux.v1.ListPipelineStagesResponse.stages:type_name -> codeflux.v1.PipelineStageView
-	195, // 198: codeflux.v1.MemoryCurationAuthority.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 199: codeflux.v1.MemoryCurationAuthority.artifact_id:type_name -> codeflux.v1.StableIdentity
-	200, // 200: codeflux.v1.MemoryCurationAuthority.reason:type_name -> codeflux.v1.RedactedText
-	109, // 201: codeflux.v1.QuarantineMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
-	109, // 202: codeflux.v1.RetireMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
-	109, // 203: codeflux.v1.CorrectMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
-	125, // 204: codeflux.v1.CorrectMemoryArtifactRequest.corrected_fields:type_name -> codeflux.v1.MemoryArtifactField
-	195, // 205: codeflux.v1.PreviewMemoryArtifactDeletionRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 206: codeflux.v1.PreviewMemoryArtifactDeletionRequest.artifact_id:type_name -> codeflux.v1.StableIdentity
-	195, // 207: codeflux.v1.PreviewMemoryArtifactDeletionResponse.cascading_deletions:type_name -> codeflux.v1.StableIdentity
-	195, // 208: codeflux.v1.PreviewMemoryArtifactDeletionResponse.contextually_influenced:type_name -> codeflux.v1.StableIdentity
-	109, // 209: codeflux.v1.DeleteMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
-	195, // 210: codeflux.v1.QuarantineMemoryArtifactResponse.revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 211: codeflux.v1.RetireMemoryArtifactResponse.revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 212: codeflux.v1.CorrectMemoryArtifactResponse.revision_id:type_name -> codeflux.v1.StableIdentity
-	195, // 213: codeflux.v1.DeleteMemoryArtifactResponse.deleted:type_name -> codeflux.v1.StableIdentity
-	195, // 214: codeflux.v1.ListMemoryArtifactsRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	197, // 215: codeflux.v1.ListMemoryArtifactsRequest.page:type_name -> codeflux.v1.PageRequest
-	195, // 216: codeflux.v1.MemoryArtifactSummary.artifact_id:type_name -> codeflux.v1.StableIdentity
-	195, // 217: codeflux.v1.MemoryArtifactSummary.revision_id:type_name -> codeflux.v1.StableIdentity
-	200, // 218: codeflux.v1.MemoryArtifactSummary.summary:type_name -> codeflux.v1.RedactedText
-	195, // 219: codeflux.v1.MemoryArtifactSummary.scope_repository_id:type_name -> codeflux.v1.StableIdentity
-	212, // 220: codeflux.v1.MemoryArtifactSummary.created_at:type_name -> google.protobuf.Timestamp
-	121, // 221: codeflux.v1.ListMemoryArtifactsResponse.artifacts:type_name -> codeflux.v1.MemoryArtifactSummary
-	199, // 222: codeflux.v1.ListMemoryArtifactsResponse.page:type_name -> codeflux.v1.PageInfo
-	195, // 223: codeflux.v1.GetMemoryArtifactRequest.project_id:type_name -> codeflux.v1.StableIdentity
-	195, // 224: codeflux.v1.GetMemoryArtifactRequest.artifact_id:type_name -> codeflux.v1.StableIdentity
-	195, // 225: codeflux.v1.MemoryArtifactLineageView.derived_from:type_name -> codeflux.v1.StableIdentity
-	195, // 226: codeflux.v1.MemoryArtifactLineageView.influenced_by:type_name -> codeflux.v1.StableIdentity
-	195, // 227: codeflux.v1.MemoryArtifactLineageView.origin_artifact_id:type_name -> codeflux.v1.StableIdentity
-	195, // 228: codeflux.v1.MemoryArtifactLineageView.supporting_episodes:type_name -> codeflux.v1.StableIdentity
-	200, // 229: codeflux.v1.MemoryArtifactField.value:type_name -> codeflux.v1.RedactedText
-	212, // 230: codeflux.v1.MemoryGateRejectionView.latest_at:type_name -> google.protobuf.Timestamp
-	200, // 231: codeflux.v1.MemoryGateRejectionView.latest_detail:type_name -> codeflux.v1.RedactedText
-	121, // 232: codeflux.v1.GetMemoryArtifactResponse.summary:type_name -> codeflux.v1.MemoryArtifactSummary
-	125, // 233: codeflux.v1.GetMemoryArtifactResponse.fields:type_name -> codeflux.v1.MemoryArtifactField
-	124, // 234: codeflux.v1.GetMemoryArtifactResponse.lineage:type_name -> codeflux.v1.MemoryArtifactLineageView
-	195, // 235: codeflux.v1.GetMemoryArtifactResponse.supersedes_revision_id:type_name -> codeflux.v1.StableIdentity
-	126, // 236: codeflux.v1.GetMemoryArtifactResponse.gate_rejections:type_name -> codeflux.v1.MemoryGateRejectionView
-	195, // 237: codeflux.v1.GetModelsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	216, // 238: codeflux.v1.GetModelsResponse.models:type_name -> codeflux.v1.ModelView
-	195, // 239: codeflux.v1.GetPolicyRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	217, // 240: codeflux.v1.GetPolicyResponse.policy:type_name -> codeflux.v1.PolicyView
-	194, // 241: codeflux.v1.SetPolicyRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 242: codeflux.v1.SetPolicyRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	217, // 243: codeflux.v1.SetPolicyRequest.policy:type_name -> codeflux.v1.PolicyView
-	217, // 244: codeflux.v1.SetPolicyResponse.policy:type_name -> codeflux.v1.PolicyView
-	194, // 245: codeflux.v1.SetBudgetDefaultsRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 246: codeflux.v1.SetBudgetDefaultsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	206, // 247: codeflux.v1.SetBudgetDefaultsRequest.default_hard_limit:type_name -> codeflux.v1.Money
-	206, // 248: codeflux.v1.SetBudgetDefaultsResponse.default_hard_limit:type_name -> codeflux.v1.Money
-	194, // 249: codeflux.v1.ConfigureProviderRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 250: codeflux.v1.ConfigureProviderRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	195, // 251: codeflux.v1.ConfigureProviderRequest.provider_id:type_name -> codeflux.v1.StableIdentity
-	218, // 252: codeflux.v1.ConfigureProviderResponse.provider:type_name -> codeflux.v1.ProviderView
-	195, // 253: codeflux.v1.TestProviderRequest.provider_id:type_name -> codeflux.v1.StableIdentity
-	200, // 254: codeflux.v1.TestProviderResponse.summary:type_name -> codeflux.v1.RedactedText
-	1,   // 255: codeflux.v1.FrontendTelemetryEvent.kind:type_name -> codeflux.v1.FrontendTelemetryKind
-	212, // 256: codeflux.v1.FrontendTelemetryEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	215, // 257: codeflux.v1.FrontendTelemetryEvent.duration:type_name -> google.protobuf.Duration
-	2,   // 258: codeflux.v1.FrontendTelemetryEvent.outcome:type_name -> codeflux.v1.FrontendTelemetryOutcome
-	3,   // 259: codeflux.v1.FrontendTelemetryEvent.component:type_name -> codeflux.v1.FrontendTelemetryComponent
-	4,   // 260: codeflux.v1.FrontendTelemetryEvent.graph_mode:type_name -> codeflux.v1.FrontendTelemetryGraphMode
-	5,   // 261: codeflux.v1.FrontendTelemetryEvent.failure_class:type_name -> codeflux.v1.FrontendTelemetryFailureClass
-	195, // 262: codeflux.v1.FrontendTelemetryEvent.task_id:type_name -> codeflux.v1.StableIdentity
-	195, // 263: codeflux.v1.FrontendTelemetryEvent.thread_id:type_name -> codeflux.v1.StableIdentity
-	195, // 264: codeflux.v1.FrontendTelemetryEvent.session_id:type_name -> codeflux.v1.StableIdentity
-	194, // 265: codeflux.v1.RecordFrontendTelemetryRequest.control:type_name -> codeflux.v1.MutationControl
-	140, // 266: codeflux.v1.RecordFrontendTelemetryRequest.event:type_name -> codeflux.v1.FrontendTelemetryEvent
-	140, // 267: codeflux.v1.RecordFrontendTelemetryResponse.event:type_name -> codeflux.v1.FrontendTelemetryEvent
-	197, // 268: codeflux.v1.ListFrontendTelemetryRequest.page:type_name -> codeflux.v1.PageRequest
-	1,   // 269: codeflux.v1.ListFrontendTelemetryRequest.kinds:type_name -> codeflux.v1.FrontendTelemetryKind
-	212, // 270: codeflux.v1.ListFrontendTelemetryRequest.since:type_name -> google.protobuf.Timestamp
-	212, // 271: codeflux.v1.ListFrontendTelemetryRequest.until:type_name -> google.protobuf.Timestamp
-	140, // 272: codeflux.v1.ListFrontendTelemetryResponse.events:type_name -> codeflux.v1.FrontendTelemetryEvent
-	199, // 273: codeflux.v1.ListFrontendTelemetryResponse.page:type_name -> codeflux.v1.PageInfo
-	194, // 274: codeflux.v1.DeleteFrontendTelemetryRequest.control:type_name -> codeflux.v1.MutationControl
-	6,   // 275: codeflux.v1.DeleteFrontendTelemetryRequest.scope:type_name -> codeflux.v1.FrontendTelemetryDeleteScope
-	212, // 276: codeflux.v1.DeleteFrontendTelemetryRequest.before:type_name -> google.protobuf.Timestamp
-	7,   // 277: codeflux.v1.DeleteFrontendTelemetryRequest.confirmation:type_name -> codeflux.v1.FrontendTelemetryDeleteConfirmation
-	206, // 278: codeflux.v1.SpendCost.amount:type_name -> codeflux.v1.Money
-	147, // 279: codeflux.v1.SpendSliceView.known_cost:type_name -> codeflux.v1.SpendCost
-	148, // 280: codeflux.v1.PhaseSpendView.spend:type_name -> codeflux.v1.SpendSliceView
-	148, // 281: codeflux.v1.StageSpendView.spend:type_name -> codeflux.v1.SpendSliceView
-	148, // 282: codeflux.v1.ModelSpendView.spend:type_name -> codeflux.v1.SpendSliceView
-	195, // 283: codeflux.v1.GetSpendSummaryRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	212, // 284: codeflux.v1.GetSpendSummaryRequest.since:type_name -> google.protobuf.Timestamp
-	212, // 285: codeflux.v1.GetSpendSummaryRequest.until:type_name -> google.protobuf.Timestamp
-	148, // 286: codeflux.v1.GetSpendSummaryResponse.total:type_name -> codeflux.v1.SpendSliceView
-	149, // 287: codeflux.v1.GetSpendSummaryResponse.by_phase:type_name -> codeflux.v1.PhaseSpendView
-	150, // 288: codeflux.v1.GetSpendSummaryResponse.by_stage:type_name -> codeflux.v1.StageSpendView
-	151, // 289: codeflux.v1.GetSpendSummaryResponse.by_model:type_name -> codeflux.v1.ModelSpendView
-	148, // 290: codeflux.v1.GetSpendSummaryResponse.unattributed:type_name -> codeflux.v1.SpendSliceView
-	195, // 291: codeflux.v1.GetSessionSnapshotRequest.session_id:type_name -> codeflux.v1.StableIdentity
-	156, // 292: codeflux.v1.GetSessionSnapshotResponse.snapshot:type_name -> codeflux.v1.SessionProjectionSnapshot
-	195, // 293: codeflux.v1.SessionProjectionSnapshot.session_id:type_name -> codeflux.v1.StableIdentity
-	195, // 294: codeflux.v1.SessionProjectionSnapshot.thread_id:type_name -> codeflux.v1.StableIdentity
-	195, // 295: codeflux.v1.SessionProjectionSnapshot.task_id:type_name -> codeflux.v1.StableIdentity
-	212, // 296: codeflux.v1.SessionProjectionSnapshot.observed_at:type_name -> google.protobuf.Timestamp
-	219, // 297: codeflux.v1.SessionProjectionSnapshot.plan:type_name -> codeflux.v1.PlanEvent
-	220, // 298: codeflux.v1.SessionProjectionSnapshot.pending_approval:type_name -> codeflux.v1.ApprovalEvent
-	221, // 299: codeflux.v1.SessionProjectionSnapshot.budget:type_name -> codeflux.v1.BudgetEvent
-	222, // 300: codeflux.v1.SessionProjectionSnapshot.validation:type_name -> codeflux.v1.ValidationEvent
-	223, // 301: codeflux.v1.SessionProjectionSnapshot.checkpoint:type_name -> codeflux.v1.CheckpointEvent
-	212, // 302: codeflux.v1.SessionProjectionSnapshot.checkpoint_created_at:type_name -> google.protobuf.Timestamp
-	224, // 303: codeflux.v1.SessionProjectionSnapshot.recovery:type_name -> codeflux.v1.RecoveryRequiredEvent
-	225, // 304: codeflux.v1.SessionProjectionSnapshot.change_acceptance:type_name -> codeflux.v1.ChangeAcceptanceEvent
-	226, // 305: codeflux.v1.SessionProjectionSnapshot.tool:type_name -> codeflux.v1.ToolEvent
-	157, // 306: codeflux.v1.SessionProjectionSnapshot.review_bindings:type_name -> codeflux.v1.SessionRevisionBindings
-	195, // 307: codeflux.v1.SubscribeSessionRequest.session_id:type_name -> codeflux.v1.StableIdentity
-	227, // 308: codeflux.v1.SubscribeSessionResponse.event:type_name -> codeflux.v1.SessionEvent
-	160, // 309: codeflux.v1.SubscribeSessionResponse.replay_boundary:type_name -> codeflux.v1.SessionReplayBoundary
-	195, // 310: codeflux.v1.InspectRegisteredAtomRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	167, // 311: codeflux.v1.InspectRegisteredAtomResponse.atom:type_name -> codeflux.v1.RegisteredAtomView
-	165, // 312: codeflux.v1.InspectRegisteredAtomResponse.fields:type_name -> codeflux.v1.AtomDocumentationFieldView
-	166, // 313: codeflux.v1.InspectRegisteredAtomResponse.documentation:type_name -> codeflux.v1.AtomDocumentationProvenance
-	163, // 314: codeflux.v1.InspectRegisteredAtomResponse.implementation:type_name -> codeflux.v1.AtomImplementationView
-	164, // 315: codeflux.v1.InspectRegisteredAtomResponse.semantic_contract:type_name -> codeflux.v1.AtomSemanticContractView
-	200, // 316: codeflux.v1.AtomImplementationView.source:type_name -> codeflux.v1.RedactedText
-	200, // 317: codeflux.v1.AtomSemanticContractView.facts_json:type_name -> codeflux.v1.RedactedText
-	200, // 318: codeflux.v1.AtomSemanticContractView.derived_properties_json:type_name -> codeflux.v1.RedactedText
-	212, // 319: codeflux.v1.AtomDocumentationProvenance.created_at:type_name -> google.protobuf.Timestamp
-	195, // 320: codeflux.v1.ListRegisteredAtomsRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	197, // 321: codeflux.v1.ListRegisteredAtomsRequest.page:type_name -> codeflux.v1.PageRequest
-	167, // 322: codeflux.v1.ListRegisteredAtomsResponse.atoms:type_name -> codeflux.v1.RegisteredAtomView
-	199, // 323: codeflux.v1.ListRegisteredAtomsResponse.page:type_name -> codeflux.v1.PageInfo
-	195, // 324: codeflux.v1.ListCodeFilesRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	197, // 325: codeflux.v1.ListCodeFilesRequest.page:type_name -> codeflux.v1.PageRequest
-	175, // 326: codeflux.v1.ListCodeFilesResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
-	170, // 327: codeflux.v1.ListCodeFilesResponse.files:type_name -> codeflux.v1.CodeFileView
-	199, // 328: codeflux.v1.ListCodeFilesResponse.page:type_name -> codeflux.v1.PageInfo
-	195, // 329: codeflux.v1.ReadCodeFileRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	175, // 330: codeflux.v1.ReadCodeFileResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
-	170, // 331: codeflux.v1.ReadCodeFileResponse.file:type_name -> codeflux.v1.CodeFileView
-	200, // 332: codeflux.v1.ReadCodeFileResponse.text:type_name -> codeflux.v1.RedactedText
-	177, // 333: codeflux.v1.ReadCodeFileResponse.declarations:type_name -> codeflux.v1.CodeSymbolView
-	200, // 334: codeflux.v1.CodeCollectionRevisionView.warnings:type_name -> codeflux.v1.RedactedText
-	200, // 335: codeflux.v1.CodeSymbolView.matched_promise:type_name -> codeflux.v1.RedactedText
-	200, // 336: codeflux.v1.CodeAtomFieldView.text:type_name -> codeflux.v1.RedactedText
-	200, // 337: codeflux.v1.CodeAtomFieldView.items:type_name -> codeflux.v1.RedactedText
-	195, // 338: codeflux.v1.ListCodePackagesRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	197, // 339: codeflux.v1.ListCodePackagesRequest.page:type_name -> codeflux.v1.PageRequest
-	175, // 340: codeflux.v1.ListCodePackagesResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
-	176, // 341: codeflux.v1.ListCodePackagesResponse.packages:type_name -> codeflux.v1.CodePackageView
-	199, // 342: codeflux.v1.ListCodePackagesResponse.page:type_name -> codeflux.v1.PageInfo
-	195, // 343: codeflux.v1.ListCodeSymbolsRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	197, // 344: codeflux.v1.ListCodeSymbolsRequest.page:type_name -> codeflux.v1.PageRequest
-	175, // 345: codeflux.v1.ListCodeSymbolsResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
-	177, // 346: codeflux.v1.ListCodeSymbolsResponse.symbols:type_name -> codeflux.v1.CodeSymbolView
-	199, // 347: codeflux.v1.ListCodeSymbolsResponse.page:type_name -> codeflux.v1.PageInfo
-	195, // 348: codeflux.v1.InspectCodeSymbolRequest.repository_id:type_name -> codeflux.v1.StableIdentity
-	175, // 349: codeflux.v1.InspectCodeSymbolResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
-	177, // 350: codeflux.v1.InspectCodeSymbolResponse.symbol:type_name -> codeflux.v1.CodeSymbolView
-	200, // 351: codeflux.v1.InspectCodeSymbolResponse.signature:type_name -> codeflux.v1.RedactedText
-	200, // 352: codeflux.v1.InspectCodeSymbolResponse.documentation:type_name -> codeflux.v1.RedactedText
-	179, // 353: codeflux.v1.InspectCodeSymbolResponse.atom_fields:type_name -> codeflux.v1.CodeAtomFieldView
-	178, // 354: codeflux.v1.InspectCodeSymbolResponse.callers:type_name -> codeflux.v1.CodeSymbolReferenceView
-	178, // 355: codeflux.v1.InspectCodeSymbolResponse.callees:type_name -> codeflux.v1.CodeSymbolReferenceView
-	200, // 356: codeflux.v1.InspectCodeSymbolResponse.source:type_name -> codeflux.v1.RedactedText
-	178, // 357: codeflux.v1.InspectCodeSymbolResponse.tests:type_name -> codeflux.v1.CodeSymbolReferenceView
-	200, // 358: codeflux.v1.InspectCodeSymbolResponse.naming_finding:type_name -> codeflux.v1.RedactedText
-	186, // 359: codeflux.v1.InspectCodeSymbolResponse.structure:type_name -> codeflux.v1.CodeSymbolStructureView
-	200, // 360: codeflux.v1.FlowSettingView.help:type_name -> codeflux.v1.RedactedText
-	188, // 361: codeflux.v1.FlowSettingView.pair_values:type_name -> codeflux.v1.FlowSettingPair
-	195, // 362: codeflux.v1.GetFlowSettingsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	187, // 363: codeflux.v1.GetFlowSettingsResponse.settings:type_name -> codeflux.v1.FlowSettingView
-	188, // 364: codeflux.v1.FlowSettingChange.pair_values:type_name -> codeflux.v1.FlowSettingPair
-	194, // 365: codeflux.v1.SetFlowSettingsRequest.control:type_name -> codeflux.v1.MutationControl
-	195, // 366: codeflux.v1.SetFlowSettingsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
-	191, // 367: codeflux.v1.SetFlowSettingsRequest.changes:type_name -> codeflux.v1.FlowSettingChange
-	187, // 368: codeflux.v1.SetFlowSettingsResponse.settings:type_name -> codeflux.v1.FlowSettingView
-	8,   // 369: codeflux.v1.WorkspaceService.OpenWorkspace:input_type -> codeflux.v1.OpenWorkspaceRequest
-	10,  // 370: codeflux.v1.WorkspaceService.GetWorkspaceState:input_type -> codeflux.v1.GetWorkspaceStateRequest
-	12,  // 371: codeflux.v1.WorkspaceService.ListRepositories:input_type -> codeflux.v1.ListRepositoriesRequest
-	14,  // 372: codeflux.v1.WorkspaceService.InspectRepository:input_type -> codeflux.v1.InspectRepositoryRequest
-	16,  // 373: codeflux.v1.ProjectService.ListProjects:input_type -> codeflux.v1.ListProjectsRequest
-	18,  // 374: codeflux.v1.ProjectService.GetProject:input_type -> codeflux.v1.GetProjectRequest
-	20,  // 375: codeflux.v1.ProjectService.SetProjectDescription:input_type -> codeflux.v1.SetProjectDescriptionRequest
-	22,  // 376: codeflux.v1.FrontendRouteService.ResolveRouteScope:input_type -> codeflux.v1.ResolveRouteScopeRequest
-	24,  // 377: codeflux.v1.ThreadService.CreateThread:input_type -> codeflux.v1.CreateThreadRequest
-	26,  // 378: codeflux.v1.ThreadService.ListThreads:input_type -> codeflux.v1.ListThreadsRequest
-	28,  // 379: codeflux.v1.ThreadService.GetThreadPage:input_type -> codeflux.v1.GetThreadPageRequest
-	30,  // 380: codeflux.v1.ThreadService.SendMessage:input_type -> codeflux.v1.SendMessageRequest
-	32,  // 381: codeflux.v1.ThreadService.RenameThread:input_type -> codeflux.v1.RenameThreadRequest
-	34,  // 382: codeflux.v1.ThreadService.ArchiveThread:input_type -> codeflux.v1.ArchiveThreadRequest
-	36,  // 383: codeflux.v1.TaskService.CreateTask:input_type -> codeflux.v1.CreateTaskRequest
-	38,  // 384: codeflux.v1.TaskService.GetTask:input_type -> codeflux.v1.GetTaskRequest
-	40,  // 385: codeflux.v1.TaskService.BuildPlan:input_type -> codeflux.v1.BuildPlanRequest
-	42,  // 386: codeflux.v1.TaskService.RevisePlan:input_type -> codeflux.v1.RevisePlanRequest
-	44,  // 387: codeflux.v1.TaskService.ApprovePlan:input_type -> codeflux.v1.ApprovePlanRequest
-	46,  // 388: codeflux.v1.TaskService.StartTask:input_type -> codeflux.v1.StartTaskRequest
-	48,  // 389: codeflux.v1.TaskService.PauseTask:input_type -> codeflux.v1.PauseTaskRequest
-	50,  // 390: codeflux.v1.TaskService.ResumeTask:input_type -> codeflux.v1.ResumeTaskRequest
-	52,  // 391: codeflux.v1.TaskService.CancelTask:input_type -> codeflux.v1.CancelTaskRequest
-	54,  // 392: codeflux.v1.TaskService.ApproveAction:input_type -> codeflux.v1.ApproveActionRequest
-	56,  // 393: codeflux.v1.TaskService.SetBudget:input_type -> codeflux.v1.SetBudgetRequest
-	58,  // 394: codeflux.v1.TaskService.RequestRepair:input_type -> codeflux.v1.RequestRepairRequest
-	61,  // 395: codeflux.v1.TaskService.RollbackTask:input_type -> codeflux.v1.RollbackTaskRequest
-	63,  // 396: codeflux.v1.TaskService.PreserveRecoveryPatch:input_type -> codeflux.v1.PreserveRecoveryPatchRequest
-	65,  // 397: codeflux.v1.TaskService.ReconcileRecovery:input_type -> codeflux.v1.ReconcileRecoveryRequest
-	67,  // 398: codeflux.v1.TaskService.SafeResumeRecovery:input_type -> codeflux.v1.SafeResumeRecoveryRequest
-	69,  // 399: codeflux.v1.GraphService.GetGraphSlice:input_type -> codeflux.v1.GetGraphSliceRequest
-	71,  // 400: codeflux.v1.GraphService.ExpandGraph:input_type -> codeflux.v1.ExpandGraphRequest
-	73,  // 401: codeflux.v1.GraphService.GetNode:input_type -> codeflux.v1.GetNodeRequest
-	75,  // 402: codeflux.v1.GraphService.SearchGraph:input_type -> codeflux.v1.SearchGraphRequest
-	77,  // 403: codeflux.v1.GraphService.ExplainNode:input_type -> codeflux.v1.ExplainNodeRequest
-	79,  // 404: codeflux.v1.GraphService.CompareGraphRevisions:input_type -> codeflux.v1.CompareGraphRevisionsRequest
-	81,  // 405: codeflux.v1.ReviewService.GetDiffSummary:input_type -> codeflux.v1.GetDiffSummaryRequest
-	92,  // 406: codeflux.v1.ReviewService.GetValidationReport:input_type -> codeflux.v1.GetValidationReportRequest
-	94,  // 407: codeflux.v1.ReviewService.GetEvidenceReport:input_type -> codeflux.v1.GetEvidenceReportRequest
-	83,  // 408: codeflux.v1.ReviewService.ListTaskArtifacts:input_type -> codeflux.v1.ListTaskArtifactsRequest
-	85,  // 409: codeflux.v1.ReviewService.GetTaskArtifact:input_type -> codeflux.v1.GetTaskArtifactRequest
-	100, // 410: codeflux.v1.ReviewService.AcceptChange:input_type -> codeflux.v1.AcceptChangeRequest
-	87,  // 411: codeflux.v1.ReviewService.RequestRepair:input_type -> codeflux.v1.ReviewServiceRequestRepairRequest
-	102, // 412: codeflux.v1.ReviewService.RejectChange:input_type -> codeflux.v1.RejectChangeRequest
-	89,  // 413: codeflux.v1.ReviewService.RollbackTask:input_type -> codeflux.v1.ReviewServiceRollbackTaskRequest
-	104, // 414: codeflux.v1.ReviewService.OpenInEditor:input_type -> codeflux.v1.OpenInEditorRequest
-	107, // 415: codeflux.v1.PipelineStageService.ListPipelineStages:input_type -> codeflux.v1.ListPipelineStagesRequest
-	120, // 416: codeflux.v1.MemoryService.ListMemoryArtifacts:input_type -> codeflux.v1.ListMemoryArtifactsRequest
-	123, // 417: codeflux.v1.MemoryService.GetMemoryArtifact:input_type -> codeflux.v1.GetMemoryArtifactRequest
-	110, // 418: codeflux.v1.MemoryService.QuarantineMemoryArtifact:input_type -> codeflux.v1.QuarantineMemoryArtifactRequest
-	111, // 419: codeflux.v1.MemoryService.RetireMemoryArtifact:input_type -> codeflux.v1.RetireMemoryArtifactRequest
-	112, // 420: codeflux.v1.MemoryService.CorrectMemoryArtifact:input_type -> codeflux.v1.CorrectMemoryArtifactRequest
-	113, // 421: codeflux.v1.MemoryService.PreviewMemoryArtifactDeletion:input_type -> codeflux.v1.PreviewMemoryArtifactDeletionRequest
-	115, // 422: codeflux.v1.MemoryService.DeleteMemoryArtifact:input_type -> codeflux.v1.DeleteMemoryArtifactRequest
-	128, // 423: codeflux.v1.SettingsService.GetModels:input_type -> codeflux.v1.GetModelsRequest
-	130, // 424: codeflux.v1.SettingsService.GetPolicy:input_type -> codeflux.v1.GetPolicyRequest
-	132, // 425: codeflux.v1.SettingsService.SetPolicy:input_type -> codeflux.v1.SetPolicyRequest
-	134, // 426: codeflux.v1.SettingsService.SetBudgetDefaults:input_type -> codeflux.v1.SetBudgetDefaultsRequest
-	136, // 427: codeflux.v1.SettingsService.ConfigureProvider:input_type -> codeflux.v1.ConfigureProviderRequest
-	138, // 428: codeflux.v1.SettingsService.TestProvider:input_type -> codeflux.v1.TestProviderRequest
-	189, // 429: codeflux.v1.SettingsService.GetFlowSettings:input_type -> codeflux.v1.GetFlowSettingsRequest
-	192, // 430: codeflux.v1.SettingsService.SetFlowSettings:input_type -> codeflux.v1.SetFlowSettingsRequest
-	141, // 431: codeflux.v1.SettingsService.RecordFrontendTelemetry:input_type -> codeflux.v1.RecordFrontendTelemetryRequest
-	143, // 432: codeflux.v1.SettingsService.ListFrontendTelemetry:input_type -> codeflux.v1.ListFrontendTelemetryRequest
-	145, // 433: codeflux.v1.SettingsService.DeleteFrontendTelemetry:input_type -> codeflux.v1.DeleteFrontendTelemetryRequest
-	152, // 434: codeflux.v1.SettingsService.GetSpendSummary:input_type -> codeflux.v1.GetSpendSummaryRequest
-	154, // 435: codeflux.v1.SessionService.GetSessionSnapshot:input_type -> codeflux.v1.GetSessionSnapshotRequest
-	158, // 436: codeflux.v1.SessionService.SubscribeSession:input_type -> codeflux.v1.SubscribeSessionRequest
-	180, // 437: codeflux.v1.CodeCollectionService.ListCodePackages:input_type -> codeflux.v1.ListCodePackagesRequest
-	182, // 438: codeflux.v1.CodeCollectionService.ListCodeSymbols:input_type -> codeflux.v1.ListCodeSymbolsRequest
-	184, // 439: codeflux.v1.CodeCollectionService.InspectCodeSymbol:input_type -> codeflux.v1.InspectCodeSymbolRequest
-	171, // 440: codeflux.v1.CodeCollectionService.ListCodeFiles:input_type -> codeflux.v1.ListCodeFilesRequest
-	173, // 441: codeflux.v1.CodeCollectionService.ReadCodeFile:input_type -> codeflux.v1.ReadCodeFileRequest
-	168, // 442: codeflux.v1.CodeCollectionService.ListRegisteredAtoms:input_type -> codeflux.v1.ListRegisteredAtomsRequest
-	161, // 443: codeflux.v1.CodeCollectionService.InspectRegisteredAtom:input_type -> codeflux.v1.InspectRegisteredAtomRequest
-	9,   // 444: codeflux.v1.WorkspaceService.OpenWorkspace:output_type -> codeflux.v1.OpenWorkspaceResponse
-	11,  // 445: codeflux.v1.WorkspaceService.GetWorkspaceState:output_type -> codeflux.v1.GetWorkspaceStateResponse
-	13,  // 446: codeflux.v1.WorkspaceService.ListRepositories:output_type -> codeflux.v1.ListRepositoriesResponse
-	15,  // 447: codeflux.v1.WorkspaceService.InspectRepository:output_type -> codeflux.v1.InspectRepositoryResponse
-	17,  // 448: codeflux.v1.ProjectService.ListProjects:output_type -> codeflux.v1.ListProjectsResponse
-	19,  // 449: codeflux.v1.ProjectService.GetProject:output_type -> codeflux.v1.GetProjectResponse
-	21,  // 450: codeflux.v1.ProjectService.SetProjectDescription:output_type -> codeflux.v1.SetProjectDescriptionResponse
-	23,  // 451: codeflux.v1.FrontendRouteService.ResolveRouteScope:output_type -> codeflux.v1.ResolveRouteScopeResponse
-	25,  // 452: codeflux.v1.ThreadService.CreateThread:output_type -> codeflux.v1.CreateThreadResponse
-	27,  // 453: codeflux.v1.ThreadService.ListThreads:output_type -> codeflux.v1.ListThreadsResponse
-	29,  // 454: codeflux.v1.ThreadService.GetThreadPage:output_type -> codeflux.v1.GetThreadPageResponse
-	31,  // 455: codeflux.v1.ThreadService.SendMessage:output_type -> codeflux.v1.SendMessageResponse
-	33,  // 456: codeflux.v1.ThreadService.RenameThread:output_type -> codeflux.v1.RenameThreadResponse
-	35,  // 457: codeflux.v1.ThreadService.ArchiveThread:output_type -> codeflux.v1.ArchiveThreadResponse
-	37,  // 458: codeflux.v1.TaskService.CreateTask:output_type -> codeflux.v1.CreateTaskResponse
-	39,  // 459: codeflux.v1.TaskService.GetTask:output_type -> codeflux.v1.GetTaskResponse
-	41,  // 460: codeflux.v1.TaskService.BuildPlan:output_type -> codeflux.v1.BuildPlanResponse
-	43,  // 461: codeflux.v1.TaskService.RevisePlan:output_type -> codeflux.v1.RevisePlanResponse
-	45,  // 462: codeflux.v1.TaskService.ApprovePlan:output_type -> codeflux.v1.ApprovePlanResponse
-	47,  // 463: codeflux.v1.TaskService.StartTask:output_type -> codeflux.v1.StartTaskResponse
-	49,  // 464: codeflux.v1.TaskService.PauseTask:output_type -> codeflux.v1.PauseTaskResponse
-	51,  // 465: codeflux.v1.TaskService.ResumeTask:output_type -> codeflux.v1.ResumeTaskResponse
-	53,  // 466: codeflux.v1.TaskService.CancelTask:output_type -> codeflux.v1.CancelTaskResponse
-	55,  // 467: codeflux.v1.TaskService.ApproveAction:output_type -> codeflux.v1.ApproveActionResponse
-	57,  // 468: codeflux.v1.TaskService.SetBudget:output_type -> codeflux.v1.SetBudgetResponse
-	60,  // 469: codeflux.v1.TaskService.RequestRepair:output_type -> codeflux.v1.RequestRepairResponse
-	62,  // 470: codeflux.v1.TaskService.RollbackTask:output_type -> codeflux.v1.RollbackTaskResponse
-	64,  // 471: codeflux.v1.TaskService.PreserveRecoveryPatch:output_type -> codeflux.v1.PreserveRecoveryPatchResponse
-	66,  // 472: codeflux.v1.TaskService.ReconcileRecovery:output_type -> codeflux.v1.ReconcileRecoveryResponse
-	68,  // 473: codeflux.v1.TaskService.SafeResumeRecovery:output_type -> codeflux.v1.SafeResumeRecoveryResponse
-	70,  // 474: codeflux.v1.GraphService.GetGraphSlice:output_type -> codeflux.v1.GetGraphSliceResponse
-	72,  // 475: codeflux.v1.GraphService.ExpandGraph:output_type -> codeflux.v1.ExpandGraphResponse
-	74,  // 476: codeflux.v1.GraphService.GetNode:output_type -> codeflux.v1.GetNodeResponse
-	76,  // 477: codeflux.v1.GraphService.SearchGraph:output_type -> codeflux.v1.SearchGraphResponse
-	78,  // 478: codeflux.v1.GraphService.ExplainNode:output_type -> codeflux.v1.ExplainNodeResponse
-	80,  // 479: codeflux.v1.GraphService.CompareGraphRevisions:output_type -> codeflux.v1.CompareGraphRevisionsResponse
-	91,  // 480: codeflux.v1.ReviewService.GetDiffSummary:output_type -> codeflux.v1.GetDiffSummaryResponse
-	93,  // 481: codeflux.v1.ReviewService.GetValidationReport:output_type -> codeflux.v1.GetValidationReportResponse
-	99,  // 482: codeflux.v1.ReviewService.GetEvidenceReport:output_type -> codeflux.v1.GetEvidenceReportResponse
-	84,  // 483: codeflux.v1.ReviewService.ListTaskArtifacts:output_type -> codeflux.v1.ListTaskArtifactsResponse
-	86,  // 484: codeflux.v1.ReviewService.GetTaskArtifact:output_type -> codeflux.v1.GetTaskArtifactResponse
-	101, // 485: codeflux.v1.ReviewService.AcceptChange:output_type -> codeflux.v1.AcceptChangeResponse
-	88,  // 486: codeflux.v1.ReviewService.RequestRepair:output_type -> codeflux.v1.ReviewServiceRequestRepairResponse
-	103, // 487: codeflux.v1.ReviewService.RejectChange:output_type -> codeflux.v1.RejectChangeResponse
-	90,  // 488: codeflux.v1.ReviewService.RollbackTask:output_type -> codeflux.v1.ReviewServiceRollbackTaskResponse
-	105, // 489: codeflux.v1.ReviewService.OpenInEditor:output_type -> codeflux.v1.OpenInEditorResponse
-	108, // 490: codeflux.v1.PipelineStageService.ListPipelineStages:output_type -> codeflux.v1.ListPipelineStagesResponse
-	122, // 491: codeflux.v1.MemoryService.ListMemoryArtifacts:output_type -> codeflux.v1.ListMemoryArtifactsResponse
-	127, // 492: codeflux.v1.MemoryService.GetMemoryArtifact:output_type -> codeflux.v1.GetMemoryArtifactResponse
-	116, // 493: codeflux.v1.MemoryService.QuarantineMemoryArtifact:output_type -> codeflux.v1.QuarantineMemoryArtifactResponse
-	117, // 494: codeflux.v1.MemoryService.RetireMemoryArtifact:output_type -> codeflux.v1.RetireMemoryArtifactResponse
-	118, // 495: codeflux.v1.MemoryService.CorrectMemoryArtifact:output_type -> codeflux.v1.CorrectMemoryArtifactResponse
-	114, // 496: codeflux.v1.MemoryService.PreviewMemoryArtifactDeletion:output_type -> codeflux.v1.PreviewMemoryArtifactDeletionResponse
-	119, // 497: codeflux.v1.MemoryService.DeleteMemoryArtifact:output_type -> codeflux.v1.DeleteMemoryArtifactResponse
-	129, // 498: codeflux.v1.SettingsService.GetModels:output_type -> codeflux.v1.GetModelsResponse
-	131, // 499: codeflux.v1.SettingsService.GetPolicy:output_type -> codeflux.v1.GetPolicyResponse
-	133, // 500: codeflux.v1.SettingsService.SetPolicy:output_type -> codeflux.v1.SetPolicyResponse
-	135, // 501: codeflux.v1.SettingsService.SetBudgetDefaults:output_type -> codeflux.v1.SetBudgetDefaultsResponse
-	137, // 502: codeflux.v1.SettingsService.ConfigureProvider:output_type -> codeflux.v1.ConfigureProviderResponse
-	139, // 503: codeflux.v1.SettingsService.TestProvider:output_type -> codeflux.v1.TestProviderResponse
-	190, // 504: codeflux.v1.SettingsService.GetFlowSettings:output_type -> codeflux.v1.GetFlowSettingsResponse
-	193, // 505: codeflux.v1.SettingsService.SetFlowSettings:output_type -> codeflux.v1.SetFlowSettingsResponse
-	142, // 506: codeflux.v1.SettingsService.RecordFrontendTelemetry:output_type -> codeflux.v1.RecordFrontendTelemetryResponse
-	144, // 507: codeflux.v1.SettingsService.ListFrontendTelemetry:output_type -> codeflux.v1.ListFrontendTelemetryResponse
-	146, // 508: codeflux.v1.SettingsService.DeleteFrontendTelemetry:output_type -> codeflux.v1.DeleteFrontendTelemetryResponse
-	153, // 509: codeflux.v1.SettingsService.GetSpendSummary:output_type -> codeflux.v1.GetSpendSummaryResponse
-	155, // 510: codeflux.v1.SessionService.GetSessionSnapshot:output_type -> codeflux.v1.GetSessionSnapshotResponse
-	159, // 511: codeflux.v1.SessionService.SubscribeSession:output_type -> codeflux.v1.SubscribeSessionResponse
-	181, // 512: codeflux.v1.CodeCollectionService.ListCodePackages:output_type -> codeflux.v1.ListCodePackagesResponse
-	183, // 513: codeflux.v1.CodeCollectionService.ListCodeSymbols:output_type -> codeflux.v1.ListCodeSymbolsResponse
-	185, // 514: codeflux.v1.CodeCollectionService.InspectCodeSymbol:output_type -> codeflux.v1.InspectCodeSymbolResponse
-	172, // 515: codeflux.v1.CodeCollectionService.ListCodeFiles:output_type -> codeflux.v1.ListCodeFilesResponse
-	174, // 516: codeflux.v1.CodeCollectionService.ReadCodeFile:output_type -> codeflux.v1.ReadCodeFileResponse
-	169, // 517: codeflux.v1.CodeCollectionService.ListRegisteredAtoms:output_type -> codeflux.v1.ListRegisteredAtomsResponse
-	162, // 518: codeflux.v1.CodeCollectionService.InspectRegisteredAtom:output_type -> codeflux.v1.InspectRegisteredAtomResponse
-	444, // [444:519] is the sub-list for method output_type
-	369, // [369:444] is the sub-list for method input_type
-	369, // [369:369] is the sub-list for extension type_name
-	369, // [369:369] is the sub-list for extension extendee
-	0,   // [0:369] is the sub-list for field type_name
+	205, // 52: codeflux.v1.CreateTaskRequest.hard_budget_override:type_name -> codeflux.v1.Money
+	206, // 53: codeflux.v1.CreateTaskRequest.model_override:type_name -> codeflux.v1.ModelOverrideInput
+	204, // 54: codeflux.v1.CreateTaskResponse.task:type_name -> codeflux.v1.TaskView
+	195, // 55: codeflux.v1.GetTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 56: codeflux.v1.GetTaskResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 57: codeflux.v1.BuildPlanRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 58: codeflux.v1.BuildPlanRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 59: codeflux.v1.BuildPlanResponse.task:type_name -> codeflux.v1.TaskView
+	207, // 60: codeflux.v1.BuildPlanResponse.plan:type_name -> codeflux.v1.PlanRevisionView
+	194, // 61: codeflux.v1.RevisePlanRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 62: codeflux.v1.RevisePlanRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 63: codeflux.v1.RevisePlanRequest.source_message_id:type_name -> codeflux.v1.StableIdentity
+	204, // 64: codeflux.v1.RevisePlanResponse.task:type_name -> codeflux.v1.TaskView
+	207, // 65: codeflux.v1.RevisePlanResponse.plan:type_name -> codeflux.v1.PlanRevisionView
+	194, // 66: codeflux.v1.ApprovePlanRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 67: codeflux.v1.ApprovePlanRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 68: codeflux.v1.ApprovePlanResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 69: codeflux.v1.StartTaskRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 70: codeflux.v1.StartTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 71: codeflux.v1.StartTaskResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 72: codeflux.v1.PauseTaskRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 73: codeflux.v1.PauseTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 74: codeflux.v1.PauseTaskResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 75: codeflux.v1.ResumeTaskRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 76: codeflux.v1.ResumeTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 77: codeflux.v1.ResumeTaskResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 78: codeflux.v1.CancelTaskRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 79: codeflux.v1.CancelTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	204, // 80: codeflux.v1.CancelTaskResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 81: codeflux.v1.ApproveActionRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 82: codeflux.v1.ApproveActionRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 83: codeflux.v1.ApproveActionRequest.approval_id:type_name -> codeflux.v1.StableIdentity
+	204, // 84: codeflux.v1.ApproveActionResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 85: codeflux.v1.SetBudgetRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 86: codeflux.v1.SetBudgetRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	205, // 87: codeflux.v1.SetBudgetRequest.hard_limit:type_name -> codeflux.v1.Money
+	208, // 88: codeflux.v1.SetBudgetResponse.budget:type_name -> codeflux.v1.BudgetView
+	194, // 89: codeflux.v1.RequestRepairRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 90: codeflux.v1.RequestRepairRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 91: codeflux.v1.RequestRepairRequest.evidence_ids:type_name -> codeflux.v1.StableIdentity
+	59,  // 92: codeflux.v1.RequestRepairRequest.targets:type_name -> codeflux.v1.ReviewRepairTarget
+	195, // 93: codeflux.v1.RequestRepairRequest.checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	195, // 94: codeflux.v1.RequestRepairRequest.feedback_message_id:type_name -> codeflux.v1.StableIdentity
+	204, // 95: codeflux.v1.RequestRepairResponse.task:type_name -> codeflux.v1.TaskView
+	195, // 96: codeflux.v1.RequestRepairResponse.pre_repair_checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	194, // 97: codeflux.v1.RollbackTaskRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 98: codeflux.v1.RollbackTaskRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 99: codeflux.v1.RollbackTaskRequest.checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	200, // 100: codeflux.v1.RollbackTaskRequest.reason:type_name -> codeflux.v1.RedactedText
+	204, // 101: codeflux.v1.RollbackTaskResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 102: codeflux.v1.PreserveRecoveryPatchRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 103: codeflux.v1.PreserveRecoveryPatchRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 104: codeflux.v1.PreserveRecoveryPatchResponse.task_id:type_name -> codeflux.v1.StableIdentity
+	194, // 105: codeflux.v1.ReconcileRecoveryRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 106: codeflux.v1.ReconcileRecoveryRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 107: codeflux.v1.ReconcileRecoveryResponse.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 108: codeflux.v1.ReconcileRecoveryResponse.checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	194, // 109: codeflux.v1.SafeResumeRecoveryRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 110: codeflux.v1.SafeResumeRecoveryRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 111: codeflux.v1.SafeResumeRecoveryResponse.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 112: codeflux.v1.SafeResumeRecoveryResponse.checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	195, // 113: codeflux.v1.GetGraphSliceRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 114: codeflux.v1.GetGraphSliceRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 115: codeflux.v1.GetGraphSliceRequest.expected_graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	209, // 116: codeflux.v1.GetGraphSliceResponse.graph:type_name -> codeflux.v1.GraphSliceView
+	195, // 117: codeflux.v1.ExpandGraphRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 118: codeflux.v1.ExpandGraphRequest.root_node_ids:type_name -> codeflux.v1.StableIdentity
+	195, // 119: codeflux.v1.ExpandGraphRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 120: codeflux.v1.ExpandGraphRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	209, // 121: codeflux.v1.ExpandGraphResponse.graph:type_name -> codeflux.v1.GraphSliceView
+	195, // 122: codeflux.v1.GetNodeRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 123: codeflux.v1.GetNodeRequest.node_id:type_name -> codeflux.v1.StableIdentity
+	195, // 124: codeflux.v1.GetNodeRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 125: codeflux.v1.GetNodeRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	210, // 126: codeflux.v1.GetNodeResponse.node:type_name -> codeflux.v1.GraphNodeView
+	195, // 127: codeflux.v1.GetNodeResponse.related_message_ids:type_name -> codeflux.v1.StableIdentity
+	195, // 128: codeflux.v1.GetNodeResponse.evidence_ids:type_name -> codeflux.v1.StableIdentity
+	195, // 129: codeflux.v1.SearchGraphRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 130: codeflux.v1.SearchGraphRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 131: codeflux.v1.SearchGraphRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	209, // 132: codeflux.v1.SearchGraphResponse.graph:type_name -> codeflux.v1.GraphSliceView
+	195, // 133: codeflux.v1.ExplainNodeRequest.graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 134: codeflux.v1.ExplainNodeRequest.node_id:type_name -> codeflux.v1.StableIdentity
+	195, // 135: codeflux.v1.ExplainNodeRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 136: codeflux.v1.ExplainNodeRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	210, // 137: codeflux.v1.ExplainNodeResponse.node:type_name -> codeflux.v1.GraphNodeView
+	200, // 138: codeflux.v1.ExplainNodeResponse.explanation:type_name -> codeflux.v1.RedactedText
+	195, // 139: codeflux.v1.CompareGraphRevisionsRequest.from_graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 140: codeflux.v1.CompareGraphRevisionsRequest.to_graph_revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 141: codeflux.v1.CompareGraphRevisionsRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 142: codeflux.v1.CompareGraphRevisionsRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	210, // 143: codeflux.v1.CompareGraphRevisionsResponse.added_nodes:type_name -> codeflux.v1.GraphNodeView
+	210, // 144: codeflux.v1.CompareGraphRevisionsResponse.changed_nodes:type_name -> codeflux.v1.GraphNodeView
+	195, // 145: codeflux.v1.CompareGraphRevisionsResponse.removed_node_ids:type_name -> codeflux.v1.StableIdentity
+	211, // 146: codeflux.v1.CompareGraphRevisionsResponse.changes:type_name -> codeflux.v1.GraphRevisionChangeView
+	195, // 147: codeflux.v1.CompareGraphRevisionsResponse.from_graph_id:type_name -> codeflux.v1.StableIdentity
+	195, // 148: codeflux.v1.CompareGraphRevisionsResponse.to_graph_id:type_name -> codeflux.v1.StableIdentity
+	195, // 149: codeflux.v1.GetDiffSummaryRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 150: codeflux.v1.TaskArtifactSummary.artifact_id:type_name -> codeflux.v1.StableIdentity
+	212, // 151: codeflux.v1.TaskArtifactSummary.repository_relative_path:type_name -> codeflux.v1.SafePath
+	213, // 152: codeflux.v1.TaskArtifactSummary.created_at:type_name -> google.protobuf.Timestamp
+	195, // 153: codeflux.v1.ListTaskArtifactsRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	197, // 154: codeflux.v1.ListTaskArtifactsRequest.page:type_name -> codeflux.v1.PageRequest
+	82,  // 155: codeflux.v1.ListTaskArtifactsResponse.artifacts:type_name -> codeflux.v1.TaskArtifactSummary
+	199, // 156: codeflux.v1.ListTaskArtifactsResponse.page:type_name -> codeflux.v1.PageInfo
+	195, // 157: codeflux.v1.GetTaskArtifactRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 158: codeflux.v1.GetTaskArtifactRequest.artifact_id:type_name -> codeflux.v1.StableIdentity
+	82,  // 159: codeflux.v1.GetTaskArtifactResponse.summary:type_name -> codeflux.v1.TaskArtifactSummary
+	200, // 160: codeflux.v1.GetTaskArtifactResponse.content:type_name -> codeflux.v1.RedactedText
+	58,  // 161: codeflux.v1.ReviewServiceRequestRepairRequest.request:type_name -> codeflux.v1.RequestRepairRequest
+	60,  // 162: codeflux.v1.ReviewServiceRequestRepairResponse.result:type_name -> codeflux.v1.RequestRepairResponse
+	61,  // 163: codeflux.v1.ReviewServiceRollbackTaskRequest.request:type_name -> codeflux.v1.RollbackTaskRequest
+	62,  // 164: codeflux.v1.ReviewServiceRollbackTaskResponse.result:type_name -> codeflux.v1.RollbackTaskResponse
+	214, // 165: codeflux.v1.GetDiffSummaryResponse.diff:type_name -> codeflux.v1.DiffSummaryView
+	195, // 166: codeflux.v1.GetValidationReportRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	215, // 167: codeflux.v1.GetValidationReportResponse.report:type_name -> codeflux.v1.ValidationReportView
+	195, // 168: codeflux.v1.GetEvidenceReportRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 169: codeflux.v1.ReviewValidationLinkView.validation_id:type_name -> codeflux.v1.StableIdentity
+	200, // 170: codeflux.v1.ReviewValidationLinkView.label:type_name -> codeflux.v1.RedactedText
+	200, // 171: codeflux.v1.ReviewValidationLinkView.summary:type_name -> codeflux.v1.RedactedText
+	212, // 172: codeflux.v1.ReviewDiffFileView.path:type_name -> codeflux.v1.SafePath
+	212, // 173: codeflux.v1.ReviewDiffFileView.previous_path:type_name -> codeflux.v1.SafePath
+	200, // 174: codeflux.v1.ReviewDiffFileView.line_counts_unknown_reason:type_name -> codeflux.v1.RedactedText
+	200, // 175: codeflux.v1.ReviewDiffFileView.scope_unknown_reason:type_name -> codeflux.v1.RedactedText
+	95,  // 176: codeflux.v1.ReviewDiffFileView.plan_steps:type_name -> codeflux.v1.ReviewPlanStepLinkView
+	195, // 177: codeflux.v1.ReviewDiffFileView.tool_event_ids:type_name -> codeflux.v1.StableIdentity
+	96,  // 178: codeflux.v1.ReviewDiffFileView.validations:type_name -> codeflux.v1.ReviewValidationLinkView
+	195, // 179: codeflux.v1.ReviewDiffView.task_id:type_name -> codeflux.v1.StableIdentity
+	200, // 180: codeflux.v1.ReviewDiffView.unified_diff:type_name -> codeflux.v1.RedactedText
+	97,  // 181: codeflux.v1.ReviewDiffView.files:type_name -> codeflux.v1.ReviewDiffFileView
+	98,  // 182: codeflux.v1.GetEvidenceReportResponse.diff:type_name -> codeflux.v1.ReviewDiffView
+	194, // 183: codeflux.v1.AcceptChangeRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 184: codeflux.v1.AcceptChangeRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	200, // 185: codeflux.v1.AcceptChangeRequest.commit_message:type_name -> codeflux.v1.RedactedText
+	200, // 186: codeflux.v1.AcceptChangeRequest.reason:type_name -> codeflux.v1.RedactedText
+	204, // 187: codeflux.v1.AcceptChangeResponse.task:type_name -> codeflux.v1.TaskView
+	200, // 188: codeflux.v1.AcceptChangeResponse.acceptance_summary:type_name -> codeflux.v1.RedactedText
+	194, // 189: codeflux.v1.RejectChangeRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 190: codeflux.v1.RejectChangeRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 191: codeflux.v1.RejectChangeRequest.checkpoint_id:type_name -> codeflux.v1.StableIdentity
+	204, // 192: codeflux.v1.RejectChangeResponse.task:type_name -> codeflux.v1.TaskView
+	194, // 193: codeflux.v1.OpenInEditorRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 194: codeflux.v1.OpenInEditorRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	212, // 195: codeflux.v1.OpenInEditorResponse.path:type_name -> codeflux.v1.SafePath
+	213, // 196: codeflux.v1.PipelineStageView.finished_at:type_name -> google.protobuf.Timestamp
+	216, // 197: codeflux.v1.PipelineStageView.elapsed:type_name -> google.protobuf.Duration
+	195, // 198: codeflux.v1.ListPipelineStagesRequest.task_id:type_name -> codeflux.v1.StableIdentity
+	106, // 199: codeflux.v1.ListPipelineStagesResponse.stages:type_name -> codeflux.v1.PipelineStageView
+	195, // 200: codeflux.v1.MemoryCurationAuthority.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 201: codeflux.v1.MemoryCurationAuthority.artifact_id:type_name -> codeflux.v1.StableIdentity
+	200, // 202: codeflux.v1.MemoryCurationAuthority.reason:type_name -> codeflux.v1.RedactedText
+	109, // 203: codeflux.v1.QuarantineMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
+	109, // 204: codeflux.v1.RetireMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
+	109, // 205: codeflux.v1.CorrectMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
+	125, // 206: codeflux.v1.CorrectMemoryArtifactRequest.corrected_fields:type_name -> codeflux.v1.MemoryArtifactField
+	195, // 207: codeflux.v1.PreviewMemoryArtifactDeletionRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 208: codeflux.v1.PreviewMemoryArtifactDeletionRequest.artifact_id:type_name -> codeflux.v1.StableIdentity
+	195, // 209: codeflux.v1.PreviewMemoryArtifactDeletionResponse.cascading_deletions:type_name -> codeflux.v1.StableIdentity
+	195, // 210: codeflux.v1.PreviewMemoryArtifactDeletionResponse.contextually_influenced:type_name -> codeflux.v1.StableIdentity
+	109, // 211: codeflux.v1.DeleteMemoryArtifactRequest.authority:type_name -> codeflux.v1.MemoryCurationAuthority
+	195, // 212: codeflux.v1.QuarantineMemoryArtifactResponse.revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 213: codeflux.v1.RetireMemoryArtifactResponse.revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 214: codeflux.v1.CorrectMemoryArtifactResponse.revision_id:type_name -> codeflux.v1.StableIdentity
+	195, // 215: codeflux.v1.DeleteMemoryArtifactResponse.deleted:type_name -> codeflux.v1.StableIdentity
+	195, // 216: codeflux.v1.ListMemoryArtifactsRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	197, // 217: codeflux.v1.ListMemoryArtifactsRequest.page:type_name -> codeflux.v1.PageRequest
+	195, // 218: codeflux.v1.MemoryArtifactSummary.artifact_id:type_name -> codeflux.v1.StableIdentity
+	195, // 219: codeflux.v1.MemoryArtifactSummary.revision_id:type_name -> codeflux.v1.StableIdentity
+	200, // 220: codeflux.v1.MemoryArtifactSummary.summary:type_name -> codeflux.v1.RedactedText
+	195, // 221: codeflux.v1.MemoryArtifactSummary.scope_repository_id:type_name -> codeflux.v1.StableIdentity
+	213, // 222: codeflux.v1.MemoryArtifactSummary.created_at:type_name -> google.protobuf.Timestamp
+	121, // 223: codeflux.v1.ListMemoryArtifactsResponse.artifacts:type_name -> codeflux.v1.MemoryArtifactSummary
+	199, // 224: codeflux.v1.ListMemoryArtifactsResponse.page:type_name -> codeflux.v1.PageInfo
+	195, // 225: codeflux.v1.GetMemoryArtifactRequest.project_id:type_name -> codeflux.v1.StableIdentity
+	195, // 226: codeflux.v1.GetMemoryArtifactRequest.artifact_id:type_name -> codeflux.v1.StableIdentity
+	195, // 227: codeflux.v1.MemoryArtifactLineageView.derived_from:type_name -> codeflux.v1.StableIdentity
+	195, // 228: codeflux.v1.MemoryArtifactLineageView.influenced_by:type_name -> codeflux.v1.StableIdentity
+	195, // 229: codeflux.v1.MemoryArtifactLineageView.origin_artifact_id:type_name -> codeflux.v1.StableIdentity
+	195, // 230: codeflux.v1.MemoryArtifactLineageView.supporting_episodes:type_name -> codeflux.v1.StableIdentity
+	200, // 231: codeflux.v1.MemoryArtifactField.value:type_name -> codeflux.v1.RedactedText
+	213, // 232: codeflux.v1.MemoryGateRejectionView.latest_at:type_name -> google.protobuf.Timestamp
+	200, // 233: codeflux.v1.MemoryGateRejectionView.latest_detail:type_name -> codeflux.v1.RedactedText
+	121, // 234: codeflux.v1.GetMemoryArtifactResponse.summary:type_name -> codeflux.v1.MemoryArtifactSummary
+	125, // 235: codeflux.v1.GetMemoryArtifactResponse.fields:type_name -> codeflux.v1.MemoryArtifactField
+	124, // 236: codeflux.v1.GetMemoryArtifactResponse.lineage:type_name -> codeflux.v1.MemoryArtifactLineageView
+	195, // 237: codeflux.v1.GetMemoryArtifactResponse.supersedes_revision_id:type_name -> codeflux.v1.StableIdentity
+	126, // 238: codeflux.v1.GetMemoryArtifactResponse.gate_rejections:type_name -> codeflux.v1.MemoryGateRejectionView
+	195, // 239: codeflux.v1.GetModelsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	217, // 240: codeflux.v1.GetModelsResponse.models:type_name -> codeflux.v1.ModelView
+	195, // 241: codeflux.v1.GetPolicyRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	218, // 242: codeflux.v1.GetPolicyResponse.policy:type_name -> codeflux.v1.PolicyView
+	194, // 243: codeflux.v1.SetPolicyRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 244: codeflux.v1.SetPolicyRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	218, // 245: codeflux.v1.SetPolicyRequest.policy:type_name -> codeflux.v1.PolicyView
+	218, // 246: codeflux.v1.SetPolicyResponse.policy:type_name -> codeflux.v1.PolicyView
+	194, // 247: codeflux.v1.SetBudgetDefaultsRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 248: codeflux.v1.SetBudgetDefaultsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	205, // 249: codeflux.v1.SetBudgetDefaultsRequest.default_hard_limit:type_name -> codeflux.v1.Money
+	205, // 250: codeflux.v1.SetBudgetDefaultsResponse.default_hard_limit:type_name -> codeflux.v1.Money
+	194, // 251: codeflux.v1.ConfigureProviderRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 252: codeflux.v1.ConfigureProviderRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	195, // 253: codeflux.v1.ConfigureProviderRequest.provider_id:type_name -> codeflux.v1.StableIdentity
+	219, // 254: codeflux.v1.ConfigureProviderResponse.provider:type_name -> codeflux.v1.ProviderView
+	195, // 255: codeflux.v1.TestProviderRequest.provider_id:type_name -> codeflux.v1.StableIdentity
+	200, // 256: codeflux.v1.TestProviderResponse.summary:type_name -> codeflux.v1.RedactedText
+	1,   // 257: codeflux.v1.FrontendTelemetryEvent.kind:type_name -> codeflux.v1.FrontendTelemetryKind
+	213, // 258: codeflux.v1.FrontendTelemetryEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	216, // 259: codeflux.v1.FrontendTelemetryEvent.duration:type_name -> google.protobuf.Duration
+	2,   // 260: codeflux.v1.FrontendTelemetryEvent.outcome:type_name -> codeflux.v1.FrontendTelemetryOutcome
+	3,   // 261: codeflux.v1.FrontendTelemetryEvent.component:type_name -> codeflux.v1.FrontendTelemetryComponent
+	4,   // 262: codeflux.v1.FrontendTelemetryEvent.graph_mode:type_name -> codeflux.v1.FrontendTelemetryGraphMode
+	5,   // 263: codeflux.v1.FrontendTelemetryEvent.failure_class:type_name -> codeflux.v1.FrontendTelemetryFailureClass
+	195, // 264: codeflux.v1.FrontendTelemetryEvent.task_id:type_name -> codeflux.v1.StableIdentity
+	195, // 265: codeflux.v1.FrontendTelemetryEvent.thread_id:type_name -> codeflux.v1.StableIdentity
+	195, // 266: codeflux.v1.FrontendTelemetryEvent.session_id:type_name -> codeflux.v1.StableIdentity
+	194, // 267: codeflux.v1.RecordFrontendTelemetryRequest.control:type_name -> codeflux.v1.MutationControl
+	140, // 268: codeflux.v1.RecordFrontendTelemetryRequest.event:type_name -> codeflux.v1.FrontendTelemetryEvent
+	140, // 269: codeflux.v1.RecordFrontendTelemetryResponse.event:type_name -> codeflux.v1.FrontendTelemetryEvent
+	197, // 270: codeflux.v1.ListFrontendTelemetryRequest.page:type_name -> codeflux.v1.PageRequest
+	1,   // 271: codeflux.v1.ListFrontendTelemetryRequest.kinds:type_name -> codeflux.v1.FrontendTelemetryKind
+	213, // 272: codeflux.v1.ListFrontendTelemetryRequest.since:type_name -> google.protobuf.Timestamp
+	213, // 273: codeflux.v1.ListFrontendTelemetryRequest.until:type_name -> google.protobuf.Timestamp
+	140, // 274: codeflux.v1.ListFrontendTelemetryResponse.events:type_name -> codeflux.v1.FrontendTelemetryEvent
+	199, // 275: codeflux.v1.ListFrontendTelemetryResponse.page:type_name -> codeflux.v1.PageInfo
+	194, // 276: codeflux.v1.DeleteFrontendTelemetryRequest.control:type_name -> codeflux.v1.MutationControl
+	6,   // 277: codeflux.v1.DeleteFrontendTelemetryRequest.scope:type_name -> codeflux.v1.FrontendTelemetryDeleteScope
+	213, // 278: codeflux.v1.DeleteFrontendTelemetryRequest.before:type_name -> google.protobuf.Timestamp
+	7,   // 279: codeflux.v1.DeleteFrontendTelemetryRequest.confirmation:type_name -> codeflux.v1.FrontendTelemetryDeleteConfirmation
+	205, // 280: codeflux.v1.SpendCost.amount:type_name -> codeflux.v1.Money
+	147, // 281: codeflux.v1.SpendSliceView.known_cost:type_name -> codeflux.v1.SpendCost
+	148, // 282: codeflux.v1.PhaseSpendView.spend:type_name -> codeflux.v1.SpendSliceView
+	148, // 283: codeflux.v1.StageSpendView.spend:type_name -> codeflux.v1.SpendSliceView
+	148, // 284: codeflux.v1.ModelSpendView.spend:type_name -> codeflux.v1.SpendSliceView
+	195, // 285: codeflux.v1.GetSpendSummaryRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	213, // 286: codeflux.v1.GetSpendSummaryRequest.since:type_name -> google.protobuf.Timestamp
+	213, // 287: codeflux.v1.GetSpendSummaryRequest.until:type_name -> google.protobuf.Timestamp
+	148, // 288: codeflux.v1.GetSpendSummaryResponse.total:type_name -> codeflux.v1.SpendSliceView
+	149, // 289: codeflux.v1.GetSpendSummaryResponse.by_phase:type_name -> codeflux.v1.PhaseSpendView
+	150, // 290: codeflux.v1.GetSpendSummaryResponse.by_stage:type_name -> codeflux.v1.StageSpendView
+	151, // 291: codeflux.v1.GetSpendSummaryResponse.by_model:type_name -> codeflux.v1.ModelSpendView
+	148, // 292: codeflux.v1.GetSpendSummaryResponse.unattributed:type_name -> codeflux.v1.SpendSliceView
+	195, // 293: codeflux.v1.GetSessionSnapshotRequest.session_id:type_name -> codeflux.v1.StableIdentity
+	156, // 294: codeflux.v1.GetSessionSnapshotResponse.snapshot:type_name -> codeflux.v1.SessionProjectionSnapshot
+	195, // 295: codeflux.v1.SessionProjectionSnapshot.session_id:type_name -> codeflux.v1.StableIdentity
+	195, // 296: codeflux.v1.SessionProjectionSnapshot.thread_id:type_name -> codeflux.v1.StableIdentity
+	195, // 297: codeflux.v1.SessionProjectionSnapshot.task_id:type_name -> codeflux.v1.StableIdentity
+	213, // 298: codeflux.v1.SessionProjectionSnapshot.observed_at:type_name -> google.protobuf.Timestamp
+	220, // 299: codeflux.v1.SessionProjectionSnapshot.plan:type_name -> codeflux.v1.PlanEvent
+	221, // 300: codeflux.v1.SessionProjectionSnapshot.pending_approval:type_name -> codeflux.v1.ApprovalEvent
+	222, // 301: codeflux.v1.SessionProjectionSnapshot.budget:type_name -> codeflux.v1.BudgetEvent
+	223, // 302: codeflux.v1.SessionProjectionSnapshot.validation:type_name -> codeflux.v1.ValidationEvent
+	224, // 303: codeflux.v1.SessionProjectionSnapshot.checkpoint:type_name -> codeflux.v1.CheckpointEvent
+	213, // 304: codeflux.v1.SessionProjectionSnapshot.checkpoint_created_at:type_name -> google.protobuf.Timestamp
+	225, // 305: codeflux.v1.SessionProjectionSnapshot.recovery:type_name -> codeflux.v1.RecoveryRequiredEvent
+	226, // 306: codeflux.v1.SessionProjectionSnapshot.change_acceptance:type_name -> codeflux.v1.ChangeAcceptanceEvent
+	227, // 307: codeflux.v1.SessionProjectionSnapshot.tool:type_name -> codeflux.v1.ToolEvent
+	157, // 308: codeflux.v1.SessionProjectionSnapshot.review_bindings:type_name -> codeflux.v1.SessionRevisionBindings
+	195, // 309: codeflux.v1.SubscribeSessionRequest.session_id:type_name -> codeflux.v1.StableIdentity
+	228, // 310: codeflux.v1.SubscribeSessionResponse.event:type_name -> codeflux.v1.SessionEvent
+	160, // 311: codeflux.v1.SubscribeSessionResponse.replay_boundary:type_name -> codeflux.v1.SessionReplayBoundary
+	195, // 312: codeflux.v1.InspectRegisteredAtomRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	167, // 313: codeflux.v1.InspectRegisteredAtomResponse.atom:type_name -> codeflux.v1.RegisteredAtomView
+	165, // 314: codeflux.v1.InspectRegisteredAtomResponse.fields:type_name -> codeflux.v1.AtomDocumentationFieldView
+	166, // 315: codeflux.v1.InspectRegisteredAtomResponse.documentation:type_name -> codeflux.v1.AtomDocumentationProvenance
+	163, // 316: codeflux.v1.InspectRegisteredAtomResponse.implementation:type_name -> codeflux.v1.AtomImplementationView
+	164, // 317: codeflux.v1.InspectRegisteredAtomResponse.semantic_contract:type_name -> codeflux.v1.AtomSemanticContractView
+	200, // 318: codeflux.v1.AtomImplementationView.source:type_name -> codeflux.v1.RedactedText
+	200, // 319: codeflux.v1.AtomSemanticContractView.facts_json:type_name -> codeflux.v1.RedactedText
+	200, // 320: codeflux.v1.AtomSemanticContractView.derived_properties_json:type_name -> codeflux.v1.RedactedText
+	213, // 321: codeflux.v1.AtomDocumentationProvenance.created_at:type_name -> google.protobuf.Timestamp
+	195, // 322: codeflux.v1.ListRegisteredAtomsRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	197, // 323: codeflux.v1.ListRegisteredAtomsRequest.page:type_name -> codeflux.v1.PageRequest
+	167, // 324: codeflux.v1.ListRegisteredAtomsResponse.atoms:type_name -> codeflux.v1.RegisteredAtomView
+	199, // 325: codeflux.v1.ListRegisteredAtomsResponse.page:type_name -> codeflux.v1.PageInfo
+	195, // 326: codeflux.v1.ListCodeFilesRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	197, // 327: codeflux.v1.ListCodeFilesRequest.page:type_name -> codeflux.v1.PageRequest
+	175, // 328: codeflux.v1.ListCodeFilesResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
+	170, // 329: codeflux.v1.ListCodeFilesResponse.files:type_name -> codeflux.v1.CodeFileView
+	199, // 330: codeflux.v1.ListCodeFilesResponse.page:type_name -> codeflux.v1.PageInfo
+	195, // 331: codeflux.v1.ReadCodeFileRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	175, // 332: codeflux.v1.ReadCodeFileResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
+	170, // 333: codeflux.v1.ReadCodeFileResponse.file:type_name -> codeflux.v1.CodeFileView
+	200, // 334: codeflux.v1.ReadCodeFileResponse.text:type_name -> codeflux.v1.RedactedText
+	177, // 335: codeflux.v1.ReadCodeFileResponse.declarations:type_name -> codeflux.v1.CodeSymbolView
+	200, // 336: codeflux.v1.CodeCollectionRevisionView.warnings:type_name -> codeflux.v1.RedactedText
+	200, // 337: codeflux.v1.CodeSymbolView.matched_promise:type_name -> codeflux.v1.RedactedText
+	200, // 338: codeflux.v1.CodeAtomFieldView.text:type_name -> codeflux.v1.RedactedText
+	200, // 339: codeflux.v1.CodeAtomFieldView.items:type_name -> codeflux.v1.RedactedText
+	195, // 340: codeflux.v1.ListCodePackagesRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	197, // 341: codeflux.v1.ListCodePackagesRequest.page:type_name -> codeflux.v1.PageRequest
+	175, // 342: codeflux.v1.ListCodePackagesResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
+	176, // 343: codeflux.v1.ListCodePackagesResponse.packages:type_name -> codeflux.v1.CodePackageView
+	199, // 344: codeflux.v1.ListCodePackagesResponse.page:type_name -> codeflux.v1.PageInfo
+	195, // 345: codeflux.v1.ListCodeSymbolsRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	197, // 346: codeflux.v1.ListCodeSymbolsRequest.page:type_name -> codeflux.v1.PageRequest
+	175, // 347: codeflux.v1.ListCodeSymbolsResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
+	177, // 348: codeflux.v1.ListCodeSymbolsResponse.symbols:type_name -> codeflux.v1.CodeSymbolView
+	199, // 349: codeflux.v1.ListCodeSymbolsResponse.page:type_name -> codeflux.v1.PageInfo
+	195, // 350: codeflux.v1.InspectCodeSymbolRequest.repository_id:type_name -> codeflux.v1.StableIdentity
+	175, // 351: codeflux.v1.InspectCodeSymbolResponse.revision:type_name -> codeflux.v1.CodeCollectionRevisionView
+	177, // 352: codeflux.v1.InspectCodeSymbolResponse.symbol:type_name -> codeflux.v1.CodeSymbolView
+	200, // 353: codeflux.v1.InspectCodeSymbolResponse.signature:type_name -> codeflux.v1.RedactedText
+	200, // 354: codeflux.v1.InspectCodeSymbolResponse.documentation:type_name -> codeflux.v1.RedactedText
+	179, // 355: codeflux.v1.InspectCodeSymbolResponse.atom_fields:type_name -> codeflux.v1.CodeAtomFieldView
+	178, // 356: codeflux.v1.InspectCodeSymbolResponse.callers:type_name -> codeflux.v1.CodeSymbolReferenceView
+	178, // 357: codeflux.v1.InspectCodeSymbolResponse.callees:type_name -> codeflux.v1.CodeSymbolReferenceView
+	200, // 358: codeflux.v1.InspectCodeSymbolResponse.source:type_name -> codeflux.v1.RedactedText
+	178, // 359: codeflux.v1.InspectCodeSymbolResponse.tests:type_name -> codeflux.v1.CodeSymbolReferenceView
+	200, // 360: codeflux.v1.InspectCodeSymbolResponse.naming_finding:type_name -> codeflux.v1.RedactedText
+	186, // 361: codeflux.v1.InspectCodeSymbolResponse.structure:type_name -> codeflux.v1.CodeSymbolStructureView
+	200, // 362: codeflux.v1.FlowSettingView.help:type_name -> codeflux.v1.RedactedText
+	188, // 363: codeflux.v1.FlowSettingView.pair_values:type_name -> codeflux.v1.FlowSettingPair
+	195, // 364: codeflux.v1.GetFlowSettingsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	187, // 365: codeflux.v1.GetFlowSettingsResponse.settings:type_name -> codeflux.v1.FlowSettingView
+	188, // 366: codeflux.v1.FlowSettingChange.pair_values:type_name -> codeflux.v1.FlowSettingPair
+	194, // 367: codeflux.v1.SetFlowSettingsRequest.control:type_name -> codeflux.v1.MutationControl
+	195, // 368: codeflux.v1.SetFlowSettingsRequest.workspace_id:type_name -> codeflux.v1.StableIdentity
+	191, // 369: codeflux.v1.SetFlowSettingsRequest.changes:type_name -> codeflux.v1.FlowSettingChange
+	187, // 370: codeflux.v1.SetFlowSettingsResponse.settings:type_name -> codeflux.v1.FlowSettingView
+	8,   // 371: codeflux.v1.WorkspaceService.OpenWorkspace:input_type -> codeflux.v1.OpenWorkspaceRequest
+	10,  // 372: codeflux.v1.WorkspaceService.GetWorkspaceState:input_type -> codeflux.v1.GetWorkspaceStateRequest
+	12,  // 373: codeflux.v1.WorkspaceService.ListRepositories:input_type -> codeflux.v1.ListRepositoriesRequest
+	14,  // 374: codeflux.v1.WorkspaceService.InspectRepository:input_type -> codeflux.v1.InspectRepositoryRequest
+	16,  // 375: codeflux.v1.ProjectService.ListProjects:input_type -> codeflux.v1.ListProjectsRequest
+	18,  // 376: codeflux.v1.ProjectService.GetProject:input_type -> codeflux.v1.GetProjectRequest
+	20,  // 377: codeflux.v1.ProjectService.SetProjectDescription:input_type -> codeflux.v1.SetProjectDescriptionRequest
+	22,  // 378: codeflux.v1.FrontendRouteService.ResolveRouteScope:input_type -> codeflux.v1.ResolveRouteScopeRequest
+	24,  // 379: codeflux.v1.ThreadService.CreateThread:input_type -> codeflux.v1.CreateThreadRequest
+	26,  // 380: codeflux.v1.ThreadService.ListThreads:input_type -> codeflux.v1.ListThreadsRequest
+	28,  // 381: codeflux.v1.ThreadService.GetThreadPage:input_type -> codeflux.v1.GetThreadPageRequest
+	30,  // 382: codeflux.v1.ThreadService.SendMessage:input_type -> codeflux.v1.SendMessageRequest
+	32,  // 383: codeflux.v1.ThreadService.RenameThread:input_type -> codeflux.v1.RenameThreadRequest
+	34,  // 384: codeflux.v1.ThreadService.ArchiveThread:input_type -> codeflux.v1.ArchiveThreadRequest
+	36,  // 385: codeflux.v1.TaskService.CreateTask:input_type -> codeflux.v1.CreateTaskRequest
+	38,  // 386: codeflux.v1.TaskService.GetTask:input_type -> codeflux.v1.GetTaskRequest
+	40,  // 387: codeflux.v1.TaskService.BuildPlan:input_type -> codeflux.v1.BuildPlanRequest
+	42,  // 388: codeflux.v1.TaskService.RevisePlan:input_type -> codeflux.v1.RevisePlanRequest
+	44,  // 389: codeflux.v1.TaskService.ApprovePlan:input_type -> codeflux.v1.ApprovePlanRequest
+	46,  // 390: codeflux.v1.TaskService.StartTask:input_type -> codeflux.v1.StartTaskRequest
+	48,  // 391: codeflux.v1.TaskService.PauseTask:input_type -> codeflux.v1.PauseTaskRequest
+	50,  // 392: codeflux.v1.TaskService.ResumeTask:input_type -> codeflux.v1.ResumeTaskRequest
+	52,  // 393: codeflux.v1.TaskService.CancelTask:input_type -> codeflux.v1.CancelTaskRequest
+	54,  // 394: codeflux.v1.TaskService.ApproveAction:input_type -> codeflux.v1.ApproveActionRequest
+	56,  // 395: codeflux.v1.TaskService.SetBudget:input_type -> codeflux.v1.SetBudgetRequest
+	58,  // 396: codeflux.v1.TaskService.RequestRepair:input_type -> codeflux.v1.RequestRepairRequest
+	61,  // 397: codeflux.v1.TaskService.RollbackTask:input_type -> codeflux.v1.RollbackTaskRequest
+	63,  // 398: codeflux.v1.TaskService.PreserveRecoveryPatch:input_type -> codeflux.v1.PreserveRecoveryPatchRequest
+	65,  // 399: codeflux.v1.TaskService.ReconcileRecovery:input_type -> codeflux.v1.ReconcileRecoveryRequest
+	67,  // 400: codeflux.v1.TaskService.SafeResumeRecovery:input_type -> codeflux.v1.SafeResumeRecoveryRequest
+	69,  // 401: codeflux.v1.GraphService.GetGraphSlice:input_type -> codeflux.v1.GetGraphSliceRequest
+	71,  // 402: codeflux.v1.GraphService.ExpandGraph:input_type -> codeflux.v1.ExpandGraphRequest
+	73,  // 403: codeflux.v1.GraphService.GetNode:input_type -> codeflux.v1.GetNodeRequest
+	75,  // 404: codeflux.v1.GraphService.SearchGraph:input_type -> codeflux.v1.SearchGraphRequest
+	77,  // 405: codeflux.v1.GraphService.ExplainNode:input_type -> codeflux.v1.ExplainNodeRequest
+	79,  // 406: codeflux.v1.GraphService.CompareGraphRevisions:input_type -> codeflux.v1.CompareGraphRevisionsRequest
+	81,  // 407: codeflux.v1.ReviewService.GetDiffSummary:input_type -> codeflux.v1.GetDiffSummaryRequest
+	92,  // 408: codeflux.v1.ReviewService.GetValidationReport:input_type -> codeflux.v1.GetValidationReportRequest
+	94,  // 409: codeflux.v1.ReviewService.GetEvidenceReport:input_type -> codeflux.v1.GetEvidenceReportRequest
+	83,  // 410: codeflux.v1.ReviewService.ListTaskArtifacts:input_type -> codeflux.v1.ListTaskArtifactsRequest
+	85,  // 411: codeflux.v1.ReviewService.GetTaskArtifact:input_type -> codeflux.v1.GetTaskArtifactRequest
+	100, // 412: codeflux.v1.ReviewService.AcceptChange:input_type -> codeflux.v1.AcceptChangeRequest
+	87,  // 413: codeflux.v1.ReviewService.RequestRepair:input_type -> codeflux.v1.ReviewServiceRequestRepairRequest
+	102, // 414: codeflux.v1.ReviewService.RejectChange:input_type -> codeflux.v1.RejectChangeRequest
+	89,  // 415: codeflux.v1.ReviewService.RollbackTask:input_type -> codeflux.v1.ReviewServiceRollbackTaskRequest
+	104, // 416: codeflux.v1.ReviewService.OpenInEditor:input_type -> codeflux.v1.OpenInEditorRequest
+	107, // 417: codeflux.v1.PipelineStageService.ListPipelineStages:input_type -> codeflux.v1.ListPipelineStagesRequest
+	120, // 418: codeflux.v1.MemoryService.ListMemoryArtifacts:input_type -> codeflux.v1.ListMemoryArtifactsRequest
+	123, // 419: codeflux.v1.MemoryService.GetMemoryArtifact:input_type -> codeflux.v1.GetMemoryArtifactRequest
+	110, // 420: codeflux.v1.MemoryService.QuarantineMemoryArtifact:input_type -> codeflux.v1.QuarantineMemoryArtifactRequest
+	111, // 421: codeflux.v1.MemoryService.RetireMemoryArtifact:input_type -> codeflux.v1.RetireMemoryArtifactRequest
+	112, // 422: codeflux.v1.MemoryService.CorrectMemoryArtifact:input_type -> codeflux.v1.CorrectMemoryArtifactRequest
+	113, // 423: codeflux.v1.MemoryService.PreviewMemoryArtifactDeletion:input_type -> codeflux.v1.PreviewMemoryArtifactDeletionRequest
+	115, // 424: codeflux.v1.MemoryService.DeleteMemoryArtifact:input_type -> codeflux.v1.DeleteMemoryArtifactRequest
+	128, // 425: codeflux.v1.SettingsService.GetModels:input_type -> codeflux.v1.GetModelsRequest
+	130, // 426: codeflux.v1.SettingsService.GetPolicy:input_type -> codeflux.v1.GetPolicyRequest
+	132, // 427: codeflux.v1.SettingsService.SetPolicy:input_type -> codeflux.v1.SetPolicyRequest
+	134, // 428: codeflux.v1.SettingsService.SetBudgetDefaults:input_type -> codeflux.v1.SetBudgetDefaultsRequest
+	136, // 429: codeflux.v1.SettingsService.ConfigureProvider:input_type -> codeflux.v1.ConfigureProviderRequest
+	138, // 430: codeflux.v1.SettingsService.TestProvider:input_type -> codeflux.v1.TestProviderRequest
+	189, // 431: codeflux.v1.SettingsService.GetFlowSettings:input_type -> codeflux.v1.GetFlowSettingsRequest
+	192, // 432: codeflux.v1.SettingsService.SetFlowSettings:input_type -> codeflux.v1.SetFlowSettingsRequest
+	141, // 433: codeflux.v1.SettingsService.RecordFrontendTelemetry:input_type -> codeflux.v1.RecordFrontendTelemetryRequest
+	143, // 434: codeflux.v1.SettingsService.ListFrontendTelemetry:input_type -> codeflux.v1.ListFrontendTelemetryRequest
+	145, // 435: codeflux.v1.SettingsService.DeleteFrontendTelemetry:input_type -> codeflux.v1.DeleteFrontendTelemetryRequest
+	152, // 436: codeflux.v1.SettingsService.GetSpendSummary:input_type -> codeflux.v1.GetSpendSummaryRequest
+	154, // 437: codeflux.v1.SessionService.GetSessionSnapshot:input_type -> codeflux.v1.GetSessionSnapshotRequest
+	158, // 438: codeflux.v1.SessionService.SubscribeSession:input_type -> codeflux.v1.SubscribeSessionRequest
+	180, // 439: codeflux.v1.CodeCollectionService.ListCodePackages:input_type -> codeflux.v1.ListCodePackagesRequest
+	182, // 440: codeflux.v1.CodeCollectionService.ListCodeSymbols:input_type -> codeflux.v1.ListCodeSymbolsRequest
+	184, // 441: codeflux.v1.CodeCollectionService.InspectCodeSymbol:input_type -> codeflux.v1.InspectCodeSymbolRequest
+	171, // 442: codeflux.v1.CodeCollectionService.ListCodeFiles:input_type -> codeflux.v1.ListCodeFilesRequest
+	173, // 443: codeflux.v1.CodeCollectionService.ReadCodeFile:input_type -> codeflux.v1.ReadCodeFileRequest
+	168, // 444: codeflux.v1.CodeCollectionService.ListRegisteredAtoms:input_type -> codeflux.v1.ListRegisteredAtomsRequest
+	161, // 445: codeflux.v1.CodeCollectionService.InspectRegisteredAtom:input_type -> codeflux.v1.InspectRegisteredAtomRequest
+	9,   // 446: codeflux.v1.WorkspaceService.OpenWorkspace:output_type -> codeflux.v1.OpenWorkspaceResponse
+	11,  // 447: codeflux.v1.WorkspaceService.GetWorkspaceState:output_type -> codeflux.v1.GetWorkspaceStateResponse
+	13,  // 448: codeflux.v1.WorkspaceService.ListRepositories:output_type -> codeflux.v1.ListRepositoriesResponse
+	15,  // 449: codeflux.v1.WorkspaceService.InspectRepository:output_type -> codeflux.v1.InspectRepositoryResponse
+	17,  // 450: codeflux.v1.ProjectService.ListProjects:output_type -> codeflux.v1.ListProjectsResponse
+	19,  // 451: codeflux.v1.ProjectService.GetProject:output_type -> codeflux.v1.GetProjectResponse
+	21,  // 452: codeflux.v1.ProjectService.SetProjectDescription:output_type -> codeflux.v1.SetProjectDescriptionResponse
+	23,  // 453: codeflux.v1.FrontendRouteService.ResolveRouteScope:output_type -> codeflux.v1.ResolveRouteScopeResponse
+	25,  // 454: codeflux.v1.ThreadService.CreateThread:output_type -> codeflux.v1.CreateThreadResponse
+	27,  // 455: codeflux.v1.ThreadService.ListThreads:output_type -> codeflux.v1.ListThreadsResponse
+	29,  // 456: codeflux.v1.ThreadService.GetThreadPage:output_type -> codeflux.v1.GetThreadPageResponse
+	31,  // 457: codeflux.v1.ThreadService.SendMessage:output_type -> codeflux.v1.SendMessageResponse
+	33,  // 458: codeflux.v1.ThreadService.RenameThread:output_type -> codeflux.v1.RenameThreadResponse
+	35,  // 459: codeflux.v1.ThreadService.ArchiveThread:output_type -> codeflux.v1.ArchiveThreadResponse
+	37,  // 460: codeflux.v1.TaskService.CreateTask:output_type -> codeflux.v1.CreateTaskResponse
+	39,  // 461: codeflux.v1.TaskService.GetTask:output_type -> codeflux.v1.GetTaskResponse
+	41,  // 462: codeflux.v1.TaskService.BuildPlan:output_type -> codeflux.v1.BuildPlanResponse
+	43,  // 463: codeflux.v1.TaskService.RevisePlan:output_type -> codeflux.v1.RevisePlanResponse
+	45,  // 464: codeflux.v1.TaskService.ApprovePlan:output_type -> codeflux.v1.ApprovePlanResponse
+	47,  // 465: codeflux.v1.TaskService.StartTask:output_type -> codeflux.v1.StartTaskResponse
+	49,  // 466: codeflux.v1.TaskService.PauseTask:output_type -> codeflux.v1.PauseTaskResponse
+	51,  // 467: codeflux.v1.TaskService.ResumeTask:output_type -> codeflux.v1.ResumeTaskResponse
+	53,  // 468: codeflux.v1.TaskService.CancelTask:output_type -> codeflux.v1.CancelTaskResponse
+	55,  // 469: codeflux.v1.TaskService.ApproveAction:output_type -> codeflux.v1.ApproveActionResponse
+	57,  // 470: codeflux.v1.TaskService.SetBudget:output_type -> codeflux.v1.SetBudgetResponse
+	60,  // 471: codeflux.v1.TaskService.RequestRepair:output_type -> codeflux.v1.RequestRepairResponse
+	62,  // 472: codeflux.v1.TaskService.RollbackTask:output_type -> codeflux.v1.RollbackTaskResponse
+	64,  // 473: codeflux.v1.TaskService.PreserveRecoveryPatch:output_type -> codeflux.v1.PreserveRecoveryPatchResponse
+	66,  // 474: codeflux.v1.TaskService.ReconcileRecovery:output_type -> codeflux.v1.ReconcileRecoveryResponse
+	68,  // 475: codeflux.v1.TaskService.SafeResumeRecovery:output_type -> codeflux.v1.SafeResumeRecoveryResponse
+	70,  // 476: codeflux.v1.GraphService.GetGraphSlice:output_type -> codeflux.v1.GetGraphSliceResponse
+	72,  // 477: codeflux.v1.GraphService.ExpandGraph:output_type -> codeflux.v1.ExpandGraphResponse
+	74,  // 478: codeflux.v1.GraphService.GetNode:output_type -> codeflux.v1.GetNodeResponse
+	76,  // 479: codeflux.v1.GraphService.SearchGraph:output_type -> codeflux.v1.SearchGraphResponse
+	78,  // 480: codeflux.v1.GraphService.ExplainNode:output_type -> codeflux.v1.ExplainNodeResponse
+	80,  // 481: codeflux.v1.GraphService.CompareGraphRevisions:output_type -> codeflux.v1.CompareGraphRevisionsResponse
+	91,  // 482: codeflux.v1.ReviewService.GetDiffSummary:output_type -> codeflux.v1.GetDiffSummaryResponse
+	93,  // 483: codeflux.v1.ReviewService.GetValidationReport:output_type -> codeflux.v1.GetValidationReportResponse
+	99,  // 484: codeflux.v1.ReviewService.GetEvidenceReport:output_type -> codeflux.v1.GetEvidenceReportResponse
+	84,  // 485: codeflux.v1.ReviewService.ListTaskArtifacts:output_type -> codeflux.v1.ListTaskArtifactsResponse
+	86,  // 486: codeflux.v1.ReviewService.GetTaskArtifact:output_type -> codeflux.v1.GetTaskArtifactResponse
+	101, // 487: codeflux.v1.ReviewService.AcceptChange:output_type -> codeflux.v1.AcceptChangeResponse
+	88,  // 488: codeflux.v1.ReviewService.RequestRepair:output_type -> codeflux.v1.ReviewServiceRequestRepairResponse
+	103, // 489: codeflux.v1.ReviewService.RejectChange:output_type -> codeflux.v1.RejectChangeResponse
+	90,  // 490: codeflux.v1.ReviewService.RollbackTask:output_type -> codeflux.v1.ReviewServiceRollbackTaskResponse
+	105, // 491: codeflux.v1.ReviewService.OpenInEditor:output_type -> codeflux.v1.OpenInEditorResponse
+	108, // 492: codeflux.v1.PipelineStageService.ListPipelineStages:output_type -> codeflux.v1.ListPipelineStagesResponse
+	122, // 493: codeflux.v1.MemoryService.ListMemoryArtifacts:output_type -> codeflux.v1.ListMemoryArtifactsResponse
+	127, // 494: codeflux.v1.MemoryService.GetMemoryArtifact:output_type -> codeflux.v1.GetMemoryArtifactResponse
+	116, // 495: codeflux.v1.MemoryService.QuarantineMemoryArtifact:output_type -> codeflux.v1.QuarantineMemoryArtifactResponse
+	117, // 496: codeflux.v1.MemoryService.RetireMemoryArtifact:output_type -> codeflux.v1.RetireMemoryArtifactResponse
+	118, // 497: codeflux.v1.MemoryService.CorrectMemoryArtifact:output_type -> codeflux.v1.CorrectMemoryArtifactResponse
+	114, // 498: codeflux.v1.MemoryService.PreviewMemoryArtifactDeletion:output_type -> codeflux.v1.PreviewMemoryArtifactDeletionResponse
+	119, // 499: codeflux.v1.MemoryService.DeleteMemoryArtifact:output_type -> codeflux.v1.DeleteMemoryArtifactResponse
+	129, // 500: codeflux.v1.SettingsService.GetModels:output_type -> codeflux.v1.GetModelsResponse
+	131, // 501: codeflux.v1.SettingsService.GetPolicy:output_type -> codeflux.v1.GetPolicyResponse
+	133, // 502: codeflux.v1.SettingsService.SetPolicy:output_type -> codeflux.v1.SetPolicyResponse
+	135, // 503: codeflux.v1.SettingsService.SetBudgetDefaults:output_type -> codeflux.v1.SetBudgetDefaultsResponse
+	137, // 504: codeflux.v1.SettingsService.ConfigureProvider:output_type -> codeflux.v1.ConfigureProviderResponse
+	139, // 505: codeflux.v1.SettingsService.TestProvider:output_type -> codeflux.v1.TestProviderResponse
+	190, // 506: codeflux.v1.SettingsService.GetFlowSettings:output_type -> codeflux.v1.GetFlowSettingsResponse
+	193, // 507: codeflux.v1.SettingsService.SetFlowSettings:output_type -> codeflux.v1.SetFlowSettingsResponse
+	142, // 508: codeflux.v1.SettingsService.RecordFrontendTelemetry:output_type -> codeflux.v1.RecordFrontendTelemetryResponse
+	144, // 509: codeflux.v1.SettingsService.ListFrontendTelemetry:output_type -> codeflux.v1.ListFrontendTelemetryResponse
+	146, // 510: codeflux.v1.SettingsService.DeleteFrontendTelemetry:output_type -> codeflux.v1.DeleteFrontendTelemetryResponse
+	153, // 511: codeflux.v1.SettingsService.GetSpendSummary:output_type -> codeflux.v1.GetSpendSummaryResponse
+	155, // 512: codeflux.v1.SessionService.GetSessionSnapshot:output_type -> codeflux.v1.GetSessionSnapshotResponse
+	159, // 513: codeflux.v1.SessionService.SubscribeSession:output_type -> codeflux.v1.SubscribeSessionResponse
+	181, // 514: codeflux.v1.CodeCollectionService.ListCodePackages:output_type -> codeflux.v1.ListCodePackagesResponse
+	183, // 515: codeflux.v1.CodeCollectionService.ListCodeSymbols:output_type -> codeflux.v1.ListCodeSymbolsResponse
+	185, // 516: codeflux.v1.CodeCollectionService.InspectCodeSymbol:output_type -> codeflux.v1.InspectCodeSymbolResponse
+	172, // 517: codeflux.v1.CodeCollectionService.ListCodeFiles:output_type -> codeflux.v1.ListCodeFilesResponse
+	174, // 518: codeflux.v1.CodeCollectionService.ReadCodeFile:output_type -> codeflux.v1.ReadCodeFileResponse
+	169, // 519: codeflux.v1.CodeCollectionService.ListRegisteredAtoms:output_type -> codeflux.v1.ListRegisteredAtomsResponse
+	162, // 520: codeflux.v1.CodeCollectionService.InspectRegisteredAtom:output_type -> codeflux.v1.InspectRegisteredAtomResponse
+	446, // [446:521] is the sub-list for method output_type
+	371, // [371:446] is the sub-list for method input_type
+	371, // [371:371] is the sub-list for extension type_name
+	371, // [371:371] is the sub-list for extension extendee
+	0,   // [0:371] is the sub-list for field type_name
 }
 
 func init() { file_codeflux_v1_product_api_proto_init() }
@@ -15213,6 +15264,7 @@ func file_codeflux_v1_product_api_proto_init() {
 	file_codeflux_v1_resources_proto_init()
 	file_codeflux_v1_session_proto_init()
 	file_codeflux_v1_product_api_proto_msgTypes[12].OneofWrappers = []any{}
+	file_codeflux_v1_product_api_proto_msgTypes[28].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
