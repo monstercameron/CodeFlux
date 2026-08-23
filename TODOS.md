@@ -724,11 +724,22 @@ New and distinct:
   RelatedIDs and output-binding to empty at BOTH semantics apply sites
   (fresh + repair); the validator's rejection now prints the expected
   list for the remaining paths.
-- [ ] `PIPE-151bq P2` Pre-existing reds found while proving the above at
-  pristine HEAD: TestLAD054_PreparedRecallUsesThePreAttemptSnapshot
-  (binding returns empty) and TestPIPE055_BuildRunRegretSkipSummary
-  ReadsRealStorage (its own stage seeding hits FK 787) — join TestPIPE001
-  (151be) on the red list; diagnose separately.
+- [ ] `PIPE-151bq P2` Pre-existing reds found while proving changes at
+  pristine HEAD, all failing with clean trees: TestLAD054_PreparedRecall
+  UsesThePreAttemptSnapshot (binding returns empty); TestPIPE055_Build
+  RunRegretSkipSummaryReadsRealStorage (own stage seeding hits FK 787);
+  TestLAD058PathCoverageStartsSemanticAndClimbsOnExactRepeats (routing
+  starts on luna, wants terra); TestRPCContractCatalogMatchesProduct
+  Descriptor (70 vs 75 RPCs); TestPIPE147v (environmental — scans
+  retained reports); TestPIPE001 hang (151be). Diagnose separately.
+- [x] `PIPE-151bs P0` The raw-oracle acceptance grounds in its surface's
+  outputs. Runs 4 and 6 both died wedged between a hostile review
+  demanding direct output sources on the acceptance oracle and the
+  validator forcing the oracle's sources to equal the acceptance
+  source's RelatedIDs — which were EMPTY for a 151bd raw-oracle vector,
+  since the catalog derived them only from typed OutputBindings. The
+  catalog now relates a raw stdout oracle to all of its surface's
+  declared stdout outputs, which is the raw oracle's own meaning.
 - [x] `PIPE-151br P1` Atomic-repair rejections name the valid inventory.
   Run 5 of rung 157 paid TEN provider turns inventing repair-target ids
   ("unresolved-grace-transport"/"-value", alternating so the identical-

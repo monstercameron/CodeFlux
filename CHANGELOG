@@ -50,8 +50,29 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-007
+Change-ID: CL-20260823-008
 Commit: pending
+Date: 2026-08-23
+Type: FIX -- raw-oracle acceptance grounds in its surface's stdout
+  outputs (PIPE-151bs)
+Request-or-TODO: planner runs 4 and 6 post-mortems.
+Outcome: the reviewer/validator contradiction that wedged the semantics
+  phase is resolved at its root: InterfaceSemanticCatalog related an
+  acceptance vector to outputs only through typed OutputBindings, so a
+  151bd raw-oracle vector left the acceptance source related to nothing
+  -- the review then demanded direct output sources while the validator
+  (and 151bp canonicalization) forced exactly the empty list. A raw
+  stdout oracle now relates to all of its surface's declared stdout
+  outputs.
+Affected-behavior: semantic catalog derivation; downstream oracle
+  relation validity and review.
+Compatibility-or-migration: none; typed vectors unchanged.
+Verification: planning suite green; coordinator Interface/Semantics/
+  151b* sets green; two more pre-existing reds documented (151bq).
+Dev-Log: DL-20260823-007
+
+Change-ID: CL-20260823-007
+Commit: fd8fca9
 Date: 2026-08-23
 Type: FEATURE -- host-compiled behavior-unit contracts (151g slice) and
   repair rejections that name the valid inventory (151br)

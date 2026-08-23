@@ -25,11 +25,36 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-007
+Date: 2026-08-23
+Status: Complete -- the reviewer/validator wedge closed at its root
+Change-ID: CL-20260823-008
+Commit: pending
+Request-or-TODO: planner loop iteration (runs 4/6 died the same way).
+Goal: semantics phase can satisfy reviewer and validator simultaneously.
+Assumptions: the raw stdout oracle's meaning is that the surface's
+  declared stdout outputs jointly produce the transcript.
+Decisions: ground RelatedIDs for raw-oracle vectors in the surface's
+  stdout outputs inside InterfaceSemanticCatalog -- upstream of both the
+  validator rule and the 151bp canonicalization, so both sides now agree
+  on a NON-empty list, and the reviewer's demand for direct output
+  sources is satisfiable. Run 6 also delivered the fastest interface
+  clear yet (first-pass hostile clear), evidence 151bd/151br working.
+Files-or-schemas: internal/planning/graph.go (catalog); TODOS 151bs/151bq.
+Validation: planning + coordinator target suites green; LAD058 and
+  RPCContractCatalog failures proven pre-existing at pristine 4d01052.
+Failures-or-discarded-approaches: teaching the reviewer to accept empty
+  direct-output oracles -- weaker, prompt-side, and leaves the validator
+  contradiction standing.
+Known-limitations: planner run 7 must demonstrate semantics clearing;
+  phases beyond semantics still never executed.
+Next-safe-step: rebuild, run 7, iterate on the next phase wall if any.
+
 Dev-Log: DL-20260823-006
 Date: 2026-08-23
 Status: Complete -- the thesis spine's first segment exists
 Change-ID: CL-20260823-007
-Commit: pending
+Commit: fd8fca9
 Request-or-TODO: operator authorized the help-only slice of
   thesis-matching planner work.
 Goal: planner unit identity and semantic content reach the source

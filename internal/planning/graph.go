@@ -228,6 +228,26 @@ func InterfaceSemanticCatalog(nodeID string, spec InterfaceSpecification) map[st
 				}
 			}
 		}
+		// PIPE-151bs. A raw-oracle acceptance vector (PIPE-151bd) carries no
+		// typed OutputBindings, which left the acceptance source related to
+		// NOTHING — and wedged the semantics phase between a hostile review
+		// demanding direct output sources on the oracle and a validator
+		// forcing the oracle's sources to equal exactly this empty list.
+		// Rung 157's runs 4 and 6 both died in that trap. The raw stdout
+		// oracle's own meaning is that the surface's declared stdout outputs
+		// jointly produce the transcript, so they are the related set.
+		if len(related) == 0 && vector.RawOutput != nil && vector.RawOutput.Channel == "stdout" {
+			for _, surface := range spec.Surfaces {
+				if surface.ID != vector.SurfaceID {
+					continue
+				}
+				for _, output := range surface.Outputs {
+					if output.Channel == "stdout" {
+						related = append(related, "source-"+nodeID+"-"+surface.ID+"-output-"+output.ID)
+					}
+				}
+			}
+		}
 		sources[id] = SemanticSource{ID: id, Role: "acceptance", Text: encode(vector), OriginalID: vector.ID, InterfaceNodeID: nodeID, SurfaceID: vector.SurfaceID, RelatedIDs: related}
 	}
 	for _, evidenceID := range spec.EvidenceIDs {
