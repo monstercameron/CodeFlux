@@ -433,12 +433,26 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 		review.ReviewerLineage = "essential-refinement-demotion-v1"
 		review.ReportRedacted = report
 		review.ReportSHA256 = textSHA(report)
-		findings = nil
 		demoted = true
 	}
-	if err := execution.repositories.RecordSealedPlanningPhaseReview(ctx,
-		storage.RecordSealedPlanningPhaseReview{Review: review, Findings: findings},
-	); err != nil {
+	sealed := storage.RecordSealedPlanningPhaseReview{Review: review, Findings: findings}
+	if demoted {
+		// PIPE-151by: the findings persist as typed rows bound to the
+		// demotion review, each immediately resolved with evidence naming
+		// the demotion — durable identity, severity, frontier revision, and
+		// the strict-mode revalidation debt, instead of prose in one report
+		// field. The findings' PhaseReviewID must follow the rewritten
+		// review's identity.
+		for index := range findings {
+			findings[index].PhaseReviewID = review.ID
+		}
+		sealed = storage.RecordSealedPlanningPhaseReview{
+			Review:                           review,
+			DemotedFindings:                  findings,
+			DemoteUnresolvedBlockersEvidence: "demoted to a carried advisory under essential refinement (PIPE-151bt/151by); the finding stands as typed review history and must be revalidated under strict refinement before protected certification",
+		}
+	}
+	if err := execution.repositories.RecordSealedPlanningPhaseReview(ctx, sealed); err != nil {
 		return false, err
 	}
 	if demoted {

@@ -144,6 +144,15 @@ type RecordSealedPlanningPhaseReview struct {
 	// the resolutions carry this evidence text so the demotion is visible,
 	// never silent.
 	DemoteUnresolvedBlockersEvidence string
+	// DemotedFindings persists the findings an essential-mode demotion
+	// carried (PIPE-151by): each is written as a typed hostile-review row
+	// bound to the demotion review, PLUS an immediate resolution row whose
+	// evidence names the demotion — so the finding survives as durable
+	// typed history with identity, severity, frontier revision and its
+	// required strict-mode revalidation, while the resume predicate stays
+	// satisfiable. "Carried as advisories" was prose before this; the run
+	// report simultaneously said hostile findings retained: 0.
+	DemotedFindings []RecordPlanningHostileReview
 }
 
 type CompiledPlanningImplementation struct {
@@ -211,6 +220,14 @@ func (repositories *Repositories) RecordSealedPlanningPhaseReview(ctx context.Co
 	if input.Review.Status == "cleared" && len(canonical) != 0 {
 		return errors.New("record sealed planning review: cleared review cannot retain findings")
 	}
+	for _, finding := range input.DemotedFindings {
+		if err := validatePlanningHostileReview(finding); err != nil || finding.PhaseReviewID != input.Review.ID || finding.GraphID != input.Review.GraphID || finding.FrontierRevision != input.Review.FrontierRevision || finding.PhaseTurnID != input.Review.PhaseTurnID {
+			return errors.New("record sealed planning review: demoted finding linkage is invalid")
+		}
+	}
+	if len(input.DemotedFindings) > 0 && (input.Review.Status != "cleared" || input.DemoteUnresolvedBlockersEvidence == "") {
+		return errors.New("record sealed planning review: demoted findings require a cleared demotion review and its evidence")
+	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
 		return err
@@ -233,6 +250,18 @@ func (repositories *Repositories) RecordSealedPlanningPhaseReview(ctx context.Co
 		}
 		if changed, _ := result.RowsAffected(); changed != 1 {
 			return fmt.Errorf("seal planning phase review: %w", ErrConflict)
+		}
+		for _, finding := range input.DemotedFindings {
+			if err := insertPlanningHostileReviewTx(ctx, transaction, finding, micros); err != nil {
+				return err
+			}
+			if _, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_review_resolutions (
+				review_id, resolver_turn_id, resolved_frontier_revision, evidence_redacted, created_at_unix_micros
+			) VALUES (?, ?, ?, ?, ?)`,
+				finding.ID, input.Review.PhaseTurnID, input.Review.FrontierRevision,
+				input.DemoteUnresolvedBlockersEvidence, micros); err != nil {
+				return repositoryWriteError("resolve demoted finding", err)
+			}
 		}
 		if input.Review.Status == "cleared" && input.DemoteUnresolvedBlockersEvidence != "" {
 			if _, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_review_resolutions (

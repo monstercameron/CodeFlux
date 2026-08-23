@@ -23,10 +23,10 @@ func TestPIPE151bt_TheDemotionIsWiredAndScoped(t *testing.T) {
 			"in the unpromotable repair epochs again")
 	}
 	if !strings.Contains(source, `review.Status = "cleared"`) ||
-		!strings.Contains(source, "findings = nil") {
-		t.Fatal("the demotion must rewrite THE one review before recording " +
-			"(one review per revision by schema); a second row dies on UNIQUE " +
-			"and the conflict abandons the cascade — run 7 measured it")
+		!strings.Contains(source, "DemotedFindings: findings") {
+		t.Fatal("the demotion must rewrite THE one review AND persist its " +
+			"findings as typed rows (PIPE-151by); nil'ing them made 'carried " +
+			"as advisories' prose beside 'hostile findings retained: 0'")
 	}
 	// The demotion must be LOUD: a coordinator-authored cleared review that
 	// names the demotion, and a say() carrying the original report.
