@@ -1804,7 +1804,19 @@ func (execution *AgentExecution) Run(
 		// checks below: nothing writes to the worktree between them, and each
 		// walk reads every produced byte.
 		attemptTreeAfter := producedTreeDigest(scope.worktree)
-		if retryUnchangedDirectionAttempt(
+		// Host-derived completion (PIPE-151ab). A COMPLETE plan whose tree
+		// did not change this attempt does not owe another model round: the
+		// gates below re-verify everything deterministically — build, tests,
+		// plan completion, acceptance — and the loop's own exit breaks when
+		// nothing failed and nothing completed. Routing this case through
+		// the unchanged-attempt send-backs instead demanded a model-signaled
+		// completion the model reliably fumbles: the rung-153 resume looped
+		// five refused identical test asks inside one attempt, re-validating
+		// a tree the narrator had already validated, because every landed
+		// plan step still counts as "writable" and the send-backs kept
+		// intercepting a finished tree before any gate could judge it.
+		planStillOpen := len(unlandedPlanFiles(scope.worktree, steps)) > 0
+		if planStillOpen && retryUnchangedDirectionAttempt(
 			attemptOutcome, attemptTreeBefore,
 			attemptTreeAfter, steps,
 		) && unjustifiedDirectionRetries < maximumUnjustifiedDirectionRetries {
@@ -1819,21 +1831,6 @@ func (execution *AgentExecution) Run(
 			if attemptOutcome.ToolCalls == 0 {
 				progress.refund()
 			}
-			// A resumed or finished tree needs finishing, not changing: when
-			// every planned file already exists, telling the model to "use a
-			// write tool" invites a pointless edit to a verified revision —
-			// the pass-38 resume patched a byte-perfect domain.go three
-			// times chasing exactly that instruction. Say what completion
-			// actually takes instead.
-			if len(unlandedPlanFiles(scope.worktree, steps)) == 0 {
-				sendBack("implementation",
-					"every planned file already exists; the work owed is completion, not change. Run the offered test tool once to validate the tree as it stands, then return an empty tool_calls array to declare implementation complete. Do not edit any file.",
-					"it asked for direction with the plan already complete")
-				execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
-					"Attempt %d asked for direction with every planned file present. Asking it to validate and complete.",
-					attempt))
-				continue
-			}
 			sendBack("implementation",
 				"the task was already checked for material ambiguity and has open write steps. No repository change was made, so do not ask for direction yet. Use one of the offered write tools on the first open implementation step; ask only after a concrete repository fact makes the requested outcome impossible or materially ambiguous.",
 				"it requested direction before attempting an unambiguous open step")
@@ -1842,22 +1839,13 @@ func (execution *AgentExecution) Run(
 				attempt))
 			continue
 		}
-		if retryUnchangedLimitedAttempt(
+		if planStillOpen && retryUnchangedLimitedAttempt(
 			attemptOutcome, attemptTreeBefore,
 			attemptTreeAfter, steps,
 		) {
 			gate, instruction, because := unchangedAttemptSendBack(
 				activeRepairGate, activeRepairInstruction, activeRepairBecause,
 				attemptOutcome)
-			// Same completion-not-change override as the direction branch
-			// above: with every planned file present, "make one valid
-			// planned change" asks for a pointless edit to a possibly
-			// verified tree.
-			if len(unlandedPlanFiles(scope.worktree, steps)) == 0 {
-				gate = "implementation"
-				instruction = "every planned file already exists; the work owed is completion, not change. Run the offered test tool once to validate the tree as it stands, then return an empty tool_calls array to declare implementation complete. Do not edit any file."
-				because = "the plan is complete; only validation and completion remain"
-			}
 			// Keep convergence keyed to the semantic obligation. Otherwise the
 			// execution advisory changes the fingerprint and a stalled repair can
 			// appear to be new work, losing an earned escalation.
@@ -2809,8 +2797,18 @@ func (execution *AgentExecution) Run(
 	if !finished.Terminal {
 		// A run stopped by the machinery leaves a draft worth resuming, which
 		// is a different ending from work that was checked and found wanting.
-		recoverable := providerCircuit.Open &&
-			providerCircuit.Disposition == circuitRecoveryRequired
+		//
+		// PIPE-151am: so does a run that ran out of ATTEMPTS with real work
+		// on disk. Exhausting a budget is a resource event, not a quality
+		// verdict — rung 154 pass 1 spent its window on transport hangs with
+		// a one-bug-from-green tree and was ended `failed`, which revokes
+		// write authority and forced a full re-coding pass to fix one line.
+		// A produced tree makes the ending recovery-required: resumable,
+		// tree preserved. `failed` remains for runs that produced nothing —
+		// there a restart genuinely starts from nothing either way.
+		recoverable := (providerCircuit.Open &&
+			providerCircuit.Disposition == circuitRecoveryRequired) ||
+			producedTreeDigest(scope.worktree) != ""
 		finished = execution.finaliseNonTerminalRun(
 			ctx, scope, taskID, runID, compiles && verified, recoverable,
 			finished.Reason)

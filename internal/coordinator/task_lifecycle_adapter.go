@@ -86,12 +86,18 @@ func (adapter *TaskLifecycleAdapter) abandonRunThatCouldNotProceed(
 	if err != nil {
 		return
 	}
+	// recovery-required, not failed (PIPE-151am's rule applied to the worker
+	// boundary): a worker that could not proceed is the MACHINERY stopping —
+	// a crash, a port, a lock — and says nothing about the work. `failed`
+	// revoked write authority and dead-ended whatever the worktree held;
+	// recovery-required preserves it for a resume, which is the honest
+	// account of a run nobody judged.
 	_, _ = adapter.store.TransitionTask(ctx, storage.TransitionTask{
 		EventID:          eventID,
 		TaskID:           taskID,
 		ExpectedRevision: task.Revision,
 		From:             task.State,
-		To:               domain.TaskStateFailed,
+		To:               domain.TaskStateRecoveryRequired,
 		IdempotencyKey: fmt.Sprintf(
 			"agent-run-failed:%s:%d", taskID, task.Revision),
 	})

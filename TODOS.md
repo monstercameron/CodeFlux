@@ -483,6 +483,35 @@ the operator's own; tickets keep that order.
   movable clock, evidence-backed salted claim, boundary and body tests
   killing both mutation survivors, PBKDF2). Verify: `TestPIPE151al_*`.
 
+- [x] `PIPE-151am P1` Attempt exhaustion must not render a quality verdict.
+  Rung 154 pass 1 spent its 14 attempts on transport hangs with a
+  one-bug-from-green tree and was moved to terminal `failed` ("the work was
+  never verified") — unresumable by design, forcing a full re-coding pass.
+  The circuit breaker's own rule already draws the line: an unchecked draft
+  is UNFINISHED work, not bad work. Exhausting a budget is a resource
+  event; end it in `recovery-required` (resumable, tree preserved)
+  whenever a produced tree exists, and reserve `failed` for runs whose
+  work was actually judged and refused. Alternatively or additionally: an
+  operator-directed reopen transition (failed -> recovery-required) with
+  recorded actor and reason, so a concluded verdict can be revisited
+  honestly rather than never.
+- [x] `PIPE-151an P1` Checkpoint restore was delete-everything-then-copy: a
+  kill inside the window left an EMPTY worktree, strictly worse than the
+  torn tree restore exists to clean up. Now copy-first, delete-extras-
+  second — non-empty at every instant, and unverified extras still go
+  before restore returns. Also under this sweep: worker-cannot-proceed now
+  ends recovery-required rather than failed (a crash is a machinery event,
+  not a quality verdict). Verify:
+  `TestRestoreRemovesExtrasWithoutEverEmptyingTheWorktree`.
+- [ ] `PIPE-151ao P2` A freshly-killed root can transiently read as EMPTY
+  (rows=0, err=nil) before its WAL settles — the rung-154 resume hit it 2s
+  after a kill -9. The failure is loud, but the reader should either
+  settle/retry once or say "WAL not yet settled" instead of "no task".
+- [ ] `PIPE-151ap P2` The resume harness demands exactly one task and one
+  run per retained root; a root that ever hosts a second run becomes
+  unresumable by the only resume tool. Accept a task/run selector.
+
+
 - [ ] `PIPE-151ab P1` Implementation completion must be host-derived (all
   planned files landed + validation green + acceptance matched), not
   model-signaled: R151 burned attempts on token-limit/no-action turns and

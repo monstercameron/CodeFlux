@@ -104,11 +104,18 @@ func TestPIPE150d_PlanIncompleteInstructionNamesEveryMissingFile(t *testing.T) {
 			t.Fatalf("instruction does not name %q:\n%s", file, instruction)
 		}
 	}
-	// One forcing target, not a menu (pass 35: given the whole list, the
-	// model narrated until the token limit; named one file, it wrote it).
-	if !strings.Contains(instruction, "Write store/store.go NOW") {
-		t.Fatalf("the first missing file is not the single named target:\n%s",
+	// A forcing lead plus the whole ordered batch: pass 35 showed an
+	// unordered menu makes the model narrate, so the demand begins with one
+	// concrete file — and rung 153's clock audit showed one-file-per-attempt
+	// paid a full codex round-trip per file while its attempt 7 landed three
+	// ordered writes in one turn, so the whole remainder is demanded THIS
+	// turn.
+	if !strings.Contains(instruction, "Begin with store/store.go") {
+		t.Fatalf("the first missing file is not the forcing lead:\n%s",
 			instruction)
+	}
+	if !strings.Contains(instruction, "In THIS turn, write every file below") {
+		t.Fatalf("the whole ordered remainder is not demanded:\n%s", instruction)
 	}
 	// The named file carries its step's responsibility line (PIPE-150c lite).
 	if !strings.Contains(instruction, "persist accounts in SQLite") {

@@ -32,11 +32,12 @@ const (
 	cancellationDrain = time.Second
 	maximumReplyBytes = 8 << 20
 	// workingTurnBound caps a tool-proposing turn regardless of the
-	// configured timeout (PIPE-150k): measured working turns finish inside
-	// 3m30s, so anything past four minutes is a hang. Four rather than five
-	// because the attempt wall is five (operator's per-stage budget,
-	// 2026-08-22) and a hang must cost less than the stage it sits in.
-	workingTurnBound = 4 * time.Minute
+	// configured timeout (PIPE-150k). Three minutes, tightened from four on
+	// rung 153's clock audit: every real working turn across passes 31-153
+	// finished inside 2m35s, while three 4-minute hangs cost that one pass
+	// twelve minutes. A hang must cost less than the stage it sits in, and
+	// as little as the evidence allows.
+	workingTurnBound = 3 * time.Minute
 )
 
 // Options configure one local Codex CLI model boundary.

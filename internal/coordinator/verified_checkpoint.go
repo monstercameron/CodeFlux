@@ -80,13 +80,20 @@ func (checkpoint *verifiedCheckpoint) restore(worktree string) bool {
 	if checkpoint == nil || !checkpoint.taken {
 		return false
 	}
-	// Produced files are removed first. A restore that only overwrites leaves
-	// behind whatever a later attempt added, which is a state that was never
-	// verified wearing the label of one that was.
-	if err := removeProducedFiles(worktree); err != nil {
+	// Copy FIRST, delete extras SECOND (PIPE-151an). The old order removed
+	// every produced file and then copied the checkpoint back, so a kill
+	// between the two left an EMPTY worktree — strictly worse than the torn
+	// tree a restore exists to clean up, and unrecoverable except by hand
+	// from the .verified store. Copying over then removing only what the
+	// checkpoint does not contain keeps the worktree non-empty at every
+	// instant. The original concern — a later attempt's additions wearing a
+	// verified label — is still met: the extras are removed before restore
+	// returns, just on the safe side of the copy.
+	kept, err := copyProducedTreePaths(checkpoint.store, worktree)
+	if err != nil {
 		return false
 	}
-	if _, err := copyProducedTree(checkpoint.store, worktree); err != nil {
+	if err := removeProducedFilesExcept(worktree, kept); err != nil {
 		return false
 	}
 	tracef("checkpoint", "restored %s — %s", checkpoint.digest, checkpoint.reason)
@@ -187,22 +194,66 @@ func copyProducedTree(from, to string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil))[:12], nil
 }
 
-// removeProducedFiles clears the worktree of everything a checkpoint would
-// have captured, leaving version control and build output alone.
-func removeProducedFiles(worktree string) error {
-	entries, err := os.ReadDir(worktree)
+// copyProducedTreePaths is copyProducedTree returning the set of relative
+// paths it copied, for a restore that must then remove only what the
+// checkpoint does not contain (PIPE-151an).
+func copyProducedTreePaths(from, to string) (map[string]bool, error) {
+	copied := map[string]bool{}
+	err := filepath.Walk(from, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, relErr := filepath.Rel(from, path)
+		if relErr != nil {
+			return relErr
+		}
+		if skipFromCheckpoint(relative) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info.IsDir() {
+			return os.MkdirAll(filepath.Join(to, relative), 0o755)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		copied[filepath.ToSlash(relative)] = true
+		return copyOneFile(path, filepath.Join(to, relative))
+	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, entry := range entries {
-		if skipFromCheckpoint(entry.Name()) {
-			continue
+	return copied, nil
+}
+
+// removeProducedFilesExcept removes every produced file whose relative path
+// is not in keep, leaving version control, build output, and the kept set
+// alone. Directories stay: an empty directory wears no label.
+func removeProducedFilesExcept(worktree string, keep map[string]bool) error {
+	return filepath.Walk(worktree, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		if err := os.RemoveAll(filepath.Join(worktree, entry.Name())); err != nil {
-			return err
+		relative, relErr := filepath.Rel(worktree, path)
+		if relErr != nil {
+			return relErr
 		}
-	}
-	return nil
+		if skipFromCheckpoint(relative) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info.IsDir() || !info.Mode().IsRegular() {
+			return nil
+		}
+		if keep[filepath.ToSlash(relative)] {
+			return nil
+		}
+		return os.Remove(path)
+	})
 }
 
 // skipFromCheckpoint names what is not part of the produced work.

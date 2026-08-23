@@ -50,8 +50,24 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-001
+Change-ID: CL-20260823-002
 Commit: pending
+Date: 2026-08-23
+Type: FIX -- restart footguns: exhaustion/worker endings, restore ordering
+Request-or-TODO: Operator footgun sweep after rung 154's dead-end.
+Outcome: attempt exhaustion and worker-cannot-proceed end recovery-required
+  when work exists (PIPE-151am); checkpoint restore is copy-first (151an);
+  151ao/151ap filed for WAL-settle and resume-selector gaps.
+Affected-behavior: terminal-state choice at attempt exhaustion and worker
+  boundary; restore crash-safety. `failed` still exists for judged-and-
+  refused or nothing-produced runs.
+Compatibility-or-migration: none.
+Verification: checkpoint unit tests incl. new ordering test; PIPE-150/151
+  suites; build/vet clean.
+Dev-Log: DL-20260823-001
+
+Change-ID: CL-20260823-001
+Commit: e85cc93
 Date: 2026-08-23
 Type: FEATURE -- protected gating, transcript-hardcode detection, Cluster I
 Request-or-TODO: Operator: fix the rung-151 audit register (Cluster I,

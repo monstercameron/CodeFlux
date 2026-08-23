@@ -70,15 +70,17 @@ func unlandedPlanFiles(worktree string, steps []agentloop.PlanStep) []string {
 }
 
 // planIncompleteInstruction is the send-back for an attempt whose planned
-// files do not all exist yet. It names ONE file to write in the next turn —
-// the first unlanded one, with its step's own responsibility line — and
-// lists the rest as later work. Pass 35's log decided that shape: handed
-// the whole missing list, the model narrated plans until the per-round
-// token limit ended the attempt, twice, while every turn that named itself
-// a single concrete file wrote it successfully. The instruction still
-// shrinks as files land, which keeps the convergence tracker honest: a run
-// making progress produces a changing instruction, a run writing nothing
-// repeats it verbatim and earns its escalation.
+// files do not all exist yet. It demands the WHOLE ordered remainder in the
+// coming turn, one write-tool call per file, leading with the first missing
+// file and its step's responsibility line. Two measurements shaped this:
+// pass 35 showed that an unordered menu makes the model narrate until the
+// token limit, so the instruction leads with one concrete file; and rung
+// 153's clock audit showed attempts averaging under one landed file while
+// its attempt 7 landed three ordered writes in a single turn — batches in
+// dependency order are accepted by the write guard, so asking for one file
+// per attempt was paying a full codex round-trip per file for no protection.
+// The instruction still shrinks as files land, which keeps the convergence
+// tracker honest.
 func planIncompleteInstruction(missing []string, steps []agentloop.PlanStep) string {
 	responsibility := map[string]string{}
 	for _, step := range steps {
@@ -92,16 +94,14 @@ func planIncompleteInstruction(missing []string, steps []agentloop.PlanStep) str
 	instruction := fmt.Sprintf(
 		"the plan is not complete yet: %d planned file(s) are missing or are "+
 			"still empty package scaffolds.\n\n"+
-			"Write %s NOW, in this turn, as one write-tool call carrying its "+
-			"complete content. Do not plan, summarize, or discuss other files "+
-			"first.", len(missing), first)
+			"In THIS turn, write every file below, in this exact order, one "+
+			"write-tool call per file. Do not plan, summarize, or discuss "+
+			"first. Begin with %s.", len(missing), first)
 	if what := responsibility[first]; what != "" {
 		instruction += " Its step: " + what + "."
 	}
-	if len(missing) > 1 {
-		instruction += "\n\nAfter it lands, the remaining files in order:\n- " +
-			strings.Join(missing[1:], "\n- ")
-	}
+	instruction += "\n\nThe files, in dependency order:\n- " +
+		strings.Join(missing, "\n- ")
 	return instruction +
 		"\n\nThe program's behavior is judged against the acceptance examples " +
 		"only after every planned file exists, so landing files is the only " +

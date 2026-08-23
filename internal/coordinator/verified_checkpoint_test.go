@@ -84,3 +84,43 @@ func writeCheckpointFile(t *testing.T, worktree, relative, body string) {
 		t.Fatalf("writing %s failed: %v", relative, err)
 	}
 }
+
+// TestRestoreRemovesExtrasWithoutEverEmptyingTheWorktree pins PIPE-151an's
+// ordering: restore copies the checkpoint over the tree FIRST and removes
+// unverified extras SECOND, so a kill inside restore can no longer leave an
+// empty worktree the way delete-everything-then-copy could. The end state is
+// asserted here; the ordering itself is the function's own structure, kept
+// honest by the comment beside it and by this test failing if extras ever
+// survive or checkpoint files ever go missing.
+func TestRestoreRemovesExtrasWithoutEverEmptyingTheWorktree(t *testing.T) {
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, "kept.go"),
+		[]byte("package main\n\nconst Kept = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := newVerifiedCheckpoint(t.TempDir())
+	if err := checkpoint.capture(worktree, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "extra.go"),
+		[]byte("package main\n\nconst Extra = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "kept.go"),
+		[]byte("package main\n\nconst Kept = 999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !checkpoint.restore(worktree) {
+		t.Fatal("restore refused a taken checkpoint")
+	}
+	body, err := os.ReadFile(filepath.Join(worktree, "kept.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "package main\n\nconst Kept = 1\n" {
+		t.Fatalf("kept.go was not restored to the verified bytes: %q", body)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "extra.go")); !os.IsNotExist(err) {
+		t.Fatal("the unverified extra survived restore, wearing a verified label")
+	}
+}
