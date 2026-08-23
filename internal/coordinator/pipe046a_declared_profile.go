@@ -51,10 +51,11 @@ func declaredRunProfileFor(scope agentScope) pipeline.RunProfile {
 	if !planningFastPathRoutingEnabled() {
 		return pipeline.ProfileDefault
 	}
-	selection := selectPlanningProfile(
+	selection := selectPlanningProfileForRisk(
 		scope.requirement,
 		countRequirementSurfaces(scope.requirement),
 		countAcceptanceExamples(scope.requirement),
+		scope.riskLevel,
 	)
 	return selection.Profile
 }

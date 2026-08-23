@@ -76,7 +76,7 @@ func TestPIPE150d_UnlandedPlanFilesIsEmptyOnceEveryPlannedFileExists(t *testing.
 	worktree := t.TempDir()
 	if err := os.WriteFile(
 		filepath.Join(worktree, "main.go"),
-		[]byte("package main\n\nfunc main() {}\n"), 0o644,
+		[]byte("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"work\") }\n"), 0o644,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +161,34 @@ func TestPIPE150d_AcceptanceIsJudgedOnlyAfterThePlanIsComplete(t *testing.T) {
 		t.Fatalf("the plan-completion gate (offset %d) sits after the "+
 			"acceptance gate (offset %d): acceptance is again judging "+
 			"attempts whose planned files do not all exist", gate, acceptance)
+	}
+}
+
+// TestPIPE150d_ASeededStubMainIsNotLanded pins the rung-154 hole: the seeded
+// entrypoint is `package main` plus an empty func main — one declaration, so
+// the bare-package-clause test called it landed and the plan read complete
+// over a binary that printed nothing.
+func TestPIPE150d_ASeededStubMainIsNotLanded(t *testing.T) {
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, "main.go"),
+		[]byte("// File responsibility: run the demonstration.\npackage main\n\nfunc main() {}\n"),
+		0o644); err != nil {
+		t.Fatal(err)
+	}
+	steps := []agentloop.PlanStep{
+		{ID: "edit-1", Kind: agentloop.StepKindPatch, MaterialEdit: true,
+			ExpectedFiles: []string{"main.go"}},
+	}
+	missing := unlandedPlanFiles(worktree, steps)
+	if len(missing) != 1 || missing[0] != "main.go" {
+		t.Fatalf("a stub main counted as landed: missing = %v", missing)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "main.go"),
+		[]byte("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"work\") }\n"),
+		0o644); err != nil {
+		t.Fatal(err)
+	}
+	if missing := unlandedPlanFiles(worktree, steps); len(missing) != 0 {
+		t.Fatalf("a real main counted as unlanded: %v", missing)
 	}
 }

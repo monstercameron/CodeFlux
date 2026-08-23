@@ -27,20 +27,34 @@ func TestPIPE149ab_AttemptCountersDoNotDefeatTheComparison(t *testing.T) {
 
 func TestPIPE149ab_TheBreakerIsWiredIntoTheRetryBranch(t *testing.T) {
 	source := readCoordinatorSource(t, "agent_execution.go")
-	breaker := strings.Index(source, "identicalRetries >= 3")
+	// PIPE-151aq widened the breaker to BOTH loop branches: the
+	// repair-progress branch used to continue above the streak counter, so
+	// a repair loop emitting the same report each round was invisible to it
+	// — rung 154 spent eight planning provider turns re-failing one
+	// interface validation. Both occurrences are pinned: one inside the
+	// repair-progress branch, one inside the retry branch.
+	progress := strings.Index(source, "var repairProgress *adaptivePlanningRepairProgressError")
 	retry := strings.Index(source, "var retry *adaptivePlanningRetryError")
-	if breaker < 0 {
+	first := strings.Index(source, "identicalRetries >= 3")
+	if first < 0 {
 		t.Fatal("the identical-rejection breaker is gone; an unactionable rejection loops again")
 	}
-	if retry < 0 || breaker < retry {
-		t.Fatal("the breaker must live inside the retry branch")
+	second := strings.Index(source[first+1:], "identicalRetries >= 3")
+	if second < 0 {
+		t.Fatal("the breaker must fire in both the repair-progress and retry branches (PIPE-151aq)")
+	}
+	second += first + 1
+	if progress < 0 || retry < 0 || first < progress || second < retry {
+		t.Fatal("the breakers must live inside the repair-progress and retry branches respectively")
 	}
 	if !strings.Contains(source, "cascadeDegradation = diagnostic") {
 		t.Fatal("tripping the breaker must degrade the cascade, not end the run")
 	}
 	// A tripped breaker must count as terminal for the adaptive movement.
-	region := source[breaker:min(breaker+900, len(source))]
-	if !strings.Contains(region, "diagnostic, true)") {
-		t.Fatal("the breaker's attempt death must be recorded as terminal")
+	for _, at := range []int{first, second} {
+		region := source[at:min(at+900, len(source))]
+		if !strings.Contains(region, "diagnostic, true)") {
+			t.Fatal("the breaker's attempt death must be recorded as terminal")
+		}
 	}
 }

@@ -2,6 +2,9 @@ package coordinator
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +64,7 @@ func unlandedPlanFiles(worktree string, steps []agentloop.PlanStep) []string {
 				missing = append(missing, file)
 				continue
 			}
-			if strings.HasSuffix(file, ".go") && goFileIsPackageScaffold(full) {
+			if strings.HasSuffix(file, ".go") && goFileCarriesNoWork(full) {
 				missing = append(missing, file)
 			}
 		}
@@ -106,4 +109,34 @@ func planIncompleteInstruction(missing []string, steps []agentloop.PlanStep) str
 		"\n\nThe program's behavior is judged against the acceptance examples " +
 		"only after every planned file exists, so landing files is the only " +
 		"work this attempt owes."
+}
+
+// goFileCarriesNoWork reports whether a Go file holds nothing beyond its
+// package clause, imports, and EMPTY-BODIED functions. It subsumes
+// goFileIsPackageScaffold and closes the hole rung 154 shipped through: the
+// seeded entrypoint stub is `package main` plus `func main() {}` — one
+// declaration, so the bare-package-clause test called it landed, the plan
+// read complete, and two resumes ended "floor true" over a binary that
+// printed nothing. A func with an empty body is scaffolding wearing a
+// declaration.
+func goFileCarriesNoWork(path string) bool {
+	tree, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		return false
+	}
+	for _, decl := range tree.Decls {
+		switch typed := decl.(type) {
+		case *ast.GenDecl:
+			if typed.Tok != token.IMPORT {
+				return false
+			}
+		case *ast.FuncDecl:
+			if typed.Body == nil || len(typed.Body.List) > 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -393,10 +393,11 @@ func (execution *AgentExecution) Run(
 	// decision. It is computed unconditionally, including on a run that loads
 	// an already-compiled plan, so the report can always answer "which shape
 	// was this and why" rather than only when the fast path was taken.
-	planningProfile := selectPlanningProfile(
+	planningProfile := selectPlanningProfileForRisk(
 		scope.requirement,
 		countRequirementSurfaces(scope.requirement),
 		countAcceptanceExamples(scope.requirement),
+		scope.riskLevel,
 	)
 	var compiledImplementation *storage.CompiledPlanningImplementation
 	// PIPE-149b: why the cascade stopped, when it stopped without producing a
@@ -497,6 +498,31 @@ func (execution *AgentExecution) Run(
 				var repairProgress *adaptivePlanningRepairProgressError
 				if errors.As(phaseErr, &repairProgress) {
 					execution.say(ctx, scope, events.KindMessageFinal, repairProgress.report)
+					// PIPE-151aq: a "progress" report repeated verbatim is not
+					// progress. This branch used to continue ABOVE the
+					// identical-rejection breaker, so a repair loop emitting
+					// the same report each round was invisible to it — rung
+					// 154 spent eight planning provider turns re-failing one
+					// interface validation with zero coordinator derivations,
+					// and the breaker never saw a single repetition. Both
+					// branches now feed one streak.
+					if reason := digitFreePlanningRejection(repairProgress.report); reason == lastRetryReason {
+						identicalRetries++
+					} else {
+						lastRetryReason, identicalRetries = reason, 1
+					}
+					if identicalRetries >= 3 {
+						diagnostic := fmt.Sprintf(
+							"Adaptive planning repeated the same repair report %d times in a row; "+
+								"an unchanged report is not progress, so the cascade is abandoned "+
+								"rather than paid a fourth time: %s",
+							identicalRetries, repairProgress.report)
+						execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
+						execution.recordAttemptDeath(ctx, scope,
+							attemptBudget.planningSpent, "adaptive-planning", diagnostic, true)
+						cascadeDegradation = diagnostic
+						break
+					}
 					continue
 				}
 				var retry *adaptivePlanningRetryError
@@ -2502,6 +2528,20 @@ func (execution *AgentExecution) Run(
 	verified := compiles && ledger.require(ctx, pipeline.StageIntegrationTests,
 		validationHeld, validationReason,
 		map[string]any{"command": "go test ./...", "attempts": attempts})
+	// The completion floor includes ACCEPTANCE, measured here over the exact
+	// final tree. floorHeld used to be compiles && verified while its banner
+	// claimed the tree "reproduces the acceptance examples" — rung 154's
+	// resumes ended "floor true" over a `func main() {}` that printed
+	// nothing, with only stage 29 telling the truth. A floor that a banner
+	// describes is the floor the banner must have measured (PIPE-151c).
+	acceptanceFloorHeld := false
+	if verified {
+		floorExamples := parseAcceptanceExamples(scope.requirement)
+		_, floorFailures := execution.checkAcceptance(
+			ctx, scope.worktree, scope.requirement, floorExamples)
+		acceptanceFloorHeld = len(floorFailures) == 0
+	}
+	floorHeld := verified && acceptanceFloorHeld
 	if !verified {
 		// Only the two stages that genuinely cannot proceed are blocked here
 		// (PIPE-001).
@@ -2810,7 +2850,7 @@ func (execution *AgentExecution) Run(
 			providerCircuit.Disposition == circuitRecoveryRequired) ||
 			producedTreeDigest(scope.worktree) != ""
 		finished = execution.finaliseNonTerminalRun(
-			ctx, scope, taskID, runID, compiles && verified, recoverable,
+			ctx, scope, taskID, runID, floorHeld, recoverable,
 			finished.Reason)
 	}
 
@@ -2839,7 +2879,7 @@ func (execution *AgentExecution) Run(
 	report := terminalReport(terminalFacts{
 		status:           string(finished.TaskState),
 		reason:           finished.Reason,
-		floorHeld:        compiles && verified,
+		floorHeld:        floorHeld,
 		gatesHeld:        clean,
 		verifiedRevision: checkpoint.digest,
 		verifiedBecause:  checkpoint.reason,

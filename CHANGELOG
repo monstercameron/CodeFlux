@@ -50,8 +50,25 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-002
+Change-ID: CL-20260823-003
 Commit: pending
+Date: 2026-08-23
+Type: FEATURE/FIX -- rung-154 audit round: breaker coverage, protected
+  planning floor, honest completion floor, stub-main landing
+Request-or-TODO: Operator rung-154 issue register (Cluster I-8a).
+Outcome: repair-progress branch feeds the identical-rejection breaker
+  (151aq); protected tasks never plan trivial (151ar); floorHeld measures
+  acceptance (151c groundwork); goFileCarriesNoWork closes the seeded
+  stub-main hole; rung-154 artifact hardened in its own repo (caa5c4a).
+Affected-behavior: planning profile selection for protected tasks;
+  cascade abandonment on repeated repair reports; terminal floor claims.
+Compatibility-or-migration: none.
+Verification: TestPIPE151ar, widened TestPIPE149ab, TestPIPE150d suite
+  incl. the stub-main case, PIPE-148o archive invariant; build/vet clean.
+Dev-Log: DL-20260823-002
+
+Change-ID: CL-20260823-002
+Commit: 887cfb8
 Date: 2026-08-23
 Type: FIX -- restart footguns: exhaustion/worker endings, restore ordering
 Request-or-TODO: Operator footgun sweep after rung 154's dead-end.

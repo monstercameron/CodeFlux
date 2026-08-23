@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 )
 
@@ -354,5 +355,26 @@ func TestPIPE147f_RoutingDefaultsOffAndIsNotRequestSettable(t *testing.T) {
 	}
 	if !off.FastPath {
 		t.Fatal("the selection stopped identifying the rung-151 shape as trivial")
+	}
+}
+
+// TestPIPE151ar_AProtectedTaskNeverPlansAsTrivial pins the rung-154 lesson:
+// a one-surface RBAC requirement fit the trivial size bounds and was planned
+// as trivial-surface with difficulty 0. Protection is a property the size
+// counters cannot see, so a protected task takes the full cascade at any
+// size, while the routine path is untouched.
+func TestPIPE151ar_AProtectedTaskNeverPlansAsTrivial(t *testing.T) {
+	requirement := "Store roles so that permission checks respect inheritance."
+	protected := selectPlanningProfileForRisk(
+		requirement, 1, 1, domain.RiskLevelProtected)
+	if protected.FastPath || protected.Profile.Name == "trivial-surface" {
+		t.Fatalf("a protected task took the fast path: %+v", protected)
+	}
+	routine := selectPlanningProfileForRisk(
+		requirement, 1, 1, domain.RiskLevelRoutine)
+	baseline := selectPlanningProfile(requirement, 1, 1)
+	if routine.FastPath != baseline.FastPath || routine.Profile.Name != baseline.Profile.Name {
+		t.Fatalf("the routine path changed: risk-aware %+v vs baseline %+v",
+			routine, baseline)
 	}
 }

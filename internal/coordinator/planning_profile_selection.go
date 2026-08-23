@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 )
 
@@ -83,6 +84,32 @@ type planningProfileSelection struct {
 	// that is the first axis that exceeded its bound, because naming all of
 	// them makes the actual reason harder to find.
 	Basis string
+}
+
+// selectPlanningProfileForRisk is selectPlanningProfile with the one input
+// size thresholds cannot see: the task's risk class (PIPE-151ar). Rung 154
+// was risk=protected — RBAC, persistence, privilege mutation, HTTP
+// boundaries — and its one-surface requirement fit the trivial bounds, so
+// it planned as `trivial-surface` with difficulty 0 and was under-planned
+// by construction. A protected task never takes the fast path at ANY size:
+// what makes it protected is what the size counters do not measure.
+func selectPlanningProfileForRisk(
+	requirement string,
+	surfaces, acceptanceExamples int,
+	risk domain.RiskLevel,
+) planningProfileSelection {
+	if risk == domain.RiskLevelProtected {
+		return planningProfileSelection{
+			Surfaces:           surfaces,
+			AcceptanceExamples: acceptanceExamples,
+			RequirementBytes:   len(requirement),
+			Profile:            pipeline.ProfileDefault,
+			Basis: "full cascade: the task is risk=protected, and protection " +
+				"is a property the trivial size bounds cannot measure — no " +
+				"protected task plans as trivial at any size",
+		}
+	}
+	return selectPlanningProfile(requirement, surfaces, acceptanceExamples)
 }
 
 // selectPlanningProfile decides which planning shape a requirement gets.

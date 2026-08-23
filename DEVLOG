@@ -25,6 +25,41 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-002
+Date: 2026-08-23
+Status: Complete -- the operator's rung-154 report audit filed as Cluster
+  I-8a (PIPE-151aq-au; the rest of the register maps onto standing 151
+  tickets, mapping recorded in TODOS.md). Executed the two P0s and the
+  artifact round: (151aq) the identical-rejection breaker now covers the
+  repair-progress branch, which used to continue ABOVE the streak counter
+  -- rung 154 spent 8 planning provider turns re-failing one interface
+  validation invisibly; both branches feed one streak, pinned by the
+  widened PIPE-149ab meta-test. (151ar) a risk=protected task never plans
+  as trivial-surface at any size: selectPlanningProfileForRisk forces the
+  full cascade with a Basis naming the rule; rung 154 had planned RBAC +
+  persistence + privilege mutation as difficulty 0. The 154 artifact repo
+  (its commit caa5c4a) got the round-2 hardening: nonzero exit, single-
+  connection sqlite with reconciled close, bounded reads, real
+  orchestration tests firing the grant/writer error branches (the three
+  recorded mutation survivors), and a benchmark that scales distinct
+  grants. Earlier the same day the honest completion floor landed:
+  floorHeld now MEASURES acceptance over the exact final tree (rung 154's
+  resumes had ended "floor true" over a func main(){} that printed
+  nothing), and goFileCarriesNoWork closes the seeded-stub-main hole in
+  the plan-completion gate.
+Change-ID: CL-20260823-003
+Commit: pending
+Request-or-TODO: Operator 2026-08-23: "add these to the todos and fix all
+  these" -- the rung-154 issue register with its eight-first ordering.
+Validation: go build/vet clean; TestPIPE151ar green beside the untouched
+  selection suite; the widened TestPIPE149ab green; PIPE-148o archive
+  invariant green after the completed-151 moves; the 154 artifact's four
+  suites green including the new failure-path tests.
+Next-safe-step: Rung 155 is mid-pass on the previous binary; promote the
+  rebuilt one at its next boundary. Then Cluster I in order: 151as
+  (coordination-vs-semantic routing), 151b/c/d evidence honesty, and the
+  planning spine (151e-k) as the big block.
+
 Dev-Log: DL-20260823-001
 Date: 2026-08-23
 Status: Complete -- the operator's restart-footgun sweep, triggered by rung
@@ -345,6 +380,7 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-154-recovery-terminal-evidence: Root `.artifacts/ladder/20260823T044323Z-isolated-rung-154-250806925` durably paused after retained stopped-execution recovery and 32 pipeline attempts. Compilation, the produced suite, repetition, and the Windows/arm64 matrix all passed, but stage 29 `end-to-end-tests` reproduced 0/1 acceptance examples: line 1 was empty instead of `200 read`. Stage 5 independently found six functions without source contracts; stage 12 found four decoding boundaries with no fuzz targets; stage 16 found scalable core functions without the required multi-size benchmarks. Stage 35 satisfied only because those three assurance failures were advisory; human acceptance and delivery remained blocked by the failed end-to-end check. No repair epoch, final evidence report, or rung-progression row was written. Convergence assessment: recovery-required, not SUCCESS; internal tests converged but the executable path still does not produce the required observable output.
 Pass-154-terminal-evidence: Root `.artifacts/ladder/20260823T033627Z-isolated-rung-154-3289116319` durably terminated `failed` after 14 attempts. The first independent gate failure is stage 5 `contracts`: seven produced non-entrypoint functions (`EffectivePermissions`, two `New` functions, `Run`, `ServeHTTP`, `grantRole`, and `hasPermission`) lack source-declared semantic contracts. The concrete functional blocker is stage 28 `integration-tests`: `TestRun` expected line 5 to be exactly `204`, but `Run()` emitted `204 ` with a trailing space; stage 29 reproduced the same 0/1 acceptance-example mismatch and stage 33 failed the running Windows/arm64 target for the same test. Stage 35 evidence-bundle then failed with repetition, human-acceptance, and delivery unavailable, and stages 36-37 remained blocked. No repair epoch or rung-progression row was written. Convergence assessment: recovery-required and close at the behavior layer, but not SUCCESS; fourteen attempts left a repeatable one-character output defect plus the contract-assurance gap, so another unchanged retry is not evidence of convergence.
 Pass-42-terminal-evidence: Root `.artifacts/ladder/20260823T003132Z-isolated-rung-15-4115561170` reached 65 satisfied stage records during execution, then completed a later verification pass and durably paused rather than recording success. Verified revision `2495cf4136d5` compiled, passed tests, and matched acceptance. Stage 35 evidence-bundle ultimately satisfied, treating stage 5 `contracts` (10 undeclared semantic contracts) and stage 12 `atom-fuzz` (7 boundaries, zero fuzz targets) as advisory failures. The exact terminal blocker is stage 36/37 ownership acceptance: human-acceptance says the implementation is ready for user review but only a person may accept work in a workspace the coordinator does not own; deliver is blocked until that acceptance. Two mutation survivors were also carried advisory, including Reset's expiry boundary. No rung progression row was written. Convergence assessment: implementation and machine verification converged; terminal SUCCESS was not recorded because repository ownership requires external human acceptance, so the rung remains paused and undelivered.
 Pass-38-terminal-evidence: Root `.artifacts/ladder/20260822T215943Z-isolated-rung-15-2030956441` reached a durable `paused` terminal state after seven attempts with verified revision `8c87a9d1353d`: it compiled, tests passed, and acceptance matched. The first failed gate was stage 5 `contracts`, where 16 non-entrypoint functions had no source-declared semantic contract. Stage 12 `atom-fuzz` independently failed because 16 decoding boundaries had zero fuzz targets. Stage 35 then failed with 14 downstream hard gates blocked or unimplemented; the completion floor held, but human acceptance and delivery remained blocked and no rung progression row was written. Two advisory findings were carried rather than fixed: `login` discards possible failures from Authenticate and CreateSession. Convergence assessment: recovery-required but functionally green; assurance coverage, not requested behavior, is the remaining blocker.

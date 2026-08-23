@@ -469,40 +469,7 @@ the operator's own; tickets keep that order.
 
 ### I-6 Completion protocol (operator priority 8)
 
-- [x] `PIPE-151al P0` The acceptance-overfit gate had two blind spots that
-  let rung 152 ship a fake demonstration: examples with no stdin and no
-  arguments were excluded from the scan entirely (a no-input program is the
-  EASIEST to hardcode whole), and the direct-print scan could not see
-  literals traveling through a returned slice — app.Run returned the whole
-  ten-line transcript as a hardcoded []string with zero HTTP requests.
-  Implemented 2026-08-23: `transcriptHardcodeShortcuts` flags a production
-  file carrying >=3 and >=3/4 of an example's expected lines as string
-  literals in transcript order; test fixtures exempt; ordered co-occurrence
-  keeps honest per-branch output words unflagged. The rung-152 artifact was
-  repaired the same session (repo commit d05cd9a: real requests over a
-  movable clock, evidence-backed salted claim, boundary and body tests
-  killing both mutation survivors, PBKDF2). Verify: `TestPIPE151al_*`.
 
-- [x] `PIPE-151am P1` Attempt exhaustion must not render a quality verdict.
-  Rung 154 pass 1 spent its 14 attempts on transport hangs with a
-  one-bug-from-green tree and was moved to terminal `failed` ("the work was
-  never verified") — unresumable by design, forcing a full re-coding pass.
-  The circuit breaker's own rule already draws the line: an unchecked draft
-  is UNFINISHED work, not bad work. Exhausting a budget is a resource
-  event; end it in `recovery-required` (resumable, tree preserved)
-  whenever a produced tree exists, and reserve `failed` for runs whose
-  work was actually judged and refused. Alternatively or additionally: an
-  operator-directed reopen transition (failed -> recovery-required) with
-  recorded actor and reason, so a concluded verdict can be revisited
-  honestly rather than never.
-- [x] `PIPE-151an P1` Checkpoint restore was delete-everything-then-copy: a
-  kill inside the window left an EMPTY worktree, strictly worse than the
-  torn tree restore exists to clean up. Now copy-first, delete-extras-
-  second — non-empty at every instant, and unverified extras still go
-  before restore returns. Also under this sweep: worker-cannot-proceed now
-  ends recovery-required rather than failed (a crash is a machinery event,
-  not a quality verdict). Verify:
-  `TestRestoreRemovesExtrasWithoutEverEmptyingTheWorktree`.
 - [ ] `PIPE-151ao P2` A freshly-killed root can transiently read as EMPTY
   (rows=0, err=nil) before its WAL settles — the rung-154 resume hit it 2s
   after a kill -9. The failure is loud, but the reader should either
@@ -550,6 +517,46 @@ the harness rules that would have refused these in generation:
   elevate them into an authoritative HTTP API contract unless the
   requirement says so (this is Sol's confirmed hostile finding, carried per
   PIPE-151f).
+
+### I-8a Rung-154 report audit (operator, 2026-08-23)
+
+Most rows of the operator's rung-154 register map onto standing Cluster I
+tickets and sharpen them with fresh evidence: planning-IDs-to-contracts is
+`PIPE-151g`; the 20-stages-blocked single point of failure is `PIPE-151d`;
+the fuzz applicability classifier is `PIPE-151x`; mutation capability
+injection is `PIPE-151y`; readiness/certification vocabulary is
+`PIPE-151c`; identity closure and registration are `PIPE-151m`/`PIPE-151s`;
+effect misclassification is `PIPE-151n`/`151p`; RBAC-matched adversarial
+probes are `PIPE-151z`; the snapshot count and host-derived progression are
+`PIPE-151ab` (partially landed); protected-stage mandatoriness is
+`PIPE-151a` (strict path blocks; essential mode annotates by operator
+directive). New and distinct:
+
+- [x] `PIPE-151aq P0` Run-global planner rejection breaker. Rung 154 spent
+  8 planning provider turns and 0 coordinator derivations re-failing the
+  SAME interface validation. PIPE-149ab's three-identical-rejections
+  breaker exists but did not fire — its keying is too narrow or per-epoch.
+  Cache rejections keyed by (frontier digest, validator, normalized
+  failure) run-globally; a resubmission matching the cache is refused
+  without a provider call, and the third distinct hit degrades the cascade.
+- [x] `PIPE-151ar P0` Protected tasks cannot plan as trivial. The rung-154
+  task (RBAC, persistence, inheritance, privilege mutation, HTTP) was
+  classified `difficulty_score=0` / `trivial-surface`, driving
+  under-planning. risk=protected gets a minimum difficulty/planning-depth
+  floor, and scoring must read semantic features rather than prompt size.
+- [ ] `PIPE-151as P1` Routing must separate coordination failure (no tool
+  call, malformed turn, token-limit narrate) from semantic capability
+  failure; today both feed the same stall counter and buy escalations that
+  reflect protocol trouble, not reasoning limits.
+- [ ] `PIPE-151at P1/P2` planning_accepted must not equate a degraded
+  fallback with a reviewed adaptive plan: record adaptive_plan_accepted,
+  fallback_plan_accepted, and semantic_reviewed separately (sharpens
+  PIPE-151j).
+- [ ] `PIPE-151au P2` Benchmark axes must scale real workload: rung 154's
+  BenchmarkStorePermissions re-granted the same (account, admin) pair, so
+  sizes 1/8/64/512 measured the same database state; derive benchmark
+  dimensions from semantic contract axes (roles, depth, grants).
+
 
 ### I-8 Reuse thesis (operator priority 10)
 
@@ -2613,6 +2620,44 @@ remains.
   the operator's clarification:
   gates loosened so the pipeline flows, correctness dialed in later. Verify:
   `TestPIPE149j_*`.
+
+#### Completed under `PIPE-151` (Cluster I, opened 2026-08-22)
+
+- [x] `PIPE-151al P0` The acceptance-overfit gate had two blind spots that
+  let rung 152 ship a fake demonstration: examples with no stdin and no
+  arguments were excluded from the scan entirely (a no-input program is the
+  EASIEST to hardcode whole), and the direct-print scan could not see
+  literals traveling through a returned slice — app.Run returned the whole
+  ten-line transcript as a hardcoded []string with zero HTTP requests.
+  Implemented 2026-08-23: `transcriptHardcodeShortcuts` flags a production
+  file carrying >=3 and >=3/4 of an example's expected lines as string
+  literals in transcript order; test fixtures exempt; ordered co-occurrence
+  keeps honest per-branch output words unflagged. The rung-152 artifact was
+  repaired the same session (repo commit d05cd9a: real requests over a
+  movable clock, evidence-backed salted claim, boundary and body tests
+  killing both mutation survivors, PBKDF2). Verify: `TestPIPE151al_*`.
+
+- [x] `PIPE-151am P1` Attempt exhaustion must not render a quality verdict.
+  Rung 154 pass 1 spent its 14 attempts on transport hangs with a
+  one-bug-from-green tree and was moved to terminal `failed` ("the work was
+  never verified") — unresumable by design, forcing a full re-coding pass.
+  The circuit breaker's own rule already draws the line: an unchecked draft
+  is UNFINISHED work, not bad work. Exhausting a budget is a resource
+  event; end it in `recovery-required` (resumable, tree preserved)
+  whenever a produced tree exists, and reserve `failed` for runs whose
+  work was actually judged and refused. Alternatively or additionally: an
+  operator-directed reopen transition (failed -> recovery-required) with
+  recorded actor and reason, so a concluded verdict can be revisited
+  honestly rather than never.
+
+- [x] `PIPE-151an P1` Checkpoint restore was delete-everything-then-copy: a
+  kill inside the window left an EMPTY worktree, strictly worse than the
+  torn tree restore exists to clean up. Now copy-first, delete-extras-
+  second — non-empty at every instant, and unverified extras still go
+  before restore returns. Also under this sweep: worker-cannot-proceed now
+  ends recovery-required rather than failed (a crash is a machinery event,
+  not a quality verdict). Verify:
+  `TestRestoreRemovesExtrasWithoutEverEmptyingTheWorktree`.
 
 #### Completed under `PIPE-150` (Cluster H, opened 2026-08-22)
 
