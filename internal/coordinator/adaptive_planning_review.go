@@ -422,9 +422,9 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 	// Strict mode records the block untouched.
 	demoted := false
 	if review.Status == "blocked" && refinementEssentialOnly() &&
-		turn.Phase == planning.PhaseVerification {
+		(turn.Phase == planning.PhaseVerification || turn.Phase == planning.PhaseExecution) {
 		report := "Essential-mode demotion (PIPE-151bt): the hostile review " +
-			"blocked this verification frontier and its findings are carried " +
+			"blocked this frontier and its findings are carried " +
 			"as advisories instead of blocking the cascade; they must be " +
 			"revisited under strict refinement. Original blocked report: " +
 			answer.Report

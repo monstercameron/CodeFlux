@@ -78,6 +78,30 @@ func executionLayoutFromGraph(graph planning.Graph) []string {
 		}
 		units = append(units, unit{order: node.Execution.Order, path: path})
 	}
+	// PIPE-151bx: a layout that carries BOTH a root main.go and a cmd/*
+	// entrypoint invites a stub — rung 157's converged tree shipped a dead
+	// `func main() {}` at the root because the recovered layout planned
+	// both, and later attempts rebuilt steps from existing files so the
+	// plan-completion stub check never re-fired. One program, one
+	// entrypoint: when any nested main.go is planned, the root one is
+	// dropped.
+	nestedMain := false
+	for _, candidate := range units {
+		if candidate.path != "main.go" && strings.HasSuffix(candidate.path, "/main.go") {
+			nestedMain = true
+			break
+		}
+	}
+	if nestedMain {
+		pruned := units[:0]
+		for _, candidate := range units {
+			if candidate.path == "main.go" {
+				continue
+			}
+			pruned = append(pruned, candidate)
+		}
+		units = pruned
+	}
 	slices.SortStableFunc(units, func(a, b unit) int {
 		if a.order != b.order {
 			if a.order < b.order {

@@ -2990,11 +2990,23 @@ func executionStepsFromCompiledPlan(plan planning.CompiledPlan) []agentloop.Plan
 		// the authority; this rendering is the working summary.
 		bindingInstruction += renderUnitContractInstruction(plan.Implementation.UnitContracts)
 	}
+	// PIPE-151bx: one program, one entrypoint — a compiled plan carrying
+	// both a root main.go and a nested cmd main invites the rung-157 stub.
+	nestedMain := false
+	for _, unit := range plan.Units {
+		if unit.Path != "main.go" && strings.HasSuffix(unit.Path, "/main.go") {
+			nestedMain = true
+			break
+		}
+	}
 	for index, unit := range plan.Units {
 		// PIPE-151bw: the coordinator owns workspace scaffolding; a planned
 		// go.mod/doc unit would fail materializePlannedLayout the same way
 		// the recovered-layout path crashed run 9.
 		if !strings.HasSuffix(unit.Path, ".go") {
+			continue
+		}
+		if nestedMain && unit.Path == "main.go" {
 			continue
 		}
 		summary := fmt.Sprintf("Implement %s under reviewed adaptive plan %s revision %d", unit.Path, plan.GraphID, plan.GraphRevision)

@@ -1678,9 +1678,6 @@ func executionRequiredTests(frontier planning.Graph) []string {
 			continue
 		}
 		for _, vector := range node.Interface.AcceptanceVectors {
-			if vector.RawInput == nil {
-				continue
-			}
 			stdout := ""
 			switch {
 			case vector.RawOutput != nil && vector.RawOutput.ExactOracle:
@@ -1692,6 +1689,17 @@ func executionRequiredTests(frontier planning.Graph) []string {
 				// inventing a multi-output transcript.
 				stdout = vector.OutputBindings[0].Value
 			default:
+				continue
+			}
+			if vector.RawInput == nil {
+				// PIPE-151bv follow-up: an HTTP/CLI-transcript rung has no
+				// stdin, and deriving nothing here left the required_tests
+				// host-fill empty — run 10 of the rung-157 loop was rejected
+				// identically three times over a list this exact transcript
+				// defines. The exact stdout oracle is a required test in its
+				// own right.
+				tests = append(tests, fmt.Sprintf(
+					"running the finished program exactly as the acceptance example runs it must print stdout %q byte for byte", stdout))
 				continue
 			}
 			tests = append(tests, fmt.Sprintf("stdin %q must produce stdout %q", vector.RawInput.Value, stdout))
