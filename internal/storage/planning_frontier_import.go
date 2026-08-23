@@ -301,3 +301,84 @@ func copyPlanningTable(
 	}
 	return copied, rows.Err()
 }
+
+// UnreviewedPlanningSalvage is the advisory half of the import (PIPE-151ce):
+// when a prior root cleared NOTHING — its drafts accepted but every review
+// blocked or absent, the rung-158 pass-1 shape — the reviewed import above
+// rightly declines, and the accepted draft content plus the blocking
+// critique still died with the root. They carry no authority, but they are
+// exactly what a fresh pass re-derives at ~100 seconds per provider turn.
+type UnreviewedPlanningSalvage struct {
+	// AcceptedReplies are the prior accepted turns' reply payloads, oldest
+	// first, phase-labeled.
+	AcceptedReplies []string
+	// BlockedReports are the blocked reviews' reports — the critique the
+	// next draft should already satisfy.
+	BlockedReports []string
+}
+
+// SalvageUnreviewedPlanning reads a prior root's accepted-but-unreviewed
+// planning content for advisory prework. Same requirement gate as the
+// reviewed import; read-only; bounded.
+func SalvageUnreviewedPlanning(
+	ctx context.Context,
+	priorDatabasePath string,
+	requirementSHA string,
+) (UnreviewedPlanningSalvage, error) {
+	prior, err := sql.Open("sqlite", "file:"+priorDatabasePath+"?mode=ro")
+	if err != nil {
+		return UnreviewedPlanningSalvage{}, err
+	}
+	defer func() { _ = prior.Close() }()
+	var priorSHA string
+	if err := prior.QueryRowContext(ctx,
+		`SELECT original_body_sha256 FROM task_requirement_revisions
+		 ORDER BY revision DESC LIMIT 1`).Scan(&priorSHA); err != nil {
+		return UnreviewedPlanningSalvage{}, err
+	}
+	if priorSHA != requirementSHA {
+		return UnreviewedPlanningSalvage{}, errors.New(
+			"salvage: the prior root planned a different requirement")
+	}
+	salvage := UnreviewedPlanningSalvage{}
+	rows, err := prior.QueryContext(ctx,
+		`SELECT phase, coalesce(reply_redacted, '') FROM planning_phase_turns
+		 WHERE state IN ('accepted', 'responded') AND coalesce(reply_redacted, '') != ''
+		 ORDER BY rowid LIMIT 8`)
+	if err != nil {
+		return UnreviewedPlanningSalvage{}, err
+	}
+	defer rows.Close()
+	const clip = 16 << 10
+	for rows.Next() {
+		var phase, reply string
+		if err := rows.Scan(&phase, &reply); err != nil {
+			return UnreviewedPlanningSalvage{}, err
+		}
+		if len(reply) > clip {
+			reply = reply[:clip]
+		}
+		salvage.AcceptedReplies = append(salvage.AcceptedReplies, phase+": "+reply)
+	}
+	if err := rows.Err(); err != nil {
+		return UnreviewedPlanningSalvage{}, err
+	}
+	reviews, err := prior.QueryContext(ctx,
+		`SELECT coalesce(report_redacted, '') FROM planning_phase_reviews
+		 WHERE status = 'blocked' ORDER BY rowid LIMIT 4`)
+	if err != nil {
+		return UnreviewedPlanningSalvage{}, err
+	}
+	defer reviews.Close()
+	for reviews.Next() {
+		var report string
+		if err := reviews.Scan(&report); err != nil {
+			return UnreviewedPlanningSalvage{}, err
+		}
+		if len(report) > clip {
+			report = report[:clip]
+		}
+		salvage.BlockedReports = append(salvage.BlockedReports, report)
+	}
+	return salvage, reviews.Err()
+}
