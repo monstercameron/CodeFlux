@@ -159,6 +159,21 @@ func planningProfileEvidence(route planningRoute) map[string]any {
 		"planning_profile":        string(route.Profile),
 		"planning_profile_source": planningProfileEnvironment,
 		"planning_degraded":       route.FallbackKind.Degraded(),
+		// PIPE-151at. planning_accepted alone conflated three different
+		// events: a reviewed adaptive plan, a deterministic plan chosen on
+		// purpose, and a degraded fallback all recorded accepted=true. The
+		// rung-155 audit read a parser fallback as planner success for
+		// exactly that reason. Three independent facts, recorded separately:
+		// which kind of plan is in use, and whether anything semantic ever
+		// reviewed it. An adaptive plan is one no fallback produced
+		// (FallbackKind empty); semantic review is complete only when the
+		// route carries a measured completeness rather than the
+		// "unknown-not-measured" every parser path stamps.
+		"adaptive_plan_accepted": route.Accepted && route.FallbackKind == "",
+		"fallback_plan_accepted": route.Accepted && route.FallbackKind.Degraded(),
+		"semantic_review_complete": route.Accepted && route.FallbackKind == "" &&
+			route.SemanticCompleteness != "" &&
+			route.SemanticCompleteness != "unknown-not-measured",
 	}
 	if route.FallbackKind != "" {
 		evidence["planning_fallback_kind"] = string(route.FallbackKind)

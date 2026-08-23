@@ -369,7 +369,7 @@ the operator's own; tickets keep that order.
   is unestablished; the strict path blocks; essential mode may proceed for
   harness finetuning but must record the unmet protected profile as a named,
   visible annotation on the acceptance decision, never silence.
-- [ ] `PIPE-151b P1` Split skip-audit scope: report `core_skip_audit` and
+- [x] `PIPE-151b P1` Split skip-audit scope: report `core_skip_audit` and
   `protected_profile_skip_audit` separately (or one global audit), so "zero
   unimplemented stages" can no longer sit beside 24 visibly unimplemented
   protected stages.
@@ -548,7 +548,7 @@ directive). New and distinct:
   call, malformed turn, token-limit narrate) from semantic capability
   failure; today both feed the same stall counter and buy escalations that
   reflect protocol trouble, not reasoning limits.
-- [ ] `PIPE-151at P1/P2` planning_accepted must not equate a degraded
+- [x] `PIPE-151at P1/P2` planning_accepted must not equate a degraded
   fallback with a reviewed adaptive plan: record adaptive_plan_accepted,
   fallback_plan_accepted, and semantic_reviewed separately (sharpens
   PIPE-151j).
@@ -616,7 +616,7 @@ measurement) are `PIPE-151ak`. New and distinct:
   usage, worker attempts, and closure are reported in fragments that
   mislead cross-rung comparisons; report total task cost by phase and rung
   plus first-correct, first-green, and post-green markers.
-- [ ] `PIPE-151bb P2` Protected assurance coverage score. 24 missing
+- [x] `PIPE-151bb P2` Protected assurance coverage score. 24 missing
   protected stages appear only as prose; the evidence bundle records
   `protected_assurance_coverage = established_required / required_total`
   plus critical-gate completeness, so protected runs compare
@@ -634,6 +634,23 @@ measurement) are `PIPE-151ak`. New and distinct:
   wall-ended phase or review is attributed to the wall by name, and
   run-rung.sh defaults WALL to 18m on the codex transport (8m on API) —
   the measured cost of the six-phase cascade at ~100s per codex turn.
+
+- [x] `PIPE-151bd P0` The interface frontier accepts the raw oracle when
+  typing cannot (operator: "focus on the planner"). Planner-audit run 1 of
+  rung 157 reproduced 154's death cleanly: three plausible sol inventories
+  (two HTTP-shaped, one CLI-with-stdout) each rejected with the same
+  unactionable "matches 0 interface surfaces" sentence, breaker fired,
+  cascade traded for typing polish — while the graph validator itself
+  accepts a raw-oracle-only vector and the matcher's own comment calls the
+  raw stdout bytes the oracle. Fixed: strict typed pass unchanged; when it
+  selects nothing, a raw-oracle fallback selects over only the
+  oracle-guarding checks (input compatibility, stdout output, stdin
+  grammar); the rejection now names each surface's first excluding check
+  so a retry is a repair rather than a fresh guess.
+- [ ] `PIPE-151be P2` TestPIPE001_AFailingRunKeepsItsRealAdversarialAnd
+  EvidenceVerdicts hangs >13m (http server goroutine) at HEAD 5034538 with
+  a clean tree — pre-existing, in the PIPE-102 red family; diagnose the
+  parked server and bound the test.
 
 ### I-8 Reuse thesis (operator priority 10)
 

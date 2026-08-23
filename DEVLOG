@@ -25,11 +25,49 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-004
+Date: 2026-08-23
+Status: Complete -- audit batch landed; planner loop iterating
+Change-ID: CL-20260823-005
+Commit: pending
+Request-or-TODO: rung-155 audit register (I-8b) + operator "focus on the
+  planner, not the full rung run".
+Goal: tractable I-8b fixes landed; the interface frontier stops dying on
+  unactionable typed-matching rejections.
+Assumptions: planner-audit mode (CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=
+  execution) is the fast evaluation loop: full cascade, pause, no coding.
+Decisions: (1) 151b/151at/151bb as designed. (2) 151bd: planner-audit run 1
+  of rung 157 on the 18m wall showed the wall fix working and the real
+  disease beneath it -- planning_phase_turns rows show three sol interface
+  inventories, decode accepted, semantic_result rejected, all with
+  rejection "acceptance 1 matches 0 interface surfaces"; the 151aq breaker
+  then correctly abandoned. Fix honors the code's own contract (raw stdout
+  bytes are the oracle; graph validation accepts raw-only vectors): strict
+  typed pass first, raw-oracle fallback second, per-surface exclusion
+  diagnosis in the rejection so the retry prompt carries a repair.
+Files-or-schemas: skip_audit.go; planning_profile.go;
+  agent_stage_delivery.go; pipe151bb_protected_coverage.go(+test);
+  pipe151bd_interface_acceptance_fallback.go(+test);
+  adaptive_planning.go (apply loop); TODOS.md; CHANGELOG.
+Validation: vet clean; new suites green; Interface+AdaptivePlanning sets
+  green; broad Evidence sweep green except TestPIPE001 (hangs >13m at
+  pristine 5034538 in a bisect worktree -- pre-existing, PIPE-151be).
+Failures-or-discarded-approaches: relaxing acceptanceCandidate itself was
+  rejected -- its strictness is pinned by deliberate tests; the fallback
+  layers instead of weakening.
+Known-limitations: fallback selection can still be ambiguous when two
+  surfaces both carry stdout and pass input checks -- the diagnosis names
+  them and the model must narrow; planner-audit run 2 (pid 384634) is the
+  first live trial of 151bd.
+Next-safe-step: read planner-audit run 2's frontier: if the cascade
+  promotes through execution, resume rung ladder on full runs; else read
+  the next phase's rejection and iterate the planner loop.
+
 Dev-Log: DL-20260823-003
 Date: 2026-08-23
 Status: Complete -- cascade health regression diagnosed and fixed
 Change-ID: CL-20260823-004
-Commit: pending
+Commit: 5034538
 Request-or-TODO: Operator: cascade "used to work fine many commits ago";
   diagnose from the rung report and fix now. Also: rung-155 audit register
   filed as TODOS I-8b (7 new tickets 151av-151bb, remainder mapped onto

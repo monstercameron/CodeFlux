@@ -3499,8 +3499,21 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 				candidates = append(candidates, vector)
 			}
 		}
+		// PIPE-151bd. When the typed pass selects nothing, the raw stdout
+		// oracle — which this file itself declares authoritative for every
+		// arity — selects instead, over only the checks that guard the
+		// oracle. Rung 157's cascade died on three plausible inventories the
+		// typed pass refused; the graph validator accepts a raw-only vector,
+		// so refusing the phase over an underivable EXPLANATION traded the
+		// whole hostile-reviewed cascade for typing polish.
+		if len(candidates) == 0 {
+			candidates = rawOracleAcceptanceCandidates(example, answer.Interfaces)
+		}
 		if len(candidates) != 1 {
-			return planning.Graph{}, fmt.Errorf("acceptance %d matches %d interface surfaces; exact typed compatibility must select one", index+1, len(candidates))
+			return planning.Graph{}, fmt.Errorf(
+				"acceptance %d matches %d interface surfaces; exact typed compatibility must select one:\n%s",
+				index+1, len(candidates),
+				acceptanceMatchDiagnosis(example, answer.Interfaces))
 		}
 		vector := candidates[0]
 		vector.ID = fmt.Sprintf("acceptance-%d", index+1)

@@ -353,6 +353,11 @@ func (execution *AgentExecution) assembleEvidence(
 		"hard_gate_unavailable": unavailableHard,
 		"artifacts_stored":      countArtifacts(ctx, execution.repositories, taskID),
 	}
+	// PIPE-151bb. How much of the protected profile exists, as a number a
+	// reader can compare across runs — rung 155's 24 missing protected
+	// stages lived only in prose. Recorded for every run; the reader filters
+	// by the task's risk, printed at the top of every report.
+	evidence["protected_assurance"] = protectedAssuranceCoverage(recorded)
 	contradictions := pipelineEvidenceContradictions(recorded)
 	evidence["cross_stage_consistency"] = map[string]any{
 		"checked": true, "contradictions": contradictions,

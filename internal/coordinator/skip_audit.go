@@ -102,6 +102,21 @@ type SkipAuditResult struct {
 	// Entries classifies every stage recorded skipped or not-implemented.
 	// Its length equals Skipped + NotImplemented, ordered by stage number.
 	Entries []SkipAuditEntry
+	// The protected-profile partition (PIPE-151b, from the operator's
+	// rung-151 and rung-155 audits). The headline ratio is computed over
+	// recorded stages, and the protected assurance stages (42 and above)
+	// mostly have no rows at all when the audit runs — so "zero
+	// unimplemented stages" could sit beside 24 visibly unimplemented
+	// protected stages and both be technically true. The core figures
+	// cover stages below the protected floor; the protected figures say
+	// how many protected stages were recorded, how many of those
+	// established nothing, and how many the flow declares that this
+	// ledger has no row for at all.
+	CoreTotal                   int
+	CoreEstablishedNothing      int
+	ProtectedRecorded           int
+	ProtectedEstablishedNothing int
+	ProtectedUnrecorded         int
 }
 
 // errSkipAuditNothingRecorded is returned when a ledger carries no stage
@@ -163,6 +178,34 @@ func ComputeSkipAudit(
 	}
 	result.SkipRatio = float64(result.Skipped+result.NotImplemented) /
 		float64(result.TotalStages)
+	// PIPE-151b: the core/protected partition, so the headline can never
+	// again read "nothing unimplemented" while the protected assurance
+	// surface is simply absent from the ledger.
+	protectedSeen := map[pipeline.Number]bool{}
+	for _, record := range records {
+		if record.Stage == self {
+			continue
+		}
+		establishedNothing := record.State == pipeline.StateSkipped ||
+			record.State == pipeline.StateNotImplemented
+		if record.Stage >= protectedProfileFloor {
+			protectedSeen[record.Stage] = true
+			result.ProtectedRecorded++
+			if establishedNothing {
+				result.ProtectedEstablishedNothing++
+			}
+			continue
+		}
+		result.CoreTotal++
+		if establishedNothing {
+			result.CoreEstablishedNothing++
+		}
+	}
+	for _, stage := range protectedProfileStages() {
+		if !protectedSeen[stage.Number] {
+			result.ProtectedUnrecorded++
+		}
+	}
 	sort.Slice(result.Entries, func(first, second int) bool {
 		return result.Entries[first].Stage < result.Entries[second].Stage
 	})
@@ -324,13 +367,17 @@ func skipAuditDetail(result SkipAuditResult) string {
 	return fmt.Sprintf(
 		"%d of %d stage(s) established nothing (%.0f%% skip ratio): "+
 			"%d declined by profile, %d principled decline(s), "+
-			"%d stage(s) with no check by design, %d unimplemented",
+			"%d stage(s) with no check by design, %d unimplemented; "+
+			"protected profile: %d stage(s) recorded of which %d established "+
+			"nothing, %d not yet recorded",
 		result.Skipped+result.NotImplemented, result.TotalStages,
 		result.SkipRatio*100,
 		countSkipAuditClassification(result.Entries, SkipDeclinedByProfile),
 		countSkipAuditClassification(result.Entries, SkipPrincipledDecline),
 		countSkipAuditClassification(result.Entries, SkipNoCheckByDesign),
-		countSkipAuditClassification(result.Entries, SkipUnimplemented))
+		countSkipAuditClassification(result.Entries, SkipUnimplemented),
+		result.ProtectedRecorded, result.ProtectedEstablishedNothing,
+		result.ProtectedUnrecorded)
 }
 
 // countSkipAuditClassification counts entries carrying one classification.
@@ -381,5 +428,13 @@ func skipAuditEvidence(result SkipAuditResult) map[string]any {
 		"no_check_by_design":  countSkipAuditClassification(result.Entries, SkipNoCheckByDesign),
 		"unimplemented":       countSkipAuditClassification(result.Entries, SkipUnimplemented),
 		"entries":             entries,
+		// PIPE-151b: the core/protected partition. The headline covers
+		// recorded stages; these say which side of the protected floor each
+		// figure came from, and how many protected stages have no row at all.
+		"core_total_stages":             result.CoreTotal,
+		"core_established_nothing":      result.CoreEstablishedNothing,
+		"protected_recorded":            result.ProtectedRecorded,
+		"protected_established_nothing": result.ProtectedEstablishedNothing,
+		"protected_unrecorded":          result.ProtectedUnrecorded,
 	}
 }

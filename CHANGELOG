@@ -50,8 +50,33 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-004
+Change-ID: CL-20260823-005
 Commit: pending
+Date: 2026-08-23
+Type: FEATURE/FIX -- rung-155 audit batch + interface-frontier raw-oracle
+  fallback (PIPE-151b/151at/151bb/151bd)
+Request-or-TODO: Operator rung-155 register ("add these to the todos and
+  start fixing them") and "focus on the planner".
+Outcome: skip audit partitions core from protected and counts unrecorded
+  protected stages (151b); planning acceptance is three recorded facts --
+  adaptive_plan_accepted, fallback_plan_accepted, semantic_review_complete
+  (151at); the evidence bundle carries protected_assurance_coverage with
+  critical-gate completeness (151bb); the interface frontier falls back to
+  raw-oracle selection when the typed pass matches nothing and rejections
+  name each surface's first excluding check (151bd) -- planner-audit run 1
+  of rung 157 died on three unactionable identical rejections of plausible
+  inventories.
+Affected-behavior: skip-audit detail/evidence; planning evidence keys;
+  evidence bundle; interface phase acceptance matching and rejection text.
+Compatibility-or-migration: none.
+Verification: TestPIPE151bb/151b/151at/151bd suites, full Interface and
+  AdaptivePlanning test sets, wall/breaker meta-tests; vet clean.
+  TestPIPE001 hang shown pre-existing at pristine 5034538 in a bisect
+  worktree (ticketed PIPE-151be).
+Dev-Log: DL-20260823-004
+
+Change-ID: CL-20260823-004
+Commit: 5034538
 Date: 2026-08-23
 Type: FIX -- restore the adaptive cascade: the planning wall bounds
   dispatches, not loop iterations (PIPE-151bc)
