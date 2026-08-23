@@ -19,7 +19,12 @@ import (
 // skips are not the ones it judged least important — they are the ones at the
 // bottom of a long list. The same reasoning already bounds the synthesised
 // case ladder.
-const maximumLessonsInContext = 4
+// Raised 4 -> 10 (operator, 2026-08-23): the pack grew to 19 with the
+// coding-policy-v16 security/flow lessons, and rung 157 violated two
+// lessons that a 4-slot window had ranked out. Ten keeps the whole
+// relevant half of the pack in reach while the byte budget below still
+// bounds what the prompt actually carries.
+const maximumLessonsInContext = 10
 const preventiveLessonClassifierVersion = "preventive-lesson-v3"
 const preseededLessonPackVersion = "coding-policy-v16"
 
