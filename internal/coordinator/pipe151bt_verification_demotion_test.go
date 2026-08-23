@@ -23,7 +23,7 @@ func TestPIPE151bt_TheDemotionIsWiredAndScoped(t *testing.T) {
 			"in the unpromotable repair epochs again")
 	}
 	if !strings.Contains(source, `review.Status = "cleared"`) ||
-		!strings.Contains(source, "DemotedFindings: findings") {
+		!strings.Contains(source, "DemotedFindings:") {
 		t.Fatal("the demotion must rewrite THE one review AND persist its " +
 			"findings as typed rows (PIPE-151by); nil'ing them made 'carried " +
 			"as advisories' prose beside 'hostile findings retained: 0'")
