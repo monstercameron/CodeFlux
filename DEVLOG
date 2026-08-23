@@ -25,6 +25,165 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-009
+Date: 2026-08-23
+Status: Complete -- rung 157 converged with the cascade's architecture
+Change-ID: CL-20260823-009
+Commit: f79b684
+Request-or-TODO: the planner campaign's closing state for 2026-08-23.
+Goal: record where the ten-run rung-157 loop landed.
+Assumptions: none new.
+Decisions: RUNG 157 CONVERGED (root 20260823T173349Z..., repo 2674a58):
+  4 packages (apikey, internal/keyhttp, cmd/demo, root), all tests green,
+  transcript byte-exact, floor TRUE, paused on standard protected gates.
+  The coded layout IS the cascade's recovered execution decomposition --
+  the imported-frontier work paid into the artifact even though the
+  cascade itself degraded at the execution review. Campaign ledger of
+  landed fixes, each proven by the next live run: 151bc wall-bounds-
+  dispatches; 151bd typed-match raw-oracle fallback; 151bp definitional
+  linkage; 151br repair-target inventory; 151bs oracle grounding; 151g
+  host-compiled unit contracts; 151e cross-run frontier import
+  (cleared-only reviews); 151bt verification-review demotion (single-
+  review rewrite); 151bu resolution carry-forward; 151bv required_tests
+  host-fill; 151bw Go-source-only layouts.
+Files-or-schemas: ledger entry only.
+Validation: hand drill -- go test ./... green in all packages, go run
+  ./cmd/demo prints the expected transcript byte-exact; run-report
+  regenerated; repo materialized and committed in the retained root.
+Failures-or-discarded-approaches: run 10's remaining wedge --
+  executionRequiredTests derives only stdin-based tests, empty for
+  HTTP/CLI-transcript rungs, so the 151bv fill found nothing and the
+  fallback rejection fired 3x; and the execution hostile review blocks
+  on real findings with no essential-mode demotion (151bt covers
+  verification only).
+Known-limitations: no run has yet PROMOTED a compiled plan end-to-end
+  ("loaded reviewed adaptive plan" still never printed); the two run-10
+  walls above are the next two fixes; canonical repair epochs remain
+  unpromotable (root defect).
+Next-safe-step: derive required tests from RawOutput vectors; extend
+  151bt demotion to the execution review; then rung 158 with frontier
+  import unset (fresh requirement) as the clean full-stack proof.
+
+Dev-Log: DL-20260823-016
+Date: 2026-08-23
+Status: Complete -- thesis is explicit, bounded, and falsifiable
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to add a section that spells out the CodeFlux thesis clearly.
+Goal: State the central claim, the comparison it must beat, and the conditions that falsify it in one discoverable block near the start of The idea.
+Assumptions: The thesis is the correctness claim about separately verified, contract-bound units versus disciplined one-pass authorship. Cross-run reuse remains a distinct second bet and should not be folded into the primary claim.
+Decisions: Add a dedicated hl-thesis subsection before the mechanism cards, using direct prose plus the preregistered win/tie/loss thresholds already stated elsewhere on the page. Give it one target glyph and a three-cell verdict strip so the falsifiability is structural, not decorative.
+Files-or-schemas: docs/index.html and this DEVLOG entry; no runtime, schema, or new factual claim.
+Validation: Served docs/ on loopback and drove the rendered page in the in-app browser. Visually inspected the thesis in dark desktop and light mobile layouts; exercised the real theme control. The generated outline contains exactly one hl-thesis link, the section contains one target glyph and three verdict cells, and the 390x844 override remained contained at clientWidth 316 / scrollWidth 316. The mobile verdict strip stacks to one column without clipping. `go run ./cmd/codeflux-dev lint`, `go run ./cmd/codeflux-dev artifact-check`, and `git diff --check` passed.
+Failures-or-discarded-approaches: A broad thesis combining correctness and accumulated reuse was rejected because it would make one sentence depend on two separately falsifiable bets. The new section names the correctness thesis only; the existing Two bets section keeps reuse visibly separate.
+Known-limitations: The thresholds summarize the preregistered paired comparison already documented later on the page; that comparison still has no completed arm, so the section states a thesis and loss rule, not a proven result.
+Next-safe-step: Keep the thesis text synchronized with the frozen comparison protocol, and change its status only after the paired evaluation produces retained evidence.
+
+Dev-Log: DL-20260823-015
+Date: 2026-08-23
+Status: Complete -- canonical README poster is now the hero
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to use design/branding/codeflux-poster.webp, the image displayed in the README, as the GitHub Pages hero.
+Goal: Make the canonical 4:3 poster the hero thesis while preserving the explainer's accessible heading, direct introduction, actions, and responsive behavior.
+Assumptions: GitHub Pages may publish docs/ as its artifact root, so the poster needs a docs-local copy. The compact wide logo remains appropriate in the sticky header.
+Decisions: Replace only the oversized hero wordmark card; keep the poster uncropped, give it a restrained frame, and quiet the surrounding circuit treatment so the artwork—not duplicate decoration—owns the visual emphasis.
+Files-or-schemas: docs/index.html, docs/assets/codeflux-poster.webp, and this DEVLOG entry; no runtime or schema change.
+Validation: Served docs/ on loopback and drove the rendered page in the in-app browser. Visually inspected the complete poster and adjacent copy in dark desktop, light desktop, and a 390x844 responsive override; exercised the real theme control. The browser loaded the image complete at its canonical 1200x900 dimensions, retained exactly one accessible h1, preserved the supplied alt text, rendered the mobile poster at 284x213 without cropping, and kept clientWidth and scrollWidth equal at 316. `go run ./cmd/codeflux-dev lint`, `go run ./cmd/codeflux-dev artifact-check`, and `git diff --check` passed.
+Failures-or-discarded-approaches: The prior centered wordmark-card composition was removed rather than placing the poster inside the same shallow frame; forcing a 4:3 artifact into that slot would either crop the four feature callouts or make the hero unnecessarily tall. A two-column desktop composition preserves the artwork and keeps the explainer actionable above the fold.
+Known-limitations: The page carries a docs-local copy of the canonical poster so a docs-root GitHub Pages publish can resolve it. Changes to design/branding/codeflux-poster.webp must be propagated deliberately to docs/assets/codeflux-poster.webp.
+Next-safe-step: Treat the poster as the hero's single visual thesis; keep future additions in the adjacent copy column or below the fold, and refresh the docs-local asset when the README poster changes.
+
+Dev-Log: DL-20260823-014
+Date: 2026-08-23
+Status: Complete -- semantic glyph system added without visual noise
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to add more icons and glyphs to the CodeFlux GitHub Pages explainer.
+Goal: Improve scanability and reinforce the README-derived visual language with a small semantic icon vocabulary, without turning the technical document into decorative UI chrome.
+Assumptions: Icons should clarify actions, metadata, and major section identity; they should not replace labels or appear inside already-dense tables, timelines, diagrams, or navigation.
+Decisions: Use an inline SVG symbol sprite with currentColor strokes, one consistent 24-unit grid, and visible text labels everywhere. Apply larger framed glyphs to the eight major sections and smaller utility glyphs to hero actions and facts.
+Files-or-schemas: docs/index.html and this DEVLOG entry; no runtime, schema, or external icon dependency.
+Validation: Served docs/ on loopback and drove the real rendered page in the in-app browser. Visually inspected the hero and section headings in dark desktop, light desktop, and a 390x844 responsive override; exercised the Trust navigation link, theme button, and quickstart link. The page renders 3 action glyphs, 5 fact glyphs, and 8 major-section glyphs from 15 unique local symbols; all 16 use references resolve, no symbol IDs are duplicated, and the narrow document remained exactly contained at clientWidth 316 / scrollWidth 316. `go run ./cmd/codeflux-dev artifact-check` and `git diff --check` passed.
+Failures-or-discarded-approaches: Icons were deliberately omitted from the already-dense header navigation, TOC, tables, stage timeline, and Mermaid cards; repeating them there reduced hierarchy rather than improving it. Repository-wide lint was retried and remains blocked by the unrelated active-lane file cmd/runmonitor-sanity/watch.go, which needs gofmt; this glyph change did not edit that file.
+Known-limitations: The sprite is intentionally local to this standalone page. If the documentation becomes a multi-page site, the vocabulary should move into a shared include or build step rather than be copied between pages.
+Next-safe-step: Reuse these symbol IDs for future explainer actions and top-level sections; add a new glyph only when it encodes a distinct concept, and rerun repository-wide lint after the runmonitor lane formats cmd/runmonitor-sanity/watch.go.
+
+Dev-Log: DL-20260823-013
+Date: 2026-08-23
+Status: Complete -- GitHub Pages now carries the README brand system
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to use the CodeFlux README logo on the GitHub Pages explainer and extract its higher-level styling cues into a refined page system.
+Goal: Make docs/index.html visibly belong to the same brand as the repository README while preserving the explainer's content, navigation, diagrams, and accessibility.
+Assumptions: GitHub Pages may publish docs/ as its artifact root, so branding needed by the page must live under docs/ rather than depend on a parent-directory URL. The existing verified-atom prose and evidence distinctions remain authoritative.
+Decisions: Use the canonical wide logo as an image rather than redrawing the wordmark; derive the surrounding system from its deep-indigo, electric-blue, violet, cyan, orbit, circuit, and pixel cues; replace generic aurora decoration with quieter structural geometry; retain the existing system font stack and interaction model.
+Files-or-schemas: docs/index.html, docs/assets/codeflux-logo.webp, and this DEVLOG entry; no runtime or schema change.
+Validation: Served docs/ on loopback and drove the rendered page in the in-app browser. Visually inspected desktop dark and light themes plus a 390x844 responsive override; the canonical logo stayed sharp, the header retained contrast, the hero geometry remained contained, and the document did not gain meaningful horizontal overflow. Exercised the real theme button and Current status anchor. The rendered page retained one h1, 8 main sections, 19 Mermaid SVGs, two complete 720x217 logo images, and zero broken internal anchors. `go run ./cmd/codeflux-dev artifact-check` passed, and `git diff --check` passed for tracked changes.
+Failures-or-discarded-approaches: The first dark-theme render exposed low-contrast header navigation because unsupported fractional Tailwind background utilities did not establish the intended surface; explicit theme-aware component CSS replaced them. The canonical WebP reports 720x217, so the initial 720x209 intrinsic hint was corrected to avoid layout shift. Repository-wide lint remains blocked by an unrelated active-lane file, cmd/runmonitor-sanity/watch.go, which needs gofmt; this branding change did not edit that file.
+Known-limitations: The standalone page still loads Tailwind and Mermaid from CDNs, as it did before this change. The docs-local logo copy must be updated deliberately if the canonical design/branding asset changes.
+Next-safe-step: Keep future GitHub Pages brand assets under docs/assets and propagate canonical logo revisions there; rerun repository-wide lint after the runmonitor lane formats cmd/runmonitor-sanity/watch.go.
+
+Dev-Log: DL-20260823-012
+Date: 2026-08-23
+Status: Complete -- explainer now uses the owner's technical voice
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to rewrite the docs/index.html explainer prose using the supplied Earl Cameron writing-style guide.
+Goal: Make the page read like a polished technical explanation by its owner: direct, dense, mechanism-first, skeptical, explicit about evidence, and recognizably human without imitating rushed typos.
+Assumptions: The request changes voice and clarity, not product claims, stage semantics, commands, measured values, evidence status, or visual structure. Technical Earl (mode 2) is the default, with polished-professional restraint around installation and safety guidance.
+Decisions: Lead each section with its actual conclusion, compress throat-clearing, prefer claim -> mechanism -> consequence, keep compact comparisons, preserve useful bluntness, and retain every measured/estimated/pending distinction. Do not add claims merely to make the prose sound stronger.
+Files-or-schemas: docs/index.html and this DEVLOG entry; no runtime or schema change.
+Validation: Audited the rewrite against the retained commands, dates, counts, stage outcomes, kill criteria, and measured/pending distinctions. Served the page on loopback and drove the real Start, Trust, Evaluation, theme, and real-run paths in the in-app browser. Visually inspected dark and light desktop renders plus a 390x844 narrow viewport; headings, compact paragraphs, tables, and diagrams remained legible and contained. The live page retained 8 main sections, 68 headings, and 19 Mermaid charts. Static source inspection found 63 ids, zero duplicates, and zero broken targets across 16 literal internal links; the generated TOC populated from the rewritten headings. `go run ./cmd/codeflux-dev lint` and `go run ./cmd/codeflux-dev artifact-check` passed.
+Failures-or-discarded-approaches: The first browser navigation reused a cached copy and showed the old prose; a cache-busting query loaded the current file before review. An unscoped Evaluation-link click matched both header and TOC links; scoping the real click to the banner exercised the intended control.
+Known-limitations: The rewrite improves voice and argument structure but cannot resolve the explicitly pending one-pass and cross-run-reuse evidence. The detailed stage timeline remains close to retained artifact language by design; rewriting evidence into a smoother narrative would make it less attributable.
+Next-safe-step: Treat the supplied style guide as the voice baseline for future explainer edits, and replace pending claims only when the controlled evaluation or a cross-run recall artifact exists.
+
+Dev-Log: DL-20260823-011
+Date: 2026-08-23
+Status: Complete -- scroll surfaces match the documentation system
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to style the documentation scrollbars and tighten the CSS in docs/index.html.
+Goal: Make the page, outline, table, code, and Mermaid overflow rails feel native to the CodeFlux visual system while reducing nearby selector duplication.
+Assumptions: "Tighten the CSS" means a surgical consolidation of this standalone documentation page, not a visual redesign or a broad formatting sweep. Native scrollbar behavior and keyboard/trackpad scrolling must remain intact.
+Decisions: Use one theme-aware scrollbar token set and one low-specificity selector group for every intentional scroll surface; keep slate as the resting state and reserve cyan for hover. Merge the duplicate Mermaid positioning rule into its primary declaration.
+Files-or-schemas: docs/index.html and this DEVLOG entry; no runtime or schema change.
+Validation: Served docs/index.html on loopback and drove it in the in-app browser. Visually inspected the page rail, sticky outline rail, code/table overflow surfaces, and surrounding layout in dark and light themes at desktop width and a 390x844 viewport; used the real theme control and confirmed its rendered state changed. Wide status content remained contained in its horizontal scroll surface at the narrow viewport, the document itself did not gain visible horizontal overflow, and the Mermaid/page presentation remained intact. `go run ./cmd/codeflux-dev lint` and `go run ./cmd/codeflux-dev artifact-check` passed.
+Failures-or-discarded-approaches: The first ledger patch targeted the previous top entry, but another active lane had already inserted DL-20260823-010; no file change was applied by that failed patch, and this work took the next free ID, DL-20260823-011.
+Known-limitations: Firefox exposes only standardized scrollbar width and color, while Chromium/WebKit receive the rounded track and thumb treatment.
+Next-safe-step: Keep new overflow regions under the shared low-specificity selector group so future tables, diagrams, and source samples inherit the same theme-aware treatment.
+
+Dev-Log: DL-20260823-010
+Date: 2026-08-23
+Status: In progress
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to start a secondary front-end surface that tracks the pipeline and rung escalation in realtime; governed by TODOS.md Cluster I (PIPE-160) and the repository frontend rules in AGENTS.md.
+Goal: Stand up `web/frontend/runmonitor` as a new package beside the existing views: a client-side projection reducing wholesale ledger reads and session stream events into one live view of the whole flow, with phase rollups, spine grouping, outcome counts, and a transition log.
+Assumptions: The session stream already carries attempt-death and task-state-changed events usable for liveness; rung transitions are not on any wire yet and are reserved in the vocabulary rather than fabricated. The ledger read stays authoritative for stage outcomes; this projection never invents rows.
+Decisions: Stages are keyed by name (numbers are addresses, not identity). Ledger updates replace wholesale so stale rows cannot survive a re-read. Stream updates dedup by sequence so replayed events do not double-log. Reduce copies before append so renders can never alias an in-flight update. Appended registration stages file under their work phase via pipeline.PhaseOf. Declared but unwritten: wiring into shell via sessionclient (PIPE-160b) and a rung-transition wire event (PIPE-160c); both are TODO entries, not silent gaps.
+Files-or-schemas: web/frontend/runmonitor/model.go, spine.go, component.go, model_test.go, spine_test.go; cmd/runmonitor-sanity/main.go, watch.go (sanity CLI + read-only SQLite watcher); TODOS.md Cluster I; this DEVLOG entry. No schema change.
+Validation: `go vet ./web/frontend/runmonitor/` clean; `go test ./web/frontend/runmonitor/` ok (9 tests: wholesale ledger replacement, absent-row removal, transition logging, stale-sequence absorption, task-state reduction, no-alias discipline, spine phase order + appended-stage attribution, unrecorded counts vs flow declaration, rollup/counts agreement). `go run ./cmd/runmonitor-sanity` passes end to end: 22 logged steps, redelivered event absorbed, HTML markers checked, artifacts written under .artifacts/runmonitor (monitor.html + summary.json). Also verified with -light and a custom 3-row ledger file (62 unrecorded derived correctly from the 65-stage flow). NEW: `-db <path>` watch mode opens a run's SQLite READ-ONLY (`mode=ro`, busy timeout 3s) and tails `session_events` (attempt-death, task-state-changed by sequence) plus the newest attempt's `pipeline_stage_records`; verified against the real rung-155 database — counts match its run report exactly (attempt=11, 65 stages: 18 ok / 3 fail / 18 blocked / 26 declined), continuous polling stays quiet when nothing changes. Live verification: while two rung-157 runs were executing, the watcher detected four attempt-death events landing in the newest database between scans 90 seconds apart (transitions 0 -> 4) — realtime detection against an actively writing harness confirmed.
+Failures-or-discarded-approaches: First draft merged ledger updates incrementally -- discarded because merging lets a row the authority no longer reports survive forever. A fabricated placeholder node per unrecorded stage was discarded in favor of an explicit per-phase unrecorded count.
+Known-limitations: Nothing is mounted yet: no route or shell region renders RunMonitorCard, so nothing is visible in the browser. Rung transitions render only once PIPE-160c puts them on the wire. No mounted browser checks exist for this surface yet.
+Next-safe-step: PIPE-160b -- wire RunMonitorCard into the shell behind sessionclient with loading/empty/error/stale states, then drive it with mounted browser checks before reporting it as working.
+
+Dev-Log: DL-20260823-009
+Date: 2026-08-23
+Status: Complete -- reader-orientation and evidence gaps closed
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to add the missing reader-orientation material to docs/index.html; governed by the frozen prototype contract, section 0, sections 25 and 27, and the current repository source/README.
+Goal: Add a five-minute source quickstart, a dated implementation-status matrix, one attributable run artifact, honest quantitative evidence, a glossary, user-fit guidance, operational failure behavior, and a compact 65-stage contract; expose the three primary reader paths from the hero.
+Assumptions: No stable release exists, so the quickstart must use current source commands and must not invent a download URL. The rung-155 trace is historical evidence, not a current benchmark. The pipeline contract summary may group stages while linking to the existing per-stage ledger that names all 65 individually.
+Decisions: Preserve the page's existing slate/cyan visual language and use structure, status labels, and evidence provenance rather than a new decorative style. Separate observed facts, planned measurements, and unsupported claims in every new section.
+Files-or-schemas: docs/index.html and this DEVLOG entry; no runtime or schema change.
+Validation: Drove the served page in the in-app browser in dark and light themes and at desktop and 390x844 responsive viewports; visually inspected the hero, quickstart, real-run artifact, status/evidence, glossary/failure/contract tables, focus ring, and Mermaid output. All three hero paths reached their targets. The page rendered 19 Mermaid charts with no console errors (only Tailwind's existing CDN production warning), no duplicate ids, no broken internal anchors across 72 links, and no document-level horizontal overflow. `go test ./internal/pipeline -run 'TestPIPE004a_EveryDeclaredStagePerformerExists|TestPIPE043_StageIsSixtyFive' -count=1`, `go run ./cmd/codeflux-dev artifact-check`, and `go run ./cmd/codeflux-dev lint` passed.
+Failures-or-discarded-approaches: The first mobile status-table layout produced excessively tall wrapped rows; explicit table minimum widths kept rows readable inside the existing horizontal scroll container. TOC activation originally used `scrollIntoView`, which moved the document unexpectedly; direct sidebar scroll-position adjustment preserved the reader's page position.
+Known-limitations: The quickstart is source-based because no stable release exists. The paired one-pass control and warm-registry treatment remain preregistered in DL-20260821-010 but externally blocked, so quantitative results are explicitly pending. The current 65-stage source contract is verified, but the page does not claim a completed live artifact covering all 65 stages.
+Next-safe-step: Replace the pending evidence row with attributable controlled-run results when the preregistered experiment completes, and add a release-install path when a stable release exists.
+
 Dev-Log: DL-20260823-008
 Date: 2026-08-23
 Status: Complete -- cleared planning stages survive run death
@@ -608,6 +767,9 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-157-mutation-terminal-evidence: Root `.artifacts/ladder/20260823T173349Z-isolated-rung-157-1129693006` durably paused after producing a six-file implementation. Planning again abandoned its adaptive cascade after three identical `unit-main-test` responses omitted `required_tests`, but the fallback implementation compiled, passed its suite, matched the acceptance example exactly, survived seven hostile probe classes, repeated 3/3, and passed Windows/arm64. Stage 5 found 16 missing source contracts, stage 12 found seven decoding boundaries without fuzz targets, and stage 13 killed 9/10 mutants but left the `Authenticate` last-use disjunction-to-conjunction mutant alive; these were advisory under essential-only refinement. The exact terminal blocker is stage 36/37 ownership acceptance: the protected workspace is not coordinator-owned, so only a person may accept and delivery cannot precede that decision. Convergence assessment: functional behavior converged, but full pipeline SUCCESS did not; protected-profile assurance remains unestablished, human acceptance is outstanding, and no delivery or rung progression occurred.
+Pass-157-decomposition-terminal-evidence: Root `.artifacts/ladder/20260823T171059Z-isolated-rung-157-663694119` durably entered `recovery-required` after its processes exited. Hostile review blocked the execution frontier for contradictory rotation-secret tests, fabricated HTTP/wire and terminator literals, and failure to test that the enforced grace interval is stated. Three repair attempts were then rejected identically because test unit `unit-main-test` declared no `required_tests`, triggering the anti-stall fallback. The exact terminal stage is stage 4 `decomposition-coverage`: the recovered eight-file layout could not be materialized because `go.mod` was treated as a planned layout path but is not canonical Go source. No coding, verification, delivery, or rung progression occurred. Convergence assessment: recovery-required; review found actionable defects, but the repair loop made the same structurally invalid test-unit response three times and the fallback layout then failed before execution.
+Pass-157-review-write-conflict-evidence: Root `.artifacts/ladder/20260823T161813Z-isolated-rung-157-2072886062` lost its process with task and run still durably `running`. Eight repeated five-record entry attempts all name the same exact blocker: independent planning review could not be recorded because of a database write conflict. Each attempt abandoned the planning frontier unpromoted, fell back without producing a runnable command, and repeated the same entry/oracle records. Convergence assessment: recovery-required and storage-contention-bound; eight unchanged retries did not converge, and process loss again left no terminal transition or rung progression.
 Pass-157-integration-conflict-terminal-evidence: Root `.artifacts/ladder/20260823T154629Z-isolated-rung-157-3107969129` lost its process while task and run remained durably `running`, with only five entry/oracle stages recorded. Stage 3 names the exact blocker: planning integration encountered an add/remove conflict at `$/Nodes[verification-acceptance-r13]/State`. The six-phase cascade was abandoned unpromoted, the requirement-planner fallback left no runnable command, and no terminal transition or rung progression was written. Convergence assessment: recovery-required at atomic planning promotion; contradictory mutations to the same node state cannot be integrated atomically, and this attempt again left stale running state after process loss.
 Pass-157-functional-terminal-evidence: Root `.artifacts/ladder/20260823T144210Z-isolated-rung-157-3763799907` durably paused with a clean worker exit. Adaptive interface planning first repeated `json: unknown field "name"` three times and abandoned the cascade, but the requirement-planner fallback still produced a module that compiled, passed its suite, matched the acceptance example exactly, survived hostile probes, repeated 3/3, and passed Windows/arm64. Stage 5 reported seven missing source contracts and stage 12 five decoding boundaries without fuzz targets; both were advisory under essential-only refinement, and stage 35 satisfied. The exact terminal blocker is stage 36/37 ownership acceptance: the protected workspace is not coordinator-owned, so only a person may accept and delivery cannot precede that decision. Convergence assessment: functional implementation and required machine checks converged; terminal SUCCESS did not, because external acceptance remains and no delivery or rung progression was recorded.
 Pass-157-noop-repair-terminal-evidence: Root `.artifacts/ladder/20260823T140215Z-isolated-rung-157-3680204237` lost its process with task, run, and worker lease still durably `running`. Stage 3 records the exact blocker: adaptive planning stopped because its repair patch scope produced no observable artifact change. The six-phase cascade was abandoned unpromoted, the host fell back to the requirement planner, and no runnable command or implementation followed; only the same five entry/oracle stages satisfied. Convergence assessment: recovery-required at planning repair application; a nominal repair that changes no artifact cannot converge, and process loss again left stale durable running state rather than a terminal transition.

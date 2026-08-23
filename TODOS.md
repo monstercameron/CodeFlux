@@ -307,6 +307,45 @@ not duplicated here.
   - STAYS OPEN. Preregistration is the first clause; the Output is the paired
     measurement, and both arms sit behind `PIPE-147k`.
 
+### Cluster I -- Run monitor: a live secondary surface for flow and ladder state (PIPE-160, opened 2026-08-23)
+
+The pipeline ledger answers "what did attempt N establish" only after a
+refresh, and rung transitions are invisible until a run report is read. This
+cluster adds `web/frontend/runmonitor` -- a secondary front-end surface beside
+the timeline and the ledger, not a replacement: the whole 65-stage flow at
+once, updating while the harness works, with attempt deaths, gate verdicts,
+and (once the wire carries them) rung transitions rendered as they land.
+Governed by the same frontend rules as every other surface: Go/WASM +
+GoWebComponents v5 only, deterministic reducers, every data state distinct,
+no color-only status.
+
+- [ ] `PIPE-160a P1` Reduce ledger rows + session events into the monitor
+  projection. Done: `runmonitor.Reduce` applies wholesale ledger reads
+  (keyed by stage name, stale rows removed) and stream events
+  (attempt-death, task-state-changed) with sequence-based dedup; rollups and
+  spine grouping file appended registration stages under their work phase
+  via `pipeline.PhaseOf`. Verification: package tests cover wholesale
+  replacement, redelivery absorption, no-alias discipline, and counts-vs-
+  rollups agreement (`go test ./web/frontend/runmonitor/`). Includes
+  `cmd/runmonitor-sanity`, a CLI that replays a fixed update sequence (or a
+  JSON ledger file) through the projection, logs every step to stderr,
+  checks the rendered HTML for required markers, and writes
+  `.artifacts/runmonitor/{monitor.html,summary.json}` for inspection. Also
+  `-db <path>`: read-only SQLite watch mode tailing `session_events` and
+  `pipeline_stage_records` from a live run's database — verified against the
+  real rung-155 database with counts matching its run report.
+- [ ] `PIPE-160b P1` Wire the monitor into the shell as a secondary route or
+  region fed by `sessionclient`: subscribe to the existing session stream,
+  refresh `ListPipelineStages` on attempt-death/task-state changes, render
+  `RunMonitorCard`. Must pass mounted browser checks (real clicks, keyboard
+  path, loading/empty/error/stale states) before it is reported as working.
+- [ ] `PIPE-160c P2` Put rung transitions on the wire: an event kind (or
+  ledger field) carrying from-rung/to-rung, gate, fingerprint repeat count,
+  sent-back vs escalated vs converged outcome, shadow-router agreement, and
+  per-rung budget deltas -- so the router panel renders escalation live
+  instead of after the fact. Reducer + presentation already reserve
+  `Transition` vocabulary for this.
+
 ### Cluster E -- Defects found by the 2026-08-21 codebase scan (PIPE-148)
 
 These were found by reading, not by a failing run; each carries its own
