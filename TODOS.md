@@ -863,6 +863,40 @@ one-entrypoint stub landed as 151bv/151bx (58d9460). New and distinct:
   requirement contracts (the class the hostile review keeps catching;
   sharpens 151f).
 
+### I-8e Rung-157 code-level review routing (operator, 2026-08-23)
+
+The operator's ten code-level findings in the 157 artifact, each routed
+to the mechanism that owns the knowledge (the closing thesis is
+accepted: planning catches architecture/semantics; implementation-level
+failure modes need the code-aware verification layer, which EXISTS as
+stages 5-25 but is blocked behind contracts (151d) and demoted in
+essential mode (151bn) — unblocking it is worth more than new rules):
+
+- LESSONS (landed, pack coding-policy-v16, commit pending):
+  credential-comparison-timing (fake constant-time + lookup-before-
+  compare — genuinely absent from the pack);
+  bounded-external-reads-and-flow-abort (unbounded io.ReadAll +
+  void-returning printResponse letting the transcript render past a
+  failure).
+- ALREADY-LESSONED, VIOLATED ANYWAY: exit-0-on-failure
+  (command-error-exit) and swallowed writeJSON errors
+  (failing-dependency-injection) — the strongest evidence yet for
+  PIPE-151az: lessons must become checkable obligations. 157 violated
+  two lessons that were IN its prompt selection pool.
+- RULES (existing stages/tickets): swallowed errors + ignored Close →
+  anti-patterns stage, gated by 151d/151bn; dead surface (normalize,
+  family Revoke, ErrNotFound) → stage 63 api-surface (151w); mutation
+  survivor blocking → 151bn; unbounded-read AST check → add to the
+  anti-patterns vocabulary when 151d lands.
+- PLANNER: concurrency contract (mutex governs rotation only, no
+  synchronization contract over clock/random/store) → 151u concurrency
+  model + 151g contract Effects field; invariant-grade tests beyond
+  examples → verification-phase property specs (151y);
+  timing-attack oracle demands → 151v security verification.
+- [ ] `PIPE-151cd P2` Pre-existing red: preseeded_lessons_test.go:46
+  asserts a lowercase header the builder writes capitalized — fails at
+  pristine HEAD; joins the 151bq list.
+
 ### I-8 Reuse thesis (operator priority 10)
 
 - [ ] `PIPE-151ak RESEARCH` Only after registration is trustworthy: run the

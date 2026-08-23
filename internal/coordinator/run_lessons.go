@@ -21,7 +21,7 @@ import (
 // case ladder.
 const maximumLessonsInContext = 4
 const preventiveLessonClassifierVersion = "preventive-lesson-v3"
-const preseededLessonPackVersion = "coding-policy-v15"
+const preseededLessonPackVersion = "coding-policy-v16"
 
 type preseededPreventiveLesson struct {
 	key       string
@@ -34,6 +34,8 @@ type preseededPreventiveLesson struct {
 // cannot discharge a contract, test, or acceptance gate.
 var preseededPreventiveLessons = []preseededPreventiveLesson{
 	{"capability-effects", "Treat reader, writer, clock, random, filesystem, network, and similar capability arguments as observable effects. Derive purity, retry, memoization, and parallel safety only after modeling how those capabilities are consumed."},
+	{"credential-comparison-timing", "For any credential, token, or secret check: fetch or compute WITHOUT branching on existence first, then compare fixed-length digests with a constant-time comparison. A lookup that answers 'not found' before the comparison runs leaks existence by timing however constant the comparison is; on a miss, compare against a dummy digest so both paths do the same work. Hash both sides to fixed length before comparing so work does not depend on stored-secret length."},
+	{"bounded-external-reads-and-flow-abort", "Bound every read from an external peer: wrap response and request bodies in a limited reader with an explicit maximum before io.ReadAll or a decoder touches them. And a demonstration or command flow must STOP at its first failed step with a nonzero exit -- a helper that prints an error and returns void lets the transcript keep rendering after the operation failed, which converts a failure into plausible-looking success output."},
 	{"checked-integer-arithmetic", "For integer or exact rational arithmetic that must avoid floating point, including a sum, mean, average, accumulation, aggregation, mathematical sequence, combinatorial count, matrix exponentiation, or language primitive, choosing int64 or uint64 makes the numeric domain stable but does not prevent overflow. For an unbounded mathematical result, use arbitrary precision or declare and enforce the maximum accepted input before arithmetic. Check bounded signed arithmetic before it occurs; for multiplication use a sign-correct checked operation rather than one unsigned-style division bound. Exercise zero, both sign quadrants where applicable, negative-by-negative, MinInt multiplied by -1, accepted boundaries, and the first rejected value. Normalize fractions when relevant and return a classified error."},
 	{"independent-adversaries", "Exercise independent hostile-input classes in separate probes. One early rejection must not mask newline injection, reserved-record collision, empty identifiers, schema errors, or another later obligation."},
 	{"opaque-complexity", "Include opaque library work such as sorting, decoding, regular expressions, and hashing in complexity claims. Loop nesting alone is not an algorithmic bound."},
