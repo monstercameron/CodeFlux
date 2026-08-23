@@ -22,16 +22,18 @@ func TestPIPE151bt_TheDemotionIsWiredAndScoped(t *testing.T) {
 			"(PIPE-151bt); a blocked verification review freezes the cascade " +
 			"in the unpromotable repair epochs again")
 	}
-	if !strings.Contains(source, "DemoteUnresolvedBlockersEvidence:") {
-		t.Fatal("the demotion no longer resolves the blocking findings, so " +
-			"LoadReviewedPlanningResume still refuses the frontier")
+	if !strings.Contains(source, `review.Status = "cleared"`) ||
+		!strings.Contains(source, "findings = nil") {
+		t.Fatal("the demotion must rewrite THE one review before recording " +
+			"(one review per revision by schema); a second row dies on UNIQUE " +
+			"and the conflict abandons the cascade — run 7 measured it")
 	}
 	// The demotion must be LOUD: a coordinator-authored cleared review that
 	// names the demotion, and a say() carrying the original report.
 	for _, marker := range []string{
 		`"essential-mode-demotion"`,
 		"carried as essential-mode advisories",
-		"Original report: ",
+		"Original blocked report: ",
 	} {
 		if !strings.Contains(source, marker) {
 			t.Fatalf("the demotion lost its visibility marker %q — demotion "+

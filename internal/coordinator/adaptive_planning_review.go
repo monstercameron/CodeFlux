@@ -402,11 +402,6 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 
 	review, findings := planningReviewRecords(graphID, graph.Revision, turn.ID,
 		reviewerRung, reviewerRank, answer)
-	if err := execution.repositories.RecordSealedPlanningPhaseReview(ctx,
-		storage.RecordSealedPlanningPhaseReview{Review: review, Findings: findings},
-	); err != nil {
-		return false, err
-	}
 	// PIPE-151bt. A blocked VERIFICATION review under essential refinement
 	// is demoted to carried advisories rather than paid for with the whole
 	// cascade. The blocked review's findings are demands for MORE
@@ -416,40 +411,40 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 	// Rungs 156 and 157 measured what the block otherwise costs: the repair
 	// rides the canonical-epoch machinery, candidates stage and never
 	// promote, the frontier freezes, and the run degrades to the parser —
-	// trading four hostile-cleared phases for a monolith. History is
-	// preserved: the blocked review and findings stand; a second,
-	// coordinator-authored cleared review carries the demotion, and each
-	// finding's resolution names it.
+	// trading four hostile-cleared phases for a monolith.
+	//
+	// THE DEMOTION REWRITES THE ONE REVIEW, BEFORE RECORDING. The schema
+	// allows exactly one review per frontier revision and per turn (run 7 of
+	// this loop proved it: a second demotion row died on UNIQUE and the
+	// write conflict abandoned the cascade), and a cleared review cannot
+	// retain typed findings — so the original blocked report rides, in
+	// full, inside the demotion report, and the narration repeats it.
+	// Strict mode records the block untouched.
+	demoted := false
 	if review.Status == "blocked" && refinementEssentialOnly() &&
 		turn.Phase == planning.PhaseVerification {
 		report := "Essential-mode demotion (PIPE-151bt): the hostile review " +
 			"blocked this verification frontier and its findings are carried " +
-			"as advisories instead of blocking the cascade. Original report: " +
+			"as advisories instead of blocking the cascade; they must be " +
+			"revisited under strict refinement. Original blocked report: " +
 			answer.Report
-		demotion := storage.RecordPlanningPhaseReview{
-			ID:                 planningReviewIdentity("review-essential-demotion", graphID, turn.ID, graph.Revision),
-			GraphID:            graphID,
-			FrontierRevision:   graph.Revision,
-			PhaseTurnID:        turn.ID,
-			ReviewerIdentifier: "essential-mode-demotion",
-			ReviewerProvider:   "coordinator",
-			ReviewerLineage:    "essential-refinement-demotion-v1",
-			ReviewerRank:       1,
-			Status:             "cleared",
-			ReportRedacted:     report,
-			ReportSHA256:       textSHA(report),
-		}
-		if err := execution.repositories.RecordSealedPlanningPhaseReview(ctx,
-			storage.RecordSealedPlanningPhaseReview{
-				Review:                           demotion,
-				DemoteUnresolvedBlockersEvidence: "demoted to advisory under essential refinement (PIPE-151bt); the finding stands as review history and must be revisited under strict refinement",
-			}); err != nil {
-			return false, err
-		}
+		review.Status = "cleared"
+		review.ReviewerIdentifier = "essential-mode-demotion"
+		review.ReviewerLineage = "essential-refinement-demotion-v1"
+		review.ReportRedacted = report
+		review.ReportSHA256 = textSHA(report)
+		findings = nil
+		demoted = true
+	}
+	if err := execution.repositories.RecordSealedPlanningPhaseReview(ctx,
+		storage.RecordSealedPlanningPhaseReview{Review: review, Findings: findings},
+	); err != nil {
+		return false, err
+	}
+	if demoted {
 		execution.say(ctx, scope, events.KindMessageFinal,
 			"The verification review's blocking findings are carried as essential-mode advisories (PIPE-151bt), and planning continues to the execution phase: "+
 				traceOneLine(answer.Report, 400))
-		return true, nil
 	}
 	return review.Status == "cleared", nil
 }
