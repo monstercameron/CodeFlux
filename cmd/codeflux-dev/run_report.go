@@ -131,7 +131,11 @@ type runReportPlanningAnnotation struct {
 }
 
 type runReportData struct {
-	DatabasePath        string
+	DatabasePath string
+	// ReviewMetadata is the run's own self-description (operator directive
+	// 2026-08-23): friendly name, prompt, operator identity, harness
+	// revision, launch configuration.
+	ReviewMetadata      []storage.RunReviewMetadataEntry
 	SourceRoot          string
 	Task                runReportTask
 	Run                 runReportRun
@@ -285,6 +289,9 @@ func loadRunReportData(
 	data := runReportData{
 		DatabasePath: databasePath,
 		Task:         runReportTask{ID: taskID, State: fields["state"], RiskLevel: fields["risk_level"], CreatedAt: createdAt},
+	}
+	if metadata, metadataErr := repositories.ListRunReviewMetadata(ctx); metadataErr == nil {
+		data.ReviewMetadata = metadata
 	}
 	candidate, candidateErr := repositories.GetLatestCompletionCandidateForTask(ctx, taskID)
 	if candidateErr != nil && !errors.Is(candidateErr, storage.ErrNotFound) {

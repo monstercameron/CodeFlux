@@ -6221,6 +6221,7 @@ func (program generatedProgram) buildAndRun(t *testing.T, run *ladder) {
 	// The project this rung runs against: its own in the isolated mode, the
 	// ladder's one project in the shared one.
 	engine := run.engineFor(t, ticket)
+	recordLadderRunReviewMetadata(t, engine, ticket, program)
 	// Printed as the rung STARTS, not when it finishes. In the shared mode the
 	// URL never changes -- every rung is a task in one conversation -- so this
 	// line is the only thing telling a person which of the two hundred and
@@ -7551,4 +7552,56 @@ func (program generatedProgram) acceptanceBlock() string {
 	}
 	fmt.Fprintf(&block, "expected:\n%s\n>>>", program.expected)
 	return block.String()
+}
+
+// recordLadderRunReviewMetadata stamps the retained root's database with
+// the facts a later reviewer needs (operator directive 2026-08-23): the
+// friendly rung name, the exact prompt, the operator identity from git
+// config, the harness revision, and the launch configuration. Best-effort:
+// a metadata write must never fail a paid run.
+func recordLadderRunReviewMetadata(
+	t *testing.T,
+	engine engineFixture,
+	ticket string,
+	program generatedProgram,
+) {
+	t.Helper()
+	gitValue := func(arguments ...string) string {
+		command := exec.Command("git", arguments...)
+		command.Dir = repositoryRootForTest(t)
+		output, err := command.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(output))
+	}
+	entries := map[string]string{
+		"friendly_name":            program.name,
+		"ladder_ticket":            ticket,
+		"requirement_prompt":       program.requirement,
+		"expected_transcript":      program.expected,
+		"operator_name":            gitValue("config", "user.name"),
+		"operator_email":           gitValue("config", "user.email"),
+		"harness_git_revision":     gitValue("rev-parse", "--short", "HEAD"),
+		"harness_git_branch":       gitValue("rev-parse", "--abbrev-ref", "HEAD"),
+		"model_transport":          os.Getenv("CODEFLUX_MODEL_TRANSPORT"),
+		"refinement_mode":          os.Getenv("CODEFLUX_REFINEMENT"),
+		"planning_wall_clock":      os.Getenv("CODEFLUX_PLANNING_WALL_CLOCK"),
+		"planner_stage_audit":      os.Getenv("CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT"),
+		"planning_frontier_import": os.Getenv("CODEFLUX_PLANNING_FRONTIER_IMPORT"),
+		"ladder_mode":              os.Getenv("CODEFLUX_LADDER"),
+		"launched_at_utc":          time.Now().UTC().Format(time.RFC3339),
+		"host":                     hostnameBestEffort(),
+	}
+	if err := engine.repositories.RecordRunReviewMetadata(t.Context(), entries); err != nil {
+		t.Logf("run review metadata could not be recorded (non-fatal): %v", err)
+	}
+}
+
+func hostnameBestEffort() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return name
 }
