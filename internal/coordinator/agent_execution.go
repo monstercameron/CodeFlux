@@ -662,6 +662,22 @@ func (execution *AgentExecution) Run(
 				}
 				cleared, reviewed, reviewErr := execution.reviewCurrentPlanningFrontier(
 					planningCtx, scope, runID)
+				// PIPE-151cf (operator: never restart planning from substage
+				// zero on a stall). A review that died on TRANSPORT is provider
+				// weather, not a review verdict — rung 158 pass 2 had four
+				// hostile-cleared phases abandoned to the parser because ONE
+				// review turn never answered. The review is retried in place,
+				// bounded; only a review that keeps dying after the retries
+				// abandons the frontier.
+				for reviewRetry := 0; reviewRetry < 3 &&
+					reviewErr != nil && errors.Is(reviewErr, providers.ErrTransport) &&
+					planningCtx.Err() == nil; reviewRetry++ {
+					execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+						"The frontier review died on transport (%d of 3 retries): the cleared phases stand and the SAME review is retried in place.",
+						reviewRetry+1))
+					cleared, reviewed, reviewErr = execution.reviewCurrentPlanningFrontier(
+						planningCtx, scope, runID)
+				}
 				if (reviewErr != nil || !reviewed) &&
 					planningCtx.Err() != nil && ctx.Err() == nil {
 					// PIPE-151bc: a review ended by the wall is the wall, not
