@@ -252,8 +252,31 @@ func (repositories *Repositories) RecordSealedPlanningPhaseReview(ctx context.Co
 			return fmt.Errorf("seal planning phase review: %w", ErrConflict)
 		}
 		for _, finding := range input.DemotedFindings {
-			if err := insertPlanningHostileReviewTx(ctx, transaction, finding, micros); err != nil {
-				return err
+			// NOT insertPlanningHostileReviewTx: its guard demands a BLOCKED
+			// owning review, and a demoted finding attaches to the CLEARED
+			// demotion review — rung 158 passes 3 and 4 lost their cascades
+			// to that mismatch reading as a bare write conflict. The guard
+			// here demands exactly the demotion review instead.
+			blocks := 0
+			if finding.BlocksSuccessors {
+				blocks = 1
+			}
+			result, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_reviews (
+				id, graph_id, frontier_revision, phase_turn_id, phase_review_id, finding_id, severity,
+				artifact_span_redacted, invariant_redacted, counterexample_redacted, regression_redacted,
+				disposition, blocks_successors, created_at_unix_micros)
+				SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+				 SELECT 1 FROM planning_phase_reviews WHERE id = ? AND graph_id = ? AND frontier_revision = ? AND phase_turn_id = ?
+				   AND status = 'cleared' AND reviewer_lineage = 'essential-refinement-demotion-v1')`,
+				finding.ID, finding.GraphID, finding.FrontierRevision, finding.PhaseTurnID, finding.PhaseReviewID, finding.FindingID,
+				finding.Severity, finding.ArtifactSpanRedacted, finding.InvariantRedacted, finding.CounterexampleRedacted,
+				finding.RegressionRedacted, finding.Disposition, blocks, micros, finding.PhaseReviewID, finding.GraphID,
+				finding.FrontierRevision, finding.PhaseTurnID)
+			if err != nil {
+				return repositoryWriteError("record demoted hostile finding", err)
+			}
+			if changed, _ := result.RowsAffected(); changed != 1 {
+				return fmt.Errorf("record demoted hostile finding: %w", ErrConflict)
 			}
 			if _, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_review_resolutions (
 				review_id, resolver_turn_id, resolved_frontier_revision, evidence_redacted, created_at_unix_micros
