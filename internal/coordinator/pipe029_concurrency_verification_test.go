@@ -64,24 +64,9 @@ type brokenCheckThenAct struct {
 	value    int
 }
 
-// attempt reads `recorded` under the lock, releases it, waits on release
-// (an injected scheduling point, not a timing guess), and only then decides
-// whether to act. Two callers racing this method can therefore both observe
-// recorded == false before either one sets it.
-func (c *brokenCheckThenAct) attempt(release <-chan struct{}) {
-	c.mu.Lock()
-	already := c.recorded
-	c.mu.Unlock()
-	<-release
-	if !already {
-		c.mu.Lock()
-		c.recorded = true
-		c.value++
-		c.mu.Unlock()
-	}
-}
-
-// runTwoWayRace launches two goroutines against attempt, using a
+// runTwoWayRace launches two goroutines racing the broken check-then-act
+// sequence (inlined below, so the interleaving point sits between the read
+// and the act), using a
 // sync.WaitGroup as an injected scheduling point (PIPE-029's chosen
 // technique: a deterministic interleaving harness, not sleep-based timing)
 // to guarantee both goroutines complete their read of `recorded` before

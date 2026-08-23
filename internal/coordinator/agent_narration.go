@@ -952,7 +952,7 @@ func agentPlanStepsForFiles(
 			// bytes), not a copy of an arbitrarily long, model-authored acceptance
 			// block, which is mandatory on every requirement since PIPE-019 and
 			// reliably ends in a trailing newline.
-			SummaryRedacted: "Write " + file + " — " + requirementSummary(requirement),
+			SummaryRedacted: writeStepSummary(file, requirement),
 			MaterialEdit:    true, ValidationRequired: true,
 			ExpectedFiles:   []string{file},
 			CompletionTools: writeToolsFor(kind),
@@ -1773,4 +1773,29 @@ func filesInSteps(steps []agentloop.PlanStep) []string {
 		}
 	}
 	return files
+}
+
+// writeStepSummary is one file step's instruction line (PIPE-149ad).
+//
+// The entrypoint's step carries one extra sentence when the requirement has
+// acceptance examples. Under a degraded plan each step's detail is the
+// requirement's FIRST line, and a requirement whose first line is about layout
+// says nothing there about what running the program must do -- so three
+// consecutive rung-151 runs (27, 28, 29 on 2026-08-22) built main as thin
+// wiring that compiled, passed tests and printed NOTHING, then spent their
+// remaining window discovering it through acceptance send-backs. The cascade's
+// own plan carries this in its behavior phase; the degraded plan has to say it
+// here or nowhere. The sentence is acceptance-driven, not rung-specific: it
+// restates what the harness will judge, for the one file where that fact is
+// the whole job.
+func writeStepSummary(file, requirement string) string {
+	summary := "Write " + file + " — " + requirementSummary(requirement)
+	entrypoint := file == "main.go" || strings.HasSuffix(file, "/main.go")
+	if entrypoint && len(parseAcceptanceExamples(requirement)) > 0 {
+		summary += " — running the finished program exactly as the acceptance " +
+			"example runs it must itself perform the requested behavior end to " +
+			"end and print the example's expected lines to standard output, " +
+			"byte for byte, then exit"
+	}
+	return summary
 }

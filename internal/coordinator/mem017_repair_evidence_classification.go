@@ -111,6 +111,10 @@ const (
 	// RepairEvidenceComplexityGap: a claimed time or space bound disagrees with
 	// measured multi-size growth, or opaque library work was left out of it.
 	RepairEvidenceComplexityGap RepairEvidenceKind = "complexity-gap"
+	// RepairEvidencePlanIncomplete: planned files do not all exist yet, so no
+	// behavioral gate has judged anything — the work owed is the remainder of
+	// the plan itself (PIPE-150d).
+	RepairEvidencePlanIncomplete RepairEvidenceKind = "plan-incomplete"
 	// RepairEvidenceUnclassified is the explicit fallback for a gate name this
 	// classifier does not recognise. Named honestly rather than guessed into one
 	// of the kinds above: an unclassified item is a gap in this table, not
@@ -146,6 +150,7 @@ var repairGateClassification = map[string]RepairEvidenceKind{
 	"atom-complexity":       RepairEvidenceComplexityGap,
 	"assembly-loop-refusal": RepairEvidenceLoopRefusal,
 	"split":                 RepairEvidenceRequirementSplit,
+	"plan-incomplete":       RepairEvidencePlanIncomplete,
 }
 
 // ClassifyRepairEvidence maps a send-back gate name to what its content is.

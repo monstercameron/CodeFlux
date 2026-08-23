@@ -12,7 +12,7 @@ import (
 // before the ledger and completion transition were written.
 func TestAnAttemptCannotSpendTheTimeReservedForItselfAndFinalisation(t *testing.T) {
 	tooShort, cancelTooShort := context.WithDeadline(
-		context.Background(), time.Now().Add(attemptStartReserve-time.Minute),
+		context.Background(), time.Now().Add(attemptStartReserve()-time.Minute),
 	)
 	defer cancelTooShort()
 	if short, _ := tooLateToStartAnAttempt(tooShort); !short {
@@ -20,7 +20,7 @@ func TestAnAttemptCannotSpendTheTimeReservedForItselfAndFinalisation(t *testing.
 	}
 
 	enough, cancelEnough := context.WithDeadline(
-		context.Background(), time.Now().Add(attemptStartReserve+time.Minute),
+		context.Background(), time.Now().Add(attemptStartReserve()+time.Minute),
 	)
 	defer cancelEnough()
 	if short, _ := tooLateToStartAnAttempt(enough); short {

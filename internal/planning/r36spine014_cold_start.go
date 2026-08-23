@@ -20,8 +20,6 @@
 // requires, and r36spine014_retry_delta.go for the compact-retry half.
 package planning
 
-import "sort"
-
 // AncestorReadableClaims returns the ClaimKind values every phase STRICTLY
 // EARLIER than phase (per phaseOrder) is allowed to originate, per
 // graph.go's own phaseAllowsClaim table -- the same table Graph.Validate
@@ -125,13 +123,4 @@ func RenderColdStartPrompt(preamble string, projection PromptProjection) (ColdSt
 		return ColdStartPrompt{}, err
 	}
 	return ColdStartPrompt{Phase: projection.Phase, Prefix: preamble + "\n\n" + rendered}, nil
-}
-
-// sortedClaimKinds is a small determinism helper used by tests that need
-// to compare a claim set irrespective of construction order without
-// affecting AncestorReadableClaims' own already-deterministic order.
-func sortedClaimKinds(claims []ClaimKind) []ClaimKind {
-	out := append([]ClaimKind(nil), claims...)
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
 }

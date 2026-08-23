@@ -5948,7 +5948,13 @@ func allocateRetainedLadderRoot(base, label string) (string, error) {
 	// leading identity ("isolated-rung-3", for example), while MkdirTemp's
 	// random suffix supplies uniqueness and the database retains the full run
 	// ticket. Prior retained roots are never renamed or removed.
-	const maximumRetainedLabelBytes = 16
+	// Twenty, raised from sixteen: the old bound clipped a three-digit
+	// rung's label to its first two digits, so every retained rung-151 root
+	// of 2026-08-22 is named "isolated-rung-15" — which reads as a
+	// different rung entirely and misled the operator. Four more bytes
+	// keeps "isolated-rung-NNN" whole while staying far below the Windows
+	// path ceiling the bound exists for.
+	const maximumRetainedLabelBytes = 20
 	if len(label) > maximumRetainedLabelBytes {
 		label = label[:maximumRetainedLabelBytes]
 	}

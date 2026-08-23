@@ -197,9 +197,7 @@ func (manager transactionalPlanningRepairManager) BuildProjection(ctx context.Co
 		}
 		proposals := make([]repair.SurfaceProposal, 0, len(resolvedByKey))
 		for _, surface := range resolvedByKey {
-			proposals = append(proposals, repair.SurfaceProposal{
-				Kind: surface.Kind, Name: surface.Name, Parent: surface.Parent,
-			})
+			proposals = append(proposals, repair.SurfaceProposal(surface))
 		}
 		surface, err := repair.ResolveSurfaceProposals(proposals, catalogSet)
 		if err != nil {

@@ -963,7 +963,8 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	if err := authenticatePlanningProviderTurn(turn, prepared, identity, providerRung); err != nil {
 		return "", err
 	}
-	answer, decodeErr := interfacePhaseAnswer{}, error(nil)
+	var answer interfacePhaseAnswer
+	var decodeErr error
 	if options.RepairBinding != nil {
 		answer, decodeErr = applyAtomicInterfaceRepair(frontier, turn.PromptEvidence.ReplyRedacted)
 	} else {
@@ -1368,10 +1369,6 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhase(ctx contex
 	return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, frontier, verificationRunOptions{Attempt: 1})
 }
 
-func (execution *AgentExecution) runAdaptivePlanningVerificationRepair(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, reviewID string, attempt uint32, binding planningRepairDispatchBinding) (string, error) {
-	return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, frontier, verificationRunOptions{Attempt: attempt, RepairReviewID: reviewID, ReviewProjection: binding.ProjectionWithContract, RepairBinding: &binding})
-}
-
 func (execution *AgentExecution) runAdaptivePlanningExecutionPhase(ctx context.Context, graphID string, frontier planning.Graph) (string, error) {
 	proposed, err := applyDeterministicExecutionPhase(frontier, execution.settings.ModelLadder)
 	if err != nil {
@@ -1730,26 +1727,6 @@ func weightedTaskDAGFrontier(frontier planning.Graph) bool {
 		}
 	}
 	return hasDuration && hasDependency && hasEarliest
-}
-
-func deterministicVerificationEvidence(frontier planning.Graph) (planning.Graph, string, string, string, string, error) {
-	proposed, err := applyDeterministicVerificationPhase(frontier)
-	if err != nil {
-		return planning.Graph{}, "", "", "", "", err
-	}
-	projection, _, err := behaviorProjection(frontier)
-	if err != nil {
-		return planning.Graph{}, "", "", "", "", err
-	}
-	created := []planning.Node{}
-	for _, node := range proposed.Nodes {
-		if node.Phase == planning.PhaseVerification && !slices.ContainsFunc(frontier.Nodes, func(old planning.Node) bool { return old.ID == node.ID }) {
-			created = append(created, node)
-		}
-	}
-	replyBytes, _ := json.Marshal(created)
-	prompt := "Deterministically derive planned exact-acceptance and feasibility/optimality verification candidates over every retained behavior unit and semantic relation. Candidates are not executed evidence. Bind each acceptance oracle to its exact acceptance source, outputs, and producer unit; compile typed assertions from exact semantic operands; exclude every unresolved interface policy from asserted authority.\n" + projection
-	return proposed, prompt, `{"kind":"codeflux-deterministic-verification-derivation","version":3}`, string(replyBytes), `{"source":"codeflux-coordinator","rule":"verification-from-behavior-v3","result":"planned-candidates-derived-and-validated"}`, nil
 }
 
 func applyDeterministicVerificationPhase(frontier planning.Graph) (planning.Graph, error) {
@@ -4692,34 +4669,6 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 func textSHA(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
-}
-
-// observedInterfaceShapes renders what the proposal actually carries, for the
-// structural-coverage diagnostics below.
-//
-// SAYING WHAT IS THERE IS HALF THE DIAGNOSTIC. "Not structurally covered"
-// names a violated property and leaves the model to guess which field it
-// belongs in and what value would satisfy it. Rung 151 spent four of its eight
-// interface attempts on one such message, re-proposing shapes that failed the
-// same way, because nothing in the rejection distinguished "you wrote the
-// wrong value" from "you wrote it in the wrong place".
-//
-// The sibling terminator_policy diagnostic says exactly what to set, and the
-// model clears it in a single attempt. That is the standard these are held to.
-func observedInterfaceShapes(answer interfacePhaseAnswer, render func(interfaceOutputAnswer) string) string {
-	var seen []string
-	for _, surface := range answer.Interfaces {
-		for _, output := range surface.Outputs {
-			if described := render(output); described != "" {
-				seen = append(seen, described)
-			}
-		}
-	}
-	if len(seen) == 0 {
-		return "this proposal declares no outputs at all"
-	}
-	sort.Strings(seen)
-	return "this proposal declares " + strings.Join(seen, ", ")
 }
 
 // interfaceIntentObligation finds the obligation an interface proposal is

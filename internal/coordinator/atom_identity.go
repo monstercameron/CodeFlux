@@ -49,8 +49,6 @@
 // function states them and everything else asks it.
 package coordinator
 
-import "strings"
-
 // declarationRoleKind is what a declaration is, structurally.
 type declarationRoleKind string
 
@@ -200,10 +198,3 @@ func describeDeclarationRoles(functions map[string]producedFunction) map[string]
 	}
 	return described
 }
-
-// atomIdentityNotionNames is the fixed vocabulary the closure reports in, kept
-// here so a divergence message and the membership map cannot drift apart.
-var atomIdentityNotionNames = []string{"classifier", "registry", "schema", "verifier"}
-
-// atomIdentityNotionList renders the notion names for a message.
-func atomIdentityNotionList(names []string) string { return strings.Join(names, "+") }

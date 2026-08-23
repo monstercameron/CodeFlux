@@ -66,7 +66,13 @@ func TestR36SPINE014_EstimateTokensFromBytesIsDeterministicAndMonotonic(t *testi
 	if long <= short {
 		t.Fatalf("EstimateTokensFromBytes did not grow with input size: short=%d long=%d", short, long)
 	}
-	if EstimateTokensFromBytes("abcd") != EstimateTokensFromBytes("abcd") {
-		t.Fatal("EstimateTokensFromBytes is not deterministic for identical input")
+	// Compared against the earlier call's captured result, not against a
+	// twin call in the same expression: the twin form was an unfailable
+	// assertion (SA4000, the one real defect in DL-20260822-002's fifteen
+	// findings) — the compiler evaluates both sides from the same input and
+	// state, so it could never detect the nondeterminism it claimed to.
+	if again := EstimateTokensFromBytes("abcd"); again != short {
+		t.Fatalf("EstimateTokensFromBytes is not deterministic for identical "+
+			"input: %d then %d", short, again)
 	}
 }

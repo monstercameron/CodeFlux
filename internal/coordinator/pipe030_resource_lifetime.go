@@ -675,12 +675,6 @@ func resourceNames(resources []pipeline.DeclaredResource) []string {
 	return names
 }
 
-// checkResourceLifetime performs StageResourceLifetime (PIPE-030).
-func checkResourceLifetime(ctx context.Context, worktree string) stageOutcome {
-	return checkResourceLifetimeWithRunner(
-		ctx, worktree, directVerificationStageRunner, measureResourceGrowth)
-}
-
 // checkResourceLifetimeWithRunner is checkResourceLifetime with its
 // subprocess runner and its growth measurer both injectable, so a test can
 // exercise the static half without shelling out to `go test` at all, and can

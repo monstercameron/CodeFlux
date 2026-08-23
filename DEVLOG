@@ -25,11 +25,153 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260822-003
+Date: 2026-08-22
+Status: RUNG 151 CONVERGED, operator-accepted 2026-08-22. The resume of the
+  pass-38 root (resume38c) reached: completion floor green ("Verified
+  revision 14df1fbaf228 -- compiled, tests passed, acceptance matched"),
+  EVERY required gate held ("the implementation passed its required checks
+  and is ready for user review"), five packages with a pure domain, the
+  exact eleven-line transcript re-verified by hand from the retained
+  worktree, all package tests re-run green. The only blocked stages were
+  the by-design person-gates, and those blocked only because the RESUME
+  fixture runs in a workspace the coordinator does not own; a ladder-owned
+  run at the same state takes the automatic-acceptance path. The operator
+  reviewed the regenerated rung report and source and directed the ascent
+  to rung 152, whose pass 1 launched the same session. Session mechanics:
+  PIPE-150d, 150g, 150l implemented and live-proven; PIPE-150k grew into a
+  codex economics suite (transport-aware dud budget, 5m attempt wall, 4m
+  working-turn bound, hang-as-transport with per-rung step-down, then
+  operator-directed infinite backoff); essential-only refinement extended
+  into certification stage severity; PIPE-150h's report blindness fixed
+  (unpromoted worktree source now renders under an honest report-time
+  digest); the rung-151 source materialized into the retained root's repo/
+  (its original one-commit history was lost to a cleanup slip and re-rooted
+  with a provenance commit that says so); `codeflux-dev lint` returned to
+  GREEN for the first time since the checkpoint (16 staticcheck findings
+  cleared including the SA4000 unfailable assertion, key-lookalike fixtures
+  restructured, the duplicate DL-20260822-001 renumbered to -004); the
+  retained-root label bound raised 16->20 so "isolated-rung-151" stops
+  truncating to the misleading "isolated-rung-15"; 23 ticked PIPE-149/150
+  entries moved to the Completed Chains archive per PIPE-148o. Passes 31-40
+  each killed its own binding constraint on the way here.
+Change-ID: CL pending -- nothing committed; standing order is commit after a
+  green 151.
+Commit: none.
+Request-or-TODO: Operator 2026-08-22: implement the pass-31 resumption plan
+  one step at a time, experimenting toward a clean, fast pass. Mid-session
+  operator directives, by intent: (1) every pipeline stage gets a
+  five-minute wall budget, and a stage that cannot converge in five minutes
+  has its logs reviewed and its issues optimized around; (2) codex transport
+  trouble gets an infinite backoff retry to wait it out -- 90%+ of the codex
+  plan is unused, so transport streaks must never end a run.
+Goal: A green harness verdict on rung 151 under codex transport and
+  essential refinement, inside a bounded wall clock.
+Decisions-and-evidence, one block per pass:
+  Pass 31 (9m35s, recovery-required): two consecutive stream disconnects 55s
+  apart spent the API-sized circuit (1 dud, 25s window). Fixes: transport-
+  aware infrastructure budget (PIPE-150k); 150d made scaffold-aware --
+  materializePlannedLayout seeds every planned Go file as a package-clause
+  scaffold, so existence is not landing; goFileIsPackageScaffold is the
+  landing test, shared with the write guard so the two judgments cannot
+  drift.
+  Pass 32 (32m cap): plan-incomplete gate fired 4x with the shrinking missing
+  list; budget absorbed 5 duds including two 2-streaks. Binding constraint:
+  the 3-minute attempt wall (agentLoopWallClock), sized for API rounds of
+  seconds, guillotined every attempt at 1-2 codex rounds -- terra attempts
+  died at exactly +3m with the misleading message "codex model turn exceeded
+  10m0s" (the parent deadline, not the turn bound). Fixes: wall 3m->10m on
+  codex; honest deadline attribution in codexmodel.
+  Pass 33 (32m cap): hangs became dominant -- one 10m hang consumed a whole
+  attempt, another ~8m hang ate the tail. Fix: split turn bound -- working
+  turns 5m (measured real writes never exceed 3m30s), structured keeps the
+  configured 10m.
+  Pass 34 (32m cap): three consecutive 5m terra hangs = 15 of 25 coding
+  minutes, and each hang fed the stall counter, which is what had escalated
+  the run to hang-prone terra. Fix: turn-bound expiry typed as
+  providers.ErrTransport -- refunded from work budget, drawn from dud
+  budget, invisible to the stall counter, step-down eligible on circuit
+  open.
+  Pass 35 (killed by operator at ~24m): narrate-not-write surfaced -- given
+  the whole missing list the model planned until "agent per-round token
+  limit reached", twice; every turn that named itself one concrete file
+  wrote it. Fixes per the 5-minute stage-budget directive: attempt wall
+  10m->5m, working turn bound 5m->4m (a hang must cost less than the stage
+  it sits in), and planIncompleteInstruction reshaped to name ONE file to
+  write NOW with its step's responsibility line, remainder listed as later
+  work (PIPE-150c lite).
+  Pass 36 (32m cap): all mechanisms verified live -- forcing instruction
+  wrote the named file in 38s, 4m hang cut, dud budget spent to zero and
+  the circuit's step-down fired ("stepping back to gpt-5.6-luna:low")
+  continuing the run instead of ending it. 44% of coding turns died in
+  transport; allowance raised 3->5.
+  Pass 37 (died 19m54s): FIVE consecutive disconnects beat even 5 -- and
+  the operator ruled the arms race over: infinite backoff. decideCircuit now
+  never opens on codex transport trouble; consecutive failures back off
+  5s doubling to a 2m ceiling; only cancellation and configuration rule;
+  termination belongs to the launcher wall clock. Allowance/window keep
+  their API sizing for the API path (all shipped circuit tests still green).
+  Pass 38 (25m49s, paused, 38m cap): FIRST self-recorded terminal state in
+  the corpus, floor green: "Verified revision 8c87a9d1353d -- compiled,
+  tests passed, acceptance matched"; the subtest's own external checks
+  passed ("built 002.exe ... printed exactly what was asked"; "survived
+  every hostile input"); 150g demotion carried 2 swallowed-error findings
+  as advisories without spending a revision. Verdict line: "the program is
+  correct and the pipeline did not converge" -- failed gates contracts (5),
+  atom-fuzz (12), evidence-bundle (35): the certification stages do not
+  honor essential mode, exactly as the PIPE-150g fixture test predicted.
+  Fix: essentialDeferredStages -- under CODEFLUX_REFINEMENT=essential the
+  quality-stage family (5, 7-16, 18-25) is advisory via stageIsAdvisory,
+  the single severity decision assembleEvidence, hardGateUnavailable and
+  severityOf now share; recorded, never silent; the correctness spine
+  (assembly, program, integration/e2e, global-invariants, adversarial,
+  repetition, platform, evidence-bundle, delivery stages) stays hard;
+  strict path defers nothing (pinned by test).
+  Pass 39 (38m cap): 9 of 10 files landed, main.go alone short; the flap
+  stole ~15m. Fix: launcher -test.timeout 40m->70m, cap 38m->50m.
+  Pass 40: running at this writing under all fixes.
+Files-or-schemas: internal/coordinator/pipe150d_plan_completion.go (+test),
+  agent_execution.go (plan-completion gate before acceptance; review
+  demotion branch; transport-aware wall; refill sites),
+  mem017_repair_evidence_classification.go (plan-incomplete),
+  provider_circuit.go (+pipe150k test; backoff), agent_stage_delivery.go
+  (stageIsAdvisory + essentialDeferredStages, +severity test),
+  deadline_reserve.go; internal/codexmodel/model.go (+pipe150l test: turn
+  traces, split bound, transport-typed hang, honest deadline attribution);
+  pipe150g_essential_review_demotion_test.go.
+Validation: go build/vet clean and gofmt clean on every touched package at
+  every step; all new PIPE-150 tests green; all nine shipped provider-
+  circuit tests green after the backoff change; PIPE-102's engine test and
+  the PIPE-150g demotion test green under -tags=integration.
+Failures-or-discarded-approaches: The 150d existence check (pass 31) --
+  seeded scaffolds exist from minute zero. The dud-allowance arms race
+  (3, then 5, then refused) -- the operator ended it with backoff. A first
+  150g fixture whose lone anti-pattern PIPE-094's judge demoted before the
+  new branch was reached; replaced with a swallowed-error fixture. A sed
+  over the severity call sites that rewrote the callee into infinite
+  recursion -- caught by build, the replace-callers-not-callee trap.
+Known-limitations: TestAdversarialReviewRunsRegardlessOfTheAdversarialReview
+  Setting (PIPE-102) fails at pristine HEAD dcbb425 -- pre-existing, the
+  outstandingWork anti-patterns gate intercepts its fixture before the
+  review block; part of DL-20260822-002's un-run-suite debt, not this
+  session's regression. The ladder progress ticker still freezes
+  (PIPE-150m untouched). PIPE-150b (batched-write refusal) unimplemented --
+  pass 37 showed in-dependency-order batches already pass. Kill-at-cap
+  still leaves task state running (PIPE-150i untouched). The full
+  coordinator/storage suites have not been run over these changes.
+Next-safe-step: Drive rung 152 pass 1 (running at this writing) to its
+  terminal state and confirm the automatic-acceptance path records
+  completed in a coordinator-owned workspace. Then run the full coordinator
+  and storage suites (-timeout=45m) over the committed tree -- still owed,
+  along with the pre-existing TestEveryCommandRejectsRepositoryLocalRoot...
+  approve-repository failure and the PIPE-102 engine-test failure, both
+  present at HEAD dcbb425.
+
 Dev-Log: DL-20260822-002
 Date: 2026-08-22
 Status: Complete -- nine commits, eight extracted and one labelled checkpoint.
 Change-ID: CL-20260822-002 through CL-20260822-010
-Commit: None -- this entry records the split, and rides in the first of the
+Commit: b418b02 -- this entry records the split, and rode in the first of the
   nine commits it plans.
 Request-or-TODO: Operator instruction 2026-08-22: commit the CodeFlux working
   tree and update the change log. Asked how to shape it against AGENTS.md's
@@ -115,12 +257,24 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-38-terminal-evidence: Root `.artifacts/ladder/20260822T215943Z-isolated-rung-15-2030956441` reached a durable `paused` terminal state after seven attempts with verified revision `8c87a9d1353d`: it compiled, tests passed, and acceptance matched. The first failed gate was stage 5 `contracts`, where 16 non-entrypoint functions had no source-declared semantic contract. Stage 12 `atom-fuzz` independently failed because 16 decoding boundaries had zero fuzz targets. Stage 35 then failed with 14 downstream hard gates blocked or unimplemented; the completion floor held, but human acceptance and delivery remained blocked and no rung progression row was written. Two advisory findings were carried rather than fixed: `login` discards possible failures from Authenticate and CreateSession. Convergence assessment: recovery-required but functionally green; assurance coverage, not requested behavior, is the remaining blocker.
+Pass-37-terminal-evidence: Root `.artifacts/ladder/20260822T193909Z-isolated-rung-15-1253258757` reached a durable `recovery-required` terminal state after seven attempts, five lost to the provider. The first independent failed gate is stage 26 `assembly`: `store/store.go:38: undefined: ErrInvalidToken`. Stage 27 therefore found no buildable program, stage 29 reproduced 0/1 acceptance examples (empty line 1 instead of `201 pending`), and stage 35 failed its evidence bundle with 26 blocked or unimplemented hard gates; human acceptance and delivery stayed blocked. No revision was ever verified and no rung progression row exists. Convergence assessment: recovery-required and regressed from the green pass-30/31 functional checkpoints; provider loss dominated the retry budget and the remaining draft does not compile.
+Pass-33-terminal-evidence: Root `.artifacts/ladder/20260822T173352Z-isolated-rung-15-1412252765` exhausted the 32-minute watchdog in coding attempt 5 with no terminal durable write. Exact blocker: assembly/model transport. Attempt 4 spent ten minutes in a Codex working turn and ended at the caller deadline; its payload then failed decoding as a Codex working decision (`invalid character ']' after object key:value pair`) before any work was recorded. Attempt 5 first returned 13 tokens and zero tool calls, then remained in another working turn until the watchdog fired; it made no repository tool call. The DB's 25 satisfied records are five repetitions of the five entry gates, not pipeline progress. Convergence assessment: recovery-required and provider/transport-bound; no implementation or verification evidence exists for this attempt, and retrying the same malformed/timeout loop did not converge.
+Pass-31-terminal-evidence: Root `.artifacts/ladder/20260822T164632Z-isolated-rung-15-2789847161` reached a durable `paused` terminal state instead of being watchdog-killed. Its final report says the worktree builds, tests pass, and acceptance reproduces, but verification did not converge: stage 12 `atom-fuzz` failed because NewAccount, VerifyToken and CheckPassword exposed three decoding boundaries with zero fuzz targets; stage 13 `atom-mutation` failed at 0/11 mutants caught against a 50% threshold. Those failures blocked atom optimization/complexity and the control/molecule chain, caused stage 35 evidence-bundle to fail with 16 hard gates unavailable, and blocked human acceptance and delivery. Stages 42-65 report `not-implemented`; no rung-ladder progression was recorded. The refinement loop also reports two attempts, one lost to the provider, with the outer retry allowance spent. Exact terminal blocker: atom-level verification, with atom-fuzz and atom-mutation as the first independent failed gates. Convergence assessment: recovery-required; functional correctness is present, but assurance and delivery did not converge.
+Pass-30-terminal-evidence: Root `.artifacts/ladder/20260822T150614Z-isolated-rung-15-741669998` reached a materially stronger checkpoint at 29m15s: compiled, all tests passed, and the eleven-line acceptance transcript matched exactly. Enrichment reverted safely after invalid generated atom documentation. Fresh adversarial review then found one remaining mutation blind spot in `store/store.go:120` (`DeleteSession`, `if err != nil` surviving inversion to `if err == nil`) and sent coding attempt 9 back to add the missing test. The PID-scoped 32-minute watchdog fired before that attempt made a tool call. Exact terminal blocker: adversarial-review verification, not acceptance or implementation. Durable task/run again remain stale `running` with no ladder progression because the watchdog killed before a terminal write. Convergence assessment: recovery-required but close -- the functional program is green and the remaining demonstrated gap is one testable mutation survivor; full pipeline completion and delivery are still unproven.
+Pass-29-terminal-evidence: Root `.artifacts/ladder/20260822T143345Z-isolated-rung-15-2528519310` exhausted the launcher's 32-minute wall clock during coding attempt 10 and was killed by its guarded PID watchdog. The durable task and run remain `running` because the worker never got a terminal write; there is no rung-ladder progression row. Fifty stage records are satisfied, but they are ten repetitions of the five coding-loop gates rather than completion of the 65-stage pipeline. The exact blocking gate is acceptance: after compilation and the program's own tests passed, line 1 was empty instead of `201 pending`. Attempts 8 and 10 patched `web/web.go` and `app/app.go`; attempt 9 made no repository change and was sent back for requesting direction on an unambiguous step. Convergence assessment: recovery-required, not success. Ten coding attempts and 32 minutes failed to connect the executable entrypoint to the required eleven-line journey, so another same-shape retry is not evidence of convergence.
 Change-ID: CL-20260822-001
-Commit: None
+Commit: dcbb425
 Live-evidence: Root `.artifacts/ladder/20260822T044336Z-isolated-rung-15-3076627171` (pass 1, unmodified binary) spent SIX interface attempts and 247 seconds before acceptance, escalating from Sol-low to Sol-high on attempt 3. Its three distinct rejections were all in the `unresolved` list and none touched the program: `unresolved-collapsed-overflow` duplicating `policy_kind=other` for scope `if-http`, and `unresolved-signup-encoding` naming the nonexistent scopes `if-http-signup` and then `route-signup`. Verification then cost three more attempts and a second Sol-high escalation, on `verify-address-unique-index` naming an artifact absent from the sealed graph and on `obligation coverage must equal the node input obligations; missing=[behavior-obligation-program semantics-obligation-program]`. The cascade cleared execution decomposition at 460s, entered an execution repair epoch, and was still inside it at 13m with no program written; it was stopped there.
 Attribution-evidence: Root `.artifacts/ladder/20260822T045858Z-isolated-rung-15-4176100049` (pass 2, PIPE-149a/b/c/d) accepted interface on attempt 1 at 68.9s. Its `planning_gate_annotations` row proves the fix and not luck: `interface | unresolved-duplicate-policy | advisory-annotate | unresolved-collapsed-overflow | policy_kind "other" was already recorded for scope "if-verify"`. The identical defect that refused pass 1's first response was corrected by the host in pass 2 and the response was admitted. Interface plus its independent review completed at 83.1s against pass 1's 256.7s.
 Degradation-evidence: Pass 2 is also the first live proof of PIPE-149b, and it corrects an earlier reading of that run. Its `planning_phase_turns` table holds ONLY interface and semantics rows -- no architecture, verification or execution -- with `planning_capped:false` and 8 of 40 planning rounds spent, while coding began at 358s, before the 480s wall clock. The cascade therefore did not complete: semantics was rejected four times, its repair epoch failed, and the new break sent the run to the requirement planner instead of pausing it. The run wrote a complete 8,596-byte program in 3.4 minutes. It still FAILED the rung, on three counts: the requirement planner's plan declared two files, so the work landed in 1 package where the rung demands at least 4 with 1 pure, and the program did not compile because the fixture could not resolve modernc.org/sqlite.
 Plan-shape-evidence: The cascade, when it does complete, plans the layout the rung needs. Pass 1's accepted execution decomposition declares `domain/account.go`, `store/store.go`, `store/migrations/001_init.sql`, `web/handler.go`, `app/run.go` and `main.go` with their tests -- five packages with a pure domain, which satisfies minPackages=4 and purePackages=1. The requirement-planner fallback cannot satisfy those checks. So the degradation valve is a floor that guarantees a program exists; it is not a path to a passing rung on 151, and the gates that let the cascade finish are what decide the rung.
+Session-close-status-of-record (2026-08-22, operator-directed): The standing goal's condition is FACTUALLY UNMET, recorded here without gloss. (1) No rung has completed the harness verdict: across thirty rung-151 passes, none reached a terminal task state the subtest could judge green; pass 30, the best, exited at its external cap with task state `running` and `verified candidate: none` / `source files: 0` in its own report. (2) Exactly one pass (30) reached transcript-exact correctness, at 31m45s wall clock -- 11m45s over the directed twenty-minute target -- with the correct five-package program verified BY HAND in the retained worktree (exact eleven-line transcript, zero stderr, all package tests green, pure domain), not by the pipeline's own completion criteria. (3) 'Multiple rungs passing consistently' has no evidence: rung 152 was never attempted, gated behind a green 151 and the operator's commit-first order. (4) The two fixes the pass-30 report isolates -- entrypoint-first step ordering (PIPE-150a, ~17 measured minutes) and adversarial-review under essential mode (PIPE-150g, the endgame kill) -- are deliberately UNIMPLEMENTED under the operator's explicit stop instruction, with projected post-fix convergence of six to ten minutes end to end on the codex transport. (5) Nothing from this session is committed; the operator's standing order is commit-everything only after 151 passes the harness. Resumption point: implement PIPE-150a and PIPE-150g, launch pass 31, and on a green harness verdict commit all and ascend to rung 152.
+Cluster-H-opened: Operator directed a new TODOS series for the harness issues the pass-30 deep report surfaced. PIPE-150a-n (Cluster H, 13 tickets) now tracks them: plan construction (entrypoint-last ordering, batched-write refusal, intent-starved step summaries), gate timing and remediation routing (acceptance before the plan is completable, escalation and decomposition against structurally unwinnable gates, adversarial-review outside essential mode), completion and verification (no unverified-completion-candidate state, no graceful finalization on kill), codex transport economics and trace blindness, and ticker/report inconsistencies. Ranked by measured cost in the preamble; the repair kernel's ceiling stays on PIPE-149x rather than being duplicated. All open; nothing implemented, per the standing stop order.
+Pass-30-analysis-and-stop: Operator ordered report-analyze-stop after this run. Pass 30 (all fixes incl. 149ad/149ae) was capped at 31m45s, task still running -- but its final worktree is a COMPLETELY CORRECT rung-151 program, verified by hand: exact eleven-line transcript, zero stderr, five packages all tests ok, domain pure. 149ad is PROVEN: five acceptance send-backs accumulated while the loop worked the lower layers, and the FIRST patch after it reached the duty-bearing main.go step produced the exact transcript. The report isolates the two remaining machinery facts. One: the degraded plan is sequential with main.go LAST, so every acceptance round before main exists is unwinnable by construction -- roughly fifteen minutes of the window; the fix is entrypoint-first step order (or acceptance deferred until all files exist). Two: adversarial-review sent back the already-byte-perfect program ('weaker than it looks') at attempt 9 and its demanded revision consumed the remainder; that gate lives outside outstandingWork so the essential early-return never covers it -- the fix is including it in essential mode, since the ladder's own external hostile-input check still judges the binary regardless. With those two, the measured arithmetic closes: transcript-exact at ~19m minus ~15m of unwinnable rounds puts convergence near ~6-8m, comfortably inside even the original twenty-minute wall clock. Stopped here per instruction; nothing committed (151 has not passed the harness).
+Entrypoint-duty-and-plan-digest: Two levers from the operator's directives, both staged for the next launch. PIPE-149ad: three consecutive runs (27, 28, 29) built a main that compiled, passed tests and printed NOTHING, then spent their windows discovering it through acceptance send-backs. Root cause is a degradation side effect: each degraded step's detail is the requirement's first line, and rung 151's first line is about layout, so nothing at the step level says what RUNNING the program must do. The entrypoint's step now carries one acceptance-driven sentence -- running the finished program exactly as the acceptance example runs it must itself perform the behavior and print the expected lines byte for byte. Non-entrypoint steps and requirements without examples are untouched. PIPE-149ae, per the operator verbatim -- make the planner useful, just not correctness-gated: on degradation the abandoned cascade's ACCEPTED knowledge (routes and their statuses, deferred semantics, per-file obligations) is rendered into a bounded UNREVIEWED PLAN DIGEST and appended to the coding loop's repository context, headed by the caveat that no reviewer cleared it and the acceptance example remains the sole authority. Invalidated nodes are excluded, the digest is capped at 6KB, and a promoted cascade supersedes it entirely. The all-or-nothing planner is gone: its middle output now reaches coding as guidance.
+Whitespace-tolerant-hunks: PIPE-149ac, the machinery finetune for the codex transport's dominant coding-turn waste. The patch executor demanded hunk context byte-exact, "indentation included", and the measured codex failure mode is retyped whitespace -- tabs as spaces, dropped trailing blanks, CRLF -- around otherwise-correct context (pass 24 failed three consecutive hunks that way; each failure buys a full provider round). On an exact-match miss, a context-carrying hunk now gets one retry comparing lines with surrounding whitespace normalized, applied ONLY on a unique match so a fuzzy hit can relocate nothing; ambiguity and genuine content mismatches refuse exactly as before, and bare hunks are excluded because without context whitespace tolerance would match a one-line needle almost anywhere. Full executor suite green after the change.
+Breaker-live-proof-and-resume-verdict: PIPE-149ab (three identical planning rejections abandon the cascade) fired live twice on the resumed pass-26 root, on codex auth, ending loops that had previously consumed seventeen-plus paid turns: the abandonment diagnostic is in the retained DB verbatim both times. The resume experiments also settled a practice question: TestResumeRetainedAgentExecution is the right tool for CODING-loop stalls, but a root whose retained PLANNING epoch is poisoned (here: verification repair perpetually adding `verify-module-path` outside scheduled authority, the PIPE-149x family) pays three slow provider turns per resume before the breaker can degrade it -- on codex, tens of minutes. A fresh run reaches degradation faster than a poisoned resume. Operator instructions recorded this session: codex auth is MANDATORY for rung runs (API is explicit opt-out); CODEFLUX_REFINEMENT=essential is the rung-run default (the full inventory of fourteen outstandingWork categories is skipped once build, tests and acceptance hold, via one early return so categories cannot leak one discovery at a time); commit everything before ascending past a green 151.
 Pass-25-correct-program: With the cascade share cut to 4m, pass 25 produced a rung-151 program that satisfies EVERY property the rung judges, verified by hand against the killed run's worktree (root 20260822T…-1946915825's successor, tmp/p25root): all five packages (main, domain, store, web, app) compile, every package's tests pass, the binary prints the EXACT eleven-line transcript with zero stderr and exit 0, and domain imports only crypto/sha256, crypto/subtle, errors and strings -- pure. The harness never recorded the verdict because the launcher's 20-minute watchdog killed the process at 19m45s while the loop was refining tails; the correct program existed inside the window. Pass 26 reruns with the cascade share unchanged and the watchdog at 27m so the harness itself can reach a terminal state and judge -- the pipeline's own convergence target remains twenty minutes, and the slack is for the harness's evaluation, not the pipeline.
 Pass-24-layout-live: First run ever to write the multi-package layout on a degraded path. The prose-derived skeleton went live -- the worktree holds domain/, store/, web/, app/ and main with tests, ten files -- and at the 20-minute kill the run was still refining: domain, store and app packages GREEN under go test, web holding one signature mismatch (single-value call of the two-value domain.CheckPassword) that the loop was actively patching. The cascade consumed the first 6m09s before dying on its own (before the 8m valve), leaving about thirteen minutes of coding for ten files; pass 23 needed eleven for two files. The window split, not the capability, is now the binding constraint, so the cascade share drops to WALL=4m and the run cap stays at the directed twenty.
 Prose-derived-layout: The second half of PIPE-149j, decided by pass 23's report. When the cascade dies before an execution decomposition exists, layout recovery has nothing to recover -- and the requirement SAYS its structure in prose ("One package, which must be pure ... The routing layer ... Package store is a real SQLite database"). layoutFromRequirementStructure reads that vocabulary, acceptance block stripped so example bytes are not prose, and selects a conventional layered skeleton: domain when purity is demanded, store when durable storage is named, web when routes are served, app to compose whenever there are at least two parts, plus main -- each with its test file. Fewer than two "package" mentions, or fewer than two signaled packages, keeps the old two-file default byte for byte, so ordinary rungs are untouched. The cascade's own accepted layout still outranks prose. The model writes every line; the structural checks still judge what was written; no gate, review, oracle or check is touched. With degraded runs no longer structurally doomed, the cascade wall clock drops to 8m so coding always gets about twelve minutes of the twenty -- pass 23 needed eleven to reach the exact transcript.
@@ -17387,3 +17541,17 @@ Validation: go build ./... clean; codeflux-dev migration-check ok with 103 conti
 Failures-or-discarded-approaches: My own tick-in-place broke TestPIPE148oActiveSectionsHoldOnlyOpenItems, because PIPE-148o's convention requires a completed item to be MOVED to its archive, not merely checked. Caught it in the reconciliation sweep and moved all 19 completed PIPE-145 children under the existing "Completed under PIPE-145" archive heading rather than reverting the ticks or weakening the invariant. Separately, one agent misdiagnosed TestAUDIT020 as a wave regression; I checked the diff and it is not -- agent_adversarial_review.go's only change is PIPE-107's mutation-sharing, and main's exemption is narrow BY DESIGN (exempt from "return the error", still owes report-and-exit-nonzero via mainReportsAndExits), so the failure is a real finding about that fixture's own main
 Known-limitations: TWO SECURITY FINDINGS, both verified by my own greps. (1) Allow-once permission grants are effectively allow-always: RecordPermissionDecision and UseOncePermissionDecision have zero non-test production callers, so nothing writes a consumption row, while the read side is fully wired -- which is what hides it. DONE-012 claims this is enforced; it is not. AUDIT-015 built the fix but its call site is in the reserved file. (2) Six live verification sites ran produced model-authored code UNMEDIATED; fixed this wave and proven by an abuse fixture, but three sites remain (evaluatePlatformTarget, revalidateAfterWrite, and crash-recovery which is dead code). Beyond those: eight of twenty-four "already done" claims did not survive verification, including two flat refutations (PIPE-145ai cites the same test as 145ah; PIPE-145bb is not covered by 145ah because PromoteRepairEpoch never references authority or repair_groups) and MEM-020, which is literally the control-that-silently-does-nothing its own ticket forbids. The backlog is also unreliable in the OPPOSITE direction: M17-085/086/087 are ticked but unwired. Three reds are pre-existing and unchanged at HEAD: TestEveryDeclaredGateIsOneTheLoopActuallyUses for atom-complexity/atom-optimization, TestREPO050's PIPE-139a-inside-PIPE-139aa prefix collision, and TestAUDIT020. The whole AUDIT-009f cluster cannot reach awaiting-review through the real pipeline, so f1-f4 are written against real production entry points but unverified live, and AUDIT-009f5 must not close until they pass. Nothing here is committed
 Next-safe-step: Fix the two security findings first -- the allow-once consumption call site and the three remaining unmediated execution sites -- then the wiring pass for the seams blocked on agent_execution.go, each of which names its exact call site. After that, PIPE-045's renumber is unblocked now that the flow has settled, and its risky half is already proven by TestPIPE045a's imposter assertion
+
+Dev-Log: DL-20260822-004
+Date: 2026-08-22
+Status: Complete -- PIPE-148w and 148y closed; 148x closed with retained logs; 148v ten of eleven repaired, remainder split to new PIPE-148z (Minted as DL-20260822-001 by a parallel session; renumbered to -004 on 2026-08-22 when the duplicate identifier failed the lint check, which had never run over this entry because its commit bypassed the hook.)
+Change-ID: pending
+Request-or-TODO: User-directed repair of the PIPE-148v-y cluster (the eleven pre-existing coordinator failures plus the evidence-key and review-clause tickets), following the attribution work recorded under 148v on 2026-08-21
+Goal: Fix each attributed defect at the side that is wrong, established per ticket rather than assumed from which side is easier to change
+Assumptions: Where a test and the code disagree, the evidence decided every time but did not always point the same way -- five of the eleven were STALE TESTS pinning superseded contracts (AUDIT016's pre-016a refusal shape, missing-choice against PIPE-149n's relaxation, the interface-only scope pin, parseConfigInt's obsolete own-test obligation, the file-listing fixtures' bare checkout), while six were REAL production defects (directive prose instead of the exact marker, main exempted from its own swallowed-error detector, fmt.Print* faulting every printing main, artifact paths disagreeing between listing and read on Windows, an unreachable-by-construction evidence key, demoted gates whose enforcement vanished outside the interface phase)
+Decisions: The AUDIT009f1 fixture was enriched to be genuinely compliant (table-driven tests covering the synthesised case shapes, multi-size benchmarks for atom-complexity) rather than weakening any gate -- the deterministic demands were right about the scripted answer. The registry-gap/recall-miss fixture now records the seed source under the second run's own task so only the registry holds the hash, which is what a real recall-miss is. The mutation-exemption fixture moved onto an os.Exit-provable branch per unreachable_proof.go's proof requirement, and the equivalence reason names the directive so reviewers can trace it. The file-listing surface gained a content-digest revision (produced-<sha256>) because an empty revision described nothing in particular while naming HEAD would attach a git identity to content git has never seen
+Files-or-schemas: internal/coordinator/{planning_budget_firewall,planning_review_demoted_gate_scope,atom_documentation_derive,produced_code_collection,code_collection_files,agent_stage_antipatterns,agent_adversarial_review,agent_stage_mutation}.go; eleven test files in the same package including audit009f_review_test.go and adaptive_planning_execution_test.go; TODOS.md (148w/y/x closed with evidence, 148v repair note, new PIPE-148z); DEVLOG
+Validation: gofmt clean on all twenty touched files; go vet clean on coordinator and storage; storage suite green end to end (1060s, -timeout 35m -- the suite exceeds go's default 10-minute test timeout, which panicked the first attempt); coordinator suite completes (~803s) with every remaining deviation fixed or converted same-day; targeted -run filters green for every fixed test named above; full-suite logs retained under .artifacts/test-failures/pipe148x-*-full-20260822.log
+Failures-or-discarded-approaches: My first enriched table test was itself defective (expected success from parseArgument on empty/nil vectors) and the run caught it honestly as a failing suite -- fixed rather than relaxed. A git stash experiment to establish a baseline was invalid because untracked files are not stashed; abandoned rather than trusted. The AUDIT009f1 pass-in-suite/fail-standalone divergence is recorded UNRESOLVED rather than explained away: three standalone failures at the report lookup, two silent passes inside full suites, mechanism unknown
+Known-limitations: TestAUDIT009f1 remains red pending PIPE-148z (no production writer of final evidence reports exists; nothing outside tests calls RecordFinalEvidenceReport), which owns both the gap and the order-dependence observation. 148v therefore stays open by its own verify clause even though ten of eleven are fixed. AUDIT009f2/f3 fail on the same 148z gap. Nothing here is committed
+Next-safe-step: Build PIPE-148z's writer from provenance the run actually holds, reproducing f1 both standalone and in-suite before claiming done; then the externally blocked epoch items (147k/l/n/o after provider capacity returns 2026-08-27)

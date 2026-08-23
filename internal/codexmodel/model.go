@@ -23,6 +23,7 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/providers"
+	"codeflux.dev/codeflux/internal/tracing"
 )
 
 const (
@@ -30,6 +31,12 @@ const (
 	defaultTimeout    = 5 * time.Minute
 	cancellationDrain = time.Second
 	maximumReplyBytes = 8 << 20
+	// workingTurnBound caps a tool-proposing turn regardless of the
+	// configured timeout (PIPE-150k): measured working turns finish inside
+	// 3m30s, so anything past four minutes is a hang. Four rather than five
+	// because the attempt wall is five (operator's per-stage budget,
+	// 2026-08-22) and a hang must cost less than the stage it sits in.
+	workingTurnBound = 4 * time.Minute
 )
 
 // Options configure one local Codex CLI model boundary.
@@ -116,6 +123,11 @@ func (model *Model) ObserveThink(
 	if reply, events, usage, providerPromptSHA, found := model.audit.load(
 		prompt, schema, model.options.Model, model.options.Effort,
 	); found {
+		// A replayed turn still gets its trace line (PIPE-150l): a watcher
+		// seeing no prompt line for a turn that happened is the exact
+		// blindness these lines exist to end.
+		tracing.Printf("prompt", "→ codex %s replayed from the prompt audit",
+			model.options.Model)
 		turn, turnErr := model.turnFromReply(requestID, input, reply, usage, structured)
 		return model.withPromptProvenance(turn, prompt, schema, reply, events,
 			providerPromptSHA, "prompt-audit-replay"), turnErr
@@ -189,7 +201,21 @@ func (model *Model) ObserveThink(
 		return agent.ModelTurn{}, fmt.Errorf("write Codex output schema: %w", err)
 	}
 
-	turnCtx, cancel := context.WithTimeout(ctx, model.options.Timeout)
+	// PIPE-150k: the turn bound splits by turn kind. The tension PIPE-149u
+	// recorded — a five-minute bound killed a legitimately slow review while
+	// a ten-minute bound let one hang eat pass 16's whole window — dissolves
+	// once the two cases are told apart: the slow-but-real turns are the
+	// STRUCTURED planning and review turns, while every measured working
+	// turn that produced anything finished inside 3m30s. Rung 151 pass 33's
+	// attempt 4 lost its entire ten-minute attempt to a single hung working
+	// turn that the shorter bound would have cut at half cost. Structured
+	// turns keep the configured bound; a working turn gets at most five
+	// minutes of it.
+	bound := model.options.Timeout
+	if !structured && bound > workingTurnBound {
+		bound = workingTurnBound
+	}
+	turnCtx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	arguments := []string{
 		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
@@ -213,6 +239,17 @@ func (model *Model) ObserveThink(
 	var stdout bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &boundedBuffer{maximum: 64 << 10}
+	// PIPE-150l: codex turns emitted no prompt/reply trace at all, so console
+	// monitoring was decorative on this transport — the only live signal was
+	// the run database. One line out, one line back, same categories as the
+	// API adapter, so a watcher can see a turn begin, see it end, and read
+	// the gap between the two as the turn's real cost.
+	turnStarted := time.Now()
+	traceCodexTurnBegin(model.options.Model, model.options.Effort,
+		structured, len(prompt))
+	defer func() {
+		traceCodexTurnEnd(model.options.Model, time.Since(turnStarted), turn, err)
+	}()
 	runErr := command.Run()
 	usage, completed := usageFromJSONL(stdout.Bytes())
 	failure := failureFromJSONL(stdout.Bytes())
@@ -221,8 +258,27 @@ func (model *Model) ObserveThink(
 		stdout.Bytes(), model.options.Model, model.options.Effort, usage,
 		readErr == nil && completed && runErr == nil)
 	if turnCtx.Err() != nil {
-		return agent.ModelTurn{}, fmt.Errorf("codex model turn exceeded %s: %w",
-			model.options.Timeout, turnCtx.Err())
+		// Blame the right clock. turnCtx wraps the caller's context, so when
+		// THAT expires this branch fires too — and saying "exceeded 10m0s"
+		// about a turn the attempt's own wall clock ended at 59 seconds sent
+		// rung 151 pass 32's diagnosis to the wrong limit entirely
+		// (PIPE-150n: reports must not misattribute).
+		if ctx.Err() != nil {
+			return agent.ModelTurn{}, fmt.Errorf(
+				"codex model turn ended by the caller's deadline, not the "+
+					"%s turn bound: %w", bound, ctx.Err())
+		}
+		// A hang is the provider failing, not the work (PIPE-150k). Typed as
+		// ErrTransport so the coordinator's infrastructure path rules on it:
+		// the attempt is refunded, the dud budget — not the stall counter —
+		// absorbs it, and a budget-opening streak steps the run back down
+		// the model ladder instead of ending it. Untyped, each hang cost a
+		// full work attempt and fed the stall counter, which is how rung 151
+		// pass 34 escalated to a rung that then hung three straight times
+		// for fifteen of its twenty-five coding minutes.
+		return agent.ModelTurn{}, fmt.Errorf(
+			"%w: codex model turn exceeded %s: %v",
+			providers.ErrTransport, bound, turnCtx.Err())
 	}
 	if readErr != nil || !completed {
 		if runErr != nil {
@@ -833,4 +889,47 @@ func pathArgumentOf(arguments json.RawMessage) string {
 func zeroCost() providers.ExactAmount {
 	amount, _ := providers.NewExactAmount("USD", 0, 1)
 	return amount
+}
+
+// traceCodexTurnBegin writes the outgoing side of one codex turn (PIPE-150l).
+//
+// The prompt itself is not excerpted here the way the API adapter's is: a
+// codex turn's envelope is the same repository context a reader already
+// knows, and the categories are what matter — a `prompt` line with no
+// matching `reply` line IS the diagnosis of a hung turn, which took sixteen
+// silent minutes to infer from a progress ticker in pass 16.
+func traceCodexTurnBegin(modelName, effort string, structured bool, promptBytes int) {
+	if !tracing.Enabled() {
+		return
+	}
+	kind := "working"
+	if structured {
+		kind = "structured"
+	}
+	suffix := ""
+	if strings.TrimSpace(effort) != "" {
+		suffix = " effort=" + effort
+	}
+	tracing.Printf("prompt", "→ codex %s%s %s turn, %d prompt byte(s)",
+		modelName, suffix, kind, promptBytes)
+}
+
+// traceCodexTurnEnd writes the returning side, with the turn's real duration
+// — the number the turn-bound tuning question (PIPE-150k) has been missing
+// live evidence for.
+func traceCodexTurnEnd(modelName string, took time.Duration, turn agent.ModelTurn, err error) {
+	if !tracing.Enabled() {
+		return
+	}
+	if err != nil {
+		tracing.Printf("reply", "← codex %s failed after %s: %s",
+			modelName, took.Round(time.Second), err.Error())
+		return
+	}
+	tracing.Printf("reply", "← codex %s answered in %s: %d tool call(s), %d token(s) out",
+		modelName, took.Round(time.Second), len(turn.ToolCalls), turn.Usage.OutputTokens)
+	for _, call := range turn.ToolCalls {
+		tracing.Printf("reply", "  calls %s(%s)", call.Call.Name,
+			tracing.OneLine(string(call.Call.Arguments), 160))
+	}
 }

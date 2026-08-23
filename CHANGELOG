@@ -50,8 +50,40 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-010
+Change-ID: CL-20260822-011
 Commit: pending
+Date: 2026-08-22
+Type: FEATURE -- Cluster H harness fixes; rung 151 converged and accepted
+Request-or-TODO: Operator 2026-08-22: implement the pass-31 resumption plan
+  (PIPE-150d/g/l over 150a), then the session's directives -- five-minute
+  stage budgets, infinite codex backoff, reuse the pass-38 root rather than
+  re-coding, bypass-free automatic acceptance, source in the rung report and
+  the retained root's repo/. DL-20260822-003 is the session ledger.
+Outcome: Rung 151's program verified and operator-accepted (five packages,
+  pure domain, tests green, exact transcript, every required gate held on
+  the resumed pass-38 root); rung 152 pass 1 launched. Harness: 150d
+  plan-completion gate, 150g essential-mode demotion at review and
+  certification, 150l codex turn traces, 150k transport economics
+  (attempt wall, split turn bound, hang-as-transport, per-rung step-down,
+  infinite backoff), 150h unpromoted source in run reports, root labels no
+  longer truncate three-digit rungs. Also carries the prior session's
+  staged PIPE-149ac/ad/ae. Hygiene: lint returned to green -- sixteen
+  staticcheck findings cleared, key-lookalike fixtures assembled at
+  runtime, duplicate DEVLOG id renumbered to DL-20260822-004, 23 completed
+  entries archived per PIPE-148o, pre-commit tagged-file count corrected.
+Affected-behavior: codex-exec runs only, except the report and lint
+  changes; the API transport's circuit sizing and the strict refinement
+  path are pinned unchanged by tests.
+Compatibility-or-migration: none; no schema change.
+Verification: go build/vet clean; codeflux-dev lint GREEN end to end; all
+  new TestPIPE150* suites green; the nine shipped provider-circuit tests
+  green; PIPE-102's engine fixture and the approve-repository usage
+  assertion remain red exactly as at dcbb425; full coordinator/storage
+  suites still owed (DL-20260822-003 Next-safe-step).
+Dev-Log: DL-20260822-003
+
+Change-ID: CL-20260822-010
+Commit: dcbb425
 Date: 2026-08-22
 Type: CHECKPOINT -- the interleaved remainder of the 2026-08-21/22 working
   tree, after the eight separable commits ahead of it were extracted
@@ -401,7 +433,7 @@ Verification: The committed `.md` is the generator's own output, byte for byte.
 Dev-Log: DL-20260822-002
 
 Change-ID: CL-20260822-001
-Commit: pending
+Commit: dcbb425
 Sweep-note: this change did not land on a commit of its own -- its files
   interleave with the rest of the 2026-08-21/22 tree, so it was swept into the
   CL-20260822-010 checkpoint. That commit carries THIS entry's Change-Log

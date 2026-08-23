@@ -193,26 +193,3 @@ func selectAdversarialChecksFromSignals(
 	}
 	return plan
 }
-
-// reviewAdversariallyForRiskAndSignals is reviewAdversariallyForRisk with its
-// plan selected by every §21 selector this package can answer today
-// (PIPE-095): task risk, effect types, and dependency changes.
-//
-// Not yet reached from the pipeline, and deliberately not swapped in for
-// reviewAdversariallyForRisk itself. agent_execution.go's call site already
-// reads `execution.reviewAdversariallyForRisk(ctx, scope.worktree,
-// scope.riskLevel)` -- wired in by the lane that owns that file, after this
-// ticket's own doc comments above described it as the one remaining edit.
-// That call site is a live path another lane is actively testing end to end;
-// widening what it does by editing reviewAdversariallyForRisk in place would
-// be a behaviour change to a path this session does not own and has not
-// verified against. This function is the additive alternative: correct and
-// tested on its own, and named here for whoever next owns agent_execution.go
-// to swap in, the same way reviewAdversariallyForRisk itself named its own
-// missing call site before PIPE-095's risk-only half was wired in.
-func (execution *AgentExecution) reviewAdversariallyForRiskAndSignals(
-	ctx context.Context, worktree string, risk domain.RiskLevel,
-) ([]adversarialFinding, error) {
-	return execution.reviewAdversariallyWithPlan(
-		ctx, worktree, selectAdversarialChecksFromSignals(worktree, risk))
-}

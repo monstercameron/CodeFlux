@@ -386,6 +386,26 @@ func ApplyPatch(existing string, request PatchRequest) (string, PatchOutcome, er
 			// ladder rung 16 on 2026-08-04 carried exactly one line and no
 			// context — 58 of 58, which is not a tendency, it is the whole
 			// failure mode.
+			// PIPE-149ac: one whitespace-tolerant retry before refusing.
+			//
+			// The exact matcher demands the context "indentation included",
+			// and the measured failure mode on the codex transport is a model
+			// that retypes indentation -- tabs as spaces, trailing whitespace
+			// dropped -- around otherwise-correct context. Pass 24 of rung 151
+			// on 2026-08-22 failed three consecutive hunks that way, and each
+			// failure costs a full provider round. The retry compares lines
+			// with their surrounding whitespace normalized and applies ONLY on
+			// a unique match, so a fuzzy hit can relocate nothing: ambiguity
+			// still refuses exactly as the strict path does. Bare hunks are
+			// excluded -- without context lines, whitespace tolerance would
+			// make a one-line needle match almost anywhere.
+			if hunk.Context > 0 {
+				if start, end, count := whitespaceTolerantSpan(patched, hunk.Before); count == 1 {
+					patched = patched[:start] + hunk.After + patched[end:]
+					cursor = start + len(hunk.After)
+					continue
+				}
+			}
 			if hunk.Context == 0 {
 				return "", PatchOutcome{}, fmt.Errorf(
 					"hunk %d carries no context, so there is nothing to locate "+
@@ -582,4 +602,43 @@ func uniqueIndexIn(body, text string) int {
 		return -1
 	}
 	return first
+}
+
+// whitespaceTolerantSpan locates before-text in content comparing each line
+// with leading and trailing whitespace stripped (PIPE-149ac). It reports the
+// exact byte span of the sole match and how many candidate positions matched;
+// a caller must apply only when count is exactly one.
+func whitespaceTolerantSpan(content, before string) (start, end, count int) {
+	normalize := func(line string) string { return strings.TrimSpace(strings.TrimSuffix(line, "\r")) }
+	contentLines := strings.SplitAfter(content, "\n")
+	needle := strings.Split(before, "\n")
+	// A trailing empty segment after a final newline is an artifact of the
+	// split, not a line the model wrote.
+	if len(needle) > 0 && needle[len(needle)-1] == "" {
+		needle = needle[:len(needle)-1]
+	}
+	if len(needle) == 0 {
+		return 0, 0, 0
+	}
+	offsets := make([]int, len(contentLines)+1)
+	for index, line := range contentLines {
+		offsets[index+1] = offsets[index] + len(line)
+	}
+	for at := 0; at+len(needle) <= len(contentLines); at++ {
+		matched := true
+		for j, want := range needle {
+			if normalize(strings.TrimSuffix(contentLines[at+j], "\n")) != normalize(want) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			count++
+			if count == 1 {
+				start = offsets[at]
+				end = offsets[at+len(needle)]
+			}
+		}
+	}
+	return start, end, count
 }

@@ -74,8 +74,61 @@ type infrastructureBudget struct {
 // window 15 lost its only provider hiccup minutes into the run and was ended
 // on "the time allowed for provider trouble is spent" at attempt 1, having
 // been granted no time at all.
+//
+// PIPE-150k: the allowance is transport-aware, the same judgment PIPE-149u
+// applied to the per-turn bound. On codex-exec there is no adapter retry
+// layer below this one — every turn is one fresh `codex exec` process, dud
+// turns are the measured ~30% norm, and a "retry" costs a whole process
+// spawn rather than a socket reopen. Sizing that transport's trouble
+// tolerance for the metered API killed rung 151 pass 31 at 9m35s: two
+// stream disconnects 55 seconds apart, ruled recovery-required with 22
+// minutes of external cap unspent and one real write in the worktree. Three
+// consecutive duds and a ten-minute trouble window fit the measured dud
+// economics; success still refills the allowance and a genuinely dead
+// provider still terminates the run.
 func newInfrastructureBudget() *infrastructureBudget {
-	return &infrastructureBudget{AttemptsRemaining: 1}
+	return &infrastructureBudget{AttemptsRemaining: outerRetryAllowance()}
+}
+
+// outerRetryAllowance is how many consecutive provider failures the run
+// absorbs before the circuit rules, by transport.
+func outerRetryAllowance() int {
+	if usesCodexExecTransport() {
+		// Five, raised from three on pass 36's measurement: two separate
+		// three-failure streaks in one 32-minute run (44% of its coding
+		// turns died in transport), each exhausting the allowance and one
+		// opening the circuit. Termination against a dead provider is still
+		// guaranteed by the trouble window and the no-refill rule.
+		return 5
+	}
+	return 1
+}
+
+// providerTroubleWindow is how long after the first failure trouble may
+// continue before the circuit rules on time, by transport. On codex-exec it
+// is unreachable — the codex case in decideCircuit backs off and continues
+// before any time rule — and kept only so a misconfigured transport value
+// falls into the strict API sizing.
+func providerTroubleWindow() time.Duration {
+	if usesCodexExecTransport() {
+		return 10 * time.Minute
+	}
+	return 25 * time.Second
+}
+
+// codexTransportBackoff is the wait before the next try after N consecutive
+// codex transport failures: 5s doubling to a two-minute ceiling, so a brief
+// flap costs seconds and a long outage settles into a poll the external
+// wall clock is the judge of.
+func codexTransportBackoff(consecutive int) time.Duration {
+	backoff := 5 * time.Second
+	for i := 1; i < consecutive && backoff < 2*time.Minute; i++ {
+		backoff *= 2
+	}
+	if backoff > 2*time.Minute {
+		return 2 * time.Minute
+	}
+	return backoff
 }
 
 // decideCircuit rules on one provider failure.
@@ -118,6 +171,22 @@ func decideCircuit(
 			Reason: "the provider refused the request itself, which no " +
 				"number of retries changes"}
 
+	// Operator directive 2026-08-22, after pass 37 died to five consecutive
+	// stream disconnects with 90%+ of the codex plan unused: on codex-exec,
+	// transport trouble is WAITED OUT, never ruled fatal. Every failure
+	// class below cancellation and configuration backs off — exponentially,
+	// capped — and retries, indefinitely as far as this circuit is
+	// concerned. Termination is still guaranteed, just not here: the
+	// launcher's external wall clock and the attempt-start reserve end a
+	// run whose provider never comes back, and a completed turn resets the
+	// streak. AttemptsRemaining is left untouched so the trace's budget
+	// field reads honestly as "not being spent".
+	case usesCodexExecTransport():
+		budget.Consecutive++
+		return circuitDecision{Open: false, Disposition: circuitContinue,
+			Reason:     "codex transport trouble; backing off and waiting it out",
+			RetryAfter: codexTransportBackoff(budget.Consecutive)}
+
 	// An exhausted retry budget is the provider's own retry policy reporting
 	// that it has already tried and given up. Asking again asks the same
 	// question of the same unavailable provider and pays another full timeout
@@ -135,7 +204,7 @@ func decideCircuit(
 	// to an allowance that never refills.
 	default:
 		if budget.Deadline.IsZero() {
-			budget.Deadline = now.Add(25 * time.Second)
+			budget.Deadline = now.Add(providerTroubleWindow())
 		}
 		budget.AttemptsRemaining--
 		budget.Consecutive++

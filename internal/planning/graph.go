@@ -2788,10 +2788,6 @@ func validVerificationSpecification(specification VerificationSpecification) boo
 		!hasDuplicateStrings(specification.BehaviorUnitIDs) && !hasDuplicateStrings(specification.SemanticRelationIDs) && !hasDuplicateStrings(specification.SourceIDs) && !hasDuplicateStrings(specification.UnresolvedExclusionIDs)
 }
 
-func validVerificationRequirementAssertions(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) bool {
-	return verificationRequirementAssertionsDefect(assertions, inputObligations, obligations, artifacts, required) == ""
-}
-
 // verificationRequirementAssertionsBlockingDefect is the subset of
 // verificationRequirementAssertionsDefect that refuses a candidate (PIPE-149d).
 //

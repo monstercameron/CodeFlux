@@ -78,7 +78,7 @@ func TestPIPE149j_AGraphWithoutExecutionYieldsNothing(t *testing.T) {
 // run's evidence has to distinguish this from the hardcoded default.
 func TestPIPE149j_TheDegradationBranchUsesTheRecoveredLayout(t *testing.T) {
 	source := readCoordinatorSource(t, "agent_execution.go")
-	recover := strings.Index(source, "execution.recoverAbandonedCascadeLayout(ctx, scope, runID)")
+	recover := strings.Index(source, "execution.recoverAbandonedCascade(ctx, scope, runID)")
 	if recover < 0 {
 		t.Fatal("the degradation branch no longer recovers the abandoned cascade's layout")
 	}
@@ -156,7 +156,7 @@ func TestPIPE149j_TheAcceptanceBlockIsNotVocabulary(t *testing.T) {
 // The prose layout is a second resort only: a recovered cascade layout wins.
 func TestPIPE149j_TheCascadeLayoutOutranksProse(t *testing.T) {
 	source := readCoordinatorSource(t, "agent_execution.go")
-	recover := strings.Index(source, "execution.recoverAbandonedCascadeLayout(ctx, scope, runID)")
+	recover := strings.Index(source, "execution.recoverAbandonedCascade(ctx, scope, runID)")
 	prose := strings.Index(source, "layoutFromRequirementStructure(scope.requirement)")
 	if recover < 0 || prose < 0 {
 		t.Fatal("both layout sources must be wired into the degradation branch")

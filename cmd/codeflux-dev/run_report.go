@@ -386,11 +386,47 @@ func bindRunReportVerifiedSources(
 	requestedRoot string,
 ) error {
 	if data.VerifiedCandidate == nil {
-		if strings.TrimSpace(requestedRoot) != "" {
-			return errors.New("cannot render source without a verified completion candidate")
+		// PIPE-150h: a run that converged behaviorally but was never
+		// promoted used to be indistinguishable from one that wrote nothing
+		// — pass 38 of rung 151 had a byte-exact program in its retained
+		// worktree while its report said "source files: 0". The worktree's
+		// source is now rendered anyway, under a label that says exactly
+		// what it is and is not: the digest below is computed by this report
+		// at reading time, not by a promotion record, so the binding is to
+		// the moment of reporting rather than to a verified candidate.
+		binding, err := repositories.GetWorktreeBinding(ctx, data.Task.ID)
+		if err != nil {
+			data.SourceNotes = append(data.SourceNotes,
+				"generated source omitted: this run has no verified completion "+
+					"candidate and no canonical worktree binding could be read: "+
+					err.Error())
+			return nil
+		}
+		selected, err := selectRunReportSourceRoot(
+			binding.WorktreePath, requestedRoot,
+		)
+		if err != nil {
+			return err
+		}
+		digest, err := workspace.ProducedTreeSHA256(selected)
+		if err != nil {
+			data.SourceNotes = append(data.SourceNotes,
+				"generated source omitted: this run has no verified completion "+
+					"candidate and the retained worktree could not be digested: "+
+					err.Error())
+			return nil
+		}
+		sources, notes, err := collectRunReportSources(selected)
+		if err != nil {
+			return fmt.Errorf("collect unpromoted generated source: %w", err)
 		}
 		data.SourceNotes = append(data.SourceNotes,
-			"generated source omitted: this run has no verified completion candidate")
+			"UNPROMOTED WORKTREE SOURCE: no verified completion candidate "+
+				"exists, so the files below are the retained worktree as found "+
+				"at reporting time, digest sha256 "+digest+" computed by this "+
+				"report rather than by a promotion record")
+		data.SourceNotes = append(data.SourceNotes, notes...)
+		data.SourceRoot, data.Sources = selected, sources
 		return nil
 	}
 	binding, err := repositories.GetWorktreeBinding(ctx, data.Task.ID)

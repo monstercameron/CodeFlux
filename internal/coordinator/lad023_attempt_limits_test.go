@@ -20,7 +20,7 @@ func TestLAD023_OneAttemptLeavesRoomForConvergence(t *testing.T) {
 			got.MaximumRounds, got.MaximumToolCalls,
 			got.MaximumToolCallsPerRound)
 	}
-	if got.MaximumWallClock != agentLoopWallClock {
+	if got.MaximumWallClock != agentLoopWallClock() {
 		t.Fatalf("attempt wall clock = %s, want 3m", got.MaximumWallClock)
 	}
 	settings := pipeline.DefaultSettings()

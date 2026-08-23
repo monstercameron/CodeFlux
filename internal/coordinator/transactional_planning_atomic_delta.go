@@ -24,15 +24,6 @@ type interfaceRepairAnswer struct {
 	Operations []interfaceRepairOperation `json:"operations"`
 }
 
-func interfaceRepairPhaseSchema() *providers.StructuredOutputRequirement {
-	return &providers.StructuredOutputRequirement{
-		Name:        "planning_interface_atomic_repair",
-		Strict:      true,
-		Description: "atomic operations against exact retained interface artifact IDs",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"operations":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"op":{"type":"string","enum":["replace-field","add-child","remove-artifact"]},"artifact_id":{"type":"string","minLength":1,"maxLength":120},"field":{"type":"string","maxLength":80},"value_json":{"type":"string","maxLength":8000}},"required":["op","artifact_id","field","value_json"],"additionalProperties":false}}},"required":["operations"],"additionalProperties":false}`),
-	}
-}
-
 // interfaceRepairPhaseSchemaForCandidate constrains structured decoding to
 // exact retained artifact IDs and field names. The projection already carried
 // this information as prose/JSON context, but rung 151 showed the model could

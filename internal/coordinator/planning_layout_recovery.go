@@ -99,30 +99,35 @@ func executionLayoutFromGraph(graph planning.Graph) []string {
 // layout. It returns nil whenever there is nothing better than the default —
 // no retained graph, or a graph whose cascade never reached an accepted
 // execution decomposition — so the caller's fallback stays exactly what it was.
-func (execution *AgentExecution) recoverAbandonedCascadeLayout(
+// The digest (PIPE-149ae) travels with the layout: even when the cascade died
+// before an execution decomposition existed and the layout falls back to
+// prose, the accepted interface phase's routes, statuses and rules are still
+// worth carrying to the coding loop as unreviewed guidance.
+func (execution *AgentExecution) recoverAbandonedCascade(
 	ctx context.Context,
 	scope agentScope,
 	runID domain.RunID,
-) []string {
+) (layout []string, digest string) {
 	analysis, err := storage.AnalyzeTaskRequirement(scope.requirement)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	requirementRevision, err := execution.ensureTaskRequirement(ctx, scope, analysis)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
 	recovery, err := execution.repositories.LoadRecoverablePlanningTurn(
 		ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	layout := executionLayoutFromGraph(recovery.Graph)
+	digest = unreviewedPlanningDigest(recovery.Graph)
+	layout = executionLayoutFromGraph(recovery.Graph)
 	// Fewer than three files cannot beat the two-file default it replaces, and
 	// a one-file "layout" is more likely a partial decomposition than a plan.
 	if len(layout) < 3 {
-		return nil
+		return nil, digest
 	}
-	return layout
+	return layout, digest
 }

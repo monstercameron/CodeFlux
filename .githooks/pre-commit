@@ -57,7 +57,7 @@ go run ./cmd/codeflux-dev lint
 # and CI still runs everything. This removes the fast, narrow layer only.
 #
 # This runs untagged, so anything behind the `integration` build tag that
-# `codeflux-dev test-integration` adds is never built here. Nineteen test files
+# `codeflux-dev test-integration` adds is never built here. Twenty-two test files
 # carry that tag (PIPE-147t corrected the earlier claim that none did), and the
 # dev pass compiles them in its own step (PIPE-147q), so the separation is real.
 # Scoping is therefore what actually keeps this fast, not the tag.

@@ -46,171 +46,15 @@ refusals -- shape enforcement becomes mechanical correction or an advisory
 annotation, meaning enforcement stays with hostile review. Every item below was
 selected from a live rung-151 rejection, not from reading.
 
-- [x] `PIPE-149a` Host-normalize the interface `unresolved` list before typed
-  validation: trim, drop contentless and dangling entries, retype unsupported
-  enums, deduplicate by id and by (scope_id, policy_kind), annotate every
-  change. Measured: pass 1 spent 6 interface attempts and 247s, three of its
-  rejections in this list; pass 2 was admitted on attempt 1 at 68.9s with the
-  host correcting the identical defect. Verify:
-  `TestPIPE149a_*` in `internal/coordinator`.
-- [x] `PIPE-149b` Stop a failed cascade from ending the run. A hard phase
-  error, an exhausted retry budget and an unavailable reviewer each abandon the
-  frontier unpromoted and let the requirement planner take the task to coding,
-  as PIPE-147h already decided for the round cap. The route basis says
-  `requirement-planner-after-cascade-degradation` so the weaker plan is
-  reported as one. Verify: pass 2 wrote an 8,596-byte program where the same
-  failure had previously ended the run with nothing.
-- [x] `PIPE-149c` Add a wall-clock partition beside the round partition,
-  `CODEFLUX_PLANNING_WALL_CLOCK`, disabled unless set, checked immediately
-  after the round charge so PIPE-147h's meta-test invariant holds. Rounds
-  cannot express an operator ceiling: a high-effort phase plus its review plus
-  a repair epoch is minutes inside ONE round. Verify: `TestPIPE149c_*`.
-- [x] `PIPE-149d` Prune verification assertions to IDs the sealed input
-  contains instead of refusing the whole plan, and demote obligation
-  UNDER-coverage to a recorded shortfall. Over-coverage, unknown IDs, duplicate
-  IDs, unsupported kinds and empty statements still refuse. Verify:
-  `TestPIPE149d_*` in both packages.
-- [x] `PIPE-149e` Stop the semantic relation layering rule demanding a
-  prerequisite the proposal cannot supply. An HTTP service has no
-  `coupled-record` relations at all and `state-flow` needs an output-role
-  subject, so a deferred-subject `constraint` had nothing it was permitted to
-  cite; pass 2 lost four semantics attempts to it. Still enforced whenever a
-  permitted prerequisite exists, and a citation that is present but wrong still
-  refuses. Verify: `TestPIPE149e_*`. WIDENED after pass 19: the original rule
-  excused an absent prerequisite only when no relation of a permitted kind
-  existed anywhere, and pass 19 rejected `relation-listener-address` 38 times
-  because a state-flow about the login journey existed elsewhere. "Some
-  relation of the right kind exists" is not evidence it is a prerequisite of
-  THIS relation. An absent citation is no longer refused; a wrong one still is.
-- [x] `PIPE-149f` Seed the fixture workspace's `go.mod` and `go.sum` with the
-  dependencies the harder rungs' own requirements name. Rung 151 says to use
-  "the pure-Go driver modernc.org/sqlite, which the repository already depends
-  on" and the fixture could not resolve it, so pass 2 wrote a correct program
-  that would not compile. Seeded as INDIRECT so the ~150 rungs that never touch
-  SQLite collect no unused-dependency finding from stage 55; versions read from
-  this repository's go.mod so a drift fails a test rather than a paid rung.
-  Verify: `TestPIPE149f_*`, offline with `GOPROXY=off`.
-- [x] `PIPE-149g` Reclassify a repair that writes outside its lease from a
-  terminal phase error into a bounded retryable attempt failure. The patch is
-  still refused and nothing out of scope is staged; the group is released and
-  retried with a diagnostic naming the artifact. This is the most frequent way
-  the cascade died: Repairman41, 44, 45 and 46 on 2026-08-21, and rung 151 pass
-  3 on `relation-login-status-objective`. Verify: `TestPIPE149g_*`.
-- [x] `PIPE-149h` Extend PIPE-149a to atomic repairs, scoped to the entries a
-  repair ADDED. Inherited entries belong to artifacts nobody scheduled and are
-  left alone, so an inherited defect still refuses and the collateral mutation
-  PIPE-146e removed cannot return. Inherited identities are reserved in a pass
-  of their own, or which of two colliding entries survives depends on the order
-  the model serialized them. Measured: pass 4 lost 7 interface-repair attempts
-  to a duplicate the repair itself introduced. Verify: `TestPIPE149h_*`.
 
-- [x] `PIPE-149k` Treat every `assert-relation-*` artifact as host-owned
-  derivation in the repair scope observer. The coordinator builds each one
-  mechanically from a semantic relation -- the ID is literally
-  "assert-"+relationID -- and the verification repair schema returns only
-  `verify-*` IDs, so a model cannot author, name or edit one and a change is
-  always the host re-deriving. Two narrower closures (unchanged intrinsic hash;
-  scheduled verification aggregate) are removed rather than left beside it,
-  because their conditions were exactly what left the ordinary case failing.
-  Measured: pass 5 cleared all six phases with zero rejections and then spent
-  its verification repair epoch retrying `assert-relation-step-order` under
-  PIPE-149g's bounded retry, which the model could never satisfy. Verify:
-  `TestPIPE149k_*`.
 
-- [x] `PIPE-149m` Give `planning.Disposition` its composite
-  (PhaseNodeID, InputObligationID) identity in the integration merger. It has
-  no `id` field, so `planningObjectID` returned empty, the list looked
-  unidentified, and `mergePlanningJSON` fell through to "overlapping write" --
-  reporting two groups that touched two DIFFERENT dispositions as one
-  collision. Element-wise merging is what every identified collection already
-  gets and two groups writing the SAME disposition still conflict, so this is a
-  correctness fix rather than a loosening. Measured: pass 6 died at 87s on
-  `planning integration overlapping write at $/Dispositions`. Verify:
-  `TestPIPE149m_*`.
 
-- [x] `PIPE-149n` Stop the execution decomposition refusing on an inadmissible
-  implementation-choice answer, and accept partial coverage of the choice set.
-  The set is derived from the interface phase's `unresolved` list, so demanding
-  that one response resolve all of them -- each with a valid production/test
-  unit pair -- gets harder the more thorough the interface phase was. An
-  unresolved implementation choice is by definition one an implementation may
-  make freely, so leaving it open leaves it where it was. Assertions are
-  emitted only for ANSWERED choices, because an empty Decision and a
-  zero-assertion node are both refused by `validVerificationSpecification`. The
-  shortfall and every dropped answer are stated in the choice verification
-  node's Subject. Measured: pass 7 cleared all six phases with zero rejections
-  and then died on "covers 4 of 50 implementation choices". Verify:
-  `TestPIPE149n_*` in both packages. Note this ticket has TWO halves:
-  `internal/planning/compiler.go` independently refused to compile a graph
-  holding an implementation choice without an owned verified resolution, so
-  shipping only the execution-phase half would have moved the refusal to
-  compilation -- worse, because the run pays for the whole cascade first.
-  Blocking-ambiguity and requires-user still refuse at compile.
 
-- [x] `PIPE-149p` Give `planning.Edge` its whole-value identity in the
-  integration merger. `{From, To, Kind}` is the entire struct, so two repair
-  groups can only ADD or REMOVE an edge and never disagree about its content,
-  which makes an identified merge total for the collection. Guarded on the
-  object having exactly those three fields so a richer object cannot claim the
-  identity. Measured: pass 9 died at 253s on `planning integration overlapping
-  write at $/Edges`, one collection over from PIPE-149m's. Verify:
-  `TestPIPE149p_*`. After this and PIPE-149m every top-level `planning.Graph`
-  collection is keyed; the five remaining unkeyed element types all sit inside
-  a keyed parent and were deliberately left alone (see PIPE-149q).
 
-- [x] `PIPE-149s` Let the resolved interface choice set GROW across execution
-  revisions, and forbid it shrinking. This completes PIPE-149n and repairs a
-  regression PIPE-149n introduced: the transition rule demanded an IDENTICAL
-  set, which was free to satisfy while the set was always every implementation
-  choice, but partial coverage made it whatever an attempt resolved, so a
-  repair covering a different subset was refused. Dropping a previously
-  resolved choice still refuses, and the sibling guard against rewriting a live
-  resolution is untouched. Measured: pass 12 cleared all six phases in 217s
-  with zero rejections, then lost execution attempts 3 and 4 to this. Verify:
-  `TestPIPE149s_*`.
 
-- [x] `PIPE-149t` Rebase a repair successor once, carrying every hard
-  predecessor's patch as an integration input, instead of once per dependency
-  edge carrying only one. `RebasePendingRepairGroup` refuses unless every
-  predecessor has completed AND its patch is an input of the integration being
-  rebased onto, so a successor with two hard predecessors could not be rebased
-  from either edge. A successor still waiting on a predecessor is skipped,
-  which is what the guard expresses. The trigger is the unmet-evidence branch,
-  not `hard == 0`: the loop only visits successors that have a dependency row.
-  Measured: rung 151's 2026-08-22 pass 14, the first working codex run, died at
-  revision 5 on `rebase repair group predecessor evidence: database write
-  conflict`. Verify: `TestPIPE149t_*`.
 
-- [x] `PIPE-149u` Make the ladder's per-turn request bound follow the
-  configured transport: ten minutes under `codex-exec`, the shipped five
-  minutes otherwise, and the API bound for any unrecognised value. Codex turns
-  measure 60-116s against the API's 45-115s -- comparable per call -- but the
-  big final hostile review does not fit five minutes when every turn spawns a
-  fresh `codex exec --ephemeral` process. Measured: pass 15 accepted all six
-  cascade phases with zero rejections and then threw the frontier away on
-  `codex model turn exceeded 5m0s: context deadline exceeded`. Verify:
-  `TestPIPE149u_*`.
 
-- [x] `PIPE-149v` Split the test-unit execution diagnostic into its two
-  distinct defects. One message covered both "a test unit carries obligations"
-  and "a test unit names no required tests", so a rejected response was told it
-  was wrong without being told which half to change. The rule is unchanged and
-  still refuses both; the obligations message now names them and says to move
-  them to the production unit that implements them. Measured: pass 17 rejected
-  `unit-main-test` four times with byte-identical text. Same repair that
-  unstuck Repairman59 and Repairman60. Verify: `TestPIPE149v_*`.
 
-- [x] `PIPE-149w` Merge two additions of one element against an empty base of
-  the MATCHING SHAPE. `mergePlanningPresence` had no case for "both sides added
-  this, the base has none" and refused the whole element, though nothing was
-  removed. Coordinator-derived nodes are named from the revision
-  (`verification-acceptance-r<N>`), so every patch in a batch contains them and
-  any two groups collide by construction. Agreement now resolves and
-  disagreement conflicts at the differing leaf; a genuine add/remove still
-  refuses. Note the first version passed a nil base, which falls through
-  `mergePlanningJSON`'s type switch to the same node-level refusal and fixed
-  nothing -- the test caught it. Measured: pass 18 died on
-  `$/Nodes[verification-acceptance-r9]`. Verify: `TestPIPE149w_*`.
 
 Open follow-ons this cluster deliberately did NOT take:
 
@@ -225,21 +69,6 @@ Open follow-ons this cluster deliberately did NOT take:
   rungs will fail to compile exactly as 151 did until the fixture can supply
   them. Not blocking 151-200.
 
-- [x] `PIPE-149r BLOCKER` Final integration rejected the integrated candidate
-  with `planning frontier identity changed outside revision advancement`. A
-  batch's repair groups do NOT stage as siblings: each completes and integrates
-  before the next dispatches, so group 2's patch is built on group 1's
-  integrated result and its Revision has advanced twice. `PrepareFinalIntegration`
-  then re-merges every group patch against the BATCH base, so the merged
-  document carries base+N while `ValidateTransition` demands base+1. Diagnosed
-  from `repair_staged_revisions` in rung 151's 2026-08-22 pass 10: batch 2 ran
-  root rev 6, patch rev 7, integration rev 7, patch rev 8, and refused; batch 1
-  survived only because each of its three groups integrated singly against an
-  advancing base. The merged CONTENT is already correct -- sequential staging
-  means the later patch contains the earlier one's changes -- so only the
-  revision counter is normalized, to `baseGraph.Revision + 1`, which is a no-op
-  whenever the merge already produced a sibling. Proven not to be PIPE-149p.
-  Verify: `TestPIPE149r_*`.
 
 - [ ] `PIPE-149x BLOCKER` `validate integrated planning transition: planning
   transition adds unauthorized node "if-inventory-r8"` -- a node named for
@@ -293,22 +122,80 @@ Open follow-ons this cluster deliberately did NOT take:
   oracle. It costs one bounded retry today. Any fix must special-case the kinds
   whose sources are a set with an arity requirement and leave the exact-set
   kinds closed.
-- [x] `PIPE-149j` On cascade abandonment, recover the accepted execution
-  decomposition's file layout and hand it to the requirement planner's own step
-  builder (`agentPlanStepsForFiles`). The fallback's hardcoded
-  `cmd/generated/main.go` + `main_test.go` layout made every degraded run fail
-  rung 151's four-package check by construction -- passes 2, 3, 14 and 17 all
-  wrote compiling code into it and all failed identically. Only ACCEPTED
-  execution units contribute, in declaration order; fewer than three recovered
-  files keeps the old default; it is not a promotion and the route still
-  reports the requirement planner. SECOND HALF (after pass 23): when no
-  execution decomposition exists to recover, `layoutFromRequirementStructure`
-  derives a layered skeleton from the requirement's own package prose --
-  domain/store/web/app/main with tests -- acceptance block excluded, simple
-  requirements untouched, cascade layout still outranking prose. Decided by
-  the operator's clarification:
-  gates loosened so the pipeline flows, correctness dialed in later. Verify:
-  `TestPIPE149j_*`.
+
+### Cluster H -- Harness issues from the pass-30 deep report (PIPE-150, opened 2026-08-22)
+
+Source of authority: the pass-30 run report
+(`.artifacts/ladder/20260822T150614Z-isolated-rung-15-741669998/run-report.txt`,
+1,093 lines) read end to end, plus the thirty-pass session record. Pass 30 is
+the cleanest run in the corpus -- zero repair turns, zero transport duds, a
+byte-exact correct program on disk -- and still returned no verdict, so every
+minute it lost names a harness defect rather than a model one. Ranked by
+measured cost: 150a (~17 min) >> 150g (killed the endgame) > 150k (multiplier
+on everything) > 150h/150i (make near-misses count as zeros). The planning
+repair kernel's own ceiling stays tracked as `PIPE-149x` and is deliberately
+not duplicated here.
+
+#### Plan construction
+
+- [ ] `PIPE-150a` Entrypoint-first step ordering. `agentPlanStepsForFiles`
+  emits `main.go` last and the file graph enforces strict dependency order, so
+  every acceptance judgment before the last step is unwinnable by
+  construction. Pass 30: seven acceptance verdicts over ~17 minutes (report
+  lines 54-662) before `main` existed; the first patch after reaching the
+  duty-bearing step produced the exact transcript. Emit the entrypoint first
+  (or see 150d). Highest-value single fix in the harness.
+- [ ] `PIPE-150b` Stop refusing batched writes for in-turn dependency order.
+  Tool journal lines 984-992: three writes sent in one turn; calls two and
+  three refused with "domain/domain.go ... is still only a package scaffold.
+  Complete that source dependency first" (ExitCode -1, Duration 0). On a
+  transport costing ~2.6 min per turn, forcing file-at-a-time serialization is
+  a direct multiplier. Accept a turn's writes in dependency order within the
+  turn, or queue rather than refuse.
+- [ ] `PIPE-150c` Carry behavioral intent on every degraded step, not only the
+  entrypoint. Step details under a degraded plan are the requirement's first
+  ~200 chars -- for the 151-200 band, pure layout prose. PIPE-149ad fixed
+  main.go only; the other nine steps still carry no statement of what their
+  file must DO. Candidate source: the unreviewed plan digest (PIPE-149ae)
+  sliced per file.
+
+#### Gate timing and remediation routing
+
+- [ ] `PIPE-150e` Escalation must check the failing gate is structurally
+  satisfiable before buying a stronger model. Pass 30 escalated luna->terra at
+  attempt 2 (15:18:03) against a gate no model could pass without the missing
+  entrypoint.
+- [ ] `PIPE-150f` Do not route an acceptance failure to request-decomposition
+  when unimplemented plan steps remain. Attempt 3 (15:21:03) split the request
+  because output was empty, when the actual gap was one file not yet reached.
+
+#### Completion and verification
+
+- [ ] `PIPE-150h` An unverified completion candidate must exist as a state.
+  Pass 30's report says `verified candidate: none`, `source files: 0`, and
+  omits GENERATED SOURCE while ten files and an exact-transcript binary sit in
+  the worktree. The harness cannot see its best artifact: a run that converges
+  behaviorally but misses full promotion is indistinguishable from one that
+  wrote nothing.
+- [ ] `PIPE-150i` Graceful finalization on kill. An external cap leaves task
+  and run state `running`, no crash marker, and a torn worktree -- pass 29's
+  final tree was WORSE than its minute-17 state because the kill landed
+  mid-rewrite. Checkpoint on signal, or finalize the last good tree.
+
+#### Transport (codex)
+
+
+#### Reporting and observability
+
+- [ ] `PIPE-150m` The ladder progress ticker's `stages`/`latest` fields freeze
+  at early values (pass 30 showed `stages=3 latest=2:clarification=satisfied`
+  for the whole run) and its `revision` field was previously misread as
+  liveness, causing operator kills of healthy runs (Repairman39/40). Surface
+  the planning frontier and current attempt instead.
+- [ ] `PIPE-150n` Run-report inconsistencies: `Duration` units ambiguous
+  (0 vs 511500 vs 1024200 in adjacent tool entries), the planning journal
+  prints "pipeline attempt: unrecorded", and `source files: 0` reads as
+  "wrote nothing" when it means "nothing verified" (see 150h).
 
 ### Cluster B -- Throughput structure
 
@@ -442,6 +329,18 @@ blocks another.
   `TestAUDIT009f1_RealValidatedReviewHarnessOwnsEveryAuthority` passes end to
   end against the real pipeline with no stubbed store; an abuse case proves a
   report citing a validation run that did not execute is refused.
+  - Found 2026-08-22 by PIPE-148v's repair: after the fixture's convergence
+    half was fixed, the harness's very next read --
+    `GetLatestFinalEvidenceReport` -- returns not-found on every real task,
+    because nothing outside tests ever calls `RecordFinalEvidenceReport`.
+    AUDIT-009f2/f3 fail identically. Two facts recorded for whoever takes it:
+    (1) the report writer must source every field from provenance the run
+    actually holds; fabricating plan approvals or validation digests to make
+    `Validate()` pass is the failure mode this ticket exists to prevent;
+    (2) f1 shows an unexplained ORDER-DEPENDENCE -- it passes inside full-suite
+    runs (2 of 2 observed) while failing standalone (3 of 3) at exactly this
+    lookup -- so reproduce both ways before claiming a fix, and identify the
+    mechanism rather than shipping whatever makes the standalone case green.
 
 
 
@@ -2295,6 +2194,275 @@ remains.
       no output-enum retry recurred. Domain/cardinality/policy/terminator/
       evidence diagnostics pass at count 20; broader interface validation
       passes at count 5; vet, generate-check, and diff-check pass.
+
+#### Completed under `PIPE-149` (Cluster G, opened 2026-08-22)
+
+- [x] `PIPE-149a` Host-normalize the interface `unresolved` list before typed
+  validation: trim, drop contentless and dangling entries, retype unsupported
+  enums, deduplicate by id and by (scope_id, policy_kind), annotate every
+  change. Measured: pass 1 spent 6 interface attempts and 247s, three of its
+  rejections in this list; pass 2 was admitted on attempt 1 at 68.9s with the
+  host correcting the identical defect. Verify:
+  `TestPIPE149a_*` in `internal/coordinator`.
+
+- [x] `PIPE-149b` Stop a failed cascade from ending the run. A hard phase
+  error, an exhausted retry budget and an unavailable reviewer each abandon the
+  frontier unpromoted and let the requirement planner take the task to coding,
+  as PIPE-147h already decided for the round cap. The route basis says
+  `requirement-planner-after-cascade-degradation` so the weaker plan is
+  reported as one. Verify: pass 2 wrote an 8,596-byte program where the same
+  failure had previously ended the run with nothing.
+
+- [x] `PIPE-149c` Add a wall-clock partition beside the round partition,
+  `CODEFLUX_PLANNING_WALL_CLOCK`, disabled unless set, checked immediately
+  after the round charge so PIPE-147h's meta-test invariant holds. Rounds
+  cannot express an operator ceiling: a high-effort phase plus its review plus
+  a repair epoch is minutes inside ONE round. Verify: `TestPIPE149c_*`.
+
+- [x] `PIPE-149d` Prune verification assertions to IDs the sealed input
+  contains instead of refusing the whole plan, and demote obligation
+  UNDER-coverage to a recorded shortfall. Over-coverage, unknown IDs, duplicate
+  IDs, unsupported kinds and empty statements still refuse. Verify:
+  `TestPIPE149d_*` in both packages.
+
+- [x] `PIPE-149e` Stop the semantic relation layering rule demanding a
+  prerequisite the proposal cannot supply. An HTTP service has no
+  `coupled-record` relations at all and `state-flow` needs an output-role
+  subject, so a deferred-subject `constraint` had nothing it was permitted to
+  cite; pass 2 lost four semantics attempts to it. Still enforced whenever a
+  permitted prerequisite exists, and a citation that is present but wrong still
+  refuses. Verify: `TestPIPE149e_*`. WIDENED after pass 19: the original rule
+  excused an absent prerequisite only when no relation of a permitted kind
+  existed anywhere, and pass 19 rejected `relation-listener-address` 38 times
+  because a state-flow about the login journey existed elsewhere. "Some
+  relation of the right kind exists" is not evidence it is a prerequisite of
+  THIS relation. An absent citation is no longer refused; a wrong one still is.
+
+- [x] `PIPE-149f` Seed the fixture workspace's `go.mod` and `go.sum` with the
+  dependencies the harder rungs' own requirements name. Rung 151 says to use
+  "the pure-Go driver modernc.org/sqlite, which the repository already depends
+  on" and the fixture could not resolve it, so pass 2 wrote a correct program
+  that would not compile. Seeded as INDIRECT so the ~150 rungs that never touch
+  SQLite collect no unused-dependency finding from stage 55; versions read from
+  this repository's go.mod so a drift fails a test rather than a paid rung.
+  Verify: `TestPIPE149f_*`, offline with `GOPROXY=off`.
+
+- [x] `PIPE-149g` Reclassify a repair that writes outside its lease from a
+  terminal phase error into a bounded retryable attempt failure. The patch is
+  still refused and nothing out of scope is staged; the group is released and
+  retried with a diagnostic naming the artifact. This is the most frequent way
+  the cascade died: Repairman41, 44, 45 and 46 on 2026-08-21, and rung 151 pass
+  3 on `relation-login-status-objective`. Verify: `TestPIPE149g_*`.
+
+- [x] `PIPE-149h` Extend PIPE-149a to atomic repairs, scoped to the entries a
+  repair ADDED. Inherited entries belong to artifacts nobody scheduled and are
+  left alone, so an inherited defect still refuses and the collateral mutation
+  PIPE-146e removed cannot return. Inherited identities are reserved in a pass
+  of their own, or which of two colliding entries survives depends on the order
+  the model serialized them. Measured: pass 4 lost 7 interface-repair attempts
+  to a duplicate the repair itself introduced. Verify: `TestPIPE149h_*`.
+
+- [x] `PIPE-149k` Treat every `assert-relation-*` artifact as host-owned
+  derivation in the repair scope observer. The coordinator builds each one
+  mechanically from a semantic relation -- the ID is literally
+  "assert-"+relationID -- and the verification repair schema returns only
+  `verify-*` IDs, so a model cannot author, name or edit one and a change is
+  always the host re-deriving. Two narrower closures (unchanged intrinsic hash;
+  scheduled verification aggregate) are removed rather than left beside it,
+  because their conditions were exactly what left the ordinary case failing.
+  Measured: pass 5 cleared all six phases with zero rejections and then spent
+  its verification repair epoch retrying `assert-relation-step-order` under
+  PIPE-149g's bounded retry, which the model could never satisfy. Verify:
+  `TestPIPE149k_*`.
+
+- [x] `PIPE-149m` Give `planning.Disposition` its composite
+  (PhaseNodeID, InputObligationID) identity in the integration merger. It has
+  no `id` field, so `planningObjectID` returned empty, the list looked
+  unidentified, and `mergePlanningJSON` fell through to "overlapping write" --
+  reporting two groups that touched two DIFFERENT dispositions as one
+  collision. Element-wise merging is what every identified collection already
+  gets and two groups writing the SAME disposition still conflict, so this is a
+  correctness fix rather than a loosening. Measured: pass 6 died at 87s on
+  `planning integration overlapping write at $/Dispositions`. Verify:
+  `TestPIPE149m_*`.
+
+- [x] `PIPE-149n` Stop the execution decomposition refusing on an inadmissible
+  implementation-choice answer, and accept partial coverage of the choice set.
+  The set is derived from the interface phase's `unresolved` list, so demanding
+  that one response resolve all of them -- each with a valid production/test
+  unit pair -- gets harder the more thorough the interface phase was. An
+  unresolved implementation choice is by definition one an implementation may
+  make freely, so leaving it open leaves it where it was. Assertions are
+  emitted only for ANSWERED choices, because an empty Decision and a
+  zero-assertion node are both refused by `validVerificationSpecification`. The
+  shortfall and every dropped answer are stated in the choice verification
+  node's Subject. Measured: pass 7 cleared all six phases with zero rejections
+  and then died on "covers 4 of 50 implementation choices". Verify:
+  `TestPIPE149n_*` in both packages. Note this ticket has TWO halves:
+  `internal/planning/compiler.go` independently refused to compile a graph
+  holding an implementation choice without an owned verified resolution, so
+  shipping only the execution-phase half would have moved the refusal to
+  compilation -- worse, because the run pays for the whole cascade first.
+  Blocking-ambiguity and requires-user still refuse at compile.
+
+- [x] `PIPE-149p` Give `planning.Edge` its whole-value identity in the
+  integration merger. `{From, To, Kind}` is the entire struct, so two repair
+  groups can only ADD or REMOVE an edge and never disagree about its content,
+  which makes an identified merge total for the collection. Guarded on the
+  object having exactly those three fields so a richer object cannot claim the
+  identity. Measured: pass 9 died at 253s on `planning integration overlapping
+  write at $/Edges`, one collection over from PIPE-149m's. Verify:
+  `TestPIPE149p_*`. After this and PIPE-149m every top-level `planning.Graph`
+  collection is keyed; the five remaining unkeyed element types all sit inside
+  a keyed parent and were deliberately left alone (see PIPE-149q).
+
+- [x] `PIPE-149s` Let the resolved interface choice set GROW across execution
+  revisions, and forbid it shrinking. This completes PIPE-149n and repairs a
+  regression PIPE-149n introduced: the transition rule demanded an IDENTICAL
+  set, which was free to satisfy while the set was always every implementation
+  choice, but partial coverage made it whatever an attempt resolved, so a
+  repair covering a different subset was refused. Dropping a previously
+  resolved choice still refuses, and the sibling guard against rewriting a live
+  resolution is untouched. Measured: pass 12 cleared all six phases in 217s
+  with zero rejections, then lost execution attempts 3 and 4 to this. Verify:
+  `TestPIPE149s_*`.
+
+- [x] `PIPE-149t` Rebase a repair successor once, carrying every hard
+  predecessor's patch as an integration input, instead of once per dependency
+  edge carrying only one. `RebasePendingRepairGroup` refuses unless every
+  predecessor has completed AND its patch is an input of the integration being
+  rebased onto, so a successor with two hard predecessors could not be rebased
+  from either edge. A successor still waiting on a predecessor is skipped,
+  which is what the guard expresses. The trigger is the unmet-evidence branch,
+  not `hard == 0`: the loop only visits successors that have a dependency row.
+  Measured: rung 151's 2026-08-22 pass 14, the first working codex run, died at
+  revision 5 on `rebase repair group predecessor evidence: database write
+  conflict`. Verify: `TestPIPE149t_*`.
+
+- [x] `PIPE-149u` Make the ladder's per-turn request bound follow the
+  configured transport: ten minutes under `codex-exec`, the shipped five
+  minutes otherwise, and the API bound for any unrecognised value. Codex turns
+  measure 60-116s against the API's 45-115s -- comparable per call -- but the
+  big final hostile review does not fit five minutes when every turn spawns a
+  fresh `codex exec --ephemeral` process. Measured: pass 15 accepted all six
+  cascade phases with zero rejections and then threw the frontier away on
+  `codex model turn exceeded 5m0s: context deadline exceeded`. Verify:
+  `TestPIPE149u_*`.
+
+- [x] `PIPE-149v` Split the test-unit execution diagnostic into its two
+  distinct defects. One message covered both "a test unit carries obligations"
+  and "a test unit names no required tests", so a rejected response was told it
+  was wrong without being told which half to change. The rule is unchanged and
+  still refuses both; the obligations message now names them and says to move
+  them to the production unit that implements them. Measured: pass 17 rejected
+  `unit-main-test` four times with byte-identical text. Same repair that
+  unstuck Repairman59 and Repairman60. Verify: `TestPIPE149v_*`.
+
+- [x] `PIPE-149w` Merge two additions of one element against an empty base of
+  the MATCHING SHAPE. `mergePlanningPresence` had no case for "both sides added
+  this, the base has none" and refused the whole element, though nothing was
+  removed. Coordinator-derived nodes are named from the revision
+  (`verification-acceptance-r<N>`), so every patch in a batch contains them and
+  any two groups collide by construction. Agreement now resolves and
+  disagreement conflicts at the differing leaf; a genuine add/remove still
+  refuses. Note the first version passed a nil base, which falls through
+  `mergePlanningJSON`'s type switch to the same node-level refusal and fixed
+  nothing -- the test caught it. Measured: pass 18 died on
+  `$/Nodes[verification-acceptance-r9]`. Verify: `TestPIPE149w_*`.
+
+- [x] `PIPE-149r BLOCKER` Final integration rejected the integrated candidate
+  with `planning frontier identity changed outside revision advancement`. A
+  batch's repair groups do NOT stage as siblings: each completes and integrates
+  before the next dispatches, so group 2's patch is built on group 1's
+  integrated result and its Revision has advanced twice. `PrepareFinalIntegration`
+  then re-merges every group patch against the BATCH base, so the merged
+  document carries base+N while `ValidateTransition` demands base+1. Diagnosed
+  from `repair_staged_revisions` in rung 151's 2026-08-22 pass 10: batch 2 ran
+  root rev 6, patch rev 7, integration rev 7, patch rev 8, and refused; batch 1
+  survived only because each of its three groups integrated singly against an
+  advancing base. The merged CONTENT is already correct -- sequential staging
+  means the later patch contains the earlier one's changes -- so only the
+  revision counter is normalized, to `baseGraph.Revision + 1`, which is a no-op
+  whenever the merge already produced a sibling. Proven not to be PIPE-149p.
+  Verify: `TestPIPE149r_*`.
+
+- [x] `PIPE-149j` On cascade abandonment, recover the accepted execution
+  decomposition's file layout and hand it to the requirement planner's own step
+  builder (`agentPlanStepsForFiles`). The fallback's hardcoded
+  `cmd/generated/main.go` + `main_test.go` layout made every degraded run fail
+  rung 151's four-package check by construction -- passes 2, 3, 14 and 17 all
+  wrote compiling code into it and all failed identically. Only ACCEPTED
+  execution units contribute, in declaration order; fewer than three recovered
+  files keeps the old default; it is not a promotion and the route still
+  reports the requirement planner. SECOND HALF (after pass 23): when no
+  execution decomposition exists to recover, `layoutFromRequirementStructure`
+  derives a layered skeleton from the requirement's own package prose --
+  domain/store/web/app/main with tests -- acceptance block excluded, simple
+  requirements untouched, cascade layout still outranking prose. Decided by
+  the operator's clarification:
+  gates loosened so the pipeline flows, correctness dialed in later. Verify:
+  `TestPIPE149j_*`.
+
+#### Completed under `PIPE-150` (Cluster H, opened 2026-08-22)
+
+- [x] `PIPE-150d` Defer the acceptance gate until every planned write step has
+  landed once. It currently judges every attempt regardless of plan
+  completeness, which is what turned 150a into seventeen lost minutes; with
+  deferral, step order stops mattering to acceptance at all.
+  - Implemented 2026-08-22 (DL-20260822-003): `unlandedPlanFiles` gate before
+    the acceptance gate, "landed" = exists AND not a package scaffold
+    (`goFileIsPackageScaffold`, shared with the write guard) because
+    `materializePlannedLayout` seeds every planned file as a scaffold. The
+    send-back names ONE file to write NOW with its step's responsibility
+    (pass 35: given the whole list, the model narrated to the token limit;
+    named one file, it wrote it in 38s). Gate name `plan-incomplete`,
+    classified in the mem017 table. This supersedes 150a. Verify:
+    `TestPIPE150d_*`; live in passes 32-40.
+
+- [x] `PIPE-150g` Bring every send-back source under the essential-mode
+  policy, or bound post-correctness reviews by remaining budget.
+  - Implemented 2026-08-22 (DL-20260822-003): under essential mode the
+    adversarial review still RUNS and persists findings (§22: scaled, not
+    deleted) but blocking findings are carried as advisories, no revision
+    demanded. Extended to certification: `essentialDeferredStages` makes the
+    quality-stage family (5, 7-16, 18-25) advisory via `stageIsAdvisory`,
+    the correctness spine stays hard, strict path unchanged. Pass 38: two
+    findings carried, no revision; floor verified by the harness itself.
+    Verify: `TestPIPE150g_*`, `TestEssentialModeDefersQualityStagesToAdvisory`.
+  `adversarial-review` lives outside `outstandingWork`, so the PIPE-149aa
+  early return never covers it; at minute 30 of 32 it sent back a byte-perfect
+  program (report line 762) demanding one mutation-coverage test, and the
+  revision consumed the cap. The finding itself was legitimate (an inverted
+  `err != nil` in store.DeleteSession survived every test) -- the defect is
+  its uncovered, unbounded timing. Audit for other extra-`outstandingWork`
+  send-back sources while there.
+
+- [x] `PIPE-150k` Codex turn economics: ~2.6 min per attempt round-trip,
+  historically ~30% dud turns ("provider did not answer" / "no valid worktree
+  change"), long-tail hangs (pass 16: sixteen silent minutes), and an
+  unresolved turn-bound tension (5m kills slow-but-real reviews; 10m lets a
+  hang eat the window -- PIPE-149u raised it and pass 16 got worse). Needs
+  reply-level evidence from retained DBs before further tuning.
+  - Implemented 2026-08-22 (DL-20260822-003), four measured fixes: (1)
+    transport-aware attempt wall (3m API / 5m codex, per the operator's
+    five-minute stage budget); (2) the turn-bound tension DISSOLVED by turn
+    kind -- structured keeps the configured 10m, working turns cap at 4m,
+    since every measured real write finished inside 3m30s; (3) a hang is
+    typed `ErrTransport`: refunded, dud-budgeted, invisible to the stall
+    counter (pass 34: hang-fed stalls escalated to a rung that then hung
+    three straight times); (4) codex transport trouble backs off 5s→2m
+    ceiling and retries indefinitely (operator directive after pass 37's
+    five-disconnect death with 90%+ plan unused) -- only cancellation and
+    configuration rule, termination belongs to the launcher wall clock.
+    Verify: `TestPIPE150k_*`; live across passes 32-40.
+
+- [x] `PIPE-150l` No `prompt`/`reply` trace for codex turns. Console
+  monitoring is decorative on this transport; the only live signal is the run
+  database. Emit turn begin/end trace lines from the codexmodel adapter.
+  - Implemented 2026-08-22 (DL-20260822-003): begin line before the CLI
+    spawns, end line deferred so every exit path emits one — a prompt line
+    with no reply IS the hung-turn diagnosis. Duration, tokens, tool calls.
+    Verify: `TestPIPE150l_*`; live from pass 31's first turn.
 
 ## Required Task Shape
 
@@ -9397,8 +9565,50 @@ session was fenced out of (chiefly `agent_execution.go`). Do not tick these with
     authority, acceptance compatibility, gate declaration and code collection.
     That is a different piece of work from "the convergence lane broke the
     coordinator", and whoever takes it should not re-run the measurement above.
+  - Repair pass 2026-08-22: TEN of the eleven fixed. One line each:
+    TestADerivedSchemaCarriesTheFactsTheRunMeasured -- derived comments now
+    carry the exact `//codeflux:atom` directive AGENTS.md requires (the spaced
+    form was prose that only the schema reader's TrimSpace tolerated).
+    TestTheFileListingIsTheRepositoryRatherThanItsPackages -- tests were stale
+    since CL-20260809-006 switched the surface to produced artifacts while the
+    fixtures recorded none; they now record artifacts, plus the set carries a
+    content-digest revision (empty revision described nothing) and artifact
+    paths are separator-normalized so ReadCodeFile agrees with the listing on
+    Windows. TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss -- the seed
+    run now stores its source as an artifact, so the rebuild was legitimately
+    REUSED via artifact search; the fixture records it under the second run's
+    own task so the search excludes it and only the registry holds the hash.
+    TestAUDIT016_TheWorkspaceSurfacesAnswerOverTheGeneratedClient -- pinned the
+    pre-AUDIT-016a always-refuse contract; updated to the current one
+    (InvalidArgument without a project, PermissionDenied without a grant).
+    TestEveryDeclaredGateIsOneTheLoopActuallyUses -- the loop DOES send back
+    under atom-complexity/atom-optimization (agent_outstanding.go's
+    finalisation preflight); the hand-kept `used` map was stale, not the loop.
+    TestASwallowedErrorIsCaught -- the void-function exemption also exempted
+    main, whose bare `return` IS exit zero; main is no longer exempt.
+    TestAMainThatCannotFailOwesNothing -- the coarse fallibility check counted
+    fmt.Print* effects; those are DiscardedEffects' subject, and faulting every
+    printing main was the false positive.
+    TestPIPE116_... -- parseConfigInt no longer owes its own test (unexported
+    helper proven through its boundary); the baseline assertion moved to
+    LoadConfigValue, which genuinely does.
+    TestAMutantInsideAnExemptedBranchLeavesTheDenominator -- exemptions now
+    require language proof (unreachable_proof.go); fixture rebuilt on an
+    os.Exit-provable branch, and the equivalence reason names the directive.
+    TestAcceptanceCompatibilityExposesAmbiguousSurfaces -- fixture lacked
+    Kind:"cli", failing acceptanceInputCompatible's first check.
+    TestModelExecutionRejectsOwnershipPathDependencyAndChoiceDefects --
+    missing-choice was stale against PIPE-149n's deliberate relaxation;
+    replaced by TestModelExecutionAllowsUnansweredImplementationChoices.
+  - REMAINING: TestAUDIT009f1_RealValidatedReviewHarnessOwnsEveryAuthority.
+    Its convergence half is FIXED (fixture enriched with table tests and
+    multi-size benchmarks; it now reaches awaiting-review). What remains is
+    the missing final-evidence-report writer -- no production code constructs
+    or records a reportevidence.Report -- filed as `PIPE-148z` the same day.
+    Observed order-dependence recorded there: f1 passes inside full-suite runs
+    (2 of 2 observed), fails standalone (3 of 3), mechanism unidentified.
 
-- [ ] `PIPE-148w` Remove or repurpose the unreachable
+- [x] `PIPE-148w` Remove or repurpose the unreachable
   `planning_touched_reservation` evidence key. In
   `internal/coordinator/planning_budget_firewall.go`, `admitPlanningRound`
   refuses at `PlanningCap` before incrementing, so
@@ -9411,8 +9621,16 @@ session was fenced out of (chiefly `agent_execution.go`). Do not tick these with
   example, whether delivery spent into rounds planning never reached).
   Depends on: none. Output: the corrected evidence map. Verify: the budget
   firewall tests assert the new key set exactly.
+  - Closed 2026-08-22: replaced with `reservation_used_after_cap` -- the
+    ticket's own suggested observable question, whether delivery spent into
+    the reserved window after planning was capped (`planningCapped &&
+    deliverySpent > 0`). The old tautology is gone from the map.
+    Tests: `TestPIPE147h_TheEvidenceKeySetIsExact` pins all nine keys so no
+    future key drifts into promising the impossible, and the distinguishing-
+    runs test now carries the capped-then-spent fixture where the key may be
+    true and asserts it is. `TestPIPE147h_*` green.
 
-- [ ] `PIPE-148x GATE TEST` Run the full coordinator and storage suites to
+- [x] `PIPE-148x GATE TEST` Run the full coordinator and storage suites to
   completion once the convergence lane stops writing, and reconcile every
   checkbox against the result. Twice this session a suite froze mid-run
   because that lane was mid-edit -- once on a thirty-minute timeout, once on
@@ -9426,7 +9644,18 @@ session was fenced out of (chiefly `agent_execution.go`). Do not tick these with
   checkboxes in this file. Verify: `go test ./internal/coordinator/
   ./internal/storage/ -count=1` completes; deviations are either fixed or
   converted into their own tickets the same day.
-- [ ] `PIPE-148y BLOCKER` Add the hostile-review prompt clause that
+  - Closed 2026-08-22. Storage: green in 1060s (`go test ./internal/storage/
+    -count=1 -timeout 35m`; note the suite exceeds go's default 10-minute
+    test timeout -- the first run panicked on it, which is a harness fact,
+    not a product one). Coordinator: completed in ~803s; every deviation was
+    fixed or converted the same day: TestAUDIT009f2/f3 (and standalone f1)
+    fail on the missing final-evidence-report writer, converted to
+    `PIPE-148z`; all other failures named by `PIPE-148v` were fixed in this
+    epoch (see that ticket's repair note). Logs retained under
+    `.artifacts/test-failures/pipe148x-*-full-20260822.log`. The known-red
+    list shrinks: TestAUDIT020 no longer fails; PIPE-148u's own red did not
+    appear in this run.
+- [x] `PIPE-148y BLOCKER` Add the hostile-review prompt clause that
   PIPE-147c's demotion owes. Demoting the literal-grounding and framing gates
   moved their enforcement to hostile review, and 147c's own wording requires
   a review-prompt clause stating that ungrounded literals and invented
@@ -9440,6 +9669,21 @@ session was fenced out of (chiefly `agent_execution.go`). Do not tick these with
   enumerates the reviewer prompts and asserts the clause on each;
   adversarial fixtures with fabricated literals reach confirmed findings at
   every phase that admits them.
+  - Closed 2026-08-22. The missing wiring was real: `planningReviewDemotedGateScope`
+    returned "" for every non-interface phase even though `planningReviewInstruction`
+    appends it to all of them. Now interface keeps its field-specific wording,
+    and each of the five later cascade phases (semantics, architecture,
+    behaviour, verification, execution) receives the same substance phrased
+    against candidate text rather than interface fields -- a fabricated token
+    can be asserted in any phase's prose, not only in an interface literal.
+    Depth and intent stay exempt (routing turns, not candidate frontiers).
+    Tests: `TestPIPE148y_EveryCascadeReviewerOwnsTheDemotedGates` enumerates
+    all six prompts and asserts clause plus direction-guard on each;
+    `TestPIPE148y_TheLaterPhaseClauseSpeaksToCandidateTextNotInterfaceFields`;
+    `TestPIPE148y_AFabricatedLiteralReachesAConfirmedBlockingFindingAtEveryPhase`.
+    Supersedes `TestPIPE147c_ScopeIsGrantedOnlyToTheInterfacePhase`, whose
+    interface-only pin was 147c's half-done state, removed with this ticket's
+    authority. `TestPIPE147c_*` and `TestPIPE148y_*` green.
 
 ---
 

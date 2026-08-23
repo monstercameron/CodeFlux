@@ -682,7 +682,13 @@ func (execution *AgentExecution) Run(
 			// thing a structural check fails a degraded run on, and the one
 			// thing the coding loop can carry without any planning authority
 			// attached. Everything else about the degradation is unchanged.
-			layout := execution.recoverAbandonedCascadeLayout(ctx, scope, runID)
+			layout, digest := execution.recoverAbandonedCascade(ctx, scope, runID)
+			if digest != "" {
+				// PIPE-149ae: the planner stays useful without the gate. The
+				// accepted phases' knowledge rides to coding as unreviewed
+				// guidance; authority stays with the acceptance example.
+				scope.planningDigest = digest
+			}
 			layoutOrigin := "recovered from the abandoned cascade's accepted execution decomposition"
 			if len(layout) == 0 {
 				// The cascade died before an execution decomposition existed
@@ -1085,6 +1091,10 @@ func (execution *AgentExecution) Run(
 	// refunded, and the ruling that ends the run when it is spent.
 	infrastructure := newInfrastructureBudget()
 	var providerCircuit circuitDecision
+	// Transport-failure pressure on the current rung, for the codex
+	// backoff path's step-down; see the comment at its use.
+	transportFailureRung := ""
+	transportFailuresOnRung := 0
 	// unfinished is what the run still owed when it ran out of attempts, so
 	// the completion message can say so instead of claiming to be done.
 	unfinished := ""
@@ -1205,6 +1215,32 @@ func (execution *AgentExecution) Run(
 				return
 			}
 			providerCircuit = decision
+		}
+		// The codex backoff path never opens the circuit, which also removed
+		// the step-down that used to ride on it — so a run escalated to a
+		// hang-prone rung sat there absorbing four-minute hangs forever. Per
+		// RUNG, not consecutive: the pass-38 resume alternated a 27-second
+		// write with a four-minute hang, so every success reset a
+		// consecutive counter while terra stayed 4-of-5 hung. Three
+		// transport failures on the same rung take the only-downward step
+		// the circuit path takes, with the same guarantee: on the floor
+		// rung there is nowhere to go and nothing changes.
+		if !decision.Open && usesCodexExecTransport() {
+			if rung := progress.currentRung(); rung != transportFailureRung {
+				transportFailureRung, transportFailuresOnRung = rung, 0
+			}
+			transportFailuresOnRung++
+			if transportFailuresOnRung >= 3 {
+				if stepped, why := progress.stepDown(); stepped {
+					transportFailureRung = progress.currentRung()
+					transportFailuresOnRung = 0
+					tracef("infra", "stepping back to %s — %s",
+						progress.currentRung(), why)
+					execution.say(ctx, scope, events.KindMessageFinal,
+						"The stronger model keeps failing in transport, so I "+
+							"am continuing on "+progress.currentRung()+".")
+				}
+			}
 		}
 		if decision.RetryAfter > 0 {
 			select {
@@ -1444,7 +1480,7 @@ func (execution *AgentExecution) Run(
 				Reason:      "the time left is reserved for finishing properly"}
 			tracef("deadline", "%s left, less than the %s reserved to finish; "+
 				"not starting attempt %d",
-				remaining.Round(time.Second), attemptStartReserve, attempt)
+				remaining.Round(time.Second), attemptStartReserve(), attempt)
 			break
 		}
 		progress.beginAttempt()
@@ -1524,6 +1560,10 @@ func (execution *AgentExecution) Run(
 					"context: "+selection.Reason)
 		}
 		context := selection.Items
+		if scope.planningDigest != "" {
+			context = append(context, agentContextItem(
+				"adaptive-planning/unreviewed-plan-digest", scope.planningDigest))
+		}
 		context = append(context, fileLayout.contextItem())
 		if ready := fileLayout.readyScaffoldContext(scope.worktree); ready.Path != "" {
 			context = append(context, ready)
@@ -1757,7 +1797,7 @@ func (execution *AgentExecution) Run(
 		// rung 145 window 2 died at attempt 3 with the provider answering in
 		// between. Consecutive counts identical failures in a row, and a
 		// success is exactly what breaks the row.
-		infrastructure.AttemptsRemaining = 1
+		infrastructure.AttemptsRemaining = outerRetryAllowance()
 		infrastructure.Deadline = time.Time{}
 		infrastructure.Consecutive = 0
 		// One digest of the post-loop tree, shared by the three unchanged-tree
@@ -1779,6 +1819,21 @@ func (execution *AgentExecution) Run(
 			if attemptOutcome.ToolCalls == 0 {
 				progress.refund()
 			}
+			// A resumed or finished tree needs finishing, not changing: when
+			// every planned file already exists, telling the model to "use a
+			// write tool" invites a pointless edit to a verified revision —
+			// the pass-38 resume patched a byte-perfect domain.go three
+			// times chasing exactly that instruction. Say what completion
+			// actually takes instead.
+			if len(unlandedPlanFiles(scope.worktree, steps)) == 0 {
+				sendBack("implementation",
+					"every planned file already exists; the work owed is completion, not change. Run the offered test tool once to validate the tree as it stands, then return an empty tool_calls array to declare implementation complete. Do not edit any file.",
+					"it asked for direction with the plan already complete")
+				execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+					"Attempt %d asked for direction with every planned file present. Asking it to validate and complete.",
+					attempt))
+				continue
+			}
 			sendBack("implementation",
 				"the task was already checked for material ambiguity and has open write steps. No repository change was made, so do not ask for direction yet. Use one of the offered write tools on the first open implementation step; ask only after a concrete repository fact makes the requested outcome impossible or materially ambiguous.",
 				"it requested direction before attempting an unambiguous open step")
@@ -1794,6 +1849,15 @@ func (execution *AgentExecution) Run(
 			gate, instruction, because := unchangedAttemptSendBack(
 				activeRepairGate, activeRepairInstruction, activeRepairBecause,
 				attemptOutcome)
+			// Same completion-not-change override as the direction branch
+			// above: with every planned file present, "make one valid
+			// planned change" asks for a pointless edit to a possibly
+			// verified tree.
+			if len(unlandedPlanFiles(scope.worktree, steps)) == 0 {
+				gate = "implementation"
+				instruction = "every planned file already exists; the work owed is completion, not change. Run the offered test tool once to validate the tree as it stands, then return an empty tool_calls array to declare implementation complete. Do not edit any file."
+				because = "the plan is complete; only validation and completion remain"
+			}
 			// Keep convergence keyed to the semantic obligation. Otherwise the
 			// execution advisory changes the fingerprint and a stalled repair can
 			// appear to be new work, losing an earned escalation.
@@ -1909,6 +1973,28 @@ func (execution *AgentExecution) Run(
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
 				"Attempt %d: the tests do not pass (%s). Fixing that first.",
 				attempt, firstMeaningfulLine(testFailure)))
+			continue
+		}
+
+		// The plan must be complete before behavior is judged (PIPE-150d).
+		//
+		// Every gate below this line evaluates the program the plan describes,
+		// and until each planned file exists there is no such program — only
+		// the prefix of one. Judging the prefix produced verdicts that were
+		// unwinnable by construction (pass 30: seven acceptance rounds before
+		// main.go existed), escalations against them (PIPE-150e), and one
+		// request-decomposition of a requirement whose only gap was an
+		// unreached step (PIPE-150f). The build and test gates above still
+		// run first: they judge the files that DO exist and their feedback is
+		// worth a round. This gate sends back the exact missing list instead,
+		// which is the one instruction the run can act on.
+		if missingPlanned := unlandedPlanFiles(scope.worktree, steps); len(missingPlanned) > 0 {
+			sendBack("plan-incomplete",
+				planIncompleteInstruction(missingPlanned, steps),
+				"planned files do not all exist yet")
+			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+				"Attempt %d compiled and passed its tests, but %d planned file(s) are still missing. Continuing the plan.",
+				attempt, len(missingPlanned)))
 			continue
 		}
 
@@ -2158,7 +2244,32 @@ func (execution *AgentExecution) Run(
 			); findingErr != nil {
 				tracef("review", "findings could not be persisted: %v", findingErr)
 			}
-			if len(findings) > 0 {
+			// PIPE-150g: the adversarial review is the one send-back source
+			// living outside outstandingWork, so PIPE-149aa's essential-mode
+			// early return never covered it — at minute 30 of pass 30's 32 it
+			// sent back a byte-perfect program for one mutation-coverage test
+			// and the demanded revision consumed the cap. The finding was
+			// legitimate; its unbounded post-correctness timing was the
+			// defect. Under essential-only refinement the review still runs
+			// and its findings are still persisted above (§10 provenance) and
+			// carried as advisories into the run's finish state (§22: the
+			// critic is scaled, not deleted — the ladder's own external
+			// checks still judge the finished binary) — but no revision is
+			// demanded for them. The strict path is untouched: an
+			// unconfigured run still revises.
+			if len(findings) > 0 && refinementEssentialOnly() {
+				carriedAdvisories = append(carriedAdvisories, findings...)
+				// The review happened and its findings are recorded; running
+				// it again next attempt buys the same answer for another
+				// mutation-suite execution, so the round is closed.
+				reviewed = true
+				execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+					"Attempt %d passes every gate. A review found %d finding(s); "+
+						"essential mode carries them as advisories rather than "+
+						"spending a revision.",
+					attempt, len(findings)))
+			}
+			if len(findings) > 0 && !refinementEssentialOnly() {
 				reviewRounds++
 				defects := 0
 				for _, finding := range findings {
@@ -2888,6 +2999,10 @@ type agentScope struct {
 	worktree       string
 	revision       string
 	requirement    string
+	// planningDigest is the abandoned cascade's accepted knowledge, rendered
+	// as unreviewed guidance for the coding loop (PIPE-149ae). Empty when the
+	// cascade promoted (the compiled plan supersedes it) or produced nothing.
+	planningDigest string
 	// compiledPlan is the independently reviewed semantic handoff, when this
 	// run was compiled from adaptive planning. It lets post-synthesis contract
 	// enrichment retain exact execution/obligation/verification identities
@@ -3014,14 +3129,35 @@ func agentLoopLimits(maximumCost providers.ExactAmount) agentloop.LoopLimits {
 	return agentloop.LoopLimits{
 		MaximumRounds: 8, MaximumToolCalls: 24, MaximumToolCallsPerRound: 4,
 		MaximumTokens: 600000, MaximumTokensPerRound: 150000,
-		MaximumWallClock: agentLoopWallClock, MaximumCost: maximumCost,
+		MaximumWallClock: agentLoopWallClock(), MaximumCost: maximumCost,
 		MaximumIdenticalFailures: 3, MaximumContextItems: 20,
 		MaximumFactualEvents: 40, MaximumContextBytes: 400000,
 		MaximumResultBytes: 60000,
 	}
 }
 
-const agentLoopWallClock = 3 * time.Minute
+// agentLoopWallClock is one attempt's whole model-loop allowance, by
+// transport (PIPE-150k, the same judgment PIPE-149u applied to the per-turn
+// bound). Three minutes was sized for the metered API, where a round is
+// seconds and eight rounds fit with room to spare. On codex-exec one round
+// is a fresh CLI process costing one to three and a half minutes, so the
+// same three minutes ended every attempt after at most two rounds: rung 151
+// pass 32's attempt 1 died exactly 180 seconds after it began with the
+// misleading diagnosis "codex model turn exceeded 10m0s", and attempt 8's
+// single terra turn spent its entire attempt. Ten minutes fits roughly four
+// measured codex rounds; the round, tool-call and token ceilings still
+// bound the attempt on every other axis.
+// Operator directive 2026-08-22: every pipeline stage gets a five-minute
+// wall budget — a stage that cannot converge in five minutes is killed and
+// its logs mined instead of letting it spend the run. Ten minutes was the
+// first codex sizing and pass 35 spent it narrating; five forces the
+// attempt to either write or yield the evidence of why it will not.
+func agentLoopWallClock() time.Duration {
+	if usesCodexExecTransport() {
+		return 5 * time.Minute
+	}
+	return 3 * time.Minute
+}
 
 // worktreeContextItems seeds the first round with what the worktree holds.
 func worktreeContextItems(worktree string) []agentloop.RepositoryContextItem {

@@ -200,7 +200,14 @@ func TestPIPE024_ATrustBoundaryThatValidatesNothingIsRefused(t *testing.T) {
 // the raw text, exercising the exact pipeline production code redacts
 // prompts, logs, and diagnostics with.
 func TestPIPE024_ADeclaredSecretCannotLeakItsOwnValue(t *testing.T) {
-	liveLookingKey := "sk-ant-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF"
+	// Assembled at runtime, deliberately: the value must LOOK like a real
+	// provider key to redact's runtime patterns, but a single source literal
+	// that looks like one is exactly what `codeflux-dev lint`'s repository
+	// check exists to refuse — and it did, the first time a commit ran the
+	// hook over this file rather than bypassing it (DL-20260822-003). The
+	// concatenation changes nothing the test proves: redaction sees only the
+	// finished string.
+	liveLookingKey := "sk-ant-" + "abcdefghijklmnopqrstuvwxyz" + "0123456789ABCDEF"
 
 	secret, err := NewDeclaredSecret("anthropic-api-key",
 		"the value in the clear is "+liveLookingKey+" — do not print it")

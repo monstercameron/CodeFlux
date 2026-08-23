@@ -331,7 +331,7 @@ func (execution *AgentExecution) assembleEvidence(
 		counts[record.State]++
 		switch record.State {
 		case pipeline.StateFailed:
-			if advisoryStages[record.Stage] {
+			if stageIsAdvisory(record.Stage) {
 				advisory = append(advisory, record.Name)
 				continue
 			}
@@ -386,7 +386,7 @@ func (execution *AgentExecution) assembleEvidence(
 }
 
 func hardGateUnavailable(record storage.PipelineStageRecord) bool {
-	if advisoryStages[record.Stage] {
+	if stageIsAdvisory(record.Stage) {
 		return false
 	}
 	switch record.State {
@@ -472,13 +472,58 @@ var advisoryStages = map[pipeline.Number]bool{
 	pipeline.StageMoleculeRegistration: true,
 }
 
+// essentialDeferredStages are the quality stages essential-only refinement
+// defers (PIPE-149aa carried into certification, closing the gap rung 151
+// pass 38 measured). Under CODEFLUX_REFINEMENT=essential the coding loop
+// deliberately stops asking the model for contracts, per-atom tests, fuzz
+// targets and their kin — so the certification stages that require exactly
+// those artifacts fail or block BY CONSTRUCTION, and pass 38 ended paused
+// with a program the harness itself verified byte-exact and adversarially
+// robust. Every stage here still RUNS and its verdict is still RECORDED —
+// demotion is to advisory, never to silence (the Cluster A rule) — and the
+// correctness spine stays hard: assembly, program, integration-tests,
+// end-to-end-tests, global-invariants, adversarial, repetition,
+// platform-matrix, the evidence bundle itself, and the delivery stages. The
+// strict path is untouched: an unconfigured run defers nothing.
+var essentialDeferredStages = map[pipeline.Number]bool{
+	pipeline.StageContracts:              true,
+	pipeline.StageAtomCaseSynthesis:      true,
+	pipeline.StageAtomExampleTests:       true,
+	pipeline.StageAtomPropertyTests:      true,
+	pipeline.StageAtoms:                  true,
+	pipeline.StageAtomVerification:       true,
+	pipeline.StageAtomFuzz:               true,
+	pipeline.StageAtomMutation:           true,
+	pipeline.StageAntiPatterns:           true,
+	pipeline.StageAtomOptimization:       true,
+	pipeline.StageAtomComplexity:         true,
+	pipeline.StageCompositionObligations: true,
+	pipeline.StageMoleculeTests:          true,
+	pipeline.StageMolecules:              true,
+	pipeline.StageMoleculeVerification:   true,
+	pipeline.StageControlObligations:     true,
+	pipeline.StageControlTests:           true,
+	pipeline.StageControlFlow:            true,
+	pipeline.StagePathCoverage:           true,
+}
+
+// stageIsAdvisory is the one severity decision every consumer reads: the
+// always-advisory set, widened by the deferred quality set only while
+// essential-only refinement is configured.
+func stageIsAdvisory(stage pipeline.Number) bool {
+	if advisoryStages[stage] {
+		return true
+	}
+	return refinementEssentialOnly() && essentialDeferredStages[stage]
+}
+
 // severityOf names a stage's severity for the trace.
 //
 // Printed beside every decision, because a reader watching a run go past
 // cannot otherwise tell a failure that will stop the work from one that will
 // be carried as a note, and the two look identical in a log.
 func severityOf(stage pipeline.Number) string {
-	if advisoryStages[stage] {
+	if stageIsAdvisory(stage) {
 		return "advisory"
 	}
 	return "hard"

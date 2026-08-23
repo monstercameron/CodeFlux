@@ -17,8 +17,12 @@ const finalisationReserve = 60 * time.Second
 
 // attemptStartReserve includes the complete model-loop allowance as well as
 // finalisation. Checking only finalisationReserve allowed a three-minute model
-// attempt to begin with barely one minute left in the run.
-const attemptStartReserve = agentLoopWallClock + finalisationReserve
+// attempt to begin with barely one minute left in the run. A function because
+// the loop allowance is transport-aware (PIPE-150k): the reserve must hold
+// back whatever an attempt may actually spend on the configured transport.
+func attemptStartReserve() time.Duration {
+	return agentLoopWallClock() + finalisationReserve
+}
 
 // tooLateToStartAnAttempt reports whether beginning another model attempt would
 // threaten the run's ability to finish.
@@ -32,5 +36,5 @@ func tooLateToStartAnAttempt(ctx context.Context) (bool, time.Duration) {
 		return false, 0
 	}
 	remaining := time.Until(deadline)
-	return remaining < attemptStartReserve, remaining
+	return remaining < attemptStartReserve(), remaining
 }

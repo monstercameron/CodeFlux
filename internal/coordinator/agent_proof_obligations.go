@@ -324,31 +324,3 @@ func dischargeControlFlow(
 				discharged)
 		})
 }
-
-// dischargeMoleculeVerification settles the composition obligations.
-func dischargeMoleculeVerification(
-	ctx context.Context,
-	worktree string,
-	scope obligationScope,
-) stageOutcome {
-	outcome := checkMoleculeVerification(ctx, worktree)
-	if !outcome.Held && !outcome.Skipped {
-		return outcome
-	}
-
-	settled := map[string]string{}
-	if proven, ok := outcome.Evidence["proven_by"].(map[string]any); ok {
-		for name := range proven {
-			settled[name] = fmt.Sprintf(
-				"molecule-verification ran the direct tests recorded for %s", name)
-		}
-	}
-	return dischargeStage(ctx, scope, storage.ObligationComposition,
-		pipeline.StageMoleculeVerification, settled,
-		map[string]any{"verification_detail": outcome.Detail, "semantic_completeness": "unmeasured"},
-		func(discharged int) string {
-			return fmt.Sprintf(
-				"%d composition obligation(s) discharged by molecule-verification",
-				discharged)
-		})
-}

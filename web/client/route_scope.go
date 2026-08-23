@@ -123,34 +123,6 @@ func workspaceForRepository(
 	return parsed, nil
 }
 
-// defaultSessionForThread answers which session a thread streams, from the
-// resolved scopes rather than from the boot document (FE-003).
-//
-// The rail's own rows carry a session for every thread it lists, and that stays
-// the primary answer. This covers the moment before the rail has loaded: a
-// person who navigated straight to another repository's thread has a route and
-// no rows yet, and attaching to the boot session would interleave two
-// conversations' events into one timeline.
-func defaultSessionForThread(
-	resolved routeScopeCache,
-	repositoryID domain.RepositoryID,
-	threadID domain.ThreadID,
-) (domain.SessionID, bool) {
-	scope, ok := resolved[repositoryID.String()]
-	if !ok {
-		return domain.SessionID{}, false
-	}
-	if scope.RoutedThread == threadID && !scope.RoutedSession.IsZero() &&
-		scope.Admission == threadAccessible {
-		return scope.RoutedSession, true
-	}
-	if scope.DefaultThread.IsZero() || scope.DefaultThread != threadID ||
-		scope.DefaultSession.IsZero() {
-		return domain.SessionID{}, false
-	}
-	return scope.DefaultSession, true
-}
-
 // restorationScopeReady reports whether route restoration can decide this
 // route yet (FE-001).
 //
