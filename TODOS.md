@@ -347,6 +347,188 @@ blocks another.
 
 
 
+## Active Protected Assurance and Semantic Spine (PIPE-151, opened 2026-08-22)
+
+Source of authority: the operator's consolidated audit of the rung-151
+artifact (run `risk=protected`, ended paused, no verified candidate, 24
+snapshots, 4 planning-provider turns, 0 coordinator derivations, 3 planning
+repair turns), read against the regenerated run-report.txt in the retained
+root. The operator's verdict, verbatim in spirit: the central weakness is no
+longer model coding ability — the failure is that CodeFlux cannot yet carry
+authoritative semantics and protected assurance from reviewed requirement
+through implementation, verification, and certification. Correction order is
+the operator's own; tickets keep that order.
+
+### I-1 Protected gating (operator priority 1)
+
+- [ ] `PIPE-151a P0` A protected task must be structurally unable to become
+  review/promote-ready while required protected stages (42-65) are
+  unimplemented. Today they read NOT-IMPLEMENTED while the evidence bundle
+  can become SATISFIED and automatic acceptance can fire. Direction: the
+  automatic-acceptance path refuses protected tasks whose protected profile
+  is unestablished; the strict path blocks; essential mode may proceed for
+  harness finetuning but must record the unmet protected profile as a named,
+  visible annotation on the acceptance decision, never silence.
+- [ ] `PIPE-151b P1` Split skip-audit scope: report `core_skip_audit` and
+  `protected_profile_skip_audit` separately (or one global audit), so "zero
+  unimplemented stages" can no longer sit beside 24 visibly unimplemented
+  protected stages.
+- [ ] `PIPE-151c P1` Independent evidence predicates: functional-pass,
+  profile-completion, promotability, and review-readiness must be separate
+  computed values. Today `artifact_outcome=not-review-ready` and
+  `coherent_for_human_review=false` coexist with `hard_gate_bundle_clean=
+  true` and human-acceptance prose saying ready for review.
+- [ ] `PIPE-151d P1` A bundle is not "clean" when upstream advisory failures
+  (contracts, atom-fuzz under essential mode) make whole assurance surfaces
+  unavailable; report graded completeness instead.
+
+### I-2 Planning spine (operator priorities 2-3)
+
+- [ ] `PIPE-151e P0` Planning promotion must be transactional at the delta:
+  one invalid node (`if-inventory-r4`) must reject that delta, not abandon
+  the reviewed graph. Subsumes and does not duplicate `PIPE-149x`.
+- [ ] `PIPE-151f P0` Confirmed hostile-review findings survive fallback:
+  Sol's two high-severity authority findings (including HTTP-body
+  requirements invented from CLI output) died with the cascade. Convert
+  confirmed findings into durable constraints every fallback plan inherits.
+- [ ] `PIPE-151g P0` Compile reviewed semantic IDs/contracts into
+  implementation declarations BEFORE source synthesis: today
+  `planning_semantic_binding="unbound"`, `declared_count=0`, and the
+  contract stage fails on 16 required functions after the fact.
+- [ ] `PIPE-151h P1` The deterministic fallback decomposition is
+  file-oriented prose, not authoritative behavioral units; derive units from
+  the requirement's semantics.
+- [ ] `PIPE-151i P1` Planner repair schema robustness: a Sol repair died on
+  string-vs-[]string; host-correct trivial shape mismatches (the PIPE-149a
+  pattern applied to repair payloads).
+- [ ] `PIPE-151j P1` Planning provenance and telemetry honesty: revision
+  origins unrecorded by schema, "pipeline attempt: unrecorded",
+  `planning_accepted=true` on a degraded fallback, and double-counted
+  provider-turn metadata.
+- [ ] `PIPE-151k P1` Zero coordinator derivations engaged in R151; the
+  deterministic later-phase derivations must actually run once semantics
+  promote.
+
+### I-3 One semantic graph for verifier and registry (operator priority 4)
+
+- [ ] `PIPE-151m P1` Split structural classification, semantic identity,
+  verification identity, and registry identity; `atom_identity_closed=true`
+  is currently claimed while nothing has a validated semantic identity.
+- [ ] `PIPE-151n P1` Effect analyzer false negatives: `decodeJSON` (reads
+  r.Body), `writeResult` (mutates response), `Open` (opens a DB),
+  `newSessionToken` (crypto randomness) all marked pure.
+- [ ] `PIPE-151p P1` Effect analyzer false positives: read-only store
+  methods (`Account`, `SessionName`) labeled `receiver.Store.write`;
+  receiver mutability conflated with observed effects.
+- [ ] `PIPE-151q P1` Separate production from test effects in global
+  capability analysis (main_test.go's subprocess build pollutes "the
+  program starts other processes").
+- [ ] `PIPE-151r P1/P2` Resolve `propagated_capability_bindings=null`:
+  injected interfaces/receivers into precise final effects.
+- [ ] `PIPE-151s P1` Registry eligibility: an `error` return can be a
+  deterministic VALUE (pure validators are wrongly rejected as effectful);
+  a receiver IS semantic input (`LoginAllowed` wrongly rejected as
+  "takes no arguments"); the registry must admit explicitly effectful
+  atoms/molecules, not only pure value functions. 30 registry gaps in R151.
+
+### I-4 Protected assurance stages (operator priority 5)
+
+- [ ] `PIPE-151t P0` Threat model (typed assets, trust boundaries, threats,
+  controls, verification obligations) before protected implementation.
+- [ ] `PIPE-151u P0` Concurrency model + concurrency verification (stage
+  51): state transitions, atomicity, races, concurrent transactions —
+  R151 shipped an account/session system with none.
+- [ ] `PIPE-151v P0` Security verification (stage 59): a dedicated verifier
+  for authentication/session semantics.
+- [ ] `PIPE-151w P1` The remaining unimplemented protected stages, in the
+  operator's severity order: specification review, data-model verification,
+  resource/effect declaration, dependency budget, molecule property tests,
+  molecule mutation, resource lifetime, failure-path injection, program
+  fuzz, dependency audit, fault injection, crash recovery, regression,
+  changed-line coverage, API-surface verification, difficulty rating
+  (P1s); reproducible build, observability, compatibility (P2s);
+  independent protected-risk review (P0/P1).
+
+### I-5 Verification quality (operator priorities 6-7)
+
+- [ ] `PIPE-151x P1` Replace the fuzz applicability classifier with typed
+  verification classes: string-parameter-plus-error is not a decoding
+  boundary (`Authenticate`, `CreateSession`, `DeleteSession`,
+  `CheckPassword` are not parsers); parsers, pure validators, state
+  transitions, DB operations, and external capabilities each get their own
+  modality.
+- [ ] `PIPE-151y P1` Semantic/state-machine mutation operators; today the
+  vocabulary is equality-only, the sample is 12 of 75 candidates, and a
+  contract-relevant survivor should block regardless of the 50% aggregate
+  threshold.
+- [ ] `PIPE-151z P2` Adversarial probes must target the application's real
+  attack surface (HTTP/JSON/auth/session/DB), not generic stdin cases.
+- [ ] `PIPE-151aa P2` Complexity: multi-dimensional sweeps, input-bound
+  guards, and resolution of static/empirical disagreement before a
+  complexity claim is considered established.
+
+### I-6 Completion protocol (operator priority 8)
+
+- [x] `PIPE-151al P0` The acceptance-overfit gate had two blind spots that
+  let rung 152 ship a fake demonstration: examples with no stdin and no
+  arguments were excluded from the scan entirely (a no-input program is the
+  EASIEST to hardcode whole), and the direct-print scan could not see
+  literals traveling through a returned slice — app.Run returned the whole
+  ten-line transcript as a hardcoded []string with zero HTTP requests.
+  Implemented 2026-08-23: `transcriptHardcodeShortcuts` flags a production
+  file carrying >=3 and >=3/4 of an example's expected lines as string
+  literals in transcript order; test fixtures exempt; ordered co-occurrence
+  keeps honest per-branch output words unflagged. The rung-152 artifact was
+  repaired the same session (repo commit d05cd9a: real requests over a
+  movable clock, evidence-backed salted claim, boundary and body tests
+  killing both mutation survivors, PBKDF2). Verify: `TestPIPE151al_*`.
+
+- [ ] `PIPE-151ab P1` Implementation completion must be host-derived (all
+  planned files landed + validation green + acceptance matched), not
+  model-signaled: R151 burned attempts on token-limit/no-action turns and
+  escalated on protocol failures rather than semantic inability, and 24
+  snapshots accumulated after the implementation was already healthy.
+
+### I-7 The generated program's own defects (operator priority 9)
+
+The rung-151 artifact repo (retained root's repo/) and, more importantly,
+the harness rules that would have refused these in generation:
+
+- [ ] `PIPE-151ac P0/P1` Password storage is raw unsalted SHA-256; needs a
+  real KDF (or the best salted, iterated construction the module's
+  dependency budget admits, declared honestly).
+- [ ] `PIPE-151ad P1` Session tokens stored raw as primary key (DB
+  disclosure = bearer credentials); hash at rest. No expiry/TTL/revocation
+  either.
+- [ ] `PIPE-151ae P1` Verification-token consumption races: read-check-
+  update must be one conditional UPDATE.
+- [ ] `PIPE-151af P1` SQLite `:memory:` with pooled database/sql can hand
+  each connection its own database; constrain the pool (or shared-cache
+  DSN). `PRAGMA foreign_keys=ON` is connection-local for the same reason.
+- [ ] `PIPE-151ag P1` HTTP hygiene: bounded request bodies
+  (MaxBytesReader), DisallowUnknownFields, exactly-one-JSON-value, client
+  timeout, server shutdown deadline, bounded response reads, SameSite (and
+  environment-aware Secure) cookie policy, CSRF consideration for
+  cookie-authenticated POSTs.
+- [ ] `PIPE-151ah P1` `main` must exit nonzero on failure; response-write,
+  body-close, and db-close errors must not be silently discarded;
+  duplicate-account detection must not match error strings; CLI success
+  transcript must not render partially on later failure.
+- [ ] `PIPE-151ai P2` `TokenForTesting` leaks a test-only surface into the
+  production API; no rate-limit/brute-force semantics.
+- [ ] `PIPE-151aj P1` Authority: the acceptance labels (`pending`, `taken`,
+  ...) prove the CLI demonstration only; the harness must not let tests
+  elevate them into an authoritative HTTP API contract unless the
+  requirement says so (this is Sol's confirmed hostile finding, carried per
+  PIPE-151f).
+
+### I-8 Reuse thesis (operator priority 10)
+
+- [ ] `PIPE-151ak RESEARCH` Only after registration is trustworthy: run the
+  positive-reuse experiment (a later rung finds and reuses a registered
+  artifact) and begin measuring the compounding-cost thesis.
+
+
 ## Active Transactional Reviewer Repair Epochs
 
 Plan: [`docs/reviewer-phase-plan.md`](docs/reviewer-phase-plan.md). This work

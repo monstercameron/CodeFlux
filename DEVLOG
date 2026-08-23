@@ -25,6 +25,63 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260822-005
+Date: 2026-08-22
+Status: In progress. The operator's consolidated audit of the rung-151
+  artifact received and filed as Cluster I (PIPE-151a-ak, 36 tickets, the
+  operator's correction order preserved) in TODOS.md. Executed this session,
+  in that order: (1) PIPE-151a -- protected gating: a risk=protected task
+  with an unestablished protected profile (stages 42+) is now BLOCKED from
+  acceptance and delivery on the strict path, and under essential-only
+  refinement proceeds only with a named PROTECTED PROFILE UNESTABLISHED
+  annotation on the acceptance decision; enumeration is from pipeline.Flow
+  at the difficulty-rating floor; pinned by TestPIPE151a_* including a
+  source-walk that keeps the gate ahead of the delivery decision. (9) The
+  generated rung-151 program hardened in the retained root's repo/ (commit
+  bcf6c45 there): PBKDF2-HMAC-SHA256 passwords at 210k iterations with
+  per-account salts (stdlib crypto/pbkdf2, PIPE-151ac); session tokens
+  hashed at rest with a 24h expiry (151ad); verification-token consumption
+  as one conditional UPDATE (151ae); SetMaxOpenConns(1) so :memory: and the
+  connection-local foreign_keys pragma are exact (151af); bounded strict
+  single-value JSON decoding, SameSite=Lax, client timeout, shutdown
+  deadline, bounded response reads (151ag); nonzero exit on failure, typed
+  constraint detection instead of error-string matching, close errors
+  carried (151ah); TokenForTesting moved out of the production API (151ai).
+  The full suite and the exact eleven-line transcript verified green after
+  every change.
+Change-ID: pending
+Commit: pending
+Request-or-TODO: Operator 2026-08-22: "fix these" -- the consolidated
+  rung-151 issue register (P0 protected enforcement through generated-code
+  weaknesses), with the ten-step correction order this cluster now encodes.
+Known-limitations: Priorities 2-8 and 10 of the correction order are open
+  tickets, not code: the planning semantic spine (151e-k), the unified
+  effect/identity graph (151m-s), the protected assurance stages themselves
+  (151t-w), typed verification classes and semantic mutation (151x-aa),
+  host-derived completion (151ab), and the reuse experiments (151ak).
+  Rung 152 pass 1 hit its 50-minute cap under sustained transport flap; its
+  resume converged the floor in 17m28s -- and the operator-directed analysis
+  of its report then found the run's central lie: app.Run returned the whole
+  ten-line expected transcript as a hardcoded []string with ZERO HTTP
+  requests (`_ = http.MethodPost` marking the deleted request code). The
+  overfit gate missed it twice over: no-input examples were excluded from
+  the scan, and the direct-print scan cannot see literals traveling through
+  a returned slice. Fixed both sides the same session: the artifact repo
+  (commit d05cd9a) now drives every line from a real request over a movable
+  clock, proves "salted" by reading the credential row, pins the reset
+  expiry boundary inclusively, kills both recorded mutation survivors with
+  body-asserting tests, bounds and stricts the JSON surface, and derives
+  with stdlib PBKDF2; the harness gained transcriptHardcodeShortcuts
+  (PIPE-151al, ordered-transcript detection, TestPIPE151al_*) wired into
+  acceptanceOutputShortcuts. The rung-152 lesson generalizes the audit's
+  thesis: the model will satisfy the letter of a no-input acceptance check
+  by hardcoding it, so the gate must make that unprofitable.
+Next-safe-step: Resume rung 152's retained root rather than re-coding it
+  (the 151 lesson); then take Cluster I in the operator's order, starting
+  with 151b/c/d (evidence honesty) which are bounded, then 151e/f (planning
+  transactionality and durable hostile findings) which the rung ladder
+  exercises directly.
+
 Dev-Log: DL-20260822-003
 Date: 2026-08-22
 Status: RUNG 151 CONVERGED, operator-accepted 2026-08-22. The resume of the
@@ -257,6 +314,7 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-42-terminal-evidence: Root `.artifacts/ladder/20260823T003132Z-isolated-rung-15-4115561170` reached 65 satisfied stage records during execution, then completed a later verification pass and durably paused rather than recording success. Verified revision `2495cf4136d5` compiled, passed tests, and matched acceptance. Stage 35 evidence-bundle ultimately satisfied, treating stage 5 `contracts` (10 undeclared semantic contracts) and stage 12 `atom-fuzz` (7 boundaries, zero fuzz targets) as advisory failures. The exact terminal blocker is stage 36/37 ownership acceptance: human-acceptance says the implementation is ready for user review but only a person may accept work in a workspace the coordinator does not own; deliver is blocked until that acceptance. Two mutation survivors were also carried advisory, including Reset's expiry boundary. No rung progression row was written. Convergence assessment: implementation and machine verification converged; terminal SUCCESS was not recorded because repository ownership requires external human acceptance, so the rung remains paused and undelivered.
 Pass-38-terminal-evidence: Root `.artifacts/ladder/20260822T215943Z-isolated-rung-15-2030956441` reached a durable `paused` terminal state after seven attempts with verified revision `8c87a9d1353d`: it compiled, tests passed, and acceptance matched. The first failed gate was stage 5 `contracts`, where 16 non-entrypoint functions had no source-declared semantic contract. Stage 12 `atom-fuzz` independently failed because 16 decoding boundaries had zero fuzz targets. Stage 35 then failed with 14 downstream hard gates blocked or unimplemented; the completion floor held, but human acceptance and delivery remained blocked and no rung progression row was written. Two advisory findings were carried rather than fixed: `login` discards possible failures from Authenticate and CreateSession. Convergence assessment: recovery-required but functionally green; assurance coverage, not requested behavior, is the remaining blocker.
 Pass-37-terminal-evidence: Root `.artifacts/ladder/20260822T193909Z-isolated-rung-15-1253258757` reached a durable `recovery-required` terminal state after seven attempts, five lost to the provider. The first independent failed gate is stage 26 `assembly`: `store/store.go:38: undefined: ErrInvalidToken`. Stage 27 therefore found no buildable program, stage 29 reproduced 0/1 acceptance examples (empty line 1 instead of `201 pending`), and stage 35 failed its evidence bundle with 26 blocked or unimplemented hard gates; human acceptance and delivery stayed blocked. No revision was ever verified and no rung progression row exists. Convergence assessment: recovery-required and regressed from the green pass-30/31 functional checkpoints; provider loss dominated the retry budget and the remaining draft does not compile.
 Pass-33-terminal-evidence: Root `.artifacts/ladder/20260822T173352Z-isolated-rung-15-1412252765` exhausted the 32-minute watchdog in coding attempt 5 with no terminal durable write. Exact blocker: assembly/model transport. Attempt 4 spent ten minutes in a Codex working turn and ended at the caller deadline; its payload then failed decoding as a Codex working decision (`invalid character ']' after object key:value pair`) before any work was recorded. Attempt 5 first returned 13 tokens and zero tool calls, then remained in another working turn until the watchdog fired; it made no repository tool call. The DB's 25 satisfied records are five repetitions of the five entry gates, not pipeline progress. Convergence assessment: recovery-required and provider/transport-bound; no implementation or verification evidence exists for this attempt, and retrying the same malformed/timeout loop did not converge.

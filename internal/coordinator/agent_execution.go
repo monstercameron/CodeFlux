@@ -2666,6 +2666,32 @@ func (execution *AgentExecution) Run(
 	automaticAcceptance := ""
 	switch {
 	case clean && verified:
+		// PIPE-151a: a protected task whose protected assurance does not
+		// exist must not hand itself over. On the strict path the gap blocks
+		// acceptance and delivery outright; under essential-only refinement
+		// the decision proceeds but carries the gap by name — visibility,
+		// never silence.
+		protectedGapDetail := ""
+		if scope.riskLevel == domain.RiskLevelProtected {
+			gap, detail := execution.protectedProfileGap(
+				ctx, scope.taskID, ledger.currentAttempt())
+			if gap > 0 && !refinementEssentialOnly() {
+				ledger.record(ctx, pipeline.StageHumanAcceptance,
+					pipeline.StateBlocked,
+					"this task is risk=protected and its protected profile "+
+						"is unestablished — "+detail+" — so acceptance is "+
+						"structurally unavailable at any cost", nil)
+				ledger.record(ctx, pipeline.StageDeliver, pipeline.StateBlocked,
+					"nothing protected is delivered while the protected "+
+						"profile is unestablished", nil)
+				break
+			}
+			if gap > 0 {
+				protectedGapDetail = " PROTECTED PROFILE UNESTABLISHED, " +
+					"accepted under essential-only refinement for harness " +
+					"finetuning: " + detail + "."
+			}
+		}
 		// The budget snapshot is read here rather than threaded from earlier so
 		// the decision uses SETTLED spend: a reservation is what a run was
 		// allowed, and what it actually cost is only known once its attempts
@@ -2680,6 +2706,7 @@ func (execution *AgentExecution) Run(
 			compiledImplementation != nil, spend,
 			execution.deliveryWorkspaceOwnershipFor(ctx, scope),
 		)
+		acceptance.Detail += protectedGapDetail
 		ledger.record(ctx, pipeline.StageHumanAcceptance, acceptance.State,
 			acceptance.Detail, nil)
 		ledger.record(ctx, pipeline.StageDeliver, delivery.State,
@@ -2689,7 +2716,8 @@ func (execution *AgentExecution) Run(
 		// awaiting-review after saying so is the record contradicting itself.
 		// See automatic_acceptance.go.
 		if acceptance.State == pipeline.StateSkipped {
-			automaticAcceptance = automaticAcceptanceReason(spend)
+			automaticAcceptance = automaticAcceptanceReason(spend) +
+				protectedGapDetail
 		}
 	case checkpoint.taken && verified:
 		// "Ready with advisories" is reserved for a run whose hard gates all

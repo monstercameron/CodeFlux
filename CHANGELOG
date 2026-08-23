@@ -50,8 +50,31 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260822-011
+Change-ID: CL-20260823-001
 Commit: pending
+Date: 2026-08-23
+Type: FEATURE -- protected gating, transcript-hardcode detection, Cluster I
+Request-or-TODO: Operator: fix the rung-151 audit register (Cluster I,
+  PIPE-151a-ak) and analyze the rung-152 report and fix its issues.
+Outcome: PIPE-151a protected gate (strict path blocks acceptance/delivery
+  on an unestablished protected profile; essential mode annotates, never
+  silent); PIPE-151al ordered-transcript hardcode detector closing the
+  overfit gate's no-input and returned-slice blind spots, found live in
+  rung 152's fake app.Run; Cluster I filed (36 tickets, operator order).
+  Artifact repos repaired out-of-tree: rung 151 hardened (bcf6c45 in its
+  root) and rung 152 made honest (d05cd9a in its root), both suites and
+  exact transcripts verified. Retained-root junctions added with full rung
+  numbers; the label-width fix rides in the rebuilt ladder binary.
+Affected-behavior: acceptance decisions for risk=protected tasks; the
+  acceptance-overfit gate's coverage. Strict/essential split unchanged in
+  spirit: strict enforces, essential annotates.
+Compatibility-or-migration: none; no schema change.
+Verification: go build/vet clean; TestPIPE151a_* and TestPIPE151al_* green
+  beside the shipped LAD024 overfit tests; codeflux-dev lint green.
+Dev-Log: DL-20260822-005
+
+Change-ID: CL-20260822-011
+Commit: ae13a77
 Date: 2026-08-22
 Type: FEATURE -- Cluster H harness fixes; rung 151 converged and accepted
 Request-or-TODO: Operator 2026-08-22: implement the pass-31 resumption plan

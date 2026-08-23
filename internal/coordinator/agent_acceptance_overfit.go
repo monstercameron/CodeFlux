@@ -81,6 +81,91 @@ func acceptanceOutputShortcuts(
 			return true
 		})
 	}
+	return append(found, transcriptHardcodeShortcuts(worktree, examples, preamble)...)
+}
+
+// transcriptHardcodeShortcuts finds a production file carrying most of an
+// example's expected transcript as string literals in transcript order — the
+// shape of a hardcoded answer slice, however the values then travel to the
+// output (PIPE-151al).
+//
+// Two blind spots let rung 152 ship exactly that: the wanted-map above skips
+// examples with no stdin and no arguments, on the reasoning that with no
+// inputs there is nothing to substitute — exactly backwards, because a
+// no-input program is the EASIEST to hardcode whole; and the direct-print
+// scan sees only literals handed straight to fmt output, while 152 returned
+// the whole ten-line transcript as a []string from app.Run without making a
+// single request. Ordered co-occurrence is the discriminator that keeps
+// legitimate programs out: a real program may well contain one or two of its
+// output words as literals, but three-quarters of the transcript, in
+// transcript order, in one file, is an answer key.
+func transcriptHardcodeShortcuts(
+	worktree string,
+	examples []acceptanceExample,
+	preamble string,
+) []string {
+	var transcripts [][]string
+	for _, example := range examples {
+		var lines []string
+		for _, line := range strings.Split(example.Expected, "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" && !requirementNamesLiteral(preamble, line) {
+				lines = append(lines, line)
+			}
+		}
+		// Below three lines the ordered-containment signal is noise.
+		if len(lines) >= 3 {
+			transcripts = append(transcripts, lines)
+		}
+	}
+	if len(transcripts) == 0 {
+		return nil
+	}
+	files, err := producedGoFiles(worktree)
+	if err != nil {
+		return nil
+	}
+	fileSet := token.NewFileSet()
+	var found []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		tree, parseErr := parser.ParseFile(
+			fileSet, filepath.Join(worktree, file), nil, 0)
+		if parseErr != nil {
+			continue
+		}
+		var literals []string
+		ast.Inspect(tree, func(node ast.Node) bool {
+			expression, ok := node.(ast.Expr)
+			if !ok {
+				return true
+			}
+			if literal, ok := acceptanceBasicLiteral(expression); ok {
+				literals = append(literals, strings.TrimSpace(literal))
+			}
+			return true
+		})
+		for _, transcript := range transcripts {
+			matched := 0
+			cursor := 0
+			for _, literal := range literals {
+				if cursor < len(transcript) && literal == transcript[cursor] {
+					matched++
+					cursor++
+				}
+			}
+			if matched >= 3 && matched*4 >= len(transcript)*3 {
+				found = append(found, fmt.Sprintf(
+					"%s carries %d of the %d expected transcript line(s) as "+
+						"string literals in transcript order — an answer key, "+
+						"not a computation",
+					filepath.ToSlash(file), matched, len(transcript)))
+				break
+			}
+		}
+	}
 	return found
 }
 
