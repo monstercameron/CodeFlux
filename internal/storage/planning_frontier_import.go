@@ -207,15 +207,20 @@ func (repositories *Repositories) ImportPlanningFrontier(
 			return err
 		}
 		result.Turns = turnColumns
+		// CLEARED reviews only. Run full-5 imported a blocked verification
+		// review, and the resume then continued a REPAIR whose supporting
+		// rows (hostile findings, staged revisions) were never copied — five
+		// unproductive repair turns and a parser fallback. A failed stage is
+		// redispatched fresh; only clearances stand.
 		reviewCount, err := copyPlanningTable(ctx, prior, transaction, "planning_phase_reviews",
-			`graph_id = ? AND frontier_revision <= ?`,
+			`graph_id = ? AND frontier_revision <= ? AND status = 'cleared'`,
 			[]any{priorGraphID, reviewedRevision}, rename)
 		if err != nil {
 			return err
 		}
 		result.Reviews = reviewCount
 		if _, err := copyPlanningTable(ctx, prior, transaction, "planning_phase_review_seals",
-			`review_id IN (SELECT id FROM planning_phase_reviews WHERE graph_id = ? AND frontier_revision <= ?)`,
+			`review_id IN (SELECT id FROM planning_phase_reviews WHERE graph_id = ? AND frontier_revision <= ? AND status = 'cleared')`,
 			[]any{priorGraphID, reviewedRevision}, rename); err != nil {
 			return err
 		}
