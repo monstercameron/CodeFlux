@@ -816,6 +816,53 @@ New and distinct:
   hash, schema, validator version, rejection hash) without a provider
   call at all, reopening only when an input changes.
 
+### I-8d Rung-157 run-10 audit, CodeFlux-only (operator, 2026-08-23)
+
+The operator's register over the run that converged rung 157. Mapped
+rows sharpen standing tickets with fresh evidence: mandatory
+binding/contract manifests are the 151g consumption half (151m/151s);
+planning cost and frontier caching are 151ba/151bo; the contracts DAG
+choke is 151d; planning_behavior_unit_ids=null downstream is 151m;
+identity closure 151m; effect unsoundness (Open pure, writeJSON pure)
+151n; lesson enforcement 151az; fuzz ontology 151x; protected mutation
+survivor blocking 151bn; protected 0/24 implementation 151t-w;
+verification_passed overload 151c/151aw; consistency nulls 151ax;
+converged naming 151aw; difficulty zero 151av; journal provenance 151j;
+coordination-vs-ceiling routing 151as; reuse suppression correct 151ak
+(151bg working as intended). The required_tests mechanical death and
+one-entrypoint stub landed as 151bv/151bx (58d9460). New and distinct:
+
+- [ ] `PIPE-151by P0` Demoted findings persist as durable typed
+  obligations. The 151bt demotion clears the review and nils the typed
+  findings, so "carried as advisories" is prose in one report field —
+  `hostile findings retained: 0`. Each demoted finding must persist
+  (ID, severity, source frontier revision, invariant, counterexample,
+  required revalidation) as a typed obligation, the frontier marked
+  DEGRADED_RESEARCH_FRONTIER, and protected certification impossible
+  until each is discharged under strict refinement.
+- [ ] `PIPE-151bz P1` Zero-or-one provider repair for mechanical
+  failures. Run 10's three identical ~50k-token execution rejections
+  cost ~161k input tokens before the breaker; a schema/mechanical
+  rejection class gets at most one provider repair before host-side
+  resolution or graph rejection (sharpens 151aq/151bo; the windowed
+  per-normalized-text count replaces the consecutive streak).
+- [ ] `PIPE-151ca P2` Imported planning provenance: original turn time
+  vs attached-at. The frontier import gives run 17:33Z retained turns
+  timestamped 14:12-14:20Z under its run id — an audit anomaly the
+  import created. Record source-run/source-revision/attached_at on
+  imported rows; retained planning must never read as causally
+  generated inside the later run.
+- [ ] `PIPE-151cb P1` Capability diagnosis: time conversion is not
+  clock acquisition. Mutation called time.Unix an unsubstitutable time
+  capability while the wall clock is already injected via the store
+  clock; the capability graph must distinguish pure conversion from
+  acquisition.
+- [ ] `PIPE-151cc P1` Literal provenance: REQUIRED vs
+  IMPLEMENTATION_CHOICE vs DERIVED on every interface literal/decision,
+  so execution cannot promote chosen routes/headers/terminators into
+  requirement contracts (the class the hostile review keeps catching;
+  sharpens 151f).
+
 ### I-8 Reuse thesis (operator priority 10)
 
 - [ ] `PIPE-151ak RESEARCH` Only after registration is trustworthy: run the
