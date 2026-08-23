@@ -455,6 +455,20 @@ func (execution *AgentExecution) Run(
 			// rounds to spare. A wall-clock partition alongside the round
 			// partition is the bound that actually matches the constraint.
 			planningDeadline := adaptivePlanningWallClockDeadline(time.Now())
+			// PIPE-151bc. The deadline used to be consulted only at the top of
+			// each loop iteration, but one iteration dispatches two or three
+			// provider turns (the phase, its hostile review, a repair epoch) —
+			// so rung 155's 2m wall was overrun to 4m31s, and a third codex
+			// turn was dispatched 87 seconds AFTER the wall had expired, paid
+			// for, and its answer thrown away with the abandoned cascade. The
+			// deadline now also bounds the dispatches themselves: an in-flight
+			// planning turn ends at the wall instead of running to its own
+			// completion, and no post-wall turn can be started at all.
+			planningCtx, cancelPlanning := ctx, func() {}
+			if !planningDeadline.IsZero() {
+				planningCtx, cancelPlanning = context.WithDeadline(ctx, planningDeadline)
+			}
+			defer cancelPlanning()
 			// PIPE-149ab: the identical-rejection circuit breaker. The stage
 			// checks have had one for months ("the same check failed the same
 			// way 2 times in a row ... this is a ceiling rather than bad
@@ -494,7 +508,20 @@ func (execution *AgentExecution) Run(
 					break
 				}
 				report, phaseErr := execution.runAdaptivePlanningInterfacePhase(
-					ctx, scope, runID, preworkContext)
+					planningCtx, scope, runID, preworkContext)
+				// PIPE-151bc: a phase ended by the wall is the wall, whatever
+				// error shape carried it — never the generic "adaptive
+				// planning stopped", whose cause line would blame the provider
+				// for a deadline this run chose.
+				if phaseErr != nil && planningCtx.Err() != nil && ctx.Err() == nil {
+					diagnostic := adaptivePlanningWallClockDiagnostic()
+					execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						diagnostic, true)
+					cascadeDegradation = diagnostic
+					break
+				}
 				var repairProgress *adaptivePlanningRepairProgressError
 				if errors.As(phaseErr, &repairProgress) {
 					execution.say(ctx, scope, events.KindMessageFinal, repairProgress.report)
@@ -634,7 +661,19 @@ func (execution *AgentExecution) Run(
 					return nil
 				}
 				cleared, reviewed, reviewErr := execution.reviewCurrentPlanningFrontier(
-					ctx, scope, runID)
+					planningCtx, scope, runID)
+				if (reviewErr != nil || !reviewed) &&
+					planningCtx.Err() != nil && ctx.Err() == nil {
+					// PIPE-151bc: a review ended by the wall is the wall, not
+					// an unavailable reviewer.
+					diagnostic := adaptivePlanningWallClockDiagnostic()
+					execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
+					execution.recordAttemptDeath(ctx, scope,
+						attemptBudget.planningSpent, "adaptive-planning",
+						diagnostic, true)
+					cascadeDegradation = diagnostic
+					break
+				}
 				if reviewErr != nil || !reviewed {
 					// PIPE-149b: an unavailable reviewer is a reason not to
 					// TRUST the cascade's frontier, not a reason to write no

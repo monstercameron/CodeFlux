@@ -50,8 +50,29 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-003
+Change-ID: CL-20260823-004
 Commit: pending
+Date: 2026-08-23
+Type: FIX -- restore the adaptive cascade: the planning wall bounds
+  dispatches, not loop iterations (PIPE-151bc)
+Request-or-TODO: Operator: "get the cascading planner back in a healthy
+  state ... use the rung report to understand why its failing".
+Outcome: the rung-155 report shows no validator rejection at all -- the
+  cascade was abandoned by the 2m launch wall, which cannot fit two ~100s
+  codex structured turns, and the deadline was only consulted at iteration
+  top while an iteration dispatches 2-3 provider turns (overran to 4m31s,
+  one post-wall turn paid and discarded). The wall is now a context
+  deadline over every planning dispatch; a wall-ended phase or review is
+  attributed to the wall by name; run-rung.sh (untracked launcher)
+  defaults WALL to 18m on codex, 8m on API. Rung-155 audit filed as I-8b.
+Affected-behavior: adaptive planning cascade termination and attribution.
+Compatibility-or-migration: none; the wall stays off unless configured.
+Verification: coordinator wall-clock and source-walk meta-tests green;
+  go vet clean; binary staged to coordinator.next.exe.
+Dev-Log: DL-20260823-003
+
+Change-ID: CL-20260823-003
+Commit: c7b951c
 Date: 2026-08-23
 Type: FEATURE/FIX -- rung-154 audit round: breaker coverage, protected
   planning floor, honest completion floor, stub-main landing

@@ -558,6 +558,83 @@ directive). New and distinct:
   dimensions from semantic contract axes (roles, depth, grants).
 
 
+### I-8b Rung-155 report audit, CodeFlux-only (operator, 2026-08-23)
+
+The operator's rung-155 register restates the structural verdict: the system
+synthesizes functioning software, but semantic authority is not carried
+continuously through planning, verification, registration, and
+certification, so subsystems re-infer meaning independently and disagree.
+Most rows sharpen standing tickets with rung-155 evidence rather than open
+new ones: semantic binding unbound and post-hoc contracts are `PIPE-151g`;
+the 18-blocked-stages contract coupling is `PIPE-151d`+`151g`; protected
+profile as a real certification profile is `PIPE-151a`; the unimplemented
+protected assurance spine is `PIPE-151t/u/v/w`; the interface-frontier
+planning failure and zero coordinator derivations are `PIPE-151e/151i/
+151k`; the rejection cache is `PIPE-151aq` (landed — 155 ran on the
+pre-fix binary); planner provenance is `PIPE-151j`; planning_accepted
+conflation is `PIPE-151at`; the fuzz "decoding boundary" ontology is
+`PIPE-151x`; the complexity scalable-core misselection is `PIPE-151aa`;
+effect false purity/receiver-writes are `PIPE-151n/151p/151r`; identity
+closure and registry disconnection are `PIPE-151m/151s`; effectful-atom
+registry admission is `PIPE-151s`; semantic mutation operators and the
+protected no-surviving-relevant-mutant rule are `PIPE-151y`; contradictory
+evidence booleans and review-ready-vs-incomplete messaging are `PIPE-151c`;
+skip-audit scope is `PIPE-151b`; coordination-vs-semantic routing is
+`PIPE-151as`; host-derived completion is `PIPE-151ab`; the three research
+rows (reuse, compounding economics with cost attribution, decomposition
+measurement) are `PIPE-151ak`. New and distinct:
+
+- [ ] `PIPE-151av P1` Semantic difficulty features. `PIPE-151ar` landed the
+  protected-never-trivial floor, but scoring still reads prompt size /
+  surface count / acceptance count: rung 155 (persistent state, security
+  boundary, SQL, protected risk) scored difficulty 0. Build difficulty
+  from semantic features: persistent state, concurrency, security
+  boundary, effects, graph structure, external capabilities, risk class.
+- [ ] `PIPE-151aw P1` Lifecycle vocabulary means one thing each. Attempt 11
+  of rung 155 says "converged" while 18 stages are blocked and 24 skipped;
+  reserve distinct recorded dimensions for synthesis-loop-converged,
+  essential-verification-complete, profile-assurance-complete, reviewable,
+  promotable, certified, and make `converged` name only the synthesis
+  frontier closing (sharpens `PIPE-151c` from predicates into naming).
+- [ ] `PIPE-151ax P1` Cross-stage consistency invariants. The consistency
+  checker reported no contradictions while `atom_identity_closed=true`
+  coexisted with empty contract hashes and zero registrations. Add
+  invariants across planner IDs, contract IDs, atom classification,
+  verification evidence, registration, and lifecycle state; a disagreement
+  is a named contradiction, not silence.
+- [ ] `PIPE-151ay P1/P2` Typed lesson retrieval. 17 preventive lessons were
+  admitted and 13 pruned by the byte budget as ranked prose; key retrieval
+  to active obligations and semantic surfaces instead so the lessons that
+  bind to this task's actual obligations survive selection.
+- [ ] `PIPE-151az P1` Lessons become checkable obligations. Rung 155 was
+  PRESENTED the "never reuse a fixed temporary path, use t.TempDir" lesson
+  and wrote `os.TempDir()/codeflux-notes.db` anyway; nothing checked. A
+  presented lesson with a mechanically checkable form becomes a temporary
+  structured obligation that verification must discharge or explicitly
+  invalidate — advisory in essential mode, hard in strict.
+- [ ] `PIPE-151ba P2` Unified cost telemetry. Adaptive turns, fallback
+  usage, worker attempts, and closure are reported in fragments that
+  mislead cross-rung comparisons; report total task cost by phase and rung
+  plus first-correct, first-green, and post-green markers.
+- [ ] `PIPE-151bb P2` Protected assurance coverage score. 24 missing
+  protected stages appear only as prose; the evidence bundle records
+  `protected_assurance_coverage = established_required / required_total`
+  plus critical-gate completeness, so protected runs compare
+  quantitatively.
+- [x] `PIPE-151bc P0` The cascade's wall clock must bound dispatches, not
+  iterations (operator: "get the cascading planner back in a healthy
+  state"). Rung 155's cascade was killed by launch config, not by a
+  validator: no rejection exists in its report — two sol answers landed
+  and the 2m wall the optimization rounds passed to run-rung.sh abandoned
+  the cascade, which cannot fit even two ~100s codex turns. Worse, the
+  deadline was consulted only at iteration top while one iteration
+  dispatches 2-3 provider turns, so the wall overran to 4m31s and a third
+  turn was dispatched 87s after expiry, paid for, and discarded. Fixed:
+  the wall is now a context deadline over every planning dispatch, a
+  wall-ended phase or review is attributed to the wall by name, and
+  run-rung.sh defaults WALL to 18m on the codex transport (8m on API) —
+  the measured cost of the six-phase cascade at ~100s per codex turn.
+
 ### I-8 Reuse thesis (operator priority 10)
 
 - [ ] `PIPE-151ak RESEARCH` Only after registration is trustworthy: run the
