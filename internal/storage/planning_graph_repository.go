@@ -137,6 +137,13 @@ type RecordPlanningPhaseReview struct {
 type RecordSealedPlanningPhaseReview struct {
 	Review   RecordPlanningPhaseReview
 	Findings []RecordPlanningHostileReview
+	// DemoteUnresolvedBlockersEvidence, when non-empty on a cleared review,
+	// records a resolution for every still-unresolved confirmed blocking
+	// finding at the same frontier revision (PIPE-151bt): essential-mode
+	// review demotion. The blocked review and its findings stay in history;
+	// the resolutions carry this evidence text so the demotion is visible,
+	// never silent.
+	DemoteUnresolvedBlockersEvidence string
 }
 
 type CompiledPlanningImplementation struct {
@@ -226,6 +233,21 @@ func (repositories *Repositories) RecordSealedPlanningPhaseReview(ctx context.Co
 		}
 		if changed, _ := result.RowsAffected(); changed != 1 {
 			return fmt.Errorf("seal planning phase review: %w", ErrConflict)
+		}
+		if input.Review.Status == "cleared" && input.DemoteUnresolvedBlockersEvidence != "" {
+			if _, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_hostile_review_resolutions (
+				review_id, resolver_turn_id, resolved_frontier_revision, evidence_redacted, created_at_unix_micros
+			) SELECT finding.id, ?, ?, ?, ?
+			  FROM planning_hostile_reviews AS finding
+			  WHERE finding.graph_id=? AND finding.frontier_revision=?
+			    AND finding.disposition='confirmed' AND finding.blocks_successors=1
+			    AND NOT EXISTS (SELECT 1 FROM planning_hostile_review_resolutions AS resolution
+			                    WHERE resolution.review_id=finding.id)`,
+				input.Review.PhaseTurnID, input.Review.FrontierRevision,
+				input.DemoteUnresolvedBlockersEvidence, micros,
+				input.Review.GraphID, input.Review.FrontierRevision); err != nil {
+				return repositoryWriteError("demote unresolved blocking findings", err)
+			}
 		}
 		if input.Review.Status == "cleared" {
 			if err := resolveRepairedPlanningFindingsTx(ctx, transaction, input.Review, micros); err != nil {

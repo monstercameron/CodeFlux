@@ -50,6 +50,7 @@ import (
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/events"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/providers"
@@ -405,6 +406,50 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 		storage.RecordSealedPlanningPhaseReview{Review: review, Findings: findings},
 	); err != nil {
 		return false, err
+	}
+	// PIPE-151bt. A blocked VERIFICATION review under essential refinement
+	// is demoted to carried advisories rather than paid for with the whole
+	// cascade. The blocked review's findings are demands for MORE
+	// verification — quality of the verification plan, exactly the category
+	// essential mode carries as advisories everywhere else — while the
+	// acceptance oracle (the byte-exact transcript) stays hard regardless.
+	// Rungs 156 and 157 measured what the block otherwise costs: the repair
+	// rides the canonical-epoch machinery, candidates stage and never
+	// promote, the frontier freezes, and the run degrades to the parser —
+	// trading four hostile-cleared phases for a monolith. History is
+	// preserved: the blocked review and findings stand; a second,
+	// coordinator-authored cleared review carries the demotion, and each
+	// finding's resolution names it.
+	if review.Status == "blocked" && refinementEssentialOnly() &&
+		turn.Phase == planning.PhaseVerification {
+		report := "Essential-mode demotion (PIPE-151bt): the hostile review " +
+			"blocked this verification frontier and its findings are carried " +
+			"as advisories instead of blocking the cascade. Original report: " +
+			answer.Report
+		demotion := storage.RecordPlanningPhaseReview{
+			ID:                 planningReviewIdentity("review-essential-demotion", graphID, turn.ID, graph.Revision),
+			GraphID:            graphID,
+			FrontierRevision:   graph.Revision,
+			PhaseTurnID:        turn.ID,
+			ReviewerIdentifier: "essential-mode-demotion",
+			ReviewerProvider:   "coordinator",
+			ReviewerLineage:    "essential-refinement-demotion-v1",
+			ReviewerRank:       1,
+			Status:             "cleared",
+			ReportRedacted:     report,
+			ReportSHA256:       textSHA(report),
+		}
+		if err := execution.repositories.RecordSealedPlanningPhaseReview(ctx,
+			storage.RecordSealedPlanningPhaseReview{
+				Review:                           demotion,
+				DemoteUnresolvedBlockersEvidence: "demoted to advisory under essential refinement (PIPE-151bt); the finding stands as review history and must be revisited under strict refinement",
+			}); err != nil {
+			return false, err
+		}
+		execution.say(ctx, scope, events.KindMessageFinal,
+			"The verification review's blocking findings are carried as essential-mode advisories (PIPE-151bt), and planning continues to the execution phase: "+
+				traceOneLine(answer.Report, 400))
+		return true, nil
 	}
 	return review.Status == "cleared", nil
 }

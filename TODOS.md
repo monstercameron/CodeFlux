@@ -760,6 +760,17 @@ New and distinct:
   mis-targeted repair is the hurtful case. Note for 151bo/151aq: an
   ALTERNATING rejection pair defeats the consecutive-streak breaker; the
   windowed cache should count per-normalized-text, not per-streak.
+- [x] `PIPE-151bt P0` Essential mode carries a blocked verification
+  review. Rungs 156/157 measured the block's real cost: the repair rides
+  the canonical epochs, candidates stage and never promote (12 staged,
+  zero integrated in run full-6), the frontier freezes, and the cascade
+  is traded for a parser monolith. Under essential refinement the
+  blocked review's findings are demoted to carried advisories — a
+  coordinator-authored cleared review records the demotion, every
+  finding's resolution names it, the say() carries the original report;
+  strict mode still blocks. The acceptance oracle stays hard regardless.
+  The unpromotable canonical-epoch machinery remains the underlying
+  defect (Active Transactional Reviewer Repair Epochs).
 - [ ] `PIPE-151bo P1` The refuse-before-call half of the rejection cache:
   151aq's landed breaker stops the FOURTH identical payment; the audit
   demands the cache refuse a resubmission keyed by (run, phase, frontier
