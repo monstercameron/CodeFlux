@@ -391,10 +391,20 @@ the operator's own; tickets keep that order.
   Sol's two high-severity authority findings (including HTTP-body
   requirements invented from CLI output) died with the cascade. Convert
   confirmed findings into durable constraints every fallback plan inherits.
-- [ ] `PIPE-151g P0` Compile reviewed semantic IDs/contracts into
+- [x] `PIPE-151g P0` Compile reviewed semantic IDs/contracts into
   implementation declarations BEFORE source synthesis: today
   `planning_semantic_binding="unbound"`, `declared_count=0`, and the
   contract stage fails on 16 required functions after the fact.
+  LANDED AS THE HOST-COMPILED SLICE (operator: "fix the part that would
+  help, limit the scope"): planning.CompileUnitContracts projects each
+  BehaviorUnit's contract (inputs/outputs/transitions/invariants by
+  source role, DependsOn from the dependency graph, oracle attachments,
+  ContractSHA256) deterministically from the reviewed graph — the model
+  authors NOTHING new, no phase gains schema, no gate gains a rule. The
+  sealed CompiledPlan carries them; the synthesis binding instruction
+  renders them bounded; the contracts stage records
+  planning_unit_contracts. Registry/verification CONSUMPTION of these
+  contracts remains PIPE-151m/151s.
 - [ ] `PIPE-151h P1` The deterministic fallback decomposition is
   file-oriented prose, not authoritative behavioral units; derive units from
   the requirement's semantics.
@@ -719,6 +729,15 @@ New and distinct:
   (binding returns empty) and TestPIPE055_BuildRunRegretSkipSummary
   ReadsRealStorage (its own stage seeding hits FK 787) — join TestPIPE001
   (151be) on the red list; diagnose separately.
+- [x] `PIPE-151br P1` Atomic-repair rejections name the valid inventory.
+  Run 5 of rung 157 paid TEN provider turns inventing repair-target ids
+  ("unresolved-grace-transport"/"-value", alternating so the identical-
+  streak breaker never fired) while the real ids sat in the frozen base
+  document. Both does-not-exist rejections now list the repairable
+  artifact ids, bounded and sorted. No fuzzy substitution — a silently
+  mis-targeted repair is the hurtful case. Note for 151bo/151aq: an
+  ALTERNATING rejection pair defeats the consecutive-streak breaker; the
+  windowed cache should count per-normalized-text, not per-streak.
 - [ ] `PIPE-151bo P1` The refuse-before-call half of the rejection cache:
   151aq's landed breaker stops the FOURTH identical payment; the audit
   demands the cache refuse a resubmission keyed by (run, phase, frontier

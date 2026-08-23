@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-006
+Change-ID: CL-20260823-007
 Commit: pending
+Date: 2026-08-23
+Type: FEATURE -- host-compiled behavior-unit contracts (151g slice) and
+  repair rejections that name the valid inventory (151br)
+Request-or-TODO: Operator: "fix the part that would help, limit the
+  scope to avoid hurtful cases" (thesis decomp->recomp).
+Outcome: planning.CompileUnitContracts mints one deterministic contract
+  per BehaviorUnit from the reviewed graph (role-projected inputs/
+  outputs/transitions/invariants, composition edges, oracle attachments,
+  content digest); the sealed CompiledPlan carries them; the synthesis
+  binding instruction renders them bounded (4KB cap, clipped quotes);
+  the contracts stage records planning_unit_contracts. The model authors
+  nothing new -- zero added schema, zero new gates, ladder cannot stall
+  on it. Separately, atomic interface repair rejections now list the
+  frozen base's repairable artifact ids -- run 5 paid ten turns
+  inventing ids the host held.
+Affected-behavior: compiled-plan content (additive, sealed); synthesis
+  instruction; contracts-stage evidence; repair rejection text.
+Compatibility-or-migration: none; plans without contracts read count 0.
+Verification: TestPIPE151g suites (planning + coordinator), TestPIPE151bp,
+  atomic-delta and Compile sets green; vet clean.
+Dev-Log: DL-20260823-006
+
+Change-ID: CL-20260823-006
+Commit: 65b3754
 Date: 2026-08-23
 Type: FEATURE/FIX -- registration fail-closed on verification (151bg) and
   host-filled definitional semantics linkage (151bp)

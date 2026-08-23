@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -74,5 +75,36 @@ func TestPIPE151bp_BothApplySitesCanonicalize(t *testing.T) {
 	if first < 0 || second < 0 {
 		t.Fatal("a semantics apply site no longer canonicalizes definitional " +
 			"linkage (PIPE-151bp); the guess-the-hosts-list loop is back")
+	}
+}
+
+// --- PIPE-151g: the synthesis instruction carries the contracts ---
+
+func TestPIPE151g_InstructionRendersContractsBounded(t *testing.T) {
+	long := strings.Repeat("a very long requirement quotation ", 40)
+	contracts := []planning.UnitContract{
+		{UnitID: "unit-create-key", Class: "state-transition",
+			Inputs: []string{"the presented API key"}, Outputs: []string{long},
+			DependsOn: []string{"unit-store"}},
+	}
+	rendered := renderUnitContractInstruction(contracts)
+	if !strings.Contains(rendered, "unit-create-key") ||
+		!strings.Contains(rendered, "the presented API key") ||
+		!strings.Contains(rendered, "unit-store") {
+		t.Fatalf("the contract's content is missing: %s", rendered)
+	}
+	if strings.Contains(rendered, long) {
+		t.Fatal("an unclipped quotation flooded the instruction")
+	}
+	if renderUnitContractInstruction(nil) != "" {
+		t.Fatal("no contracts must render nothing")
+	}
+	var many []planning.UnitContract
+	for index := 0; index < 200; index++ {
+		many = append(many, planning.UnitContract{
+			UnitID: fmt.Sprintf("unit-%03d", index), Inputs: []string{long}})
+	}
+	if flooded := renderUnitContractInstruction(many); len(flooded) > 6000 {
+		t.Fatalf("the rendering is unbounded: %d bytes", len(flooded))
 	}
 }

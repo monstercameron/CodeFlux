@@ -95,8 +95,13 @@ type ImplementationContext struct {
 	BehaviorUnits        []BehaviorUnit                   `json:"behavior_units"`
 	BehaviorDependencies []BehaviorDependency             `json:"behavior_dependencies"`
 	OracleAttachments    []BehaviorVerificationAttachment `json:"oracle_attachments"`
-	Verification         []CompiledVerification           `json:"verification"`
-	InterfaceResolutions []InterfaceChoiceResolution      `json:"interface_resolutions"`
+	// UnitContracts are the host-compiled behavior-unit contracts
+	// (PIPE-151g): deterministic projections of the reviewed graph, one per
+	// behavior unit, carried inside the sealed plan so synthesis and later
+	// verification read the same contract object the planner minted.
+	UnitContracts        []UnitContract              `json:"unit_contracts,omitempty"`
+	Verification         []CompiledVerification      `json:"verification"`
+	InterfaceResolutions []InterfaceChoiceResolution `json:"interface_resolutions"`
 }
 
 type CompiledInterface struct {
@@ -367,6 +372,9 @@ func implementationContextFromGraph(graph Graph) ImplementationContext {
 	})
 	slices.SortFunc(context.Verification, func(a, b CompiledVerification) int { return strings.Compare(a.NodeID, b.NodeID) })
 	slices.SortFunc(context.InterfaceResolutions, func(a, b InterfaceChoiceResolution) int { return strings.Compare(a.ID, b.ID) })
+	// Compiled last, from the sorted context, so the contracts and their
+	// digests are deterministic for a given graph (PIPE-151g).
+	context.UnitContracts = CompileUnitContracts(context)
 	return context
 }
 

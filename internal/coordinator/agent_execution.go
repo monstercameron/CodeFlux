@@ -2983,6 +2983,12 @@ func executionStepsFromCompiledPlan(plan planning.CompiledPlan) []agentloop.Plan
 		// enforces them: rung 144 spent a window on markers whose placement
 		// the instruction had never constrained.
 		bindingInstruction = "; bind each reviewed behavior unit exactly once by placing //codeflux:behavior-unit <id> in the doc comment of one production function or named-type declaration: " + strings.Join(behaviorIDs, ", ")
+		// PIPE-151g: the units' host-compiled contracts ride with the
+		// instruction, so synthesis writes against the planner's own
+		// semantic content instead of rediscovering it from the requirement.
+		// Bounded, because this is prompt space: the plan's sealed copy is
+		// the authority; this rendering is the working summary.
+		bindingInstruction += renderUnitContractInstruction(plan.Implementation.UnitContracts)
 	}
 	for index, unit := range plan.Units {
 		summary := fmt.Sprintf("Implement %s under reviewed adaptive plan %s revision %d", unit.Path, plan.GraphID, plan.GraphRevision)

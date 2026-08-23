@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/planning"
@@ -591,14 +592,23 @@ func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfaceP
 				if baseRemovable[operation.ArtifactID] {
 					continue
 				}
-				return interfacePhaseAnswer{}, fmt.Errorf("atomic interface repair target %q does not exist or is a root", operation.ArtifactID)
+				return interfacePhaseAnswer{}, fmt.Errorf(
+					"atomic interface repair target %q does not exist or is a root; the repairable artifact ids on the frozen base are: %s",
+					operation.ArtifactID, strings.Join(interfaceJSONArtifactIDs(document), ", "))
 			}
 			document, _ = removeInterfaceJSONScopedDependents(document, operation.ArtifactID)
 			continue
 		}
 		location, found := findInterfaceJSONArtifact(document, operation.ArtifactID)
 		if !found {
-			return interfacePhaseAnswer{}, fmt.Errorf("atomic interface repair target %q does not exist", operation.ArtifactID)
+			// PIPE-151br: run 5 of rung 157 paid TEN provider turns inventing
+			// repair-target ids ("unresolved-grace-transport", "-value") while
+			// the real inventory sat in the frozen base document the host
+			// holds. A rejection that names the valid ids is a repair
+			// instruction; one that only says "does not exist" is a dare.
+			return interfacePhaseAnswer{}, fmt.Errorf(
+				"atomic interface repair target %q does not exist; the repairable artifact ids on the frozen base are: %s",
+				operation.ArtifactID, strings.Join(interfaceJSONArtifactIDs(document), ", "))
 		}
 		switch operation.Op {
 		case "replace-field":
@@ -640,4 +650,38 @@ func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfaceP
 		return interfacePhaseAnswer{}, err
 	}
 	return result, nil
+}
+
+// interfaceJSONArtifactIDs collects every artifact id in the frozen base
+// document, bounded and sorted, so a repair rejection can state the valid
+// inventory instead of demanding the model guess it (PIPE-151br).
+func interfaceJSONArtifactIDs(document any) []string {
+	ids := map[string]bool{}
+	var walk func(value any)
+	walk = func(value any) {
+		switch typed := value.(type) {
+		case map[string]any:
+			if id, ok := typed["id"].(string); ok && strings.TrimSpace(id) != "" {
+				ids[id] = true
+			}
+			for _, child := range typed {
+				walk(child)
+			}
+		case []any:
+			for _, child := range typed {
+				walk(child)
+			}
+		}
+	}
+	walk(document)
+	collected := make([]string, 0, len(ids))
+	for id := range ids {
+		collected = append(collected, id)
+	}
+	sort.Strings(collected)
+	const bound = 64
+	if len(collected) > bound {
+		collected = append(collected[:bound], "…")
+	}
+	return collected
 }

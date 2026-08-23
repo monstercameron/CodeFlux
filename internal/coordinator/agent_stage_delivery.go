@@ -135,6 +135,10 @@ func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) sta
 		"task_intent_consistency":          "not-checked",
 		"semantic_completeness":            "not-checked",
 		"planning_semantic_binding":        planningBinding,
+		// PIPE-151g: how many host-compiled unit contracts the reviewed plan
+		// carries. Zero with a bound plan means the graph predates contract
+		// compilation; absent plan keeps reading unbound above.
+		"planning_unit_contracts": plannedUnitContractCount(plan),
 		// false now for the entries this can vouch for: a declared entry's
 		// effects field is text the author wrote before this check ever ran,
 		// not a re-derivation of what the check itself just observed.

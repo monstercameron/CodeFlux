@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"strings"
+
 	"codeflux.dev/codeflux/internal/planning"
 )
 
@@ -56,4 +58,58 @@ func canonicalizeDefinitionalRelationSources(
 		return nil
 	}
 	return sources
+}
+
+// renderUnitContractInstruction renders the plan's host-compiled unit
+// contracts (PIPE-151g) into the synthesis instruction, bounded because
+// this is prompt space: the sealed plan is the authority, this is the
+// working summary the coder writes against.
+func renderUnitContractInstruction(contracts []planning.UnitContract) string {
+	if len(contracts) == 0 {
+		return ""
+	}
+	var builder strings.Builder
+	builder.WriteString("; each unit's reviewed contract follows — implement to it:")
+	const totalBudget = 4096
+	for _, contract := range contracts {
+		line := "\n  " + contract.UnitID
+		if contract.Class != "" {
+			line += " (" + contract.Class + ")"
+		}
+		line += ": " + summarizeContractFacet("inputs", contract.Inputs) +
+			summarizeContractFacet("outputs", contract.Outputs) +
+			summarizeContractFacet("holds", contract.Invariants) +
+			summarizeContractFacet("depends on", contract.DependsOn)
+		if builder.Len()+len(line) > totalBudget {
+			builder.WriteString("\n  … (remaining contracts in the sealed plan)")
+			break
+		}
+		builder.WriteString(line)
+	}
+	return builder.String()
+}
+
+// summarizeContractFacet renders one contract facet compactly; each value
+// is clipped so a long requirement quotation cannot flood the prompt.
+func summarizeContractFacet(label string, values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	const valueClip = 120
+	clipped := make([]string, 0, len(values))
+	for _, value := range values {
+		if len(value) > valueClip {
+			value = value[:valueClip] + "…"
+		}
+		clipped = append(clipped, value)
+	}
+	return " " + label + ": " + strings.Join(clipped, " | ") + ";"
+}
+
+// plannedUnitContractCount is the delivery-stage telemetry accessor.
+func plannedUnitContractCount(plan *planning.CompiledPlan) int {
+	if plan == nil {
+		return 0
+	}
+	return len(plan.Implementation.UnitContracts)
 }
