@@ -623,7 +623,17 @@ func planningReviewRecords(
 		ReportSHA256:       textSHA(answer.Report),
 	}
 	findings := make([]storage.RecordPlanningHostileReview, 0, len(answer.Findings))
+	// PIPE-151cg: a reviewer that repeats a finding id has repeated a
+	// finding, not found another — and the duplicate primary key made the
+	// WHOLE review recording fail with a write conflict, which abandoned
+	// rung 158 pass 3's cascade one turn after it authored fresh
+	// verification on an imported frontier. First occurrence wins.
+	seenFindingIDs := map[string]bool{}
 	for _, finding := range answer.Findings {
+		if seenFindingIDs[finding.ID] {
+			continue
+		}
+		seenFindingIDs[finding.ID] = true
 		blocks := finding.Disposition == "confirmed" &&
 			oneOfString(finding.Severity, "blocker", "high")
 		findings = append(findings, storage.RecordPlanningHostileReview{
