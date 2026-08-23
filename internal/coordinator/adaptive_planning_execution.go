@@ -553,6 +553,48 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		}
 		choiceAnswers[choice.UnresolvedID] = choice
 	}
+	// PIPE-151bu: PRESERVED RESOLUTIONS ARE THE HOST'S TO CARRY. The
+	// transition rule forbids dropping a previously resolved choice, and the
+	// repair path wipes InterfaceResolutions and rebuilds them from the
+	// model's answer alone — so a repair that answered a SUBSET was rejected
+	// once per omitted choice. Run 8 of the rung-157 loop paid seven
+	// provider turns re-listing, one at a time, decisions the graph already
+	// held. Every prior resolution the model did not re-answer is carried
+	// forward with its recorded decision, bound to the model's first
+	// production/test unit pair.
+	if len(frontier.InterfaceResolutions) > 0 {
+		var carryProduction, carryTest string
+		unitIDs := make([]string, 0, len(unitByID))
+		for id := range unitByID {
+			unitIDs = append(unitIDs, id)
+		}
+		slices.Sort(unitIDs)
+		for _, id := range unitIDs {
+			if carryProduction == "" && unitByID[id].Role != planning.FileTestSource {
+				carryProduction = id
+			}
+			if carryTest == "" && unitByID[id].Role == planning.FileTestSource {
+				carryTest = id
+			}
+		}
+		if carryProduction != "" && carryTest != "" {
+			for _, prior := range frontier.InterfaceResolutions {
+				if choiceAnswers[prior.UnresolvedID].UnresolvedID != "" ||
+					strings.TrimSpace(prior.Decision) == "" {
+					continue
+				}
+				if _, known := choiceByID[prior.UnresolvedID]; !known {
+					continue
+				}
+				choiceAnswers[prior.UnresolvedID] = executionChoiceAnswer{
+					UnresolvedID:     prior.UnresolvedID,
+					Decision:         prior.Decision,
+					ProductionUnitID: carryProduction,
+					TestUnitID:       carryTest,
+				}
+			}
+		}
+	}
 	slices.Sort(droppedChoices)
 
 	choiceVerificationID := ""
