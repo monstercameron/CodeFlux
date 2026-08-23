@@ -42,6 +42,7 @@ func TestPIPE050_ReuseDecisionNamesRegisteredAtomEvidenceAndVerifiedRevision(t *
 		taskID: firstTaskID, revision: "rev-one-1111111",
 	}
 	firstWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, firstScope, "ReserveFundsForCheckout")
 	firstOutcome, _ := execution.recallKnownAtoms(context.Background(), firstScope, firstWorktree)
 	if !firstOutcome.Held {
 		t.Fatalf("first run's recall did not hold: %s", firstOutcome.Detail)

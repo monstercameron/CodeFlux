@@ -21,6 +21,7 @@ func TestLAD002_RegisteredRevisionHasAllNineteenDocumentationFieldsPopulated(t *
 	scope.revision = "identity-fixture-revision"
 	worktree := recallWorktree(t, atomRegistrationFixtureSource)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout")
 	outcome, registration := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -111,6 +112,7 @@ func TestLAD002_DerivedDocumentationAlsoFillsAllNineteenFields(t *testing.T) {
 		t.Fatalf("deriving the schema failed: %v", err)
 	}
 
+	seedUnitVerificationProvenBy(t, execution, scope, "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -149,6 +151,7 @@ func ReserveFundsForCheckout(amount int) (string, error) {
 }
 `)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout")
 	_, registration := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	reasons, _ := registration.atom.Evidence["refused"].(map[string]string)
 	if len(reasons) == 0 {
@@ -180,6 +183,7 @@ func TestLAD002_EmptySourceRepositoryRevisionRefusesWithANamedReason(t *testing.
 	// Deliberately left empty: scope.revision defaults to "" from recallFixture.
 	worktree := recallWorktree(t, atomRegistrationFixtureSource)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout")
 	_, registration := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if registration.atom.Held {
 		t.Fatalf("registration held with an empty SourceRepositoryRevision: %s",

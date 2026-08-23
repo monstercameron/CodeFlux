@@ -184,6 +184,13 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 			registration
 	}
 
+	// PIPE-151bg moved this here from registerVerifiedAtoms: it reconciles
+	// PRIOR runs' admitted documentation with implementation rows (migration
+	// 44's gap) and is a read-side repair, not a registration of this run's
+	// units — so it must run even when this run's own registration is
+	// withheld fail-closed, or every stored artifact binds as "documentation
+	// has no matching source artifact" the moment registration is gated.
+	execution.backfillHistoricalAtomImplementations(ctx, scope)
 	decisions, bindErr := bindRecallDecisions(
 		wanted, prepared.contractIndex, prepared.shapeIndex)
 	if bindErr != nil {
@@ -213,7 +220,7 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	// match is downgraded to a written justification, so a run whose own
 	// tests did not pass cannot vouch, by a coincidental hash agreement,
 	// that its own atom demonstrated anything.
-	verificationChecked, verificationHeld, verifiedAtoms, mutationFailed := reVerificationHeldThisAttempt(ctx, execution, scope)
+	verificationChecked, verificationHeld, verifiedAtoms, verifiedMolecules, mutationFailed := reVerificationHeldThisAttempt(ctx, execution, scope)
 	decisions = admitReuseDecisions(decisions, verificationChecked, verificationHeld, verifiedAtoms)
 
 	// PIPE-056: record influence through the existing retrieval.RecordInfluence
@@ -262,6 +269,24 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	var atomRecords, moleculeRecords []registrationRecord
 	registrationWithheld := true
 	switch {
+	case !verificationChecked:
+		// PIPE-151bg. This used to fall through to registration with a nil
+		// verified map, which disabled the per-name gate entirely — rung 156
+		// registered newStore and tenantFrom while atom-verification had
+		// proven a disjoint set, and the rows then surfaced as pre-work
+		// reuse candidates in the resume. Absence of verification evidence
+		// is not verification: registration is fail-closed. The rows are not
+		// lost — a later attempt whose verification records proven_by
+		// registers the same declarations from the same contracts.
+		registration = registrationOutcomes{
+			atom: skipped("no atom-verification record exists for this " +
+				"attempt, so no atom is admitted: registration is " +
+				"fail-closed (PIPE-151bg)"),
+			molecule: skipped("no molecule-verification record exists for " +
+				"this attempt, so no molecule is admitted: registration is " +
+				"fail-closed (PIPE-151bg)"),
+		}
+		tracef("memory", "registration withheld — verification unrecorded (fail-closed)")
 	case verificationChecked && !verificationHeld:
 		registration = registrationOutcomes{
 			atom: skipped("this run's atom verification did not hold, so its " +
@@ -288,7 +313,7 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	default:
 		registrationWithheld = false
 		atomRecords, moleculeRecords = execution.registerAndRecordProducedDeclarations(
-			ctx, scope, worktree, wanted, registry, verifiedAtoms)
+			ctx, scope, worktree, wanted, registry, verifiedAtoms, verifiedMolecules)
 	}
 	// Handed back so the run's own ledger records these stages, rather than
 	// leaving the ledger to declare them not-implemented while registration
@@ -666,14 +691,14 @@ func reusedFunctionNames(decisions map[string]recallDecision) []string {
 // the run's verification evidence too weak for the registry to trust.
 func reVerificationHeldThisAttempt(
 	ctx context.Context, execution *AgentExecution, scope agentScope,
-) (checked bool, held bool, verifiedAtoms map[string]bool, mutationFailed bool) {
+) (checked bool, held bool, verifiedAtoms, verifiedMolecules map[string]bool, mutationFailed bool) {
 	if execution == nil || execution.repositories == nil || scope.taskID.IsZero() {
-		return false, false, nil, false
+		return false, false, nil, nil, false
 	}
 	attempt := currentAttemptBestEffort(ctx, execution.repositories, scope.taskID)
 	records, err := execution.repositories.ListPipelineStages(ctx, scope.taskID, attempt)
 	if err != nil {
-		return false, false, nil, false
+		return false, false, nil, nil, false
 	}
 	for _, record := range records {
 		switch record.Stage {
@@ -688,11 +713,25 @@ func reVerificationHeldThisAttempt(
 				}
 			}
 			checked, held, verifiedAtoms = true, record.State == pipeline.StateSatisfied, verified
+		case pipeline.StageMoleculeVerification:
+			// PIPE-151bg: molecules carry the same proven_by map their stage
+			// records; registration must consume it the same way. Rung 156
+			// registered a molecule no molecule-verification had proven.
+			verified := map[string]bool{}
+			var evidence struct {
+				Verified map[string]any `json:"proven_by"`
+			}
+			if json.Unmarshal([]byte(record.EvidenceJSON), &evidence) == nil {
+				for name := range evidence.Verified {
+					verified[name] = true
+				}
+			}
+			verifiedMolecules = verified
 		case pipeline.StageAtomMutation:
 			mutationFailed = record.State == pipeline.StateFailed
 		}
 	}
-	return checked, held, verifiedAtoms, mutationFailed
+	return checked, held, verifiedAtoms, verifiedMolecules, mutationFailed
 }
 
 // admitReuseDecisions applies PIPE-052's re-verification boundary on top of

@@ -156,6 +156,7 @@ func TestPIPE056_MirrorPromotesAtomToValidatedMaturity(t *testing.T) {
 	execution, scope := pipe056Fixture(t)
 	worktree := recallWorktree(t, atomRegistrationFixtureSource)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -222,6 +223,7 @@ func TestPIPE056_AcceptingARecalledAtomRecordsInfluence(t *testing.T) {
 	// artifact-based search, so this second write is what makes the second
 	// run's OWN artifact search (not only the registry) find a match.
 	seedWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, seedScope, "ReserveFundsForCheckout")
 	seedOutcome, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree)
 	if !seedOutcome.Held {
 		t.Fatalf("seed recall did not hold: %s", seedOutcome.Detail)
@@ -278,6 +280,7 @@ func TestPIPE056_RejectingARecalledAtomRecordsInfluence(t *testing.T) {
 	execution, seedScope := pipe056Fixture(t)
 
 	seedWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, seedScope, "ReserveFundsForCheckout")
 	seedOutcome, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree)
 	if !seedOutcome.Held {
 		t.Fatalf("seed recall did not hold: %s", seedOutcome.Detail)
@@ -339,6 +342,7 @@ func TestPIPE056_RejectingARecalledAtomRecordsInfluence(t *testing.T) {
 func TestPIPE056_DoubleRecordIsIdempotent(t *testing.T) {
 	execution, seedScope := pipe056Fixture(t)
 	seedWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, seedScope, "ReserveFundsForCheckout")
 	if outcome, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree); !outcome.Held {
 		t.Fatalf("seed recall did not hold: %s", outcome.Detail)
 	}
@@ -395,6 +399,7 @@ func TestPIPE056_DoubleRecordIsIdempotent(t *testing.T) {
 func TestPIPE056_InvalidatedAtomInfluenceChainIsWalkable(t *testing.T) {
 	execution, seedScope := pipe056Fixture(t)
 	seedWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, seedScope, "ReserveFundsForCheckout")
 	if outcome, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree); !outcome.Held {
 		t.Fatalf("seed recall did not hold: %s", outcome.Detail)
 	}
@@ -412,6 +417,7 @@ func TestPIPE056_InvalidatedAtomInfluenceChainIsWalkable(t *testing.T) {
 	secondScope.revision = "pipe056-transitive-revision"
 	bindExactFingerprint(t, execution, secondScope)
 	worktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, secondScope, "ReserveFundsForCheckout")
 	if outcome, _ := execution.recallKnownAtoms(context.Background(), secondScope, worktree); !outcome.Held {
 		t.Fatalf("second recall did not hold: %s", outcome.Detail)
 	}
@@ -474,6 +480,7 @@ func TestPIPE056_InvalidatedAtomInfluenceChainIsWalkable(t *testing.T) {
 	thirdScope.revision = "pipe056-transitive-revision-3"
 	bindExactFingerprint(t, execution, thirdScope)
 	thirdWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, thirdScope, "ReserveFundsForCheckout")
 	if outcome, _ := execution.recallKnownAtoms(context.Background(), thirdScope, thirdWorktree); !outcome.Held {
 		t.Fatalf("third recall did not hold: %s", outcome.Detail)
 	}

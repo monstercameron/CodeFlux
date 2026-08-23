@@ -78,6 +78,7 @@ func TestADerivedSchemaReachesTheRegistry(t *testing.T) {
 		t.Errorf("these atoms are still undocumented after deriving: %v", remaining)
 	}
 
+	seedUnitVerificationProvenBy(t, execution, scope, "AvailableBalance")
 	outcome, registration := execution.recallKnownAtoms(
 		context.Background(), scope, worktree)
 	if !outcome.Held {

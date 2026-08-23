@@ -178,6 +178,7 @@ func TestPIPE055_ChangedContractHashClassifiesAsRegistryGapNotRecallMiss(t *test
 	seedScope.revision = "pipe055-ambiguous-seed-revision"
 
 	seedWorktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, seedScope, "ReserveFundsForCheckout")
 	seedOutcome, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree)
 	if !seedOutcome.Held {
 		t.Fatalf("seed recall did not hold: %s", seedOutcome.Detail)

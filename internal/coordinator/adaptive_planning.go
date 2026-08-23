@@ -4526,14 +4526,7 @@ func applySemanticsPhaseAnswer(frontier planning.Graph, answer semanticsPhaseAns
 	}
 	outputID, nodeID := "semantics-obligation-program", "semantics-program"
 	spec := planning.ProgramSemanticsSpecification{SchemaVersion: 2}
-	catalog := map[string]planning.SemanticSource{}
-	for _, node := range frontier.Nodes {
-		if node.State == planning.NodeAccepted && node.Interface != nil {
-			for id, source := range planning.InterfaceSemanticCatalog(node.ID, *node.Interface) {
-				catalog[id] = source
-			}
-		}
-	}
+	catalog := semanticCatalogOfAcceptedInterfaces(frontier)
 	keys := make([]string, 0, len(catalog))
 	for id := range catalog {
 		keys = append(keys, id)
@@ -4570,7 +4563,10 @@ func applySemanticsPhaseAnswer(frontier planning.Graph, answer semanticsPhaseAns
 		}
 	}
 	for _, relation := range answer.Relations {
-		sources := append([]string(nil), relation.SourceIDs...)
+		// PIPE-151bp: definitional source lists are the host's to fill.
+		sources := canonicalizeDefinitionalRelationSources(catalog,
+			relation.Kind, relation.SubjectSourceID,
+			append([]string(nil), relation.SourceIDs...))
 		spec.Relations = append(spec.Relations, planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
 	}
 	result.Nodes = append(result.Nodes, planning.Node{ID: nodeID, Kind: planning.NodeReconcile, Phase: planning.PhaseSemantics, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimBehavior, Subject: "program semantics", RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: inputs, ProducedObligationIDs: []string{outputID}, Semantics: &spec})
@@ -4636,8 +4632,13 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 		Effects:       append([]planning.SemanticEffect(nil), oldNode.Semantics.Effects...),
 		Invariants:    append([]planning.SemanticInvariant(nil), oldNode.Semantics.Invariants...),
 	}
+	repairCatalog := semanticCatalogOfAcceptedInterfaces(frontier)
 	for _, relation := range mergeSemanticsRepairDelta(oldNode.Semantics.Relations, answer.Relations) {
-		sources := append([]string(nil), relation.SourceIDs...)
+		// PIPE-151bp: the repair path is where rung 157's run 4 actually
+		// died — three identical guesses at a list the host holds.
+		sources := canonicalizeDefinitionalRelationSources(repairCatalog,
+			relation.Kind, relation.SubjectSourceID,
+			append([]string(nil), relation.SourceIDs...))
 		replacement.Semantics.Relations = append(replacement.Semantics.Relations,
 			planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
 	}

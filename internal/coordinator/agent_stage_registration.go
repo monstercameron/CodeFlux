@@ -85,11 +85,10 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
 	verified map[string]bool,
 ) []registrationRecord {
-	// Migration 44 cannot reconstruct Go declarations in SQL. Reconcile older
-	// admitted documentation here, at the registry's existing write boundary,
-	// so retained projects gain implementation rows without making a read API
-	// mutate state. Only exact normalized-contract matches are accepted.
-	execution.backfillHistoricalAtomImplementations(ctx, scope)
+	// Migration 44's documentation-implementation reconciliation moved to
+	// recallKnownAtomsWithCandidates (PIPE-151bg): it repairs PRIOR runs'
+	// rows for the read side, so it cannot live behind this run's own
+	// registration gate.
 	names := sortedFunctionNames(atoms)
 	candidates := make([]registrationCandidate, 0, len(names))
 	var refused []registrationRecord
@@ -124,7 +123,10 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 			})
 			continue
 		}
-		if verified != nil && !verified[name] {
+		// PIPE-151bg: RegisteredUnits must be a subset of VerifiedUnits, and
+		// a nil map used to DISABLE this gate rather than close it — rung
+		// 156 registered atoms disjoint from the verified set that way.
+		if !verified[name] {
 			refused = append(refused, registrationRecord{
 				Name:       name,
 				SkipReason: "this exact atom has no successful direct verification in the current attempt",
@@ -311,6 +313,7 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 	worktree string,
 	molecules map[string]producedFunction,
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
+	verified map[string]bool,
 ) []registrationRecord {
 	names := sortedFunctionNames(molecules)
 	candidates := make([]registrationCandidate, 0, len(names))
@@ -335,6 +338,16 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 			refused = append(refused, registrationRecord{
 				Name:       name,
 				SkipReason: "this composition is not a registry candidate: " + role.Refusal,
+			})
+			continue
+		}
+		// PIPE-151bg: molecules had NO verification gate at all — rung 156
+		// registered a molecule that molecule-verification never proved.
+		// Same rule as atoms, same fail-closed nil behavior.
+		if !verified[name] {
+			refused = append(refused, registrationRecord{
+				Name:       name,
+				SkipReason: "this exact molecule has no successful direct verification in the current attempt",
 			})
 			continue
 		}
@@ -930,6 +943,7 @@ func (execution *AgentExecution) registerAndRecordProducedDeclarations(
 	wanted map[string]producedFunction,
 	registry map[atomdoc.ContractHash]storage.AtomDocumentationRevision,
 	verifiedAtoms map[string]bool,
+	verifiedMolecules map[string]bool,
 ) (atomRecords, moleculeRecords []registrationRecord) {
 	atoms := map[string]producedFunction{}
 	molecules := map[string]producedFunction{}
@@ -944,7 +958,7 @@ func (execution *AgentExecution) registerAndRecordProducedDeclarations(
 	atomRecords = execution.registerVerifiedAtoms(ctx, scope, worktree, atoms, registry, verifiedAtoms)
 	recordRegistrationStageResult(ctx, execution, scope, pipeline.StageAtomRegistration, "atom", atomRecords)
 
-	moleculeRecords = execution.registerVerifiedMolecules(ctx, scope, worktree, molecules, registry)
+	moleculeRecords = execution.registerVerifiedMolecules(ctx, scope, worktree, molecules, registry, verifiedMolecules)
 	recordRegistrationStageResult(ctx, execution, scope, pipeline.StageMoleculeRegistration, "molecule", moleculeRecords)
 
 	return atomRecords, moleculeRecords

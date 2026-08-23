@@ -652,6 +652,79 @@ measurement) are `PIPE-151ak`. New and distinct:
   a clean tree — pre-existing, in the PIPE-102 red family; diagnose the
   parked server and bound the test.
 
+### I-8c Rung-156 report audit, CodeFlux-only (operator, 2026-08-23)
+
+The operator's rung-156 register. Its headline is new and P0: the reuse
+flywheel has begun to move — 2 atoms + 1 molecule REGISTERED — from a run
+with no verified candidate, and those same-run provisional artifacts
+already surfaced as pre-work reuse candidates. Persistent reuse must be a
+promotion side effect of certification, never an intermediate verification
+side effect. Rows already fixed since the audited run: the interface
+frontier (PIPE-151bd, proven on rung-157 planner runs 2/3), skip-audit
+partition (151b), planning-fact split (151at). Rows mapped to standing
+tickets: effect misclassification 151n/151p/151r; protected enforcement
+151a; difficulty telemetry 151av; provenance 151j; identity closure 151m;
+registry purity bias 151s; fuzz ontology and now PROPERTY applicability
+151x (the property stage claimed none of 17 functions carries variable
+data); evidence orthogonal states 151c/151aw; semantic consistency 151ax;
+lesson retrieval/enforcement 151ay/151az; convergence naming 151aw;
+routing separation 151as; cost decomposition 151ba; stage-DAG
+overcoupling 151d (fuzz blocking non-functional); reuse research 151ak.
+New and distinct:
+
+- [ ] `PIPE-151bf P0` Registry commits are atomic with certification.
+  Artifacts may enter the persistent registry only from a frozen CERTIFIED
+  candidate digest; before that they are provisional, invisible to normal
+  recall, and expire with the run. Rung 156 registered newStore and
+  tenantFrom from an uncertified paused run and its resume then weighed
+  them as reuse candidates.
+- [x] `PIPE-151bg P0` RegisteredUnits ⊆ VerifiedEligibleUnits as a hard
+  invariant, and registration consumes the verifier-owned unit records of
+  the frozen candidate. Rung 156 verified {count, create, get, handler,
+  list, seedTenant} and registered {newStore, tenantFrom} — a disjoint
+  set the consistency checker did not flag.
+- [ ] `PIPE-151bh P0/P1` One authoritative UnitKind flows through every
+  stage. Source marks runDemo `//codeflux:atom`; classifier, registry,
+  and molecule-verification treat it as a molecule; any disagreement is a
+  named hard contradiction (concrete case for 151ax).
+- [ ] `PIPE-151bi P1` Split the contract stage's one verdict into
+  contract_consistency, contract_coverage, planning_binding, and
+  semantic_completeness. Rung 156's contracts read SATISFIED with 3 of 11
+  functions declared and binding unbound — consistency of the declared
+  three was the only thing actually checked.
+- [ ] `PIPE-151bj P1` Registry certification metadata: verification
+  bundle version, verifier version, environment assumptions, candidate
+  digest; reverification_checked/held must be demonstrable, and a
+  dependency change triggers revalidation.
+- [ ] `PIPE-151bk P1` A registry entry carries its canonical source/IR
+  payload and semantic identity, not documentation alone — recall refused
+  every candidate for "no matching prior source artifact".
+- [ ] `PIPE-151bn P1` Protected fail-closed policy for three advisory
+  classes: a behaviorally distinct surviving mutant on required behavior,
+  an uncovered changed line on a required path, and effect/error-
+  suppression anti-patterns — each blocks certification under
+  risk=protected while staying advisory elsewhere (sharpens 151y/151a).
+- [x] `PIPE-151bp P0` Definitional linkage is host-filled. Planner run 4
+  of rung 157 cleared interface in 2 turns (151bd) and died in the
+  SEMANTICS repair loop: three identical rejections of
+  relation-acceptance-oracle, whose rule demands source_ids equal the
+  acceptance source's RelatedIDs byte-exactly — a list only the host
+  holds and the rejection never stated. Fixed: acceptance-oracle and
+  coupled-record source_ids are canonicalized to the subject's
+  RelatedIDs and output-binding to empty at BOTH semantics apply sites
+  (fresh + repair); the validator's rejection now prints the expected
+  list for the remaining paths.
+- [ ] `PIPE-151bq P2` Pre-existing reds found while proving the above at
+  pristine HEAD: TestLAD054_PreparedRecallUsesThePreAttemptSnapshot
+  (binding returns empty) and TestPIPE055_BuildRunRegretSkipSummary
+  ReadsRealStorage (its own stage seeding hits FK 787) — join TestPIPE001
+  (151be) on the red list; diagnose separately.
+- [ ] `PIPE-151bo P1` The refuse-before-call half of the rejection cache:
+  151aq's landed breaker stops the FOURTH identical payment; the audit
+  demands the cache refuse a resubmission keyed by (run, phase, frontier
+  hash, schema, validator version, rejection hash) without a provider
+  call at all, reopening only when an input changes.
+
 ### I-8 Reuse thesis (operator priority 10)
 
 - [ ] `PIPE-151ak RESEARCH` Only after registration is trustworthy: run the

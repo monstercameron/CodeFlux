@@ -50,8 +50,36 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-005
+Change-ID: CL-20260823-006
 Commit: pending
+Date: 2026-08-23
+Type: FEATURE/FIX -- registration fail-closed on verification (151bg) and
+  host-filled definitional semantics linkage (151bp)
+Request-or-TODO: Operator rung-156 register I-8c P0s; "focus on the
+  planner".
+Outcome: RegisteredUnits must be proven by unit verification -- a nil
+  verified map used to DISABLE the atom gate and molecules had no gate at
+  all (rung 156 registered a disjoint set which then surfaced as reuse
+  candidates); registration now fail-closes when no verification record
+  exists, molecules consume their own proven_by, and the migration-44
+  documentation backfill moved out of the write gate so recall binding
+  keeps working. Semantics relations of definitional kinds
+  (acceptance-oracle, coupled-record, output-binding) get their one valid
+  source list from the host at both apply sites, and the validator's
+  rejection prints the expected list -- planner run 4 died guessing it
+  three times. Fixture tests seed explicit proven_by via
+  seedUnitVerificationProvenBy (recallFixture never created the task row,
+  so stage writes silently FK-failed, which the fail-open leaned on).
+Affected-behavior: atom/molecule registration admission; recall binding
+  backfill timing; semantics phase application and rejection text.
+Compatibility-or-migration: none.
+Verification: TestPIPE151bg + TestPIPE151bp suites; full Registration/
+  Recall/Registry/LAD002/PIPE048-056 sets green. Pre-existing reds at
+  pristine HEAD ticketed PIPE-151bq (lad054, pipe055-BuildRunRegret).
+Dev-Log: DL-20260823-005
+
+Change-ID: CL-20260823-005
+Commit: 4d01052
 Date: 2026-08-23
 Type: FEATURE/FIX -- rung-155 audit batch + interface-frontier raw-oracle
   fallback (PIPE-151b/151at/151bb/151bd)

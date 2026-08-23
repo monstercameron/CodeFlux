@@ -120,6 +120,7 @@ func TestPIPE048_RegisterVerifiedAtomsWritesARealRegistryRow(t *testing.T) {
 
 	worktree := recallWorktree(t, atomRegistrationFixtureSource)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -205,6 +206,7 @@ func ReserveFundsForCheckout(amount int) (string, error) {
 }
 `)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -298,8 +300,10 @@ func TestPIPE049_RegisterVerifiedMoleculesNamesItsComposedAtoms(t *testing.T) {
 	execution.redactor = registrationTestRedactionPipeline(t)
 	scope.revision = "molecule-fixture-revision"
 
+	seedUnitVerificationProvenBy(t, execution, scope, "addOne", "ComposeAddOneTwice")
 	worktree := recallWorktree(t, moleculeRegistrationFixtureSource)
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -343,6 +347,7 @@ func TestPIPE048_RegistrationReusesTheSameAtomIdentityAcrossRuns(t *testing.T) {
 	scope.revision = "identity-fixture-revision"
 
 	worktree := recallWorktree(t, atomRegistrationFixtureSource)
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout")
 	first, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !first.Held {
 		t.Fatalf("first recall did not hold: %s", first.Detail)
@@ -405,6 +410,7 @@ func TestPIPE048_ChangedContractMintsADifferentAtomIdentity(t *testing.T) {
 	execution.redactor = registrationTestRedactionPipeline(t)
 	scope.revision = "identity-fixture-revision"
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout")
 	first, _ := execution.recallKnownAtoms(context.Background(),
 		scope, recallWorktree(t, atomRegistrationFixtureSource))
 	if !first.Held {
@@ -489,6 +495,7 @@ func ReleaseFundsHoldByIdentity(holdID string) bool {
 		t.Fatalf("changed-contract fixture is not eligible for registration: %+v (err %v)",
 			secondFunctions, err)
 	}
+	seedUnitVerificationProvenBy(t, execution, secondScope, "ReleaseFundsHoldByIdentity")
 	second, _ := execution.recallKnownAtoms(context.Background(), secondScope, secondWorktree)
 	if !second.Held {
 		t.Fatalf("second recall did not hold: %s", second.Detail)
@@ -551,6 +558,7 @@ func TestPIPE052_ReuseIsNotAdmittedWhenThisRunsVerificationFailed(t *testing.T) 
 		t.Fatalf("seed a failing atom-verification row: %v", err)
 	}
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -595,6 +603,7 @@ func TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists(t *testing.T
 	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
 	worktree := recallWorktree(t, semanticRecallSource("AuthorizeAndHoldFunds"))
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -638,6 +647,7 @@ func TestPIPE052_ReuseIsAdmittedWhenThisRunsVerificationExplicitlyHeld(t *testin
 		t.Fatalf("seed a satisfied atom-verification row: %v", err)
 	}
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)
@@ -710,6 +720,7 @@ func TestPIPE054_055_ClassifiesRegistryGapVersusRecallMiss(t *testing.T) {
 	seedScope := scope
 	seedScope.revision = "seed-fixture-revision"
 	seedWorktree := recallWorktree(t, semanticRecallSource("NeverBuiltAgain"))
+	seedUnitVerificationProvenBy(t, execution, seedScope, "NeverBuiltAgain")
 	seeded, _ := execution.recallKnownAtoms(context.Background(), seedScope, seedWorktree)
 	if !seeded.Held {
 		t.Fatalf("seeding recall did not hold: %s", seeded.Detail)
@@ -792,6 +803,7 @@ func TestPIPE052_APerAtomVerifiedMatchSurvivesAnUnrelatedFailure(t *testing.T) {
 		t.Fatalf("seed a failing atom-verification row with per-atom evidence: %v", err)
 	}
 
+	seedUnitVerificationProvenBy(t, execution, scope, "ReserveFundsForCheckout", "ReleaseFundsHoldByIdentity", "AvailableBalance")
 	outcome, _ := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !outcome.Held {
 		t.Fatalf("recall did not hold: %s", outcome.Detail)

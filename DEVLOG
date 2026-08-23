@@ -25,11 +25,54 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-005
+Date: 2026-08-23
+Status: Complete -- two P0s landed; planner loop advanced one phase
+Change-ID: CL-20260823-006
+Commit: pending
+Request-or-TODO: I-8c registry P0s (151bf-151bg) + planner focus.
+Goal: stop uncertified work entering persistent reuse; unwedge the
+  semantics frontier.
+Assumptions: planner-audit loop (full cascade, kill at coding start) is
+  the evaluation harness; ~12-18m per experiment.
+Decisions: (1) 151bg fail-closed: the rung-156 contamination was a nil
+  verified map disabling the gate plus ungated molecules; fixtures relied
+  on the same hole because recallFixture never created the task row and
+  stage writes FK-failed silently. (2) Backfill hoisted out of the write
+  gate: it repairs PRIOR runs' rows for the read side. (3) 151bp: run 4's
+  semantics death was the model guessing a host-held list byte-exactly;
+  definitional source lists are canonicalized at both apply sites and the
+  rejection states the expected list. (4) Planner loop state: run 3
+  (18m wall) cleared interface in ~14m under real review rigor then wall
+  expired mid-semantics; run 4 (30m wall) cleared interface in 2 turns
+  and died at the semantics repair loop 151bp now fixes. Launcher default
+  WALL raised 18m->30m on codex.
+Files-or-schemas: agent_stage_recall.go; agent_stage_registration.go;
+  adaptive_planning.go (both semantics apply sites);
+  internal/planning/graph.go (rejection detail);
+  pipe151bp_definitional_linkage.go(+test);
+  pipe151bg_registration_failclosed_test.go (seeder + gates); seeded
+  fixture call sites across 8 test files; TODOS I-8c updates.
+Validation: vet clean; all Registration/Recall/Registry/LAD002/PIPE048-056
+  and Interface/AdaptivePlanning/Semantics sets green. Pre-existing reds
+  proven at pristine HEAD in a fresh worktree: TestLAD054 snapshot
+  binding, TestPIPE055_BuildRunRegret FK, TestPIPE147v (environmental --
+  scans retained reports), TestPIPE001 hang (151be) -- ticketed 151bq.
+Failures-or-discarded-approaches: relaxing the typed matcher or the
+  relation validator directly -- both stay strict; leniency lives in
+  host-side canonicalization and fallback selection only.
+Known-limitations: 151bf (provisional-until-certified registry lifecycle)
+  still open -- fail-closed narrows the hole but a verified-but-uncertified
+  attempt can still register; planner run 5 must prove the semantics
+  phase now clears and show which phase is next.
+Next-safe-step: rebuild binary, planner run 5; on cascade promotion run a
+  full rung pass end to end.
+
 Dev-Log: DL-20260823-004
 Date: 2026-08-23
 Status: Complete -- audit batch landed; planner loop iterating
 Change-ID: CL-20260823-005
-Commit: pending
+Commit: 4d01052
 Request-or-TODO: rung-155 audit register (I-8b) + operator "focus on the
   planner, not the full rung run".
 Goal: tractable I-8b fixes landed; the interface frontier stops dying on
@@ -464,6 +507,8 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-157-planning-terminal-evidence: Root `.artifacts/ladder/20260823T130859Z-isolated-rung-157-3211798333` lost its process with task, run, and worker lease still durably `running`; no terminal transition was written. Five stage records satisfied, but stage 3 says the six-phase cascade was abandoned unpromoted after three identical semantic rejections. The repeatable defect is the `relation-acceptance-oracle` frontier: it names one acceptance subject and ten output sources, but the validator requires `source_ids` to equal that acceptance source's related outputs in order, with each `relation_id` naming an `output-binding`. The unchanged rejection exhausted the anti-stall bound, so the host fell back to the requirement planner and never produced a runnable command. Convergence assessment: recovery-required at adaptive semantic planning; cached evidence is useful, but the same invalid relation shape did not converge and the missing terminal write leaves stale running state.
+Pass-157-terminal-evidence: Root `.artifacts/ladder/20260823T124308Z-isolated-rung-157-681582904` durably paused after about 69 seconds without entering execution. The worker lease exited cleanly with code 0 after roughly 70 seconds but persisted no worker-report rows, no runnable command, and no produced program. Only stages 1 (`instructions`), 2 (`clarification`), and 38 (`acceptance-oracle`) satisfied; the other 62 declared stages were recorded `not-implemented`. The oracle itself confirms the repository lacked a runnable command before the run, so the acceptance example discriminates, but no implementation was attempted. Convergence assessment: recovery-required at the execution handoff, not SUCCESS; a nominally clean worker exit with zero execution evidence is a repeatable pipeline defect shape rather than successful completion.
 Pass-156-terminal-evidence: Root `.artifacts/ladder/20260823T073109Z-isolated-rung-156-1980870320` durably paused after 15 pipeline attempts. The produced module compiled, its tests passed, the built program matched the sole acceptance example exactly, hostile probes survived, repetition passed 3/3, and the Windows/arm64 matrix passed. Five advisory assurance gates remained red: stage 12 had six decoding boundaries and zero fuzz targets; stage 13 left one `handler` parse-error mutation survivor; stage 14 found four discarded returns and one swallowed error; stage 17 found two undocumented functions; stage 25 left one changed line uncovered. Stage 35 nevertheless satisfied under essential-only refinement. The exact terminal blocker is stage 36/37 ownership acceptance: this protected-profile workspace is not coordinator-owned, so only a person may accept it and nothing is delivered first. No final evidence report, repair epoch, or rung-progression row was written. Convergence assessment: functional implementation and required machine checks converged, but terminal SUCCESS and delivery did not; external human acceptance plus the optional assurance gaps remain.
 Pass-154-recovery-terminal-evidence: Root `.artifacts/ladder/20260823T044323Z-isolated-rung-154-250806925` durably paused after retained stopped-execution recovery and 32 pipeline attempts. Compilation, the produced suite, repetition, and the Windows/arm64 matrix all passed, but stage 29 `end-to-end-tests` reproduced 0/1 acceptance examples: line 1 was empty instead of `200 read`. Stage 5 independently found six functions without source contracts; stage 12 found four decoding boundaries with no fuzz targets; stage 16 found scalable core functions without the required multi-size benchmarks. Stage 35 satisfied only because those three assurance failures were advisory; human acceptance and delivery remained blocked by the failed end-to-end check. No repair epoch, final evidence report, or rung-progression row was written. Convergence assessment: recovery-required, not SUCCESS; internal tests converged but the executable path still does not produce the required observable output.
 Pass-154-terminal-evidence: Root `.artifacts/ladder/20260823T033627Z-isolated-rung-154-3289116319` durably terminated `failed` after 14 attempts. The first independent gate failure is stage 5 `contracts`: seven produced non-entrypoint functions (`EffectivePermissions`, two `New` functions, `Run`, `ServeHTTP`, `grantRole`, and `hasPermission`) lack source-declared semantic contracts. The concrete functional blocker is stage 28 `integration-tests`: `TestRun` expected line 5 to be exactly `204`, but `Run()` emitted `204 ` with a trailing space; stage 29 reproduced the same 0/1 acceptance-example mismatch and stage 33 failed the running Windows/arm64 target for the same test. Stage 35 evidence-bundle then failed with repetition, human-acceptance, and delivery unavailable, and stages 36-37 remained blocked. No repair epoch or rung-progression row was written. Convergence assessment: recovery-required and close at the behavior layer, but not SUCCESS; fourteen attempts left a repeatable one-character output defect plus the contract-assurance gap, so another unchanged retry is not evidence of convergence.

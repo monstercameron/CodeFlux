@@ -906,6 +906,14 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 						surfaceDetail = " " + describeStateFlowSurfaceMismatch(
 							subject, item.SourceIDs, semanticSources)
 					}
+					// PIPE-151bp: a definitional list the model must equal
+					// exactly is stated, not withheld — rung 157's run 4
+					// paid three provider turns guessing it.
+					if subjectOK && (item.Kind == "acceptance-oracle" || item.Kind == "coupled-record") {
+						surfaceDetail += fmt.Sprintf(
+							" The subject's related source ids — which source_ids must equal exactly, in order — are: %s.",
+							strings.Join(subject.RelatedIDs, ", "))
+					}
 					return fmt.Errorf(
 						"semantics relation %q does not satisfy the rule for kind %q. "+
 							"It declares subject_source_id with role %q, %s, and "+

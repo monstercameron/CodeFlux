@@ -75,6 +75,7 @@ func TestLAD002_RungThreeDocumentedHelperReachesTheRegistry(t *testing.T) {
 	execution.redactor = registrationTestRedactionPipeline(t)
 	scope.revision = "lad-002-rung-three"
 
+	seedUnitVerificationProvenBy(t, execution, scope, "sequence", "max")
 	outcome, registration := execution.recallKnownAtoms(
 		context.Background(), scope, recallWorktree(t, lad002DocumentedHelperSource))
 	if !outcome.Held {
