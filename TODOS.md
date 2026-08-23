@@ -387,6 +387,17 @@ the operator's own; tickets keep that order.
 - [ ] `PIPE-151e P0` Planning promotion must be transactional at the delta:
   one invalid node (`if-inventory-r4`) must reject that delta, not abandon
   the reviewed graph. Subsumes and does not duplicate `PIPE-149x`.
+  FIRST SLICE LANDED (operator, 2026-08-23, emphatic: "the cleared stages
+  still stand, keep them and continue at the failed stage"): cross-run
+  frontier import. storage.ImportPlanningFrontier copies a prior retained
+  root's reviewed frontier — chain-complete revisions, accepted turns,
+  cleared reviews, seals, identity-rewritten, origin-recorded — into a
+  new run's graph BEFORE creation; the existing conflict→resume path then
+  dispatches NextRequiredWork. Gated on byte-identical requirement SHA.
+  Proven live: run full-5 imported run 7's five-phase frontier (7
+  revisions, 5 turns, 5 reviews through revision 7) and resumed at
+  verification with a 118KB loaded prompt instead of replanning from
+  zero. Launcher wiring + in-run delta transactionality remain open.
 - [ ] `PIPE-151f P0` Confirmed hostile-review findings survive fallback:
   Sol's two high-severity authority findings (including HTTP-body
   requirements invented from CLI output) died with the cascade. Convert

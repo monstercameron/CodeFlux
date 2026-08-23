@@ -499,6 +499,31 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 		return "", err
 	}
 	graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
+	// PIPE-151e (operator directive 2026-08-23): cleared stages STAND. When
+	// a prior retained root planned this exact requirement, its reviewed
+	// frontier is imported before this run creates its own graph — the
+	// create below then conflicts and the resume path dispatches the first
+	// phase the imported frontier still requires, instead of replanning
+	// five cleared phases from zero. The import is refused unless the
+	// requirement is byte-identical, and a refused or failed import means
+	// planning simply starts fresh, exactly as before.
+	if priorRoot := strings.TrimSpace(os.Getenv("CODEFLUX_PLANNING_FRONTIER_IMPORT")); priorRoot != "" &&
+		!execution.repositories.PlanningGraphExists(ctx, graphID) {
+		imported, importErr := execution.repositories.ImportPlanningFrontier(ctx, storage.ImportPlanningFrontier{
+			GraphID: graphID, TaskID: scope.taskID, RunID: runID,
+			RepositoryRevision: scope.revision, RequirementRevision: requirementRevision,
+			PriorDatabasePath: priorRoot,
+		})
+		if importErr == nil {
+			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+				"Adaptive planning resumes an imported frontier: %d cleared revision(s) through revision %d stand from the prior root, and planning continues at the first phase still requiring work.",
+				imported.Revisions, imported.Revision))
+			tracef("planning", "frontier import: %d revisions, %d turns, %d reviews through revision %d",
+				imported.Revisions, imported.Turns, imported.Reviews, imported.Revision)
+		} else {
+			tracef("planning", "frontier import declined: %v", importErr)
+		}
+	}
 	createErr := execution.repositories.CreatePlanningGraph(ctx, storage.CreatePlanningGraph{TaskID: scope.taskID, RunID: runID, GraphID: graphID, RepositoryRevision: scope.revision, RequirementRevision: requirementRevision})
 	if errors.Is(createErr, storage.ErrConflict) {
 		if report, resumeErr, handled := execution.resumeCanonicalPlanningRepair(ctx, scope, runID, graphID, requirementRevision, prework); handled {

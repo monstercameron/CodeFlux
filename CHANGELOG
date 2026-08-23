@@ -50,8 +50,33 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260823-008
+Change-ID: CL-20260823-009
 Commit: pending
+Date: 2026-08-23
+Type: FEATURE -- cross-run planning-frontier import: cleared stages stand
+  (PIPE-151e first slice)
+Request-or-TODO: Operator, emphatic: "stop throwing away good progress;
+  restart at the failed stage".
+Outcome: storage.ImportPlanningFrontier copies a prior retained root's
+  reviewed frontier (full revision chain, accepted turns, cleared reviews
+  and seals, identity-rewritten, origin-recorded as trusted-screening)
+  into a new run's graph before creation; the coordinator's existing
+  conflict->resume path then continues at the first phase still requiring
+  work. Refused unless the requirement is byte-identical; a declined
+  import falls back to fresh planning. Env CODEFLUX_PLANNING_FRONTIER_
+  IMPORT selects the prior root. Live proof: run full-5 resumed run 7's
+  five cleared phases at verification instead of replanning from zero --
+  runs full-1 and full-2 had each burned a full cascade replanning and
+  both degraded to parser monoliths that missed minPackages.
+Affected-behavior: planning graph creation path; run report provenance.
+Compatibility-or-migration: none; unset env is a no-op.
+Verification: vet clean; live import on the real rung-157 roots (three
+  iteration bugs fixed live: node repository revisions, origin mutation
+  kind, duplicate-entry guard). Storage unit test debt noted in DEVLOG.
+Dev-Log: DL-20260823-008
+
+Change-ID: CL-20260823-008
+Commit: ac3f92f
 Date: 2026-08-23
 Type: FIX -- raw-oracle acceptance grounds in its surface's stdout
   outputs (PIPE-151bs)

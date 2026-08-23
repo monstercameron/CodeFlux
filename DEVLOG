@@ -25,11 +25,47 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-008
+Date: 2026-08-23
+Status: Complete -- cleared planning stages survive run death
+Change-ID: CL-20260823-009
+Commit: pending
+Request-or-TODO: operator directive after runs full-1/full-2 replanned
+  from zero while run 7's five cleared phases sat unusable in their root.
+Goal: a new pass continues at the first uncleared phase.
+Assumptions: cleared phases stand only for a byte-identical requirement;
+  the ladder's repo is empty in every root so repository-revision rewrite
+  is honest.
+Decisions: import into the NEW graph id BEFORE CreatePlanningGraph so the
+  existing ErrConflict->LoadReviewedPlanningResume->dispatch(NextPhase)
+  path does all continuation work; copy the full revision chain (node-id
+  counters stay consistent), accepted turns only, cleared reviews plus
+  seals; reviewed high-water mark = max frontier revision whose accepting
+  turn carries a cleared review; origin recorded as trusted-screening
+  (declared kind whose shape matches: no model turn in this graph,
+  provenance in evidence).
+Files-or-schemas: internal/storage/planning_frontier_import.go;
+  adaptive_planning.go (hook + exists-guard); TODOS 151e note.
+Validation: three live iterations against the real run-7 root: (1) node
+  RepositoryRevision rewrite missing -> intent-1 invalid; (2) origin
+  mutation_kind CHECK; (3) duplicate-entry narration -> exists-guard.
+  Run full-5 then imported 7 revisions/5 turns/5 reviews and resumed at
+  verification (118KB loaded first prompt vs 16KB fresh).
+Failures-or-discarded-approaches: importing only the tip revision (chain
+  invariants and node-id counters demand the full chain).
+Known-limitations: no storage unit test yet (live-proven; test debt);
+  launcher does not yet auto-select the newest prior root -- env is
+  manual; in-run delta transactionality (151e proper) still open;
+  hostile-review finding rows are not copied (resume predicate tolerates
+  their absence).
+Next-safe-step: watch run full-5 to convergence; add the storage test and
+  launcher auto-wiring; then 151m/151s contract consumption.
+
 Dev-Log: DL-20260823-007
 Date: 2026-08-23
 Status: Complete -- the reviewer/validator wedge closed at its root
 Change-ID: CL-20260823-008
-Commit: pending
+Commit: ac3f92f
 Request-or-TODO: planner loop iteration (runs 4/6 died the same way).
 Goal: semantics phase can satisfy reviewer and validator simultaneously.
 Assumptions: the raw stdout oracle's meaning is that the surface's
@@ -572,6 +608,8 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-157-functional-terminal-evidence: Root `.artifacts/ladder/20260823T144210Z-isolated-rung-157-3763799907` durably paused with a clean worker exit. Adaptive interface planning first repeated `json: unknown field "name"` three times and abandoned the cascade, but the requirement-planner fallback still produced a module that compiled, passed its suite, matched the acceptance example exactly, survived hostile probes, repeated 3/3, and passed Windows/arm64. Stage 5 reported seven missing source contracts and stage 12 five decoding boundaries without fuzz targets; both were advisory under essential-only refinement, and stage 35 satisfied. The exact terminal blocker is stage 36/37 ownership acceptance: the protected workspace is not coordinator-owned, so only a person may accept and delivery cannot precede that decision. Convergence assessment: functional implementation and required machine checks converged; terminal SUCCESS did not, because external acceptance remains and no delivery or rung progression was recorded.
+Pass-157-noop-repair-terminal-evidence: Root `.artifacts/ladder/20260823T140215Z-isolated-rung-157-3680204237` lost its process with task, run, and worker lease still durably `running`. Stage 3 records the exact blocker: adaptive planning stopped because its repair patch scope produced no observable artifact change. The six-phase cascade was abandoned unpromoted, the host fell back to the requirement planner, and no runnable command or implementation followed; only the same five entry/oracle stages satisfied. Convergence assessment: recovery-required at planning repair application; a nominal repair that changes no artifact cannot converge, and process loss again left stale durable running state rather than a terminal transition.
 Pass-157-interface-terminal-evidence: Root `.artifacts/ladder/20260823T133741Z-isolated-rung-157-3839552307` lost its process while task, run, and worker lease remained durably `running`; no terminal transition or rung progression was written. Five entry records satisfied, but stage 3 says adaptive interface planning was rejected identically three times because repair target `unresolved-grace-transport` does not exist. The anti-stall valve abandoned the six-phase cascade unpromoted and fell back to the requirement planner, leaving no runnable command and no implementation. Convergence assessment: recovery-required at interface repair-target identity resolution; the model repeatedly referenced a nonexistent target, and the host preserved stale running state after the process disappeared.
 Pass-157-planning-terminal-evidence: Root `.artifacts/ladder/20260823T130859Z-isolated-rung-157-3211798333` lost its process with task, run, and worker lease still durably `running`; no terminal transition was written. Five stage records satisfied, but stage 3 says the six-phase cascade was abandoned unpromoted after three identical semantic rejections. The repeatable defect is the `relation-acceptance-oracle` frontier: it names one acceptance subject and ten output sources, but the validator requires `source_ids` to equal that acceptance source's related outputs in order, with each `relation_id` naming an `output-binding`. The unchanged rejection exhausted the anti-stall bound, so the host fell back to the requirement planner and never produced a runnable command. Convergence assessment: recovery-required at adaptive semantic planning; cached evidence is useful, but the same invalid relation shape did not converge and the missing terminal write leaves stale running state.
 Pass-157-terminal-evidence: Root `.artifacts/ladder/20260823T124308Z-isolated-rung-157-681582904` durably paused after about 69 seconds without entering execution. The worker lease exited cleanly with code 0 after roughly 70 seconds but persisted no worker-report rows, no runnable command, and no produced program. Only stages 1 (`instructions`), 2 (`clarification`), and 38 (`acceptance-oracle`) satisfied; the other 62 declared stages were recorded `not-implemented`. The oracle itself confirms the repository lacked a runnable command before the run, so the acceptance example discriminates, but no implementation was attempted. Convergence assessment: recovery-required at the execution handoff, not SUCCESS; a nominally clean worker exit with zero execution evidence is a repeatable pipeline defect shape rather than successful completion.
