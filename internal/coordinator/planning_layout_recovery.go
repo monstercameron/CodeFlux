@@ -68,7 +68,12 @@ func executionLayoutFromGraph(graph planning.Graph) []string {
 			continue
 		}
 		path := strings.TrimSpace(node.Execution.Path)
-		if path == "" {
+		// PIPE-151bw: the model may plan go.mod/go.sum or documentation
+		// units; the coordinator owns workspace scaffolding, and
+		// materializePlannedLayout refuses non-Go paths — run 9 CRASHED on
+		// a recovered layout carrying "go.mod" ("returned without recording
+		// an ending"). Only canonical Go source survives recovery.
+		if path == "" || !strings.HasSuffix(path, ".go") {
 			continue
 		}
 		units = append(units, unit{order: node.Execution.Order, path: path})

@@ -2991,6 +2991,12 @@ func executionStepsFromCompiledPlan(plan planning.CompiledPlan) []agentloop.Plan
 		bindingInstruction += renderUnitContractInstruction(plan.Implementation.UnitContracts)
 	}
 	for index, unit := range plan.Units {
+		// PIPE-151bw: the coordinator owns workspace scaffolding; a planned
+		// go.mod/doc unit would fail materializePlannedLayout the same way
+		// the recovered-layout path crashed run 9.
+		if !strings.HasSuffix(unit.Path, ".go") {
+			continue
+		}
 		summary := fmt.Sprintf("Implement %s under reviewed adaptive plan %s revision %d", unit.Path, plan.GraphID, plan.GraphRevision)
 		if unit.Role == planning.FileProductionSource {
 			summary += bindingInstruction

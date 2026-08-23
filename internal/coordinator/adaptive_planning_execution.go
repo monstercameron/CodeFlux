@@ -476,9 +476,19 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 						"obligation_ids empty here", unit.ID, unit.ObligationIDs)
 			}
 			if len(unit.RequiredTests) == 0 {
+				// PIPE-151bv: the required tests are host-derivable from the
+				// frontier's acceptance vectors — the deterministic execution
+				// path computes them with executionRequiredTests. Run 9 of
+				// the rung-157 loop was rejected identically three times for
+				// omitting them and the breaker abandoned the cascade over a
+				// list the host held. Definitional content is filled, not
+				// demanded.
+				unit.RequiredTests = executionRequiredTests(frontier)
+			}
+			if len(unit.RequiredTests) == 0 {
 				return planning.Graph{}, fmt.Errorf(
-					"test unit %q lists no required_tests; a test unit exists to own tests, so name "+
-						"the test(s) it must contain, or give this unit a production role instead",
+					"test unit %q lists no required_tests and none are derivable from the frontier; "+
+						"name the test(s) it must contain, or give this unit a production role instead",
 					unit.ID)
 			}
 		} else {
