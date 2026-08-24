@@ -47,8 +47,10 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -183,4 +185,57 @@ func describeRefutedUnreachableClaims(refuted []refutedUnreachableClaim) string 
 			"is already covered, so the claim was never true. Do not delete or "+
 			"weaken the test that reaches it.",
 		len(refuted), noun, strings.Join(rendered, "; "))
+}
+
+// deleteUnreachableMarkers removes the //codeflux:unreachable marker line at
+// each "file:line" location, reporting true only when EVERY named marker was
+// found, verified to be a marker line, deleted, and the rewritten file still
+// parses. Any miss leaves the remaining files untouched and reports false so
+// the caller falls back to asking the model. The repair is host-performed
+// because it is uniquely determined: the stage's own instruction is "delete
+// the marker; do not delete or weaken the test", and nothing about which
+// line to delete involves judgment.
+func deleteUnreachableMarkers(worktree string, locations []string) bool {
+	planned := make(map[string][]int)
+	for _, location := range locations {
+		colon := strings.LastIndex(location, ":")
+		if colon <= 0 {
+			return false
+		}
+		line, err := strconv.Atoi(location[colon+1:])
+		if err != nil || line <= 0 {
+			return false
+		}
+		planned[location[:colon]] = append(planned[location[:colon]], line)
+	}
+	for file, lines := range planned {
+		path := filepath.Join(worktree, filepath.FromSlash(file))
+		original, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		content := strings.Split(string(original), "\n")
+		sort.Sort(sort.Reverse(sort.IntSlice(lines)))
+		for _, line := range lines {
+			index := line - 1
+			if index < 0 || index >= len(content) ||
+				!strings.Contains(content[index], unreachableDirective) {
+				return false
+			}
+			content = append(content[:index], content[index+1:]...)
+		}
+		rewritten := strings.Join(content, "\n")
+		if _, parseErr := parser.ParseFile(
+			token.NewFileSet(), path, rewritten, parser.ParseComments,
+		); parseErr != nil {
+			return false
+		}
+		if err := os.WriteFile(path, []byte(rewritten), 0o644); err != nil {
+			return false
+		}
+		tracef("coverage", "deleted %d disproved %s marker(s) from %s — the "+
+			"claims were false and the repair is uniquely determined",
+			len(lines), unreachableDirective, file)
+	}
+	return true
 }

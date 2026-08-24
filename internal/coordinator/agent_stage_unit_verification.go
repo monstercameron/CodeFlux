@@ -422,11 +422,15 @@ func evaluateCoverageProfileContent(
 	sort.Strings(changedFiles)
 	if refuted := refutedUnreachableClaims(worktree, changedFiles, blocks); len(refuted) > 0 {
 		rendered := make([]string, 0, len(refuted))
+		locations := make([]string, 0, len(refuted))
 		for _, claim := range refuted {
 			rendered = append(rendered, claim.Detail())
+			locations = append(locations,
+				fmt.Sprintf("%s:%d", claim.File, claim.Line))
 		}
 		return broke(describeRefutedUnreachableClaims(refuted), map[string]any{
 			"refuted_unreachable_claims": rendered,
+			"refuted_claim_locations":    locations,
 			"attribution_established":    true,
 		})
 	}

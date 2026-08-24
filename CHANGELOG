@@ -50,8 +50,31 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-020
+Change-ID: CL-20260824-021
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- host deletes disproved unreachable markers; fuzz-target
+  novelty joins the expansion lifecycle
+Request-or-TODO: Operator goal loop: rung 5 could not land a two-line
+  marker deletion through the weather; rung 7's parser repairs were
+  vetoed for the fuzz debt their own new decoding boundary created.
+Outcome: A disproved //codeflux:unreachable claim's repair is uniquely
+  determined (the stage's own text: delete the marker, keep the test), so
+  the host deletes the verified marker lines and re-asks the coverage
+  question against the repaired tree; any deletion failure falls back to
+  the model ask. Stage evidence now carries structured claim locations.
+  And atom-fuzz-target joins the expansion-lifecycle exemption: new
+  parsing code creates a decoding boundary whose fuzz ask is revealed
+  work, not regression.
+Affected-behavior: Disproved claims stop consuming model rounds; repairs
+  that add parsers are capturable.
+Compatibility-or-migration: None.
+Verification: Marker-deletion test (verified-line delete, non-marker
+  refusal) and frontier suites green; rungs 5 and 7 resumed on the fix.
+Dev-Log: DL-20260824-018
+
+Change-ID: CL-20260824-020
+Commit: bca4bd2
 Date: 2026-08-24
 Type: FIX -- disproved unreachable claims reach the sendback
 Request-or-TODO: Operator goal loop: rung 5 failed both coverage stages

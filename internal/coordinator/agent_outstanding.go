@@ -331,6 +331,11 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 	// both.
 	expansionLifecycle := map[string]bool{
 		"completeness": true, "contracts": true, "atom-case-synthesis": true,
+		// A repair that adds parsing code creates a decoding boundary, and
+		// the fuzz-target ask surfacing for it is the same lifecycle: rung 7
+		// (2026-08-24) had its tabular-parser repairs vetoed twice for
+		// "new obligation category atom-fuzz-target".
+		"atom-fuzz-target": true,
 	}
 	disallowedNew := 0
 	for _, category := range candidate.blockingCategoryNames {
@@ -1760,8 +1765,19 @@ func uncoveredChangedLines(
 		// test"). Swallowing it here left rung 5 (2026-08-24) failing the
 		// two coverage stages across four resumes with NO sendback ever
 		// naming the claims — a permanent red nothing was instructing.
-		if raw, present := outcome.Evidence["refuted_unreachable_claims"]; present {
-			if claims, ok := raw.([]string); ok && len(claims) > 0 {
+		if raw, present := outcome.Evidence["refuted_claim_locations"]; present {
+			if locations, ok := raw.([]string); ok && len(locations) > 0 {
+				// The repair is uniquely determined — the stage's own text
+				// says "delete the marker; do not delete the test" — so the
+				// host performs it, exactly as it places doc comments. Rung
+				// 5 (2026-08-24) received the delete instruction eighteen
+				// times across a weather-starved cycle without landing a
+				// two-line deletion. If every marker deletes, the coverage
+				// question is re-asked against the repaired tree; any
+				// deletion failure falls back to the model ask.
+				if deleteUnreachableMarkers(worktree, locations) {
+					return uncoveredChangedLines(ctx, worktree, attribution)
+				}
 				return nil, outcome.Detail, false
 			}
 		}

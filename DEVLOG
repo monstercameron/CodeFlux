@@ -18563,7 +18563,7 @@ Next-safe-step: Both rungs pick the derivation up at their next binary swap
 Dev-Log: DL-20260824-017
 Date: 2026-08-24
 Status: Complete -- a failing stage with a repair instruction nobody delivered: the fourth silent-red shape of the session
-Change-ID: pending
+Change-ID: CL-20260824-020
 Request-or-TODO: Operator goal loop
 Goal: Every failing stage's repair path reaches the model
 Assumptions: The stage side was already right (describeRefutedUnreachableClaims names the marker as the thing to delete and forbids deleting the test); only the outstanding-work plumbing dropped it
@@ -18573,3 +18573,16 @@ Validation: suites green; rung 5 resume 11 launched with an unreach-mention coun
 Failures-or-discarded-approaches: None
 Known-limitations: The category joins the frontier comparison as ordinary novelty; it can only appear when a claim is disproved, which is itself model-authored regression, so vetoing on it is correct
 Next-safe-step: Rung 5's claims repair lands; rungs 6 and 7 converge in parallel
+Dev-Log: DL-20260824-018
+Date: 2026-08-24
+Status: Complete -- two convergence blockers closed in one pass: a uniquely-determined repair the model could not land, and the third expansion-lifecycle category
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: Rung 5's claims and rung 7's parser repairs stop burning cycles
+Assumptions: Eighteen delivered delete-the-marker instructions without a deletion is the model failing a mechanical task, and mechanical tasks are host work (the session's standing division)
+Decisions: (1) evaluateCoverageProfileContent's refuted evidence gains structured file:line locations; uncoveredChangedLines calls deleteUnreachableMarkers, which verifies each named line IS a marker line, deletes bottom-up per file, refuses any miss wholesale, and re-parses before writing; success re-asks the coverage question against the repaired tree, failure falls back to the ask. (2) atom-fuzz-target added to expansionLifecycle -- a tabular parser IS a decoding boundary, and rung 7 was vetoed twice for creating one while fixing the asked category
+Files-or-schemas: internal/coordinator/{agent_stage_unit_verification,agent_outstanding,unreachable_contradiction,agent_compatibility_derive_test}.go
+Validation: deletion tests green; frontier suites green; rung 5 resume 12 and rung 7 resume 1 running the fix with marker-deletion/veto counters on their monitors
+Failures-or-discarded-approaches: The first helper draft went through a bash heredoc and lost its newline escapes -- the session's standing write-Go-through-the-editor rule exists for exactly this
+Known-limitations: Deletion only fires when EVERY claimed location verifies as a marker line; a drifted line number refuses the lot and the model ask remains
+Next-safe-step: Watch rung 5's marker-deletion counter and rung 7's veto counter
