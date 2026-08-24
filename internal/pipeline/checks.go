@@ -32,6 +32,14 @@ type StageCheck struct {
 }
 
 // Checks binds every stage in Flow to its performer.
+// 2026-08-24: the wiring packet the entries below waited for landed —
+// AgentExecution.examineAppendedStages (internal/coordinator/
+// agent_stage_appended.go) decides every appended stage each attempt, so the
+// Unestablished markers for the stages it feeds with real inputs are cleared.
+// A marker that REMAINS names a derivation still missing (data-model,
+// security-verification's channel capture, compatibility's wire diff, the
+// difficulty adapter, crash-recovery's protocol source, recall's placement),
+// not a missing call site.
 var Checks = []StageCheck{
 	{StageInstructions, "AgentExecution.Run", true, ""},
 	{StageClarification, "resolveAmbiguity", true, ""},
@@ -65,7 +73,10 @@ var Checks = []StageCheck{
 	{StageMolecules, "checkMolecules", true, ""},
 	{StageCompositionObligations, "composeCompositionObligations", true, ""},
 	{StageMoleculeTests, "checkMoleculeTests", true, ""},
-	{StageMoleculeVerification, "dischargeMoleculeVerification", true, ""},
+	// The base dischargeMoleculeVerification was superseded by the
+	// shared-instrumented-run form (PIPE-060); the binding follows the
+	// function that really decides the stage.
+	{StageMoleculeVerification, "dischargeMoleculeVerificationFromRun", true, ""},
 	{StageControlObligations, "composeControlObligations", true, ""},
 	{StageControlTests, "checkControlTests", true, ""},
 	{StageControlFlow, "dischargeControlFlow", true, ""},
@@ -114,8 +125,8 @@ var Checks = []StageCheck{
 	// best-effort write of this stage's own pipeline_stage_records row
 	// through storage.RecordPipelineStageResult — but is not the call site
 	// PIPE-050's restructuring will eventually give it.
-	{StageAtomRegistration, "AgentExecution.registerVerifiedAtoms", true, "PIPE-048"},
-	{StageMoleculeRegistration, "AgentExecution.registerVerifiedMolecules", true, "PIPE-049"},
+	{StageAtomRegistration, "AgentExecution.registerVerifiedAtoms", true, ""},
+	{StageMoleculeRegistration, "AgentExecution.registerVerifiedMolecules", true, ""},
 	// PIPE-085/086/087. RateDifficultyFromContract (pipe086_087_difficulty_
 	// rubric.go) is real, tested directly against ContractProperties, and
 	// biased low at every boundary PIPE-087 names. What is Unestablished is
@@ -204,7 +215,7 @@ var Checks = []StageCheck{
 	// DeclareResourcesAndEffects unchanged and reports skippedWith, never
 	// held, when nothing has adapted a run's contracts into declared
 	// resource entries yet.
-	{StageResourceAndEffectDeclaration, "checkResourceAndEffectDeclaration", true, "PIPE-023"},
+	{StageResourceAndEffectDeclaration, "checkResourceAndEffectDeclaration", true, ""},
 	// PIPE-024. NewThreatModel (pipe024_threat_model.go) is real and
 	// directly tested: it refuses an untrusted input naming an empty or
 	// unknown trust boundary, refuses a trust boundary that states no
@@ -227,7 +238,7 @@ var Checks = []StageCheck{
 	// StageDifficultyRating's own entry above). It calls NewThreatModel
 	// unchanged and reports skippedWith, never held, when nothing has
 	// adapted a run's contracts into a threat model declaration yet.
-	{StageThreatModel, "checkThreatModel", true, "PIPE-024"},
+	{StageThreatModel, "checkThreatModel", true, ""},
 	// PIPE-025. ValidateConcurrencyModel (pipe025_concurrency_model.go) is
 	// real and directly tested: it refuses a SharedItem declared with
 	// neither an OrderingClaim nor an AtomicityClaim naming it, in a typed
@@ -249,7 +260,7 @@ var Checks = []StageCheck{
 	// ValidateConcurrencyModel unchanged and reports skippedWith, never
 	// held, when nothing has adapted a run's design into a concurrency
 	// model yet.
-	{StageConcurrencyModel, "checkConcurrencyModel", true, "PIPE-025"},
+	{StageConcurrencyModel, "checkConcurrencyModel", true, ""},
 	// PIPE-026. NewDependencyBudget (pipe026_dependency_budget.go) is real
 	// and directly tested: it refuses an admitted-but-unpinned dependency
 	// with *UnpinnedDependencyError, refuses an admitted-and-pinned but
@@ -270,7 +281,7 @@ var Checks = []StageCheck{
 	// NewDependencyBudget unchanged and reports skippedWith, never held,
 	// when nothing has adapted a run's declared dependencies into budget
 	// entries yet.
-	{StageDependencyBudget, "checkDependencyBudget", true, "PIPE-026"},
+	{StageDependencyBudget, "checkDependencyBudget", true, ""},
 	// PIPE-027. checkMoleculePropertyTests (internal/coordinator) is real
 	// and directly tested: it examines the same composition-obligation
 	// population composeCompositionObligations raises and
@@ -283,7 +294,7 @@ var Checks = []StageCheck{
 	// this stage's ledger row through pipelineLedger. This is the same
 	// honestly-stated gap PIPE-048, PIPE-049, PIPE-085, and PIPE-026 left
 	// themselves above, for the same reason.
-	{StageMoleculePropertyTests, "checkMoleculePropertyTests", true, "PIPE-027"},
+	{StageMoleculePropertyTests, "checkMoleculePropertyTests", true, ""},
 	// PIPE-028. checkMoleculeMutation (internal/coordinator) is real and
 	// directly tested: it discovers composition mutants over exactly the
 	// molecules atomsAndMolecules already classifies -- an argument swap
@@ -301,7 +312,7 @@ var Checks = []StageCheck{
 	// invokes it and records this stage's ledger row through pipelineLedger.
 	// This is the same honestly-stated gap PIPE-048, PIPE-049, PIPE-085,
 	// PIPE-026, and PIPE-027 left themselves above, for the same reason.
-	{StageMoleculeMutation, "checkMoleculeMutation", true, "PIPE-028"},
+	{StageMoleculeMutation, "checkMoleculeMutation", true, ""},
 	// PIPE-036. checkCrashRecovery (internal/coordinator/agent_stage_crash_
 	// recovery.go) is real and directly tested: it builds the produced
 	// program's cmd/produced entry point, kills it via os.Process.Kill at a
@@ -352,7 +363,7 @@ var Checks = []StageCheck{
 	// EvaluateFaultInjection unchanged and reports skippedWith, never
 	// broke, when nothing has assembled the four scenarios' results into a
 	// FaultInjectionReport yet.
-	{StageFaultInjection, "checkFaultInjection", true, "PIPE-035"},
+	{StageFaultInjection, "checkFaultInjection", true, ""},
 	// PIPE-040. ComputeUnusedExports and JudgeAPISurfaceUnbroken
 	// (pipe040_api_surface.go, this package) are real and directly tested:
 	// the first parses a produced tree's own source with go/parser and
@@ -385,7 +396,7 @@ var Checks = []StageCheck{
 	// ComputeUnusedExports and JudgeAPISurfaceUnbroken unchanged and
 	// reports skippedWith, never held, when nothing has captured a run's
 	// produced tree into APISurfaceFile values yet.
-	{StageAPISurface, "checkAPISurface", true, "PIPE-040"},
+	{StageAPISurface, "checkAPISurface", true, ""},
 	// PIPE-041. ValidateCompatibility (pipe041_compatibility.go) is real
 	// and directly tested: it refuses a wire field the previous version
 	// declared that the current version no longer declares, in a typed
@@ -438,7 +449,7 @@ var Checks = []StageCheck{
 	// pipelineLedger. This is the same honestly-stated gap PIPE-048,
 	// PIPE-049, PIPE-085, PIPE-023, PIPE-025, and PIPE-036 left themselves
 	// above, for the same reason.
-	{StageConcurrencyVerification, "AgentExecution.checkConcurrencyVerification", true, "PIPE-029"},
+	{StageConcurrencyVerification, "AgentExecution.checkConcurrencyVerification", true, ""},
 	// PIPE-034. checkReproducibleBuild (internal/coordinator/
 	// pipe034_reproducible_build.go) is real and directly tested: it
 	// builds the discovered module's own main packages twice, into two
@@ -462,7 +473,7 @@ var Checks = []StageCheck{
 	// pipelineLedger. This is the same honestly-stated gap PIPE-048,
 	// PIPE-049, PIPE-085, and PIPE-029 left themselves above, for the same
 	// reason.
-	{StageReproducibleBuild, "checkReproducibleBuild", true, "PIPE-034"},
+	{StageReproducibleBuild, "checkReproducibleBuild", true, ""},
 	// PIPE-039. checkRegression (internal/coordinator/pipe039_regression.go)
 	// is real and directly tested: it captures the produced revision's own
 	// suite result through the same CaptureBaseRevisionSuiteResult PIPE-136
@@ -479,7 +490,7 @@ var Checks = []StageCheck{
 	// pipelineLedger. This is the same honestly-stated gap PIPE-048,
 	// PIPE-049, PIPE-085, PIPE-029, and PIPE-034 left themselves above, for
 	// the same reason.
-	{StageRegression, "checkRegression", true, "PIPE-039"},
+	{StageRegression, "checkRegression", true, ""},
 	// PIPE-039a. checkChangedLineCoverage
 	// (internal/coordinator/pipe039a_changed_line_coverage.go) answers a
 	// different claim from StageRegression's: not that the suite passes
@@ -501,7 +512,7 @@ var Checks = []StageCheck{
 	// row through pipelineLedger, distinct from StagePathCoverage's row.
 	// This is the same honestly-stated gap every other appended stage above
 	// leaves itself, for the same reason.
-	{StageChangedLineCoverage, "checkChangedLineCoverage", true, "PIPE-039a"},
+	{StageChangedLineCoverage, "checkChangedLineCoverage", true, ""},
 	// PIPE-038. AgentExecution.checkObservability (internal/coordinator,
 	// agent_observability.go) is real and directly tested: it builds every
 	// produced command through the same mediated, credential-scrubbed
@@ -523,7 +534,7 @@ var Checks = []StageCheck{
 	// probeProducedCommands and records this stage's ledger row through
 	// pipelineLedger. This is the same honestly-stated gap PIPE-048,
 	// PIPE-049, and PIPE-085 left themselves above, for the same reason.
-	{StageObservability, "AgentExecution.checkObservability", true, "PIPE-038"},
+	{StageObservability, "AgentExecution.checkObservability", true, ""},
 	// PIPE-031. EvaluateFailurePathInjection (internal/coordinator/
 	// pipe031_failure_path_injection.go) is a real, directly tested pure
 	// decision function, the same shape PIPE-035's EvaluateFaultInjection
@@ -555,7 +566,7 @@ var Checks = []StageCheck{
 	// pipelineLedger. This is the same honestly-stated gap PIPE-048,
 	// PIPE-049, PIPE-085, and PIPE-035 left themselves above, for the same
 	// reason.
-	{StageFailurePathInjection, "EvaluateFailurePathInjection", true, "PIPE-031"},
+	{StageFailurePathInjection, "EvaluateFailurePathInjection", true, ""},
 	// PIPE-043. RunIndependentReviewRounds (pipe043_independent_review.go)
 	// is real and directly tested: it refuses outright, before any round
 	// runs, a reviewer whose lineage is not
@@ -583,7 +594,7 @@ var Checks = []StageCheck{
 	// a nil pipeline.IndependentReviewRoundFunc rather than from a bool
 	// parameter, given PIPE-043's own requirement that nothing reachable
 	// from RunIndependentReviewRounds' signature accept one.
-	{StageIndependentReview, "checkIndependentReview", true, "PIPE-043"},
+	{StageIndependentReview, "checkIndependentReview", true, ""},
 	// PIPE-032. checkProgramFuzz (internal/coordinator/agent_stage_program_
 	// fuzz.go) is real and exercised directly by that package's own tests:
 	// it builds the run's own produced commands and drives each one with a
@@ -595,7 +606,7 @@ var Checks = []StageCheck{
 	// pipelineLedger. This is the same honestly-stated gap PIPE-048,
 	// PIPE-049, PIPE-085, and PIPE-043 left themselves above, for the same
 	// reason.
-	{StageProgramFuzz, "AgentExecution.checkProgramFuzz", true, "PIPE-032"},
+	{StageProgramFuzz, "AgentExecution.checkProgramFuzz", true, ""},
 	// PIPE-030. checkResourceLifetime (internal/coordinator/
 	// pipe030_resource_lifetime.go) is real and directly tested. Its static
 	// half derives a candidate pipeline.DeclaredResource list from the
@@ -629,7 +640,7 @@ var Checks = []StageCheck{
 	// AgentExecution.Run (agent_execution.go, not owned by this lane, and
 	// reserved for the single wiring packet) yet invokes this stage against
 	// a real run and records its ledger row through pipelineLedger.
-	{StageResourceLifetime, "checkResourceLifetime", true, "PIPE-030"},
+	{StageResourceLifetime, "checkResourceLifetime", true, ""},
 	// PIPE-033. AuditDependencies (internal/coordinator/
 	// pipe033_dependency_audit.go) is real and directly tested: it parses
 	// go.mod/go.sum with a hand-written scanner (pinning), parses every
@@ -648,7 +659,7 @@ var Checks = []StageCheck{
 	// single wiring packet) yet invokes AuditDependencies against a real
 	// run's worktree and this run's own stage-48 budget, or records this
 	// stage's ledger row through pipelineLedger.
-	{StageDependencyAudit, "AuditDependencies", true, "PIPE-033"},
+	{StageDependencyAudit, "AuditDependencies", true, ""},
 }
 
 // ValidateChecks reports every disagreement between Flow and Checks.

@@ -38,15 +38,23 @@ func TestPIPE050Wave2_RecallCallPrecedesAdversarialProbeCallInRunSource(t *testi
 	if recallIndex < 0 {
 		t.Fatal("agent_execution.go no longer calls recallKnownAtomsWithCandidates")
 	}
-	adversarialIndex := strings.Index(source, "probeProducedCommands(")
-	if adversarialIndex < 0 {
-		t.Fatal("agent_execution.go no longer calls probeProducedCommands")
+	structureIndex := strings.Index(source, "execution.examineStructure(")
+	if structureIndex < 0 {
+		t.Fatal("agent_execution.go no longer calls examineStructure")
 	}
-	if recallIndex > adversarialIndex {
-		t.Fatalf("recallKnownAtomsWithCandidates (StageRecall, declared stage 6) is called "+
-			"at byte offset %d, after probeProducedCommands (StageAdversarial, declared "+
-			"stage 31) at byte offset %d -- the reverse of internal/pipeline/stages.go's "+
-			"declared flow order PIPE-050 asks these two calls to match",
-			recallIndex, adversarialIndex)
+	// REVERSED from PIPE-050's original cosmetic ordering, deliberately
+	// (2026-08-24): registration's fail-closed gate (PIPE-151bg) reads this
+	// attempt's own atom-verification record, and examineStructure is what
+	// writes it. Recall/registration ordered before examineStructure found
+	// no record on every live run and skipped every atom the run had in
+	// fact verified. The ledger keys rows by stage number, so the declared
+	// flow order (recall = 6) is unaffected by when the row is written;
+	// what this test now pins is the ordering the data dependency requires.
+	if recallIndex < structureIndex {
+		t.Fatalf("recallKnownAtomsWithCandidates is called at byte offset %d, "+
+			"before examineStructure at byte offset %d -- registration would "+
+			"again read the atom-verification record before the stage that "+
+			"writes it, which is the live-run defect this ordering exists to "+
+			"prevent", recallIndex, structureIndex)
 	}
 }

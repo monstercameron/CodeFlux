@@ -82,6 +82,7 @@ func findAntiPatternsInFiles(worktree string, files []string) ([]antiPattern, er
 		found = append(found, findUntypedParameters(tree, at)...)
 		found = append(found, findFlagParameters(tree, at)...)
 		found = append(found, findDeepNesting(tree, at)...)
+		found = append(found, findContradictoryConditions(tree, at)...)
 	}
 	sort.Slice(found, func(first, second int) bool {
 		if found[first].Where != found[second].Where {

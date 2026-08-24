@@ -318,7 +318,7 @@ func TestAnswer(t *testing.T) {
 	})
 
 	t.Run("the host answers by running its suite", func(t *testing.T) {
-		outcome := checkPlatformMatrix(t.Context(), worktree, hostPlatform())
+		outcome := checkPlatformMatrix(t.Context(), worktree, hostPlatform(), directVerificationStageRunner)
 		if !outcome.Held {
 			t.Fatalf("the host platform did not hold: %+v", outcome)
 		}
@@ -339,7 +339,7 @@ func TestAnswer(t *testing.T) {
 			cross = platformTarget{System: "darwin", Architecture: "arm64"}
 		}
 		outcome := checkPlatformMatrix(t.Context(), worktree,
-			[]platformTarget{cross})
+			[]platformTarget{cross}, directVerificationStageRunner)
 		if outcome.Held {
 			t.Error("a run that executed nothing reported the gate satisfied; " +
 				"compiling everywhere is not passing everywhere")
@@ -360,7 +360,7 @@ func TestAnswer(t *testing.T) {
 			cross = platformTarget{System: "darwin", Architecture: "arm64"}
 		}
 		outcome := checkPlatformMatrix(t.Context(), worktree,
-			append(hostPlatform(), cross))
+			append(hostPlatform(), cross), directVerificationStageRunner)
 		if !outcome.Held {
 			t.Fatalf("a host that runs plus a cross that compiles did not hold: %+v",
 				outcome)

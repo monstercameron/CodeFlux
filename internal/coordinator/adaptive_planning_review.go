@@ -348,17 +348,17 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 		return false, fmt.Errorf("no reviewer model is configured, so the %s "+
 			"frontier cannot be independently reviewed", turn.Phase)
 	}
-	route, producerRank, err := adaptivePlanningRoute(
-		execution.settings, scope.requirement, 1)
-	if err != nil {
-		return false, err
-	}
-	// One rung above the producer where the ladder allows it. A reviewer no
-	// stronger than the producer mostly agrees with the producer, which is the
-	// cheapest way to make a review boundary meaningless.
-	reviewerRung, reviewerRank := reviewerRungAbove(
-		execution.settings.ModelLadder, execution.settings.PlanningRung,
-		route.Rung, producerRank)
+	// One rung above the PRODUCER TURN BEING REVIEWED. The reviewer used to be
+	// derived by re-routing the requirement at floor 1, but the producer was
+	// dispatched at the profile's risk floor -- so on a trivial requirement
+	// the recompute chose a lower rung than the producer actually ran on, the
+	// seal's producer_rank <= reviewer_rank guard matched nothing, and the
+	// whole cascade died as "record planning phase review: database write
+	// conflict" (rung 1, 2026-08-24). The turn row already records exactly
+	// what produced it; that record is the only authority on who must be
+	// out-ranked.
+	reviewerRung, reviewerRank := planningFrontierReviewerRoute(
+		execution.settings, turn)
 	reviewerRung = planningPhaseReviewRung(reviewerRung, turn.Phase)
 	reviewer, err := execution.escalate(reviewerRung)
 	if err != nil {
@@ -481,6 +481,35 @@ func planningPhaseReviewRung(selected string, phase planning.PhaseKind) string {
 	}
 	rung.Effort = pipeline.EffortLow
 	return rung.String()
+}
+
+// planningFrontierReviewerRoute picks the reviewer for an accepted frontier
+// turn from the turn's own recorded producer identity. A reviewer no stronger
+// than the producer mostly agrees with the producer, which is the cheapest way
+// to make a review boundary meaningless -- and the seal's SQL guard refuses a
+// reviewer whose rank is below the recorded producer_rank outright, so deriving
+// the producer from anything other than the turn row is a write conflict
+// waiting for a requirement whose shape routes lower than the profile floor.
+func planningFrontierReviewerRoute(
+	settings pipeline.Settings, turn storage.PlanningPhaseTurn,
+) (string, uint8) {
+	producerRung := turn.ModelIdentifier + ":" + turn.ModelEffort
+	if slices.Contains(settings.ModelLadder, producerRung) {
+		return reviewerRungAbove(
+			settings.ModelLadder, settings.PlanningRung, producerRung, turn.ProducerRank)
+	}
+	// A coordinator-derived turn records a producer that is not a ladder rung
+	// at all ("codeflux-coordinator:deterministic"), and handing that string
+	// to the escalator is a refused model name, which abandons the cascade —
+	// rung 1's behavior phase hit exactly that on 2026-08-24. Any real model
+	// is independent of the deterministic coordinator, so the reviewer is the
+	// configured planning rung (the ceiling the project already authorised),
+	// out-ranking the recorded producer as the seal requires.
+	rung := settings.PlanningRung
+	if !slices.Contains(settings.ModelLadder, rung) && len(settings.ModelLadder) > 0 {
+		rung = settings.ModelLadder[len(settings.ModelLadder)-1]
+	}
+	return rung, turn.ProducerRank + 1
 }
 
 // reviewerRungAbove picks the reviewer's rung: one above the producer when the

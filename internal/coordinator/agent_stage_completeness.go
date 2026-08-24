@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -240,6 +241,36 @@ func documentedNamesInFiles(
 	return documented, nil
 }
 
+// undocumentedProducedFunctions is the one computation of which produced
+// functions still owe a doc comment, shared by the atom-documentation stage
+// and by the essential-mode ask — so the ask and the gate cannot disagree
+// about which declarations are in scope. It applies exactly the stage's own
+// rule: every produced non-scaffolding function, main included.
+func undocumentedProducedFunctions(
+	cache *producedFunctionCache,
+) (missing []producedFunction, total int, err error) {
+	functions, err := cache.readProducedFunctions()
+	if err != nil {
+		return nil, 0, errors.New(
+			"the produced source could not be parsed: " + err.Error())
+	}
+	documented, err := cache.documentedNamesCached()
+	if err != nil {
+		return nil, 0, errors.New(
+			"the produced source could not be read: " + err.Error())
+	}
+	for _, function := range functions {
+		if isTestScaffolding(function) {
+			continue
+		}
+		total++
+		if !documented[function.Name] {
+			missing = append(missing, function)
+		}
+	}
+	return missing, total, nil
+}
+
 // checkAtomDocumentation requires every produced function to be documented in
 // the code itself.
 //
@@ -248,24 +279,13 @@ func documentedNamesInFiles(
 // nobody reading the code will ever look. This checks the comment is on the
 // declaration, where the next person to open the file will find it.
 func checkAtomDocumentation(worktree string, cache *producedFunctionCache) stageOutcome {
-	functions, err := cache.readProducedFunctions()
+	undocumented, total, err := undocumentedProducedFunctions(cache)
 	if err != nil {
-		return broke("the produced source could not be parsed: "+err.Error(), nil)
+		return broke(err.Error(), nil)
 	}
-	documented, err := cache.documentedNamesCached()
-	if err != nil {
-		return broke("the produced source could not be read: "+err.Error(), nil)
-	}
-	var missing []string
-	total := 0
-	for _, function := range functions {
-		if isTestScaffolding(function) {
-			continue
-		}
-		total++
-		if !documented[function.Name] {
-			missing = append(missing, function.Name)
-		}
+	missing := make([]string, 0, len(undocumented))
+	for _, function := range undocumented {
+		missing = append(missing, function.Name)
 	}
 	sort.Strings(missing)
 	evidence := map[string]any{

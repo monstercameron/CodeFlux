@@ -148,6 +148,9 @@ func composeCompositionObligations(
 		"obligation_generation_completeness": "unknown-not-measured",
 	}
 	if len(statements) == 0 {
+		evidence["skip_authority"] = "mechanically-established-empty-population"
+		evidence["population"] = "compositions among the produced functions"
+		evidence["established_by"] = "atom/molecule classification of the parsed produced source"
 		return skippedWith(
 			"the run produced no composition, so there is nothing to guarantee",
 			evidence)
@@ -206,6 +209,9 @@ func composeControlObligations(
 			"no identity of its own until something derives one",
 	}
 	if len(statements) == 0 {
+		evidence["skip_authority"] = "mechanically-established-empty-population"
+		evidence["population"] = "decision-taking functions in the produced source"
+		evidence["established_by"] = "go/ast control-flow scan of every produced function"
 		return skippedWith(
 			"the program takes no decision, so every run follows one path",
 			evidence)
@@ -255,6 +261,9 @@ func dischargeStage(
 		return broke("the obligations could not be settled: "+err.Error(), evidence)
 	}
 	if len(discharged) == 0 && len(unsettled) == 0 {
+		evidence["skip_authority"] = "mechanically-established-empty-population"
+		evidence["population"] = "raised obligations of this kind"
+		evidence["established_by"] = "the run's own durable obligation ledger, which raised none"
 		return skippedWith(
 			"no obligation of this kind was raised, so there is nothing to "+
 				"discharge", evidence)

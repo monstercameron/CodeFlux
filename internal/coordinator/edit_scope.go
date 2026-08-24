@@ -58,7 +58,13 @@ func (scope editScope) permits(
 			"that nothing checks, which is not the same as behaviour that is " +
 			"wrong: write the test, run it, and only if it fails is there " +
 			"anything to change in " + path + ". Add the test to a _test.go " +
-			"file and run the suite."
+			"file and run the suite. If you believe the current production " +
+			"behaviour is itself wrong, do NOT retry this edit — it will " +
+			"never be applied in this round. Instead write the test that " +
+			"demonstrates the defect, asserting the behaviour you believe " +
+			"correct, and run it: its failure is recorded evidence, and a " +
+			"failing suite is exactly what opens production edits in the " +
+			"next round."
 	case editCommentsOnly:
 		// A patch is judged by the file it would produce, not by its own text.
 		// Applying it here rather than reasoning about hunks means the same
@@ -159,6 +165,10 @@ func scopeOfNextAttempt(gate string, blindSpotsOnly bool) editScope {
 		// gate; only that later evidence can open production edits.
 		return editTestsOnly
 	case gate == "adversarial-review" && blindSpotsOnly:
+		return editTestsOnly
+	case gate == "molecule-property-tests":
+		// The debt is a missing property TEST over the composition; the
+		// composition itself already passed its own gates.
 		return editTestsOnly
 	case gate == "atom-documentation":
 		return editCommentsOnly

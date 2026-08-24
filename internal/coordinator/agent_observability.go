@@ -193,7 +193,11 @@ type observabilityOutcome struct {
 	// classifyProbeResult (agent_adversarial.go, PIPE-109) already draws.
 	failed   bool
 	exitCode int
-	findings []string
+	// diagnostic retains the failure's combined output so the diversity
+	// check below can tell one failure CLASS from another by the program's
+	// own words rather than by the probe's scenario taxonomy.
+	diagnostic string
+	findings   []string
 }
 
 // classifyObservabilityResult applies PIPE-038's naming and secrecy rules to
@@ -233,6 +237,7 @@ func classifyObservabilityResult(
 	outcome.failed = true
 	outcome.exitCode = result.ExitCode
 	message := strings.TrimSpace(result.Combined)
+	outcome.diagnostic = message
 	hasInput := len(scenario.arguments) > 0 || strings.TrimSpace(scenario.stdin) != ""
 
 	if message == "" {
@@ -298,15 +303,35 @@ func classifyObservabilityResult(
 // nothing meaningful about the exit code the program itself chose.
 func observabilityExitCodeDiversity(command string, outcomes []observabilityOutcome) []string {
 	codes := map[int][]string{}
+	templates := map[string]bool{}
 	total := 0
 	for _, outcome := range outcomes {
 		if outcome.command != command || !outcome.failed {
 			continue
 		}
 		codes[outcome.exitCode] = append(codes[outcome.exitCode], outcome.scenario)
+		template := observabilityDiagnosticTemplate(
+			outcome.diagnostic, observabilityScenarioByName(outcome.scenario))
+		if template != "" {
+			templates[template] = true
+		} else {
+			// A silent failure carries no class information at all, so it
+			// can never justify suppressing the collapse finding.
+			templates["<silent:"+outcome.scenario+">"] = true
+		}
 		total++
 	}
 	if total < 2 || len(codes) > 1 {
+		return nil
+	}
+	// Two PROBE scenarios are not two PROGRAM failure classes. Rung 2's
+	// sum-the-integers command was failed here for exiting 1 on both a
+	// nonexistent path and a secret-shaped argument — but to that program
+	// both are the same failure, an argument that is not an integer, and
+	// its one diagnostic template said so. Distinct exit codes are owed
+	// only where the program's own diagnostics already distinguish the
+	// failures; a single failure class honestly reports a single code.
+	if len(templates) <= 1 {
 		return nil
 	}
 	var only int
@@ -316,10 +341,67 @@ func observabilityExitCodeDiversity(command string, outcomes []observabilityOutc
 		scenarios = names
 	}
 	return []string{fmt.Sprintf(
-		"%s: %d deliberately distinct failure scenarios (%s) all exit %d — "+
-			"exit codes do not distinguish outcomes, so telling one failure "+
-			"apart from another requires reading the message or attaching a "+
-			"debugger", command, len(scenarios), strings.Join(scenarios, ", "), only)}
+		"%s: %d failure scenarios (%s) produce distinguishable diagnostics "+
+			"yet all exit %d — the program itself tells these failures "+
+			"apart in prose, so a caller scripting on exit codes cannot",
+		command, len(scenarios), strings.Join(scenarios, ", "), only)}
+}
+
+// observabilityDiagnosticTemplate collapses a failure message to its
+// failure-class template: redaction markers are removed first (the redactor
+// can consume a quoted input's closing quote along with the secret,
+// desyncing any quote-pairing walk — rung 2's secret scenario rendered as
+// `invalid integer "--token: [REDACTED] strconv...`), quoted spans go next,
+// and what remains is reduced to its letters — the words that carry the
+// failure class — lowercased with whitespace collapsed. Inputs, digits,
+// punctuation, and redaction damage all vanish; two genuinely different
+// failure classes still differ in their words.
+func observabilityDiagnosticTemplate(message string, scenario observabilityScenario) string {
+	message = strings.ReplaceAll(message, redact.Marker, " ")
+	message = strings.ReplaceAll(message, `"`, " ")
+	echoed := map[string]bool{}
+	for _, supplied := range append(append([]string{}, scenario.arguments...), scenario.stdin) {
+		for _, word := range observabilityLetterWords(supplied) {
+			echoed[word] = true
+		}
+	}
+	var kept []string
+	for _, word := range observabilityLetterWords(message) {
+		if !echoed[word] {
+			kept = append(kept, word)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+// observabilityLetterWords reduces text to its lowercase letter-words —
+// digits, punctuation, quotes, and redaction damage all become separators.
+func observabilityLetterWords(text string) []string {
+	var letters strings.Builder
+	for _, r := range text {
+		switch {
+		case r >= 'a' && r <= 'z':
+			letters.WriteRune(r)
+		case r >= 'A' && r <= 'Z':
+			letters.WriteRune(r + ('a' - 'A'))
+		default:
+			letters.WriteRune(' ')
+		}
+	}
+	return strings.Fields(letters.String())
+}
+
+// observabilityScenarioByName resolves an outcome's scenario back to its
+// declared inputs, so the template can strip exactly what the probe fed the
+// program — including a redaction-mangled echo whose surviving fragments
+// are still the input's own words. An unknown name strips nothing.
+func observabilityScenarioByName(name string) observabilityScenario {
+	for _, scenario := range observabilityScenarios {
+		if scenario.name == name {
+			return scenario
+		}
+	}
+	return observabilityScenario{}
 }
 
 // probeObservability builds and exercises every command the run produced
@@ -421,11 +503,13 @@ func (execution *AgentExecution) checkObservability(
 			"scenario_count": len(observabilityScenarios)})
 	}
 	if !failureObserved {
-		return skipped(fmt.Sprintf(
+		return skippedEmptyPopulation(fmt.Sprintf(
 			"%d produced command(s) built and ran, but none of "+
 				"observability's %d scenarios made any of them fail, so "+
 				"this stage observed no failure to check the naming or "+
-				"exit-code claims against", probed, len(observabilityScenarios)))
+				"exit-code claims against", probed, len(observabilityScenarios)),
+			"failures observed across the engineered scenarios",
+			"mediated execution of every produced command under each failure scenario")
 	}
 	return held(fmt.Sprintf(
 		"%d produced command(s) named what failed and with what input "+

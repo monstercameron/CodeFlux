@@ -55,7 +55,7 @@ func TestAnswer(t *testing.T) {
 `,
 	})
 
-	outcome := checkPlatformMatrix(context.Background(), worktree, hostPlatform())
+	outcome := checkPlatformMatrix(context.Background(), worktree, hostPlatform(), directVerificationStageRunner)
 	if !outcome.Held {
 		t.Fatalf("a module in a subdirectory did not hold: %+v", outcome)
 	}
@@ -103,7 +103,7 @@ func TestValue(t *testing.T) {
 `,
 	})
 
-	outcome := checkPlatformMatrix(context.Background(), worktree, hostPlatform())
+	outcome := checkPlatformMatrix(context.Background(), worktree, hostPlatform(), directVerificationStageRunner)
 	if !outcome.Held {
 		t.Fatalf("a suite that needs -tags integration to build anything was not held: %+v", outcome)
 	}
@@ -127,7 +127,7 @@ func TestPIPE123_PlatformMatrixFallsBackExplicitlyWhenNoModuleIsDiscoverable(t *
 		"README.md": "# not a go repository\n",
 	})
 
-	outcome := checkPlatformMatrix(context.Background(), worktree, hostPlatform())
+	outcome := checkPlatformMatrix(context.Background(), worktree, hostPlatform(), directVerificationStageRunner)
 	if outcome.Held {
 		t.Fatalf("a repository with no go.mod anywhere held: %+v", outcome)
 	}

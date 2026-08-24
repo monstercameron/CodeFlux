@@ -45,70 +45,15 @@ func deriveAtomDocumentationFromPlan(
 	for _, name := range missing {
 		wanted[name] = true
 	}
-
-	// Grouped by file, and each file is rewritten once. Inserting one comment
-	// at a time would move every later declaration's line number, so the second
-	// insertion into a file would land in the wrong place.
-	byFile := map[string][]producedFunction{}
+	targets := make([]producedFunction, 0, len(missing))
 	for _, function := range functions {
-		if wanted[function.Name] && function.File != "" {
-			byFile[function.File] = append(byFile[function.File], function)
+		if wanted[function.Name] {
+			targets = append(targets, function)
 		}
 	}
-
-	documented := 0
-	for file, inFile := range byFile {
-		path := filepath.Join(worktree, file)
-		original, err := os.ReadFile(path)
-		if err != nil {
-			return documented, err
-		}
-		// Latest declaration first, so an insertion never shifts the line
-		// another insertion is still aiming at.
-		sort.SliceStable(inFile, func(first, second int) bool {
-			return inFile[first].StartLine > inFile[second].StartLine
-		})
-		lines := strings.Split(string(original), "\n")
-		for _, function := range inFile {
-			at := declarationLine(lines, function)
-			if at < 0 || at > len(lines) {
-				continue
-			}
-			block := strings.Split(atomSchemaComment(function), "\n")
-			lines = append(lines[:at], append(block, lines[at:]...)...)
-			documented++
-		}
-		rewritten := strings.Join(lines, "\n")
-		// Parsed before it is kept. A comment inserted at a line number that
-		// turned out to be inside a declaration produces a file that does not
-		// compile, and the whole point of doing this after verification is that
-		// verification stays true.
-		if _, parseErr := parser.ParseFile(
-			token.NewFileSet(), path, rewritten, parser.ParseComments,
-		); parseErr != nil {
-			return documented, fmt.Errorf(
-				"documenting %s would not parse: %w", file, parseErr)
-		}
-		if err := os.WriteFile(path, []byte(rewritten), 0o644); err != nil {
-			return documented, err
-		}
-		declared, contractErr := declaredContracts(worktree, []string{file})
-		if contractErr != nil {
-			_ = os.WriteFile(path, original, 0o644)
-			return documented, fmt.Errorf(
-				"generated atom documentation for %s is invalid: %w",
-				file, contractErr)
-		}
-		for _, function := range inFile {
-			if _, present := declared[function.Name]; !present {
-				_ = os.WriteFile(path, original, 0o644)
-				return documented, fmt.Errorf(
-					"generated atom documentation for %s was not attached to %s",
-					file, function.Name)
-			}
-		}
-	}
-	return documented, nil
+	return insertAtomCommentBlocks(worktree, targets, func(function producedFunction) (string, bool) {
+		return atomSchemaComment(function), true
+	})
 }
 
 // atomSchemaComment renders one atom's nineteen fields.
@@ -553,4 +498,80 @@ func loopDescription(depth int) string {
 	default:
 		return fmt.Sprintf("%d nested loop levels", depth)
 	}
+}
+
+// insertAtomCommentBlocks inserts one rendered comment block above each
+// target declaration, grouped by file with latest-declaration-first ordering
+// so no insertion shifts a line another is still aiming at, then proves the
+// rewritten file parses AND that declaredContracts attaches a contract to
+// every target - reverting the file whole on any failure. Shared by the
+// structure-derived documentation path and the structured (JSON-authored)
+// contract path, so both live under one proof.
+func insertAtomCommentBlocks(
+	worktree string,
+	targets []producedFunction,
+	render func(producedFunction) (string, bool),
+) (int, error) {
+	byFile := map[string][]producedFunction{}
+	for _, function := range targets {
+		if function.File != "" {
+			byFile[function.File] = append(byFile[function.File], function)
+		}
+	}
+	documented := 0
+	for file, inFile := range byFile {
+		path := filepath.Join(worktree, file)
+		original, err := os.ReadFile(path)
+		if err != nil {
+			return documented, err
+		}
+		sort.SliceStable(inFile, func(first, second int) bool {
+			return inFile[first].StartLine > inFile[second].StartLine
+		})
+		lines := strings.Split(string(original), "\n")
+		inserted := make([]producedFunction, 0, len(inFile))
+		for _, function := range inFile {
+			rendered, ok := render(function)
+			if !ok {
+				continue
+			}
+			at := declarationLine(lines, function)
+			if at < 0 || at > len(lines) {
+				continue
+			}
+			block := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
+			lines = append(lines[:at], append(block, lines[at:]...)...)
+			inserted = append(inserted, function)
+			documented++
+		}
+		if len(inserted) == 0 {
+			continue
+		}
+		rewritten := strings.Join(lines, "\n")
+		if _, parseErr := parser.ParseFile(
+			token.NewFileSet(), path, rewritten, parser.ParseComments,
+		); parseErr != nil {
+			return documented, fmt.Errorf(
+				"documenting %s would not parse: %w", file, parseErr)
+		}
+		if err := os.WriteFile(path, []byte(rewritten), 0o644); err != nil {
+			return documented, err
+		}
+		declared, contractErr := declaredContracts(worktree, []string{file})
+		if contractErr != nil {
+			_ = os.WriteFile(path, original, 0o644)
+			return documented, fmt.Errorf(
+				"generated atom documentation for %s is invalid: %w",
+				file, contractErr)
+		}
+		for _, function := range inserted {
+			if _, present := declared[function.Name]; !present {
+				_ = os.WriteFile(path, original, 0o644)
+				return documented, fmt.Errorf(
+					"generated atom documentation for %s was not attached to %s",
+					file, function.Name)
+			}
+		}
+	}
+	return documented, nil
 }

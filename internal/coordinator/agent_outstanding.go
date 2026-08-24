@@ -245,6 +245,46 @@ func pipelineStageDependsOn(stage, ancestor pipeline.Number) bool {
 // any reports whether the run owes anything.
 func (work outstanding) any() bool { return work.instruction != "" }
 
+// essentialDocumentationDebt is the docs-only outstanding inventory essential
+// mode still owes once the tests pass. It mirrors the atom-documentation
+// stage's own scope via undocumentedProducedFunctions, names each declaration
+// with its file (the rung-5 lesson: a bare "main" describes two files), and is
+// asked at most once — a run told exactly which comments to write and did not
+// will not on the second telling either.
+func essentialDocumentationDebt(worktree string, documentationRounds int) outstanding {
+	if documentationRounds >= 1 {
+		return outstanding{}
+	}
+	missing, _, err := undocumentedProducedFunctions(newProducedFunctionCache(worktree))
+	if err != nil || len(missing) == 0 {
+		return outstanding{}
+	}
+	names := make([]string, 0, len(missing))
+	for _, function := range missing {
+		names = append(names, qualifiedFunctionName(function))
+	}
+	sort.Strings(names)
+	summary := fmt.Sprintf("%d function(s) carry no doc comment", len(names))
+	return outstanding{
+		gate:                  "atom-documentation",
+		because:               "every produced function owes a doc comment on its declaration",
+		summary:               summary,
+		blockingSummary:       summary,
+		blockingCategories:    1,
+		blockingCategoryNames: []string{"atom-documentation"},
+		blockingCategoryDebt:  map[string]int{"atom-documentation": len(names)},
+		instruction: "The tests pass and nothing else is outstanding; one " +
+			"mechanical obligation remains. These functions have no doc " +
+			"comment: " + strings.Join(names, ", ") + ". Give each one a " +
+			"comment on its own declaration, starting with its name, that " +
+			"says what it is for, what its arguments mean, what it returns, " +
+			"and how it works — the algorithm, not a restatement of the " +
+			"signature. Change nothing else.",
+		presentedCategoryNames: []string{"atom-documentation"},
+		askedForDocumentation:  true,
+	}
+}
+
 func (work outstanding) presented(category string) bool {
 	for _, name := range work.presentedCategoryNames {
 		if name == category {
@@ -776,7 +816,17 @@ func (execution *AgentExecution) outstandingWork(
 	// return replaces fourteen per-site guards, so the inventory cannot leak
 	// one category at a time.
 	if refinementEssentialOnly() && testsPassed {
-		return outstanding{}
+		// One carve-out from the essential early return: doc comments. The
+		// atom-documentation stage runs and records its verdict whatever the
+		// refinement mode (demotion is to advisory, never to silence), and a
+		// run whose only remaining debt is a missing comment fails its own
+		// flow ledger over work that is typing, not reasoning — rung 1 on
+		// 2026-08-24 delivered a byte-exact, adversarially robust program and
+		// failed the rung on `main`'s absent comment, because this return
+		// swallowed the ask along with the fourteen genuinely expensive
+		// categories. One bounded round, only when everything else is green,
+		// only for the exact declarations the stage itself will judge.
+		return essentialDocumentationDebt(scope.worktree, documentationRounds)
 	}
 
 	attribution := execution.resolveAttribution(ctx, scope)
@@ -802,14 +852,28 @@ func (execution *AgentExecution) outstandingWork(
 	}
 
 	if outcome := describeContractsWithPlan(scope.worktree, scope.compiledPlan); !outcome.Held && !outcome.Skipped {
-		if work.gate == "" {
-			work.gate = "contracts"
-			work.because = "source-declared semantic contracts are missing or contradicted"
+		// STRUCTURED FIRST (operator directive 2026-08-24): missing contracts
+		// are authored as schema-validated JSON and rendered to the exact
+		// comment bytes by the host, instead of spending coding-loop rounds
+		// on byte-exact comment formatting through apply-patch. Once per
+		// function per run; anything the structured path could not land
+		// falls through to the prose ask exactly as before.
+		if missingNames, _ := outcome.Evidence["required_undeclared"].([]string); len(missingNames) > 0 {
+			if authored := execution.authorContractsStructured(
+				ctx, scope, missingNames); authored > 0 {
+				outcome = describeContractsWithPlan(scope.worktree, scope.compiledPlan)
+			}
 		}
-		parts = append(parts, contractRepairInstruction(outcome, testsPassed))
-		summaries = append(summaries, outcome.Detail)
-		categoryNames = append(categoryNames, "contracts")
-		categoryDebt["contracts"] = 1
+		if !outcome.Held && !outcome.Skipped {
+			if work.gate == "" {
+				work.gate = "contracts"
+				work.because = "source-declared semantic contracts are missing or contradicted"
+			}
+			parts = append(parts, contractRepairInstruction(outcome, testsPassed))
+			summaries = append(summaries, outcome.Detail)
+			categoryNames = append(categoryNames, "contracts")
+			categoryDebt["contracts"] = 1
+		}
 	}
 
 	// Failure handling that syntax can prove is deterministic debt, not a
@@ -1203,7 +1267,12 @@ func (execution *AgentExecution) outstandingWork(
 	// or an untried empty slice has cheaper things to fix first, and the
 	// measurement would be answering a question about a suite that is about to
 	// change anyway.
-	const mutationRoundBackstop = 2
+	// Three, not two (2026-08-24): the two-round bound assumed every round
+	// is a telling, and under codex weather a presented round whose attempt
+	// dies on transport is not one — rung 2's resume spent its whole
+	// mutation budget on rounds the model never completed and then failed
+	// the rung on survivors it was still capable of killing.
+	const mutationRoundBackstop = 3
 	if len(parts) == 0 && mutationRounds < mutationRoundBackstop {
 		outcome := execution.checkMutations(ctx, scope.worktree, attribution)
 		if survivors, present := outcome.Evidence["survivors"].([]string); present &&
@@ -1219,6 +1288,47 @@ func (execution *AgentExecution) outstandingWork(
 		} else if outcome.Held {
 			satisfied = append(satisfied,
 				"The tests notice a deliberate defect in what this run wrote.")
+		}
+	}
+
+	// The appended verification stages (49 molecule-property-tests, 60
+	// observability) fail honestly at the final sweep, but until 2026-08-24
+	// NOTHING asked the coding model to clear their debt — rung 2's resume
+	// paused with both failed and ten attempts spent on gates that were
+	// never presented. Asked like the mutation gate above: only when nothing
+	// cheaper is outstanding, so they cannot crowd out work that has to
+	// happen first; bounded by the attempt budget and the convergence
+	// no-progress machinery like every other hard gate.
+	if len(parts) == 0 {
+		if outcome := checkMoleculePropertyTests(scope.worktree); !outcome.Held && !outcome.Skipped {
+			work.gate = "molecule-property-tests"
+			work.because = "a composition has no property stated over the composition itself"
+			parts = append(parts, "A composition owes a property stated over "+
+				"the composition itself, not only over its parts: "+
+				outcome.Detail+". Write one table-driven test that calls the "+
+				"named composition by name across several rows and asserts a "+
+				"property of the WHOLE composition — how the parts combine — "+
+				"not a property any single part already guarantees alone.")
+			summaries = append(summaries, outcome.Detail)
+			categoryNames = append(categoryNames, "molecule-property-tests")
+			categoryDebt["molecule-property-tests"] = 1
+		}
+	}
+	if len(parts) == 0 {
+		if outcome := execution.checkObservability(ctx, scope.worktree); !outcome.Held && !outcome.Skipped {
+			work.gate = "observability"
+			work.because = "a failure does not name what failed and with what input"
+			parts = append(parts, "Every failure the program reports must "+
+				"name what failed and with what provoking input, and two "+
+				"deliberately distinct failure scenarios must be "+
+				"distinguishable from each other in the program's own "+
+				"output or exit codes: "+outcome.Detail+". Make each "+
+				"failure message name the operation and the input that "+
+				"provoked it (never printing a declared secret), and give "+
+				"distinct failure classes distinct messages.")
+			summaries = append(summaries, outcome.Detail)
+			categoryNames = append(categoryNames, "observability")
+			categoryDebt["observability"] = 1
 		}
 	}
 
@@ -1769,7 +1879,15 @@ func survivingDefectInstruction(survivors []string, testsPassed bool) string {
 			"mutated expression affects. Do not read the implementation source, " +
 			"search for the original expression, or assert an exact code/token " +
 			"shape: those tests overfit this mutant without proving semantics. " +
-			"Do not change the production code to suit a test.")
+			"Do not change the production code to suit a test. If probing a " +
+			"survivor's boundary convinces you the CURRENT production " +
+			"behaviour is itself wrong there — an overflow, a misplaced " +
+			"bound — do not edit production in this round and do not " +
+			"abandon the survivor: write the test that demonstrates the " +
+			"defect, asserting the behaviour you believe correct, and run " +
+			"it. Its failure is the recorded evidence that opens production " +
+			"edits in the next round, and the same test kills the mutant " +
+			"once the fix lands.")
 	return instruction.String()
 }
 

@@ -45,7 +45,7 @@ func TestFinalTreeCanBeIndependentlyRevalidated(t *testing.T) {
 	if err := os.WriteFile(worktree+"/main_test.go", []byte("package final\nimport \"testing\"\nfunc TestFinal(t *testing.T) {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	held, detail := revalidateAfterWrite(t.Context(), worktree)
+	held, detail := revalidateAfterWriteWithRunner(t.Context(), worktree, directVerificationStageRunner)
 	if !held || !strings.Contains(detail, "passed") {
 		t.Fatalf("revalidation held=%v detail=%q", held, detail)
 	}

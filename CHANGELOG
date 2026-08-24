@@ -50,6 +50,81 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260824-006
+Commit: pending
+Date: 2026-08-24
+Type: FEATURE -- rungs 1-2 convergence: planner review derivation, all 65
+  stages wired and calibrated, security closures (operator-directed session)
+Request-or-TODO: Operator: run the ladder from rung 1, fix whatever blocks,
+  every stage must pass, commit after each rung; JSON schemas everywhere save
+  code/text patches; generic prompts, focused stages.
+Outcome: The in-run frontier reviewer derives from the turn it reviews
+  (planningFrontierReviewerRoute) instead of a floor-1 requirement recompute,
+  which killed every trivial-requirement cascade as a review-seal write
+  conflict; coordinator-derived producers review on the planning rung; a
+  compiled plan with no executable Go unit degrades to the requirement
+  planner instead of crashing recordDurablePlan; the execution phase names
+  the Go toolchain. examineAppendedStages wires stages 42-65 every attempt
+  with real derivations (threat/concurrency models, dependency budget over
+  produced imports, fault-injection against the real storage/executor
+  boundaries, a model-driven spec-basis independent reviewer with persisted
+  open findings, regression from the pre-synthesis baseline, API surface vs
+  base revision); typed mechanically-established-empty-population skip
+  authority; person gates exempt from the bundle. Gate calibration from the
+  rung-2 grind: provably equivalent boundary mutants (unsatisfiable sibling
+  conjunct, both idiom spellings) leave the survivor set with the proof in
+  the reason; a contradictory && guard is an anti-pattern before mutation;
+  observability compares the program's own failure classes (scenario-aware,
+  redaction-proof templates) not the probe taxonomy; failure-path forcing
+  recognises the table-driven test idiom. Security: allow-once grants are
+  durably consumed at authorization (fail-closed); revalidateAfterWrite and
+  the platform-matrix host branch run mediated. Structured contract
+  authoring: models author schema-v1 substance as strict JSON, atomdoc
+  renders the exact bytes. Strict refinement is the rung default; the
+  preseeded lesson pack gains mutation-boundary-kill (coding-policy-v17);
+  recall/registration run after examineStructure so registration reads the
+  verification record that exists.
+Affected-behavior: Every rung run performs all 65 stages; rung verdicts
+  fail on any failed gate; twenty stale Unestablished markers cleared.
+Compatibility-or-migration: None; no schema change.
+Verification: Rung 1 pass 7 green (65/65, 0 failed); rung 2 root converged
+  awaiting-review (54 satisfied, 8 authorized skips, 0 failed, 0
+  not-implemented); new unit suites for the reviewer route, empty-population
+  derivations, equivalence classifier, contradiction detector, allow-once
+  consumption, structured-contract round trip, fault-injection assembly;
+  storage suite green end to end; observability and failure-path fixes
+  verified against the live rung-2 worktree.
+Dev-Log: DL-20260824-001, DL-20260824-002, DL-20260824-003, DL-20260824-004,
+  DL-20260824-005
+
+Change-ID: CL-20260824-007
+Commit: pending
+Date: 2026-08-24
+Type: FIX -- run monitor: latest-known state per stage
+Request-or-TODO: Operator: the monitor showed hours stuck in planning while
+  the run was mid-verification.
+Outcome: The stage view reads each stage's latest-recorded row across
+  attempts instead of only MAX(attempt)'s rows, so a newborn attempt no
+  longer renders as "5 satisfied, 60 not reached" from its first second.
+Affected-behavior: Monitor page stage summary and badges.
+Compatibility-or-migration: None.
+Verification: runmonitor-sanity suite green; page inspected against the
+  live rung-2 database before and after.
+Dev-Log: DL-20260824-005
+
+Change-ID: CL-20260824-008
+Commit: pending
+Date: 2026-08-24
+Type: CHORE -- session ledgers and the dbq diagnostic
+Request-or-TODO: Operator: commit the work after each completed rung.
+Outcome: tools/dbq (read-only SQLite query CLI for retained run databases,
+  built because this box has no sqlite3 CLI) and the regenerated
+  versions_gen.
+Affected-behavior: None at runtime.
+Compatibility-or-migration: None.
+Verification: dbq used throughout the session against retained roots.
+Dev-Log: DL-20260824-001
+
 Change-ID: CL-20260823-009
 Commit: 61a673f
 Date: 2026-08-23

@@ -63,7 +63,12 @@ func (execution *AgentExecution) reviewCanonicalPlanningCandidate(
 	if execution.escalate == nil {
 		return canonicalPlanningReviewResult{}, fmt.Errorf("canonical planning L9 has no reviewer model")
 	}
-	route, producerRank, err := adaptivePlanningRoute(execution.settings, scope.requirement, 1)
+	// Floor the recompute at the graph profile's own risk floor. The repair
+	// producers were dispatched at that floor (or above it, per attempt), so a
+	// floor-1 recompute on a trivially-shaped requirement selects a reviewer
+	// BELOW the producers it judges -- the same derivation defect that made the
+	// in-run frontier review's seal conflict; see planningFrontierReviewerRoute.
+	route, producerRank, err := adaptivePlanningRoute(execution.settings, scope.requirement, prepared.Graph.Profile.RouteRiskFloor)
 	if err != nil {
 		return canonicalPlanningReviewResult{}, err
 	}

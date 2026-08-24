@@ -1685,7 +1685,10 @@ func checkMolecules(worktree string, cache *producedFunctionCache) stageOutcome 
 		}
 	}
 	if len(boundaryMolecules) == 0 {
-		return skipped("the run produced no boundary composition that owes a direct test")
+		return skippedEmptyPopulation(
+			"the run produced no boundary composition that owes a direct test",
+			"boundary compositions among the produced functions",
+			"atom/molecule classification of the parsed produced source")
 	}
 	sort.Strings(undischarged)
 	evidence := map[string]any{

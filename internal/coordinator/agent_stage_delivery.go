@@ -169,6 +169,13 @@ func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) sta
 			len(requiredUndeclared), strings.Join(requiredUndeclared, ", ")), evidence)
 	}
 	if declaredCount == 0 {
+		// Reached only when requiredUndeclared is empty too: no produced
+		// function OWES a contract under the registration-identity scope
+		// policy, so the agreement-check population is mechanically empty.
+		// A function that owes one and lacks it takes the broke path above.
+		evidence["skip_authority"] = "mechanically-established-empty-population"
+		evidence["population"] = "produced functions required to carry a //codeflux:atom contract"
+		evidence["established_by"] = "the registration-identity-v3 contract scope policy over the parsed produced source"
 		return skippedWith(fmt.Sprintf(
 			"%d function(s) produced, none carries a //codeflux:atom declared "+
 				"contract to check agreement against yet", len(contracts)),
@@ -398,14 +405,49 @@ func hardGateUnavailable(record storage.PipelineStageRecord) bool {
 	if stageIsAdvisory(record.Stage) {
 		return false
 	}
+	// A person's decision (MaySatisfy false: specification-review,
+	// human-acceptance, deliver) blocked means "awaiting a person", which is
+	// the only state the run is ALLOWED to leave it in — counting that as a
+	// gap would make every honest run's bundle fail over a stage nothing
+	// autonomous may ever satisfy. The acceptance flow, not the bundle,
+	// governs those.
+	if check, found := pipeline.CheckFor(record.Stage); found && !check.MaySatisfy {
+		return false
+	}
 	switch record.State {
 	case pipeline.StateBlocked, pipeline.StateNotImplemented:
 		return true
 	case pipeline.StateSkipped:
-		return !authorizedProfileSkip(record)
+		return !authorizedProfileSkip(record) &&
+			!mechanicallyEmptyPopulationSkip(record)
 	default:
 		return false
 	}
+}
+
+// mechanicallyEmptyPopulationSkip accepts a skip whose stage quantifies over
+// a population the run itself established to be empty — zero molecules, zero
+// declared resources, a zero-unit concurrency model — by parsing or scanning
+// the produced tree, and whose evidence says so in a typed field rather than
+// prose. This is narrower than "nothing to do": the stage must record what
+// was scanned and what mechanism established the emptiness, so a reader can
+// re-run the same scan and get the same empty set. A universally quantified
+// gate over a mechanically empty population holds vacuously; recording that
+// as a gap would make the bundle fail every run whose task simply has no
+// member of that population, which is most small programs for most of the
+// molecule, control, concurrency, and resource stages.
+func mechanicallyEmptyPopulationSkip(record storage.PipelineStageRecord) bool {
+	var evidence struct {
+		Authority  string `json:"skip_authority"`
+		Population string `json:"population"`
+		Mechanism  string `json:"established_by"`
+	}
+	if json.Unmarshal([]byte(record.EvidenceJSON), &evidence) != nil {
+		return false
+	}
+	return evidence.Authority == "mechanically-established-empty-population" &&
+		strings.TrimSpace(evidence.Population) != "" &&
+		strings.TrimSpace(evidence.Mechanism) != ""
 }
 
 // authorizedProfileSkip accepts only the exact, versioned applicability

@@ -89,9 +89,11 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 	entryDir := filepath.Join(moduleRoot, filepath.FromSlash(
 		strings.TrimPrefix(crashRecoveryEntryPackage, "./")))
 	if info, statErr := os.Stat(entryDir); statErr != nil || !info.IsDir() {
-		return skipped(fmt.Sprintf(
+		return skippedEmptyPopulation(fmt.Sprintf(
 			"crash-recovery: no %s entry point in this run's produced tree; "+
-				"nothing to kill and restart", crashRecoveryEntryPackage))
+				"nothing to kill and restart", crashRecoveryEntryPackage),
+			"produced "+crashRecoveryEntryPackage+" entry points following the durable-effect-log convention",
+			"filesystem stat of the produced tree")
 	}
 
 	scratch, err := os.MkdirTemp("", "codeflux-crash-recovery-")

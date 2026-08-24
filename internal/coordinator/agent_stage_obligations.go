@@ -248,6 +248,9 @@ func checkControlTests(worktree string) stageOutcome {
 			"reached by a test may still have a path no test provokes",
 	}
 	if len(declaring) == 0 {
+		evidence["skip_authority"] = "mechanically-established-empty-population"
+		evidence["population"] = "path-declaring functions in the produced source"
+		evidence["established_by"] = "go/ast control-flow scan of every produced function"
 		return skippedWith(
 			"the program takes no decision, so it declares no path to test",
 			evidence)
@@ -292,7 +295,10 @@ func checkMoleculeTests(worktree string) stageOutcome {
 		untested = append(untested, molecule.Name)
 	}
 	if len(boundaryMolecules) == 0 {
-		return skipped("the run produced no boundary composition that owes a direct test")
+		return skippedEmptyPopulation(
+			"the run produced no boundary composition that owes a direct test",
+			"boundary compositions among the produced functions",
+			"atom/molecule classification of the parsed produced source")
 	}
 	sort.Strings(untested)
 	evidence := map[string]any{

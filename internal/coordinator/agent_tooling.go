@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/redact"
 	"codeflux.dev/codeflux/internal/storage"
@@ -27,6 +28,23 @@ type PolicyAuthorityRouter struct {
 	revision  uint64
 	digest    string
 	decisions []storage.PermissionDecision
+	// consumeOnce durably marks an allow-once decision spent, in the same
+	// moment it authorizes (AUDIT-015). Without this write the read side
+	// above makes allow-once effectively allow-always: RouteTool skips a
+	// used grant, but nothing ever recorded one as used.
+	consumeOnce func(ctx context.Context, id string,
+		taskID domain.TaskID, actionSHA256 string) error
+}
+
+// ConfigureOnceConsumption installs the durable write that spends an
+// allow-once grant. A router without one refuses to spend such a grant
+// implicitly: the matching decision is left pending rather than silently
+// reusable.
+func (router *PolicyAuthorityRouter) ConfigureOnceConsumption(
+	consume func(ctx context.Context, id string,
+		taskID domain.TaskID, actionSHA256 string) error,
+) {
+	router.consumeOnce = consume
 }
 
 // pipelineTuningAuthorityRouter turns only an otherwise pending approval into
@@ -87,7 +105,7 @@ func NewPolicyAuthorityRouter(
 
 // RouteTool classifies one request.
 func (router *PolicyAuthorityRouter) RouteTool(
-	_ context.Context,
+	ctx context.Context,
 	request executor.ToolRequest,
 ) (agentloop.ToolAuthorization, error) {
 	classification, err := executor.ClassifyAuthority(request, router.policy)
@@ -96,7 +114,8 @@ func (router *PolicyAuthorityRouter) RouteTool(
 	}
 	if classification.Outcome == executor.OutcomeApprovalRequired {
 		actionSHA := executor.ActionSHA256(request)
-		for _, decision := range router.decisions {
+		for index := range router.decisions {
+			decision := router.decisions[index]
 			if decision.ActionSHA256 != actionSHA || decision.ToolName != string(request.Name) ||
 				decision.Capability != string(classification.Capability) {
 				continue
@@ -106,8 +125,30 @@ func (router *PolicyAuthorityRouter) RouteTool(
 				classification.Outcome = executor.OutcomeDenied
 				classification.Reason = "exact durable user authority was denied"
 			case "granted":
-				if decision.GrantMode != nil && *decision.GrantMode == string(executor.GrantAllowOnce) && decision.Used {
-					continue
+				if decision.GrantMode != nil && *decision.GrantMode == string(executor.GrantAllowOnce) {
+					if decision.Used {
+						continue
+					}
+					// AUDIT-015: an allow-once grant is spent the moment it
+					// authorizes, durably and before the command runs. A
+					// grant that cannot be recorded spent is not spent
+					// implicitly -- the request stays pending, which fails
+					// closed rather than open.
+					if router.consumeOnce == nil {
+						classification.Reason = "an allow-once grant matched " +
+							"but nothing can record its consumption; it is " +
+							"not spent implicitly"
+						continue
+					}
+					if consumeErr := router.consumeOnce(
+						ctx, decision.ID, decision.TaskID, actionSHA,
+					); consumeErr != nil {
+						classification.Reason = "an allow-once grant matched " +
+							"but its consumption could not be recorded: " +
+							consumeErr.Error()
+						continue
+					}
+					router.decisions[index].Used = true
 				}
 				classification.Outcome = executor.OutcomeTaskScoped
 				classification.MatchedGrantID = decision.ID

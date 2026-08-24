@@ -228,11 +228,14 @@ func TestPIPE038_NoInputScenarioIsNotRequiredToNameAnInput(t *testing.T) {
 // TestPIPE038_ExitCodeDiversity is the second claim: distinct, engineered
 // failure causes must not all collapse onto the same exit code.
 func TestPIPE038_ExitCodeDiversity(t *testing.T) {
-	t.Run("all failures share one exit code: a finding", func(t *testing.T) {
+	t.Run("distinguishable diagnostics share one exit code: a finding", func(t *testing.T) {
 		outcomes := []observabilityOutcome{
-			{command: "./cmd/probed", scenario: "a", failed: true, exitCode: 1},
-			{command: "./cmd/probed", scenario: "b", failed: true, exitCode: 1},
-			{command: "./cmd/probed", scenario: "c", failed: true, exitCode: 1},
+			{command: "./cmd/probed", scenario: "a", failed: true, exitCode: 1,
+				diagnostic: "open config: no such file"},
+			{command: "./cmd/probed", scenario: "b", failed: true, exitCode: 1,
+				diagnostic: "parse payload: unexpected token"},
+			{command: "./cmd/probed", scenario: "c", failed: true, exitCode: 1,
+				diagnostic: "dial upstream: connection refused"},
 		}
 		findings := observabilityExitCodeDiversity("./cmd/probed", outcomes)
 		if len(findings) != 1 {
@@ -240,6 +243,43 @@ func TestPIPE038_ExitCodeDiversity(t *testing.T) {
 		}
 		if !strings.Contains(findings[0], "all exit 1") {
 			t.Errorf("finding does not name the collapsed code: %q", findings[0])
+		}
+	})
+
+	t.Run("redaction-damaged quoting still compares as one class", func(t *testing.T) {
+		// The exact bytes rung 2's probe observed: the redactor consumed the
+		// secret input's closing quote along with the secret, so a
+		// quote-pairing normalizer desynced and one failure class read as
+		// two. The letters-only template must see through the damage.
+		outcomes := []observabilityOutcome{
+			{command: "./cmd/generated", scenario: "a path that cannot exist",
+				failed: true, exitCode: 1,
+				diagnostic: "invalid integer \"codeflux-observability-probe-does-not-exist-27f3a1\": strconv.ParseInt: parsing \"codeflux-observability-probe-does-not-exist-27f3a1\": invalid syntax"},
+			{command: "./cmd/generated", scenario: "a declared secret argument",
+				failed: true, exitCode: 1,
+				diagnostic: "invalid integer \"--token: [REDACTED] strconv.ParseInt: parsing \"--token: [REDACTED] invalid syntax"},
+		}
+		if findings := observabilityExitCodeDiversity("./cmd/generated", outcomes); len(findings) != 0 {
+			t.Fatalf("redaction damage split one failure class into a finding: %v", findings)
+		}
+	})
+
+	t.Run("one failure class sharing one exit code: no finding", func(t *testing.T) {
+		// The rung-2 shape: a nonexistent path and a secret-shaped argument
+		// are both, to a sum-the-integers command, the same failure — an
+		// argument that is not an integer — and its one diagnostic template
+		// says so. A single failure class honestly reports a single code;
+		// the probe's scenario taxonomy is not the program's.
+		outcomes := []observabilityOutcome{
+			{command: "./cmd/probed", scenario: "a path that cannot exist",
+				failed: true, exitCode: 1,
+				diagnostic: `invalid integer "codeflux-observability-probe-does-not-exist-27f3a1": parse error`},
+			{command: "./cmd/probed", scenario: "a declared secret argument",
+				failed: true, exitCode: 1,
+				diagnostic: `invalid integer "--token=[REDACTED]": parse error`},
+		}
+		if findings := observabilityExitCodeDiversity("./cmd/probed", outcomes); len(findings) != 0 {
+			t.Fatalf("one failure class was flagged for sharing its own code: %v", findings)
 		}
 	})
 

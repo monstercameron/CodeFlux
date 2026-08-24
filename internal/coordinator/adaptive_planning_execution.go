@@ -48,6 +48,8 @@ func executionPhaseSchema() *providers.StructuredOutputRequirement {
 func executionPhaseInstruction() string {
 	return `Decompose the reviewed program into the smallest complete file-level implementation DAG. The LLM chooses the implementation shape; the host authenticates authority and validates it.
 
+This repository's toolchain is Go: every production-source and test-source unit path MUST be a repository-relative .go file (for example main.go and main_test.go), never another language's source file. Module scaffolding (go.mod, go.sum) is host-owned; do not plan it as a unit.
+
 Each unit is exactly one repository-relative slash-separated path. Order units topologically: every dependency_unit_id must name an earlier unit. Use production-source for ordinary implementation, test-source for executable tests, migration for startup schema migrations, configuration or manifest only when the task requires them. Do not collapse an explicitly multi-package program into main.go. Represent required packages, database schema/migrations, drivers, manifests, and tests as their own paths when the requirement calls for them.
 
 Assign every supplied active obligation to exactly one non-test unit and no other unit. Test units own no obligations. Every test unit must list concrete required_tests that observe behavior or structure; include package/import, database-schema, migration, parameterization, uniqueness, foreign-key, and integration checks when required. Do not invent obligation IDs.

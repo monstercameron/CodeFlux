@@ -104,6 +104,22 @@ func skipped(detail string) stageOutcome {
 // A check that examines the code and then cannot perform the gate's action has
 // two things to say: that the action did not happen, and what the examination
 // turned up. Reporting only the first throws away the useful half.
+// skippedEmptyPopulation records a skip whose gate quantifies over a
+// population the run itself established to be empty — zero molecules, zero
+// declared resources, a zero-unit concurrency model — naming the population
+// and the mechanism that established the emptiness in typed evidence. The
+// evidence bundle accepts exactly this shape (mechanicallyEmptyPopulationSkip)
+// where a bare runtime "nothing to do" skip fails closed: a universally
+// quantified gate over a mechanically empty population holds vacuously, and
+// the typed fields let a reader re-run the same scan and get the same set.
+func skippedEmptyPopulation(detail, population, establishedBy string) stageOutcome {
+	return skippedWith(detail, map[string]any{
+		"skip_authority": "mechanically-established-empty-population",
+		"population":     population,
+		"established_by": establishedBy,
+	})
+}
+
 func skippedWith(detail string, evidence map[string]any) stageOutcome {
 	if evidence == nil {
 		evidence = map[string]any{}
@@ -161,6 +177,7 @@ func checkPlatformMatrix(
 	ctx context.Context,
 	worktree string,
 	targets []platformTarget,
+	runner verificationStageRunner,
 ) stageOutcome {
 	if len(targets) == 0 {
 		targets = hostPlatform()
@@ -215,7 +232,7 @@ func checkPlatformMatrix(
 	}
 	defer os.RemoveAll(scratchRoot)
 	ran, compiled, failures := fanOutPlatformTargets(
-		ctx, moduleDir, scratchRoot, tagsArguments, targets)
+		ctx, moduleDir, scratchRoot, tagsArguments, targets, runner)
 
 	names := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -764,6 +781,9 @@ func checkFuzzingWithRunner(
 		"boundary_detection_rule": "a case-insensitive decoding verb, a string/[]byte parameter with an error result, or a recognized decoder call",
 	}
 	if len(boundaries) == 0 {
+		boundaryEvidence["skip_authority"] = "mechanically-established-empty-population"
+		boundaryEvidence["population"] = "decoding boundaries in the produced source"
+		boundaryEvidence["established_by"] = "go/ast scan of every produced function against the boundary detection rule"
 		return skippedWith(
 			"no decoding boundary was found in the produced source, so there is "+
 				"nothing for fuzzing to examine", boundaryEvidence)

@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"codeflux.dev/codeflux/internal/providers"
 )
@@ -62,18 +63,24 @@ type platformTargetOutcome struct {
 // succeeded -- so where it lands does not otherwise matter.
 func evaluatePlatformTarget(
 	ctx context.Context, moduleDir string, tagsArguments []string,
-	target platformTarget, scratchDir string,
+	target platformTarget, scratchDir string, runner verificationStageRunner,
 ) platformTargetOutcome {
 	outcome := platformTargetOutcome{target: target}
 	if isHostPlatform(target) {
+		// The host branch RUNS the produced module's own suite, which is
+		// model-authored code, so it goes through the caller's mediated
+		// runner (security finding 2, 2026-08-21 wave). The cross branch
+		// below only compiles and stays a direct toolchain call.
 		testArgs := append([]string{"test", suiteTimeout, "-count=1"}, tagsArguments...)
 		testArgs = append(testArgs, "./...")
-		command := exec.CommandContext(ctx, "go", testArgs...)
-		command.Dir = moduleDir
-		output, err := command.CombinedOutput()
-		if err != nil {
-			outcome.failure = target.String() + " (running): " +
-				firstLineOf(strings.TrimSpace(string(output)))
+		output, succeeded, _, err := runner(
+			ctx, moduleDir, "platform-matrix", testArgs, 30*time.Minute)
+		if err != nil || !succeeded {
+			detail := firstLineOf(strings.TrimSpace(output))
+			if err != nil {
+				detail = err.Error()
+			}
+			outcome.failure = target.String() + " (running): " + detail
 			return outcome
 		}
 		outcome.ran = true
@@ -128,6 +135,7 @@ func newPlatformFanOutAdmission() (boundedFanOutAdmission, error) {
 func fanOutPlatformTargets(
 	ctx context.Context, moduleDir, scratchRoot string,
 	tagsArguments []string, targets []platformTarget,
+	runner verificationStageRunner,
 ) (ran, compiled, failures []string) {
 	admission, admissionErr := newPlatformFanOutAdmission()
 	if admissionErr != nil {
@@ -140,7 +148,7 @@ func fanOutPlatformTargets(
 		for _, target := range targets {
 			scratch, _ := platformTargetScratchDir(scratchRoot, target)
 			appendPlatformOutcome(&ran, &compiled, &failures,
-				evaluatePlatformTarget(ctx, moduleDir, tagsArguments, target, scratch))
+				evaluatePlatformTarget(ctx, moduleDir, tagsArguments, target, scratch, runner))
 		}
 		return ran, compiled, failures
 	}
@@ -155,7 +163,7 @@ func fanOutPlatformTargets(
 						"build output directory: " + scratchErr.Error(),
 				}
 			}
-			return evaluatePlatformTarget(evalCtx, moduleDir, tagsArguments, target, scratch)
+			return evaluatePlatformTarget(evalCtx, moduleDir, tagsArguments, target, scratch, runner)
 		},
 		func(target platformTarget, acquireErr error) platformTargetOutcome {
 			return platformTargetOutcome{

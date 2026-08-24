@@ -90,7 +90,10 @@ type FailurePathInjectionReport struct {
 // was declared" rather than "nothing was rewritten".
 func EvaluateFailurePathInjection(report FailurePathInjectionReport) stageOutcome {
 	if len(report.Outcomes) == 0 {
-		return skipped("this project declares no failure path; there is nothing to force")
+		return skippedEmptyPopulation(
+			"this project declares no failure path; there is nothing to force",
+			"declared failure paths",
+			"read of the project's recorded atom semantic contracts")
 	}
 
 	var (
@@ -397,7 +400,7 @@ func markFailureForcing(
 			if assignment, isAssign := typed.Init.(*ast.AssignStmt); isAssign {
 				recordAssignment(assignment)
 			}
-			identifier, comparesToNil := nilComparisonIdentifier(typed.Cond)
+			identifier, comparesToNil := nilComparisonAnywhere(typed.Cond)
 			if !comparesToNil || !ifBodyFailsTest(typed.Body) {
 				return true
 			}
@@ -409,6 +412,37 @@ func markFailureForcing(
 		}
 		return true
 	})
+}
+
+// nilComparisonAnywhere finds an identifier compared to nil anywhere inside
+// a test's if-condition, not only as the whole condition. The bare shape
+// (`if err == nil { t.Fatal }`) is one idiom; the table-driven idiom Go
+// tests actually use — `if (err != nil) != test.err { t.Fatalf }` — buries
+// the nil comparison one level down, and a matcher that refuses it fails
+// runs for writing exactly the tests the rest of this flow demands
+// (rung 2, 2026-08-24: sumIntegers' error rows were declared "never
+// forced" while the table test failed on any wrong error behaviour). The
+// failing branch requirement (ifBodyFailsTest) is unchanged: whatever the
+// comparison's polarity, a test that fails when the error disagrees with
+// its fixture is requiring the failure path.
+func nilComparisonAnywhere(condition ast.Expr) (string, bool) {
+	if identifier, direct := nilComparisonIdentifier(condition); direct {
+		return identifier, true
+	}
+	var found string
+	ast.Inspect(condition, func(node ast.Node) bool {
+		if found != "" {
+			return false
+		}
+		if expression, isExpr := node.(ast.Expr); isExpr {
+			if identifier, ok := nilComparisonIdentifier(expression); ok {
+				found = identifier
+				return false
+			}
+		}
+		return true
+	})
+	return found, found != ""
 }
 
 // nilComparisonIdentifier reports the identifier compared to nil in an

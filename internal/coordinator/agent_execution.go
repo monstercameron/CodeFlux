@@ -40,6 +40,10 @@ type AgentExecution struct {
 	events       *events.Hub
 	worktrees    worktreeBindingReader
 	model        agentloop.FixedModel
+	// structuredContractAuthored bounds the JSON contract-authoring sidecar
+	// to one structured attempt per function per run; the prose ask remains
+	// the fallback for anything it could not land.
+	structuredContractAuthored map[string]bool
 	// escalate builds a model by name, so a run that has stopped making
 	// progress can move up its ladder. It is nil when the coordinator was
 	// handed a model directly rather than a key to build one from — a test
@@ -747,6 +751,28 @@ func (execution *AgentExecution) Run(
 		steps = executionStepsFromCompiledPlan(compiledImplementation.Plan)
 		planningNote = fmt.Sprintf("loaded reviewed adaptive plan %s revision %d with graph sha256 %s", compiledImplementation.Plan.GraphID, compiledImplementation.Plan.GraphRevision, compiledImplementation.GraphSHA256)
 		selectedPlanningRoute = planningRoute{Rung: "deterministic-compiled-handoff", ConfiguredRung: "deterministic-compiled-handoff", PolicyVersion: compiledImplementation.Plan.CompilePolicyID, Basis: "sealed-adaptive-planning-frontier", SemanticCompleteness: "typed-reviewed", TaskIntentConsistency: "reviewed", StructuralGrounding: "checked", Accepted: true}
+		if len(steps) == 0 && len(compiledImplementation.Plan.Units) > 0 {
+			// A compiled plan whose every unit was filtered out — a planner
+			// that chose non-Go paths (rung 1 pass 5 planned main.py and
+			// test_main.py) — is a plan with nothing executable in it, and
+			// carrying it forward crashes recordDurablePlan on an empty
+			// scope. The plan is abandoned FOR THIS RUN with the reason
+			// said out loud, and the requirement planner supplies the steps,
+			// exactly like a cascade degradation.
+			unitPaths := make([]string, 0, len(compiledImplementation.Plan.Units))
+			for _, unit := range compiledImplementation.Plan.Units {
+				unitPaths = append(unitPaths, unit.Path)
+			}
+			execution.say(ctx, scope, events.KindMessageFinal,
+				"The reviewed adaptive plan's units carry no executable Go "+
+					"step ("+strings.Join(unitPaths, ", ")+"); the plan is "+
+					"abandoned for this run and the requirement planner "+
+					"supplies the steps instead.")
+			compiledImplementation = nil
+			scope.compiledPlan = nil
+			steps, planningNote, selectedPlanningRoute = execution.planFromRequirement(
+				ctx, scope.worktree, scope.requirement, preworkContext)
+		}
 	} else {
 		steps, planningNote, selectedPlanningRoute = execution.planFromRequirement(ctx, scope.worktree, scope.requirement, preworkContext)
 		if cascadeDegradation != "" {
@@ -1019,6 +1045,11 @@ func (execution *AgentExecution) Run(
 	if err := router.ConfigureDurableDecisions(permissionDecisions); err != nil {
 		return err
 	}
+	// AUDIT-015: allow-once grants are spent durably at the moment they
+	// authorize. Without this the read side skips used grants that nothing
+	// ever marks used, which is allow-always wearing allow-once's name.
+	router.ConfigureOnceConsumption(
+		execution.repositories.UseOncePermissionDecision)
 	var authority agentloop.AuthorityRouter = router
 	if execution.pipelineTuningAutoApprove {
 		authority = pipelineTuningAuthorityRouter{inner: router}
@@ -2024,7 +2055,7 @@ func (execution *AgentExecution) Run(
 		// missing doc comment: there is nothing to trade off, because until
 		// this passes none of the other checks are measuring the program that
 		// will exist.
-		testsHeld, testFailure := revalidateAfterWrite(ctx, scope.worktree)
+		testsHeld, testFailure := execution.revalidateAfterWrite(ctx, scope.worktree)
 		if testsHeld {
 			// The suite really ran here and passed, which is the same kind of
 			// observation as the build above.
@@ -2441,7 +2472,7 @@ func (execution *AgentExecution) Run(
 			"Refinement stopped: "+providerCircuit.Reason+".")
 	}
 	if checkpoint.taken {
-		if held, _ := revalidateAfterWrite(ctx, scope.worktree); !held {
+		if held, _ := execution.revalidateAfterWrite(ctx, scope.worktree); !held {
 			restoredFromCheckpoint = checkpoint.restore(scope.worktree)
 			if restoredFromCheckpoint {
 				// Everything the run believed about the previous tree is now
@@ -2564,7 +2595,7 @@ func (execution *AgentExecution) Run(
 	// without trusting the model's prose.
 	validationHeld, validationReason := false, "the module does not build"
 	if compiles {
-		validationHeld, validationReason = revalidateAfterWrite(ctx, scope.worktree)
+		validationHeld, validationReason = execution.revalidateAfterWrite(ctx, scope.worktree)
 		if validationHeld {
 			execution.recordObservedCommand(ctx, scope, episode,
 				domain.CommandPurposeTest,
@@ -2622,44 +2653,6 @@ func (execution *AgentExecution) Run(
 		outcome.Kind = agentloop.OutcomeAwaitingDirection
 	}
 
-	// PIPE-050: recall runs ahead of the adversarial probe here, matching the
-	// declared flow order in internal/pipeline/stages.go (StageRecall = 6,
-	// StageAdversarial = 31) rather than the reverse order this call site used
-	// to run them in. This does not do the full ticket -- deriving contracts
-	// from the plan before the attempt loop starts is a larger restructuring
-	// of Run and examineStructure that stays open -- it only corrects the
-	// order between these two adjacent calls so a reader of the flow does not
-	// see recall reported after the stage the declared order puts it six
-	// stages ahead of.
-	if compiles {
-		recallStarted := time.Now()
-		recalled, registration := execution.recallKnownAtomsWithCandidates(
-			ctx, scope, scope.worktree, <-recallCandidates)
-		if recalled.Evidence == nil {
-			recalled.Evidence = map[string]any{}
-		}
-		recalled.Evidence["final_binding_elapsed_micros"] =
-			time.Since(recallStarted).Microseconds()
-		recalled.Evidence["prework_reuse"] = preflight.evidence()
-		recalled.Evidence["verified_memory"] = verifiedMemory.evidence()
-		recalled.Evidence["preventive_lessons"] = preventiveLessons.evidence()
-		// MEM-036: the regret distribution is the direct empirical answer to
-		// LAD-002 -- recall-miss says the search surface is the defect,
-		// registry-gap says capture is -- and until now it lived only in this
-		// per-run evidence blob, where no reader could aggregate it.
-		execution.recordReuseRegrets(ctx, scope, runID, recalled.Evidence)
-		ledger.decide(ctx, pipeline.StageRecall, recalled)
-		// Recorded through the ledger like every other stage. These two used to
-		// write their own rows directly and the ledger separately declared them
-		// not-implemented, so one run's records said both that registration had
-		// run and that no part of this build performs it.
-		ledger.decide(ctx, pipeline.StageAtomRegistration, registration.atom)
-		ledger.decide(ctx, pipeline.StageMoleculeRegistration, registration.molecule)
-	} else {
-		ledger.blocked(ctx, pipeline.StageRecall,
-			"nothing was produced, so nothing could have been reused instead")
-	}
-
 	// The program is run, not merely built. Every command the run produced is
 	// executed against input nobody intended, because a program is not correct
 	// because it handles the example — it is correct when it also refuses,
@@ -2689,6 +2682,46 @@ func (execution *AgentExecution) Run(
 		compiles, verified,
 		map[bool]string{true: "run their checks", false: "record blocked"}[compiles])
 	execution.examineStructure(ctx, ledger, scope, compiles, verified)
+	// Recall and registration run AFTER examineStructure on purpose
+	// (2026-08-24): registration's fail-closed gate (PIPE-151bg) reads this
+	// attempt's own atom-verification record, which examineStructure is what
+	// writes — ordered the other way round, reVerificationHeldThisAttempt
+	// found no record on every live run and registration skipped every atom
+	// the run had in fact verified. The ledger keys rows by stage number, so
+	// the declared flow order (recall = 6) is unaffected by when the row is
+	// written.
+	if compiles {
+		recallStarted := time.Now()
+		recalled, registration := execution.recallKnownAtomsWithCandidates(
+			ctx, scope, scope.worktree, <-recallCandidates)
+		if recalled.Evidence == nil {
+			recalled.Evidence = map[string]any{}
+		}
+		recalled.Evidence["final_binding_elapsed_micros"] =
+			time.Since(recallStarted).Microseconds()
+		recalled.Evidence["prework_reuse"] = preflight.evidence()
+		recalled.Evidence["verified_memory"] = verifiedMemory.evidence()
+		recalled.Evidence["preventive_lessons"] = preventiveLessons.evidence()
+		// MEM-036: the regret distribution is the direct empirical answer to
+		// LAD-002 -- recall-miss says the search surface is the defect,
+		// registry-gap says capture is -- and until now it lived only in this
+		// per-run evidence blob, where no reader could aggregate it.
+		execution.recordReuseRegrets(ctx, scope, runID, recalled.Evidence)
+		ledger.decide(ctx, pipeline.StageRecall, recalled)
+		// Recorded through the ledger like every other stage. These two used to
+		// write their own rows directly and the ledger separately declared them
+		// not-implemented, so one run's records said both that registration had
+		// run and that no part of this build performs it.
+		ledger.decide(ctx, pipeline.StageAtomRegistration, registration.atom)
+		ledger.decide(ctx, pipeline.StageMoleculeRegistration, registration.molecule)
+	} else {
+		ledger.blocked(ctx, pipeline.StageRecall,
+			"nothing was produced, so nothing could have been reused instead")
+	}
+	// The appended stages (42-65) are decided here, beside the structure
+	// stages, against the same final tree — the wiring packet the 2026-08-21
+	// wave reserved this file for. See agent_stage_appended.go.
+	execution.examineAppendedStages(ctx, ledger, scope, runID, compiles, verified)
 	ledger.beginSequentialMeasurement()
 	if len(preflight.presented) > 0 {
 		recorded, refused := execution.recordReportedAtomInfluence(
@@ -4054,17 +4087,38 @@ func acceptanceDetail(count int) string {
 // ran and passed" for a worktree that did not build. Rather than refuse such a
 // run outright — which fails it for something a single command would settle —
 // the command is run here and the real answer recorded.
-func revalidateAfterWrite(ctx context.Context, worktree string) (bool, string) {
-	command := exec.CommandContext(ctx, "go", "test", suiteTimeout, "-count=1", "./...")
-	command.Dir = worktree
-	output, err := command.CombinedOutput()
-	if err == nil {
+//
+// Mediated (2026-08-24, security finding 2 of the 2026-08-21 wave): this
+// runs the produced module's own TestMain and init(), which is model-authored
+// code, so it goes through the same PIPE-131 boundary every other
+// verification stage uses rather than a raw exec.
+func (execution *AgentExecution) revalidateAfterWrite(
+	ctx context.Context, worktree string,
+) (bool, string) {
+	return revalidateAfterWriteWithRunner(
+		ctx, worktree, execution.mediatedVerificationStageRunner)
+}
+
+// revalidateAfterWriteWithRunner is revalidateAfterWrite with its command
+// boundary injectable, the same idiom every other runner-shaped stage uses.
+func revalidateAfterWriteWithRunner(
+	ctx context.Context, worktree string, runner verificationStageRunner,
+) (bool, string) {
+	output, succeeded, _, err := runner(
+		ctx, worktree, "revalidate-after-write",
+		[]string{"test", suiteTimeout, "-count=1", "./..."},
+		30*time.Minute)
+	if err == nil && succeeded {
 		return true, "files were written after the run's own last test, so " +
 			"the suite was run again here and passed"
 	}
+	if err != nil {
+		return false, "files were written after the run's own last test, and " +
+			"the mediated re-run could not be performed: " + err.Error()
+	}
 	return false, "files were written after the run's own last test, so the " +
 		"suite was run again here and did not pass: " +
-		meaningfulFailureExcerpt(string(output))
+		meaningfulFailureExcerpt(output)
 }
 
 // meaningfulFailureExcerpt retains enough adjacent diagnostics to act on.

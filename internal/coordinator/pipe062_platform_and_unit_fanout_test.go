@@ -91,7 +91,7 @@ func main() {}
 		{System: "linux", Architecture: "amd64"},
 		{System: "darwin", Architecture: "amd64"},
 	}
-	outcome := checkPlatformMatrix(context.Background(), worktree, targets)
+	outcome := checkPlatformMatrix(context.Background(), worktree, targets, directVerificationStageRunner)
 	compiled, _ := outcome.Evidence["compiled_only"].([]string)
 	failures, _ := outcome.Evidence["failures"].([]string)
 	if len(failures) != 0 {
@@ -128,7 +128,7 @@ func main() {}
 
 	targets := []platformTarget{{System: "linux", Architecture: "arm64"}}
 	ran, compiled, failures := fanOutPlatformTargets(
-		context.Background(), worktree, scratchRoot, nil, targets)
+		context.Background(), worktree, scratchRoot, nil, targets, directVerificationStageRunner)
 	if len(ran) != 0 || len(failures) != 0 || len(compiled) != 1 {
 		t.Fatalf("want exactly one compiled target and nothing else, got "+
 			"ran=%v compiled=%v failures=%v", ran, compiled, failures)

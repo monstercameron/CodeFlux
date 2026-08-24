@@ -315,7 +315,8 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 				scope.requirement))
 		case pipeline.StagePlatformMatrix:
 			return outcomeParts(checkPlatformMatrix(
-				runCtx, worktree, execution.platformTargets()))
+				runCtx, worktree, execution.platformTargets(),
+				execution.mediatedVerificationStageRunner))
 		case pipeline.StageAtomVerification:
 			// PIPE-060: shared with molecule-verification and path-coverage
 			// below, and with agent_stage_correction.go's structure-correction

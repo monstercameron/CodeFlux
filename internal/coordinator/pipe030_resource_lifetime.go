@@ -680,6 +680,16 @@ func resourceNames(resources []pipeline.DeclaredResource) []string {
 // exercise the static half without shelling out to `go test` at all, and can
 // prove the dynamic half is never even consulted once the static half has
 // already failed.
+// checkResourceLifetime is the stage's production form: the WithRunner
+// variant with the real growth detector, named exactly as the Checks table
+// declares it so a reader chasing the ledger row lands on the function that
+// decided it.
+func checkResourceLifetime(
+	ctx context.Context, worktree string, runner verificationStageRunner,
+) stageOutcome {
+	return checkResourceLifetimeWithRunner(ctx, worktree, runner, measureResourceGrowth)
+}
+
 func checkResourceLifetimeWithRunner(
 	ctx context.Context,
 	worktree string,
@@ -698,7 +708,12 @@ func checkResourceLifetimeWithRunner(
 				"or a directly-called cancel/release/stop func value), so "+
 				"there is no declared resource this stage can verify the "+
 				"lifetime of", analysis.FunctionsScanned),
-			map[string]any{"functions_scanned": analysis.FunctionsScanned})
+			map[string]any{
+				"functions_scanned": analysis.FunctionsScanned,
+				"skip_authority":    "mechanically-established-empty-population",
+				"population":        "declared resources in the produced source",
+				"established_by":    "release-vocabulary scan of every produced function",
+			})
 	}
 
 	var violations []resourceViolation

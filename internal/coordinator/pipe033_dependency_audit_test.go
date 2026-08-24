@@ -412,12 +412,40 @@ func TestPIPE033_BudgetMembership(t *testing.T) {
 	tests := []struct {
 		name           string
 		requirements   []goModuleRequirement
+		imports        []string
 		budget         pipeline.DependencyBudget
 		budgetComputed bool
 		wantStatus     DependencyCheckStatus
 		wantPassed     bool
 		wantFinding    string
 	}{
+		{
+			// The rung-1 pass-6 shape: every requirement is a scaffold-
+			// inherited indirect module no produced line imports. The budget
+			// governs the work's own choices, of which there are none.
+			name: "scaffold-inherited indirect modules are not the work's choice",
+			requirements: []goModuleRequirement{
+				{Path: "modernc.org/sqlite", Version: "v1.55.0", Indirect: true},
+				{Path: "golang.org/x/sys", Version: "v0.46.0", Indirect: true},
+			},
+			budget:         pipeline.DependencyBudget{},
+			budgetComputed: true,
+			wantStatus:     DependencyNotRequired,
+		},
+		{
+			// An indirect module the produced source DOES import is the
+			// work's choice and is judged against the budget.
+			name: "an imported indirect module is judged",
+			requirements: []goModuleRequirement{
+				{Path: "modernc.org/sqlite", Version: "v1.55.0", Indirect: true},
+			},
+			imports:        []string{"modernc.org/sqlite"},
+			budget:         pipeline.DependencyBudget{},
+			budgetComputed: true,
+			wantStatus:     DependencyMeasured,
+			wantPassed:     false,
+			wantFinding:    "modernc.org/sqlite",
+		},
 		{
 			name:         "no dependencies is not-required",
 			requirements: nil,
@@ -449,7 +477,7 @@ func TestPIPE033_BudgetMembership(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := auditDependencyBudgetMembership(tt.requirements, tt.budget, tt.budgetComputed)
+			result := auditDependencyBudgetMembership(tt.requirements, tt.imports, tt.budget, tt.budgetComputed)
 			if err := result.Validate(); err != nil {
 				t.Fatalf("Validate() = %v", err)
 			}

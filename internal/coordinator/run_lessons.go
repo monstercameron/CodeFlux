@@ -26,7 +26,7 @@ import (
 // bounds what the prompt actually carries.
 const maximumLessonsInContext = 10
 const preventiveLessonClassifierVersion = "preventive-lesson-v3"
-const preseededLessonPackVersion = "coding-policy-v16"
+const preseededLessonPackVersion = "coding-policy-v17"
 
 type preseededPreventiveLesson struct {
 	key       string
@@ -38,6 +38,7 @@ type preseededPreventiveLesson struct {
 // not solutions to ladder examples. They remain advisory prompt context and
 // cannot discharge a contract, test, or acceptance gate.
 var preseededPreventiveLessons = []preseededPreventiveLesson{
+	{"mutation-boundary-kill", "To kill a surviving comparison or boundary mutant, construct the input that lands EXACTLY on the boundary constant, because that is the only case where the original and mutated operators disagree: for a guard comparing x > C against a mutant x >= C, only x == C distinguishes them. For an accumulated value, work backward from the boundary -- to hit an int64 overflow guard exactly, sum MaxInt64-k and k so the total equals MaxInt64, and separately the first value past it, MaxInt64 and 1, which must be rejected. Assert the exact produced value or the exact classified error on each side of the boundary, one focused test per survivor; a test near but not on the boundary kills nothing."},
 	{"capability-effects", "Treat reader, writer, clock, random, filesystem, network, and similar capability arguments as observable effects. Derive purity, retry, memoization, and parallel safety only after modeling how those capabilities are consumed."},
 	{"credential-comparison-timing", "For any credential, token, or secret check: fetch or compute WITHOUT branching on existence first, then compare fixed-length digests with a constant-time comparison. A lookup that answers 'not found' before the comparison runs leaks existence by timing however constant the comparison is; on a miss, compare against a dummy digest so both paths do the same work. Hash both sides to fixed length before comparing so work does not depend on stored-secret length."},
 	{"bounded-external-reads-and-flow-abort", "Bound every read from an external peer: wrap response and request bodies in a limited reader with an explicit maximum before io.ReadAll or a decoder touches them. And a demonstration or command flow must STOP at its first failed step with a nonzero exit -- a helper that prints an error and returns void lets the transcript keep rendering after the operation failed, which converts a failure into plausible-looking success output."},

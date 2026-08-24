@@ -55,7 +55,7 @@ func (execution *AgentExecution) enrichVerifiedWork(
 	// Everything that made the checkpoint a checkpoint, asked again of the tree
 	// that now exists. A comment cannot change behaviour, which is exactly why
 	// a comment that does is worth catching.
-	if held, why := revalidateAfterWrite(ctx, scope.worktree); !held {
+	if held, why := execution.revalidateAfterWrite(ctx, scope.worktree); !held {
 		checkpoint.restore(scope.worktree)
 		tracef("enrich", "documenting %d atom(s) broke the work (%s); "+
 			"reverted to %s", documented, firstMeaningfulLine(why),

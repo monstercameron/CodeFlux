@@ -68,7 +68,12 @@ func checkMoleculePropertyTests(worktree string) stageOutcome {
 		return skippedWith(
 			"the run produced no composition obligation, so there is no "+
 				"molecule property to state",
-			map[string]any{"molecules": len(molecules)})
+			map[string]any{
+				"molecules":      len(molecules),
+				"skip_authority": "mechanically-established-empty-population",
+				"population":     "boundary compositions owing a molecule property",
+				"established_by": "atom/molecule classification of the parsed produced source",
+			})
 	}
 
 	tabular, err := tabularTestNames(worktree)

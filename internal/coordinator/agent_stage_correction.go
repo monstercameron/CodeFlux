@@ -127,7 +127,7 @@ func (execution *AgentExecution) evaluateStructureStage(
 		}
 		return held(programDetail(true), nil), true
 	case pipeline.StageIntegrationTests:
-		passed, detail := revalidateAfterWrite(ctx, worktree)
+		passed, detail := execution.revalidateAfterWrite(ctx, worktree)
 		if !passed {
 			return broke(detail, map[string]any{"command": "go test ./..."}), true
 		}
@@ -166,7 +166,8 @@ func (execution *AgentExecution) evaluateStructureStage(
 		return checkGlobalInvariants(worktree,
 			execution.settings.ForbiddenCapabilities, scope.requirement), true
 	case pipeline.StagePlatformMatrix:
-		return checkPlatformMatrix(ctx, worktree, execution.platformTargets()), true
+		return checkPlatformMatrix(ctx, worktree, execution.platformTargets(),
+			execution.mediatedVerificationStageRunner), true
 	case pipeline.StageAtomVerification:
 		// PIPE-060: shared with the two cases below and with
 		// agent_stage_runner.go's own unconditional wave, so a correction

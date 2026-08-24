@@ -201,7 +201,7 @@ func AuditDependencies(
 		UnusedDependencies:   auditUnusedDependencies(requirements, imports),
 		LicenceCompatibility: auditLicenceCompatibility(licences),
 		KnownVulnerabilities: auditKnownVulnerabilities(requirements, toolAvailable, databaseAvailable, unavailableReason),
-		BudgetMembership:     auditDependencyBudgetMembership(requirements, budget, budgetComputed),
+		BudgetMembership:     auditDependencyBudgetMembership(requirements, imports, budget, budgetComputed),
 	}, nil
 }
 
@@ -417,7 +417,8 @@ func auditKnownVulnerabilities(
 // says no" would fail every dependency in every attempt before the
 // specification phase has even finished.
 func auditDependencyBudgetMembership(
-	requirements []goModuleRequirement, budget pipeline.DependencyBudget, budgetComputed bool,
+	requirements []goModuleRequirement, imports []string,
+	budget pipeline.DependencyBudget, budgetComputed bool,
 ) DependencyCheckResult {
 	if len(requirements) == 0 {
 		return DependencyCheckResult{
@@ -438,11 +439,34 @@ func auditDependencyBudgetMembership(
 		}
 	}
 	var findings []string
+	scaffoldInherited := 0
 	for _, requirement := range requirements {
+		// An INDIRECT requirement the produced source never imports is not
+		// the work's own dependency choice: it rides in on the workspace
+		// scaffold's or a direct dependency's module graph, and judging it
+		// against the budget failed every ladder workspace over modules no
+		// produced line touches (rung 1 pass 6, 2026-08-24). The same
+		// scoping auditUnusedDependencies already applies. An indirect
+		// module the produced source DOES import is the work's choice and
+		// is judged.
+		if requirement.Indirect && !moduleIsImported(requirement.Path, imports) {
+			scaffoldInherited++
+			continue
+		}
 		if !admitted[requirement.Path] {
 			findings = append(findings, fmt.Sprintf(
 				"%s: present in go.mod but not admitted by the dependency budget",
 				requirement.Path))
+		}
+	}
+	if len(findings) == 0 && scaffoldInherited == len(requirements) {
+		return DependencyCheckResult{
+			Status: DependencyNotRequired,
+			Reason: fmt.Sprintf(
+				"all %d go.mod requirements are scaffold-inherited indirect "+
+					"modules the produced source never imports; the budget "+
+					"governs the work's own dependency choices, of which "+
+					"there are none", scaffoldInherited),
 		}
 	}
 	return DependencyCheckResult{

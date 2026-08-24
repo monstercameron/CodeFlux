@@ -287,10 +287,12 @@ func (execution *AgentExecution) checkConcurrencyVerification(
 	runner verificationStageRunner,
 ) stageOutcome {
 	if len(model.Units) == 0 && len(model.Shared) == 0 {
-		return skipped(
-			"not-required: the concurrency model declares no concurrent " +
-				"units and no shared state, so there is nothing for an " +
-				"interleaving harness or the race detector to exercise")
+		return skippedEmptyPopulation(
+			"not-required: the concurrency model declares no concurrent "+
+				"units and no shared state, so there is nothing for an "+
+				"interleaving harness or the race detector to exercise",
+			"concurrent units and shared state in the concurrency model",
+			"the concurrency model derived from a go/ast scan of the produced source")
 	}
 
 	claims := make([]ClaimOutcome, 0, len(model.Ordering)+len(model.Atomicity))

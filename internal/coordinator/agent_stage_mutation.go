@@ -182,6 +182,9 @@ func equivalentBoundaryMutation(body *ast.BlockStmt, binary *ast.BinaryExpr) str
 	if reason := equivalentMapCapacityHintMutation(body, binary); reason != "" {
 		return reason
 	}
+	if reason := equivalentUnsatisfiableSiblingConjunct(body, binary); reason != "" {
+		return reason
+	}
 	if reason := equivalentBoundaryAssignment(body, binary); reason != "" {
 		return reason
 	}
@@ -738,10 +741,15 @@ func (execution *AgentExecution) prepareMutationSample(
 		}
 		var early stageOutcome
 		if attribution.Established {
-			early = skipped(
-				"none of this run's changed lines held anything worth mutating")
+			early = skippedEmptyPopulation(
+				"none of this run's changed lines held anything worth mutating",
+				"mutation candidates in this run's changed lines",
+				"mutation-candidate discovery over the parsed produced source")
 		} else {
-			early = skipped("the produced source held nothing worth mutating")
+			early = skippedEmptyPopulation(
+				"the produced source held nothing worth mutating",
+				"mutation candidates in the produced source",
+				"mutation-candidate discovery over the parsed produced source")
 		}
 		return mutationPreparation{early: &early}
 	}
@@ -889,10 +897,15 @@ func aggregateMutationOutcome(
 					"ever reached the suite", discardedUncompilable), evidenceBase)
 		}
 		if attribution.Established {
-			return skipped(
-				"none of this run's changed lines held anything worth mutating")
+			return skippedEmptyPopulation(
+				"none of this run's changed lines held anything worth mutating",
+				"mutation candidates in this run's changed lines",
+				"mutation-candidate discovery over the parsed produced source")
 		}
-		return skipped("the produced source held nothing worth mutating")
+		return skippedEmptyPopulation(
+			"the produced source held nothing worth mutating",
+			"mutation candidates in the produced source",
+			"mutation-candidate discovery over the parsed produced source")
 	}
 	score := float64(caught) / float64(applied) * 100
 	evidenceBase["score_percent"] = score

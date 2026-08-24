@@ -69,7 +69,10 @@ func (execution *AgentExecution) checkMoleculeMutation(
 	}
 	_, molecules := atomsAndMolecules(functions)
 	if len(molecules) == 0 {
-		return skipped("the run produced no molecule to mutate")
+		return skippedEmptyPopulation(
+			"the run produced no molecule to mutate",
+			"molecules among the attributed functions",
+			"atom/molecule classification of the parsed produced source")
 	}
 
 	declared := make(map[string]bool, len(functions))
@@ -132,6 +135,9 @@ func (execution *AgentExecution) checkMoleculeMutation(
 		return skippedWith("the run produced molecules but none of their "+
 			"wiring was worth mutating", map[string]any{
 			"molecules_examined": len(molecules),
+			"skip_authority":     "mechanically-established-empty-population",
+			"population":         "composition mutants over the produced molecules' wiring",
+			"established_by":     "composition-mutation candidate discovery over the parsed produced source",
 		})
 	}
 
