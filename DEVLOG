@@ -18576,7 +18576,7 @@ Next-safe-step: Rung 5's claims repair lands; rungs 6 and 7 converge in parallel
 Dev-Log: DL-20260824-018
 Date: 2026-08-24
 Status: Complete -- two convergence blockers closed in one pass: a uniquely-determined repair the model could not land, and the third expansion-lifecycle category
-Change-ID: pending
+Change-ID: CL-20260824-021
 Request-or-TODO: Operator goal loop
 Goal: Rung 5's claims and rung 7's parser repairs stop burning cycles
 Assumptions: Eighteen delivered delete-the-marker instructions without a deletion is the model failing a mechanical task, and mechanical tasks are host work (the session's standing division)
@@ -18586,3 +18586,16 @@ Validation: deletion tests green; frontier suites green; rung 5 resume 12 and ru
 Failures-or-discarded-approaches: The first helper draft went through a bash heredoc and lost its newline escapes -- the session's standing write-Go-through-the-editor rule exists for exactly this
 Known-limitations: Deletion only fires when EVERY claimed location verifies as a marker line; a drifted line number refuses the lot and the model ask remains
 Next-safe-step: Watch rung 5's marker-deletion counter and rung 7's veto counter
+Dev-Log: DL-20260824-019
+Date: 2026-08-24
+Status: Complete -- the deep-analysis answer to "why do trivial programs take hours": evidence bar x turn latency x weather x cheapest-first model
+Change-ID: pending
+Request-or-TODO: Operator: make the pipeline complete these small challenges quickly
+Goal: Cut the dominant controllable factor -- rounds burned by weak models on precision work
+Assumptions: On codex-exec the model is subscription-priced, so cheapest-first optimizes a rate that does not exist there; sol's turn latency is comparable and its first-try land rate on mechanical repairs is what the ladder actually needs
+Decisions: ladderFromEnvironment in DefaultSettings -- settingsOrDefaults re-reads defaults at run time, so resumed tasks inherit the override; whole-override-or-default on any parse failure
+Files-or-schemas: internal/pipeline/settings.go
+Validation: build green; staged binary carries it; remaining rungs resume with CODEFLUX_MODEL_LADDER=gpt-5.6-sol:low,gpt-5.6-sol:high
+Failures-or-discarded-approaches: Changing DefaultLadder itself was rejected -- cheapest-first stays correct for metered keys
+Known-limitations: The availability step-down has less room below sol:low; acceptable, availability failures were transport-wide today, not model-specific
+Next-safe-step: Serial ascent on the sol ladder: finish 6, then 5, then 7

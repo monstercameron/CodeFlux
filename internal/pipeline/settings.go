@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"fmt"
+	"os"
 	"sort"
+	"strings"
 )
 
 // Settings are every choice the flow leaves to the person running it.
@@ -263,7 +265,7 @@ func DefaultSettings() Settings {
 		RequireDocComments:               true,
 		AdversarialReview:                true,
 		CodeStyle:                        StyleNeutral,
-		ModelLadder:                      DefaultLadder(),
+		ModelLadder:                      ladderFromEnvironment(),
 		StallBeforeEscalation:            3,
 		DecomposeWhenExhausted:           true,
 		PlanningRung:                     Rung{Model: ModelSol, Effort: EffortHigh}.String(),
@@ -638,4 +640,38 @@ func contains(choices []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// ladderFromEnvironment lets an operator start runs on a stronger rung.
+//
+// The default ladder climbs cheapest-first, which is the right economics on
+// a metered key -- but on a subscription transport the model choice has no
+// marginal price, and the 2026-08-24 rung ascent measured where
+// cheapest-first actually spends: luna:low fumbling precision repairs
+// (comment placement, two-line deletions, message-consistent edits) for
+// whole rounds that sol lands on the first try, with every extra round
+// multiplied by provider weather. CODEFLUX_MODEL_LADDER, a comma-separated
+// list of model:effort rungs, overrides the climb order; any entry that
+// does not parse discards the whole override so a typo degrades to the
+// default rather than to a partial ladder.
+func ladderFromEnvironment() []string {
+	raw := strings.TrimSpace(os.Getenv("CODEFLUX_MODEL_LADDER"))
+	if raw == "" {
+		return DefaultLadder()
+	}
+	var ladder []string
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if _, err := ParseRung(entry); err != nil {
+			return DefaultLadder()
+		}
+		ladder = append(ladder, entry)
+	}
+	if len(ladder) == 0 {
+		return DefaultLadder()
+	}
+	return ladder
 }

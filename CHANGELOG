@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-021
+Change-ID: CL-20260824-022
 Commit: pending
+Date: 2026-08-24
+Type: FEATURE -- CODEFLUX_MODEL_LADDER overrides the climb order
+Request-or-TODO: Operator: "analyze deeply... you should easily pass
+  these small challenges" -- the measured cost of cheapest-first.
+Outcome: The default ladder climbs cheapest-first, which is right on a
+  metered key; on the subscription transport the model choice has no
+  marginal price, and the ascent measured luna:low fumbling precision
+  repairs for whole rounds that sol lands first try, each extra round
+  multiplied by provider weather. CODEFLUX_MODEL_LADDER (comma-separated
+  model:effort rungs) overrides the order; any unparseable entry
+  discards the whole override back to the default.
+Affected-behavior: Ladder runs can start on sol; defaults unchanged
+  without the variable.
+Compatibility-or-migration: None.
+Verification: Build green; applied to the remaining rungs' resumes.
+Dev-Log: DL-20260824-019
+
+Change-ID: CL-20260824-021
+Commit: 41b30dc
 Date: 2026-08-24
 Type: FIX -- host deletes disproved unreachable markers; fuzz-target
   novelty joins the expansion lifecycle
