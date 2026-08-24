@@ -18537,7 +18537,7 @@ Next-safe-step: Rung 6's kills should survive capture and the exit-diversity wor
 Dev-Log: DL-20260824-015
 Date: 2026-08-24
 Status: Complete -- second monotonicity trap in one day: after deferred asks, the new-declaration lifecycle
-Change-ID: pending
+Change-ID: CL-20260824-018
 Request-or-TODO: Operator goal loop
 Goal: A repair that adds the fixing function survives capture
 Assumptions: Rung 6's cycle showed eight restores; the rejection text itself named completeness+contracts+case growth, all attributable to the one new exitCode function whose structured contract render was refused (prose fallback pending) and whose test was next round's work
@@ -18547,3 +18547,16 @@ Validation: frontier/outstanding suites green; both rungs relaunched as resume 8
 Failures-or-discarded-approaches: Attributing novelty to specific newly-added declarations was considered and rejected as deep surgery; the category-class exemption achieves the same convergence pressure because green still requires closing every debt
 Known-limitations: A repair could now capture with gratuitous new functions; they still block green until tested/contracted, so the pressure loop holds
 Next-safe-step: Watch resume 8 veto counts stay at zero while frontiers shrink
+Dev-Log: DL-20260824-016
+Date: 2026-08-24
+Status: Complete -- the third adapter-needed appended stage (44 data-model, then 64 compatibility) got its real derivation, this one fully mechanical
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: Stage 64 judges the produced wire contract instead of skipping unauthorized
+Assumptions: For name-keyed formats the tag name is the whole wire identity; position is not observable on the wire, so ordinals would falsely refuse struct-field reordering
+Decisions: Current surface parsed from produced files, previous from `git show HEAD:<path>` per file (absent = wholly new = purely additive); same-name fields share the constant slot 1, protobuf numbers pass through; removals surface as CurrentNumber 0 entries, which ValidateCompatibility refuses with the field named -- a break FOUND is a declaration carried, only an unreadable tree refuses derivation
+Files-or-schemas: internal/coordinator/{agent_compatibility_derive,agent_compatibility_derive_test,agent_stage_appended}.go
+Validation: derivation tests green (all-additive fresh tree; json name/exclusion; protobuf number; non-wire tag refused); ValidateCompatibility round trip green
+Failures-or-discarded-approaches: Field ordinals as wire numbers were rejected on the position-is-not-wire-identity argument
+Known-limitations: LegacyReads and MigrationDirection stay empty -- honest for programs with no persisted storage; a rung with real storage will force that half later
+Next-safe-step: Both rungs pick the derivation up at their next binary swap

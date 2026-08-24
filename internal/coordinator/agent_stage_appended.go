@@ -395,7 +395,8 @@ func compatibilityStageOutcome(worktree string) stageOutcome {
 			"wire-contract fields and persisted schemas in the produced source",
 			"go/ast struct-tag and storage-import scan of every produced file")
 	}
-	return checkCompatibility(pipeline.CompatibilityDeclaration{}, false)
+	declaration, derived := deriveCompatibilityDeclaration(worktree)
+	return checkCompatibility(declaration, derived)
 }
 
 // securityVerificationStageOutcome runs stage 59 against the derived threat

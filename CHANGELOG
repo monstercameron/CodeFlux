@@ -50,8 +50,30 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-018
+Change-ID: CL-20260824-019
 Commit: pending
+Date: 2026-08-24
+Type: FEATURE -- stage 64's compatibility declaration is mechanically
+  derived from the wire-contract diff
+Request-or-TODO: Operator goal loop: rung 5's JSON-tagged structs turned
+  the compatibility skip unauthorized and blocked the bundle.
+Outcome: deriveCompatibilityDeclaration diffs the produced tree's
+  serialization-tagged fields against the worktree's HEAD version of each
+  file: name-keyed formats (json/xml/yaml) use the tag name as the wire
+  identity (same name = same slot, additions free, removals and renames
+  are the break), protobuf tags keep their own numbers, json:"-" is
+  excluded, and pipeline.ValidateCompatibility remains the sole judge.
+  No model turn: the tags ARE the contract.
+Affected-behavior: Wire-declaring produced trees stop blocking the
+  evidence bundle on an unauthorized stage-64 skip; genuine removals now
+  fail the stage with the exact field named.
+Compatibility-or-migration: None.
+Verification: Fresh-tree all-additive and tag-identity tests green plus
+  ValidateCompatibility round trip; staged as coordinator.next.exe.
+Dev-Log: DL-20260824-016
+
+Change-ID: CL-20260824-018
+Commit: 640bd25
 Date: 2026-08-24
 Type: FIX -- the monotonicity guard tolerates the new-declaration
   lifecycle
