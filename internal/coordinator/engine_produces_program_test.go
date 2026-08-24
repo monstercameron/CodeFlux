@@ -2652,8 +2652,8 @@ func ladderRungs() []generatedProgram {
 				"column of minor units and no column is REAL, a unique index on " +
 				"the tenant and period makes a second roll-up of the same period " +
 				"fail rather than bill twice, and the invoice and its line items " +
-				"are written in one transaction. The program starts the server " +
-				"and prints one line per step, in this order: meter ten requests " +
+				"are written in one transaction. The program runs the " +
+				"demonstration and prints one line per step, in this order: meter ten requests " +
 				"carrying a thousand bytes in total and print the word metered " +
 				"and the count; roll up and print the period, the request count " +
 				"and the byte count; issue the invoice and print its number and " +
