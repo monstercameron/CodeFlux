@@ -1076,6 +1076,24 @@ The prototype is a local-first coding agent for repositories the user controls. 
 
 The detailed product and research rationale lives in [`docs/plan.md`](docs/plan.md). This file is the build queue.
 
+## Active Rung Ascent Hardening (PIPE-161, opened 2026-08-24)
+
+The 2026-08-24 operator-directed ascent (rungs 1-6 green or converging under
+the strict all-stages bar) converted every stall into a permanent harness
+capability; the completed set is below under PIPE-161. What remains open:
+
+- [ ] `PIPE-161r` Rung-observation aging for the smart escalation bypass:
+  the bypass reads the LATEST observed rung per lesson key, so a class once
+  observed at sol keeps jumping there even after cheaper models routinely
+  fix it. Record clears (gate satisfied at rung R after a bypass) and decay
+  the hint toward the rung that actually suffices.
+- [ ] `PIPE-161s` Comparator-tie proof for named less functions: the
+  identical-elements and unique-map-key proofs read only inline sort.Slice
+  func literals; a named comparator or method value keeps its mutants live.
+- [ ] `PIPE-161t` LegacyReads/MigrationDirection halves of the stage-64
+  derivation, forced by the first rung whose produced program persists
+  storage.
+
 ## Completed Chains
 
 Everything below finished. It lives here so the Active sections above hold
@@ -1086,6 +1104,49 @@ identifier still resolves by grep, and the heading above each group names
 the Active section it came from. A completed item that belonged to a chain
 still open is filed under that chain, so the open parent lists only what
 remains.
+
+### Completed under `PIPE-161` (Rung Ascent Hardening, 2026-08-24)
+
+- [x] `PIPE-161a` Planner review derivation from the reviewed turn
+  (cascade write-conflict death; CL-20260824-006).
+- [x] `PIPE-161b` All 65 stages wired with honest declared=false paths;
+  typed skip authority for mechanically empty populations (CL-20260824-006).
+- [x] `PIPE-161c` Run monitor reads latest-known state per stage;
+  storage.ListNewestPipelineStages (CL-20260824-007, -011).
+- [x] `PIPE-161d` Mutation equivalence proofs: unsatisfiable sibling
+  conjunct at int64 limits, guarded tie point, identical-elements
+  comparator tie, unique-map-key comparator tie (CL-20260824-009, -013).
+- [x] `PIPE-161e` Structured host-rendered authoring: atom contracts, doc
+  comments placed above declarations before the structure sweep, stage-44
+  data model with enum-pinned type coverage (CL-20260824-009, -011, -012).
+- [x] `PIPE-161f` Observability probe honesty: stdin- and argument-blind
+  programs are not failed for unconsumed channels; a stated indication of
+  secrecy satisfies the secret-naming proxy (CL-20260824-010, -013, -014).
+- [x] `PIPE-161g` Premature-certification reopen through the recorded
+  awaiting-review -> running transition when the newest ledger carries a
+  failed machine-satisfiable stage; revision-keyed certification cycles
+  (CL-20260824-011, -012).
+- [x] `PIPE-161h` Monotonicity guard: deferred-ask categories
+  (atom-mutation, molecule-property-tests, observability) and the
+  new-declaration lifecycle (completeness, contracts, atom-case-synthesis,
+  atom-fuzz-target) are progress-revealed, never vetoes; case growth is
+  regression only beside genuinely disallowed novelty (CL-20260824-017,
+  -018, -021).
+- [x] `PIPE-161i` Disproved //codeflux:unreachable claims reach the
+  sendback, and the host deletes the verified marker lines itself -- the
+  repair is uniquely determined (CL-20260824-020, -021).
+- [x] `PIPE-161j` Stage-64 compatibility derived mechanically from the
+  wire-contract diff against HEAD; name-keyed formats use the tag name as
+  wire identity, protobuf keeps its numbers (CL-20260824-019).
+- [x] `PIPE-161k` Mutation lesson v18 (error-path and disjunction kill
+  shapes) and the surviving-defect ask's error-message-assertion carve-out
+  (CL-20260824-015, -016).
+- [x] `PIPE-161l` CODEFLUX_MODEL_LADDER env override, default-off
+  (CL-20260824-022).
+- [x] `PIPE-161m` Lessons record their observed rung (migration 000104);
+  convergence tracker's smart escalation bypass jumps a first-sighting
+  past rungs already proven insufficient, bounded by family ceilings
+  (CL-20260824-023).
 
 ### Completed under `PIPE-160` (Cluster I, opened 2026-08-23)
 
