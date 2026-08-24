@@ -895,6 +895,15 @@ essential mode (151bn) — unblocking it is worth more than new rules):
 - [ ] `PIPE-151cd P2` Pre-existing red: preseeded_lessons_test.go:46
   asserts a lowercase header the builder writes capitalized — fails at
   pristine HEAD; joins the 151bq list.
+- [ ] `PIPE-151ck P2` Lessons pack v17 candidates from the rung-159
+  artifact's security review (all confirmed in
+  internal/httpapi/handler.go, sandboxed root repo): (1) never echo an
+  internal error into an HTTP response — log detail server-side,
+  return a generic message with the status; (2) a client-supplied
+  identifier (header, query, body) that keys persistent state is
+  unbounded-cardinality hostile input — validate/bound it before it
+  creates rows. Bump preseededPreventiveLessons to v17 with both;
+  recall tests per the committed pattern.
 - [ ] `PIPE-151cj P1` Judged-only gates never instruct the model: rung
   159 pass 4 reached the floor with contracts failed (the same
   //codeflux:behavior-unit id on THREE declarations despite the binding
