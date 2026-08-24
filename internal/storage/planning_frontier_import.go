@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -39,6 +40,13 @@ type ImportPlanningFrontier struct {
 	RequirementRevision uint64
 	// PriorDatabasePath is the retained root's codeflux.sqlite3.
 	PriorDatabasePath string
+	// MaxRevision, when nonzero, caps the reviewed high-water mark: cleared
+	// revisions above it are deliberately left behind. The operator lever
+	// for a cleared-but-defective phase (PIPE-151ci: rung 159's architecture
+	// cleared review with a disconnected component; the defect surfaced one
+	// phase later where it is unrepairable) — import the still-good prefix
+	// and re-draft from the first defective phase.
+	MaxRevision uint64
 }
 
 // ImportedPlanningFrontier reports what was carried forward.
@@ -107,6 +115,13 @@ func (repositories *Repositories) ImportPlanningFrontier(
 	// The reviewed high-water mark: the highest frontier revision whose
 	// accepting turn carries a cleared review — the exact shape
 	// LoadReviewedPlanningResume demands.
+	// A nonzero MaxRevision snaps to the highest CLEARED revision at or
+	// below it, so the imported top is always a shape
+	// LoadReviewedPlanningResume accepts.
+	cap := input.MaxRevision
+	if cap == 0 {
+		cap = ^uint64(0)
+	}
 	var reviewedRevision uint64
 	if err := prior.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(review.frontier_revision), 0)
@@ -114,8 +129,9 @@ func (repositories *Repositories) ImportPlanningFrontier(
 		 JOIN planning_phase_turns AS turn
 		   ON turn.id = review.phase_turn_id
 		  AND turn.accepted_revision = review.frontier_revision
-		 WHERE review.graph_id = ? AND review.status = 'cleared'`,
-		priorGraphID).Scan(&reviewedRevision); err != nil {
+		 WHERE review.graph_id = ? AND review.status = 'cleared'
+		   AND review.frontier_revision <= ?`,
+		priorGraphID, int64(cap&math.MaxInt64)).Scan(&reviewedRevision); err != nil {
 		return ImportedPlanningFrontier{}, fmt.Errorf("find reviewed high-water mark: %w", err)
 	}
 	if reviewedRevision == 0 {

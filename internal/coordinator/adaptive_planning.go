@@ -509,10 +509,20 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 	// planning simply starts fresh, exactly as before.
 	if priorRoot := strings.TrimSpace(os.Getenv("CODEFLUX_PLANNING_FRONTIER_IMPORT")); priorRoot != "" &&
 		!execution.repositories.PlanningGraphExists(ctx, graphID) {
+		// PIPE-151ci: an optional cap leaves cleared-but-defective suffix
+		// revisions behind (snapped to the highest cleared revision at or
+		// below it), so a phase whose review cleared a defect can be
+		// re-drafted while the still-good prefix stands.
+		importCap := uint64(0)
+		if raw := strings.TrimSpace(os.Getenv("CODEFLUX_PLANNING_FRONTIER_IMPORT_CAP")); raw != "" {
+			if parsed, parseErr := strconv.ParseUint(raw, 10, 64); parseErr == nil {
+				importCap = parsed
+			}
+		}
 		imported, importErr := execution.repositories.ImportPlanningFrontier(ctx, storage.ImportPlanningFrontier{
 			GraphID: graphID, TaskID: scope.taskID, RunID: runID,
 			RepositoryRevision: scope.revision, RequirementRevision: requirementRevision,
-			PriorDatabasePath: priorRoot,
+			PriorDatabasePath: priorRoot, MaxRevision: importCap,
 		})
 		if importErr == nil {
 			execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
@@ -4450,7 +4460,67 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 	slices.SortFunc(spec.VerificationAttachments, func(a, b planning.ArchitectureVerificationAttachment) int {
 		return strings.Compare(a.RelationID, b.RelationID)
 	})
+	// PIPE-151ci: a component with no dependency path to any
+	// verification-attached component is executable dead weight — an
+	// implementation can print the acceptance transcript without ever
+	// running it. Rung 159's imported architecture cleared review with its
+	// HTTP interaction component fully disconnected; the defect surfaced
+	// only as a blocked BEHAVIOR review, where it is unrepairable because
+	// behavior is a deterministic projection of this specification. Reject
+	// it here instead, where the grouping lever exists and a rejection
+	// re-prompts the same phase turn.
+	if stranded := architectureStrandedComponents(spec); len(stranded) > 0 {
+		return planning.ArchitectureSpecification{}, fmt.Errorf(
+			"architecture connectivity violation: component(s) %s have no dependency path into any "+
+				"verification-attached component, so nothing forces the finished program to execute them; "+
+				"group each one's semantic relations into the component that consumes their outputs "+
+				"(the acceptance path must exercise every interaction surface)",
+			strings.Join(stranded, ", "))
+	}
 	return spec, nil
+}
+
+// architectureStrandedComponents lists components (sorted, quoted) that
+// cannot reach a verification-attached component through the derived
+// dependency edges. Attached components trivially reach themselves.
+func architectureStrandedComponents(spec planning.ArchitectureSpecification) []string {
+	forward := map[string][]string{}
+	for _, dependency := range spec.Dependencies {
+		forward[dependency.FromComponentID] = append(forward[dependency.FromComponentID], dependency.ToComponentID)
+	}
+	attached := map[string]bool{}
+	for _, attachment := range spec.VerificationAttachments {
+		attached[attachment.ComponentID] = true
+	}
+	if len(attached) == 0 {
+		return nil
+	}
+	reaches := func(start string) bool {
+		seen := map[string]bool{start: true}
+		queue := []string{start}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			if attached[current] {
+				return true
+			}
+			for _, next := range forward[current] {
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		return false
+	}
+	stranded := []string{}
+	for _, component := range spec.Components {
+		if !reaches(component.ID) {
+			stranded = append(stranded, fmt.Sprintf("%q", component.ID))
+		}
+	}
+	slices.Sort(stranded)
+	return stranded
 }
 
 // architectureCoLocationViolations reports the complete deterministic set of
