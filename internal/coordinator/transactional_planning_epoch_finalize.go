@@ -103,9 +103,25 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 		}
 		patchJSON = append(patchJSON, payload.GraphRedactedJSON)
 	}
-	mergedJSON, err := mergePlanningDocuments(string(integrationBaseJSON), patchJSON)
-	if err != nil {
-		return preparedPlanningRepairCandidate{}, err
+	// PIPE-151cm. Groups stage sequentially — each patch's ancestry passes
+	// through every earlier patch — and each patch deliberately supersedes
+	// the previous group's corrected node: rung 160's semantics batch staged
+	// semantics-program-r5 accepted, then r6 invalidating r5, then r7, then
+	// r8, each containing all earlier changes. A three-way re-merge of those
+	// patches against the batch base cannot resolve that deliberate reversal
+	// (accepted vs invalidated with no base entry) and died with "planning
+	// integration add/remove conflict at $/Nodes[semantics-program-r6]/State",
+	// killing a cascade whose accumulated document already existed. When the
+	// batch's patches form one ancestry chain, the integrated candidate IS
+	// the chain's tip; the merge fold remains for genuinely parallel groups.
+	mergedJSON := ""
+	if tipIndex := sequentialPatchChainTip(revisions, patches); tipIndex >= 0 {
+		mergedJSON = patchJSON[tipIndex]
+	} else {
+		mergedJSON, err = mergePlanningDocuments(string(integrationBaseJSON), patchJSON)
+		if err != nil {
+			return preparedPlanningRepairCandidate{}, err
+		}
 	}
 	var graph planning.Graph
 	if err := json.Unmarshal([]byte(mergedJSON), &graph); err != nil {

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/planning"
 )
 
@@ -299,4 +300,62 @@ func mergePlanningDocuments(baseJSON string, candidateJSON []string) (string, er
 	}
 	encoded, err := json.Marshal(merged)
 	return string(encoded), err
+}
+
+// sequentialPatchChainTip reports the index (into patches) of the one patch
+// whose staged ancestry — walked through parent revision ids across the whole
+// epoch, integrations included — passes through every other patch in the
+// batch, or -1 when the patches are not one chain. A batch whose groups
+// staged strictly sequentially (each dispatched on the previous group's
+// integrated result) accumulates all changes into that tip, so the tip is
+// the integrated document and no re-merge against the batch base is needed
+// (PIPE-151cm).
+func sequentialPatchChainTip(
+	revisions []domain.CanonicalRepairRevision,
+	patches []domain.CanonicalRepairRevision,
+) int {
+	if len(patches) == 0 {
+		return -1
+	}
+	if len(patches) == 1 {
+		return 0
+	}
+	byID := make(map[domain.StagedRevisionID]domain.CanonicalRepairRevision, len(revisions))
+	for _, revision := range revisions {
+		byID[revision.ID] = revision
+	}
+	ancestors := func(start domain.StagedRevisionID) map[domain.StagedRevisionID]bool {
+		seen := map[domain.StagedRevisionID]bool{}
+		current, bound := start, len(revisions)+1
+		for range bound {
+			revision, ok := byID[current]
+			if !ok || revision.ParentRevisionID == nil {
+				break
+			}
+			parent := *revision.ParentRevisionID
+			if seen[parent] {
+				break
+			}
+			seen[parent] = true
+			current = parent
+		}
+		return seen
+	}
+	for tipIndex, tip := range patches {
+		lineage := ancestors(tip.ID)
+		allInside := true
+		for otherIndex, other := range patches {
+			if otherIndex == tipIndex {
+				continue
+			}
+			if !lineage[other.ID] {
+				allInside = false
+				break
+			}
+		}
+		if allInside {
+			return tipIndex
+		}
+	}
+	return -1
 }
