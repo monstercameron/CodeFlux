@@ -556,3 +556,27 @@ func main() {
 			"observe the credential either:\n%s", output)
 	}
 }
+
+func TestPIPE038_StdinBlindProgramWaivesTheStdinEchoRequirement(t *testing.T) {
+	blind := writeWorktree(t, map[string]string{
+		"cmd/generated/main.go": "package main\n\nimport \"os\"\n\nfunc main() {\n\tos.Exit(2)\n}\n",
+	})
+	if producedSourceReadsStdin(blind) {
+		t.Fatal("a program that never references os.Stdin or fmt.Scan must " +
+			"read as stdin-blind")
+	}
+
+	reading := writeWorktree(t, map[string]string{
+		"cmd/generated/main.go": "package main\n\nimport (\n\t\"io\"\n\t\"os\"\n)\n\nfunc main() {\n\t_, _ = io.ReadAll(os.Stdin)\n}\n",
+	})
+	if !producedSourceReadsStdin(reading) {
+		t.Fatal("a program reading os.Stdin must be required to echo it")
+	}
+
+	scanning := writeWorktree(t, map[string]string{
+		"cmd/generated/main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tvar n int\n\t_, _ = fmt.Scan(&n)\n}\n",
+	})
+	if !producedSourceReadsStdin(scanning) {
+		t.Fatal("fmt.Scan reads standard input implicitly and must count")
+	}
+}

@@ -18420,7 +18420,7 @@ Next-safe-step: Resume 9 converges the root; a green sweep closes rung 2 and the
 Dev-Log: DL-20260824-006
 Date: 2026-08-24
 Status: Complete -- rung 4's two surviving mutants were both provably equivalent, and rung 4's typed tree turned stage 44's "not derived" skip unauthorized; both harness gaps are closed
-Change-ID: pending
+Change-ID: CL-20260824-009
 Request-or-TODO: Operator: ascend the rungs, every stage must pass, JSON schemas everywhere a model output has a shape
 Goal: A rung-4 sweep whose only remaining work is the model's own
 Assumptions: Same drill as rung 2 -- when a mutation gate survives fixes, adjudicate the survivors by hand against the real tree before spending resumes on an unkillable ask
@@ -18430,3 +18430,16 @@ Validation: seven comparator-tie tests green including rung 4's comparator verba
 Failures-or-discarded-approaches: None discarded; the first fixture draft miscounted its own line numbers, which the tests caught immediately
 Known-limitations: The identical-elements proof reads only sort.Slice/sort.SliceStable with an inline func literal and a same-function make/var/composite-literal slice resolution; named comparators and cross-function slices stay live mutants by design. The data-model turn re-asks on a failed decode each sweep rather than capping attempts
 Next-safe-step: Rung 4's resume sweep should leave only model work (doc comment, evidence bundle recompute); rung 3 still owes a composition-level property and the observability input echo
+Dev-Log: DL-20260824-007
+Date: 2026-08-24
+Status: Complete -- rung 3's five byte-identical observability sendbacks were the harness demanding an echo of input the program never reads
+Change-ID: pending
+Request-or-TODO: Operator goal loop: stop, fix, resume when a run loops
+Goal: Stop rung 3 grinding resumes against an unsatisfiable stage-60 finding
+Assumptions: Five identical sendback texts over 23 minutes with patches landing in between is a loop on the gate, not on the model
+Decisions: The unparseable-structured-input scenario supplies ONLY stdin, and rung 3's FizzBuzz command is argument-driven -- no os.Stdin reference anywhere in its produced source -- so "the message reproduces neither the argument nor the standard input" was a demand no honest diagnostic could meet. producedSourceReadsStdin scans the produced non-test AST for os.Stdin selectors and the fmt.Scan family; when a program is stdin-blind, probeObservability classifies the scenario with its stdin cleared (the probe still feeds the bytes -- observed behavior is unchanged) so hasInput falls to false and the echo requirement is waived while operation-naming still applies. Fail-closed: a parse failure reads as stdin-consuming and keeps the strict requirement. The exit-code-diversity finding needed no harness change: the model had already given each failure class its own exit code (missing=2, unparseable=3, secret=4) after the last sendback
+Files-or-schemas: internal/coordinator/agent_observability.go (producedSourceReadsStdin, classification-time stdin clearing); pipe038_observability_test.go (stdin-blind/os.Stdin/fmt.Scan fixtures)
+Validation: PIPE-038 suite green including the new detector test; rung 3 stopped by PID and resumed as resume 6 on the rebuilt coordinator-r3.exe
+Failures-or-discarded-approaches: Threading a stdinConsumed parameter through classifyObservabilityResult was discarded -- fourteen test call sites for a fact the caller can express by clearing the scenario field
+Known-limitations: Exotic stdin consumption (os.NewFile(0), /dev/stdin) reads as stdin-blind and waives an echo the program could have given; under-demanding in that corner beats failing every argument-driven program
+Next-safe-step: Rung 3 resume 6 should clear stage 60 mechanically and leave only the molecule-property composition ask

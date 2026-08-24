@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"fmt"
+	"go/ast"
 	"os"
 	"path/filepath"
 	"strings"
@@ -430,6 +431,7 @@ func (execution *AgentExecution) probeObservability(
 	if err != nil {
 		return nil, 0, false, err
 	}
+	readsStdin := producedSourceReadsStdin(worktree)
 	binaries := filepath.Join(worktree, ".codeflux-observability-probe")
 	if err := os.MkdirAll(binaries, 0o755); err != nil {
 		return nil, 0, false, err
@@ -459,7 +461,18 @@ func (execution *AgentExecution) probeObservability(
 			result, runErr := execution.runMediatedVerificationCommand(
 				ctx, worktree, worktree, "observability-probe", arguments,
 				scenario.stdin, observabilityProbeTimeout, nil)
-			outcome := classifyObservabilityResult(command, scenario, result, runErr)
+			// Input on a channel the program never reads is not supplied
+			// input: rung 3's argument-driven command looped five sendbacks
+			// on "reproduce the standard input" for bytes it never consumed
+			// (2026-08-24). The probe still FEEDS the stdin — the observed
+			// behavior is unchanged — but a stdin-blind program is
+			// classified as though the scenario supplied none, so the echo
+			// requirement falls back honestly to naming what IS missing.
+			classified := scenario
+			if !readsStdin {
+				classified.stdin = ""
+			}
+			outcome := classifyObservabilityResult(command, classified, result, runErr)
 			if outcome.failed {
 				failureObserved = true
 			}
@@ -522,4 +535,47 @@ func (execution *AgentExecution) checkObservability(
 func observabilityDetail(findings []string, probed int) string {
 	return fmt.Sprintf("%d produced command(s) probed; %d observability "+
 		"finding(s): %s", probed, len(findings), strings.Join(findings, "; "))
+}
+
+// producedSourceReadsStdin reports whether the produced non-test source
+// consumes standard input at all: any reference to os.Stdin (direct reads,
+// bufio wrappers, an io.Reader handed onward) or a call into fmt's implicit
+// Scan family. A parse failure reports true, which keeps the stricter
+// echo requirement — the waiver must rest on positive evidence of a
+// stdin-blind program, never on an unreadable one.
+func producedSourceReadsStdin(worktree string) bool {
+	_, files, err := parseProducedGoFiles(worktree)
+	if err != nil {
+		return true
+	}
+	for path, file := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		consumed := false
+		ast.Inspect(file, func(node ast.Node) bool {
+			selector, isSelector := node.(*ast.SelectorExpr)
+			if !isSelector {
+				return true
+			}
+			base, isIdent := selector.X.(*ast.Ident)
+			if !isIdent {
+				return true
+			}
+			if base.Name == "os" && selector.Sel.Name == "Stdin" {
+				consumed = true
+				return false
+			}
+			if base.Name == "fmt" && (selector.Sel.Name == "Scan" ||
+				selector.Sel.Name == "Scanln" || selector.Sel.Name == "Scanf") {
+				consumed = true
+				return false
+			}
+			return true
+		})
+		if consumed {
+			return true
+		}
+	}
+	return false
 }

@@ -50,8 +50,30 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-009
+Change-ID: CL-20260824-010
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- observability: stdin fed to a stdin-blind program is not
+  supplied input
+Request-or-TODO: Operator goal loop: rung 3 looped five identical sendbacks
+  on one unfixable finding.
+Outcome: The unparseable-structured-input scenario feeds stdin; a program
+  that never consumes standard input (no os.Stdin reference, no fmt.Scan
+  family call, judged over the produced non-test source) is classified as
+  though that scenario supplied no input, so the echo requirement falls
+  back to naming what is missing instead of demanding the program reproduce
+  bytes it never read. The probe still feeds the stdin; only the
+  classification changes. A parse failure keeps the stricter requirement.
+Affected-behavior: Argument-driven produced programs no longer fail stage
+  60 for not echoing standard input they never consume.
+Compatibility-or-migration: None.
+Verification: PIPE-038 suite green including the new stdin-blind detector
+  test (blind, os.Stdin-reading, and fmt.Scan-reading fixtures); rung 3
+  resumed on the rebuilt binary.
+Dev-Log: DL-20260824-007
+
+Change-ID: CL-20260824-009
+Commit: 4202843
 Date: 2026-08-24
 Type: FEATURE -- rung 3-4 convergence: comparator-tie equivalence proofs,
   structured data-model authoring, molecule-property matcher widening
