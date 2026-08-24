@@ -50,6 +50,35 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260824-023
+Commit: pending
+Date: 2026-08-24
+Type: FEATURE -- lessons record their observed rung; smart escalation
+  bypass
+Request-or-TODO: Operator: "we start from the lowest so we can optimize
+  for costs... in lessons we should be storing what model we used to
+  learn the lesson to power the smart escalation bypass."
+Outcome: project_lesson_key_observations gains observed_rung (migration
+  000104): every run-lesson observation now records the model:effort rung
+  the failure class was observed failing on. The convergence tracker
+  gains a lesson-backed bypass: the FIRST sighting of a gate's failure
+  class in a run consults the latest recorded observation for that gate,
+  and when a rung at or above the current one is already proven
+  insufficient, the run jumps directly above it -- still capped by the
+  gate family's own ceiling, refused for text-only gates, skipped for
+  rungs that are down, and inert once at or above the target.
+  Cheapest-first stays the default economics; the bypass is how it stops
+  re-buying recorded facts.
+Affected-behavior: A failure class any earlier run pushed up the ladder
+  starts at the rung that can actually fix it.
+Compatibility-or-migration: Migration 000104 (additive column, default
+  empty); pre-existing observations simply never fire the bypass.
+Verification: Bypass tests green (terra-observed lesson jumps a fresh
+  run to sol:low on a semantic gate; already-at-target is inert;
+  text-only gates refuse); lesson round-trip suites green; migration
+  catalog regenerated.
+Dev-Log: DL-20260824-020
+
 Change-ID: CL-20260824-022
 Commit: pending
 Date: 2026-08-24

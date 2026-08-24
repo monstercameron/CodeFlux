@@ -199,7 +199,7 @@ func TestPreventiveLessonPreflightRequiresMatchingPersistedWorkflowLog(t *testin
 	execution := AgentExecution{repositories: repositories}
 	scope := agentScope{projectID: projectID, repositoryID: repositoryID, taskID: taskID,
 		requirement: "build a Go package"}
-	execution.recordRunLesson(t.Context(), scope, "assembly", "the package did not compile", "")
+	execution.recordRunLesson(t.Context(), scope, "assembly", "the package did not compile", "", "")
 	flight := execution.loadPreventiveLessons(t.Context(), scope)
 	if flight.considered != 1 || len(flight.presented) != 1 || flight.refused != 0 {
 		t.Fatalf("evidence-backed preventive preflight = %#v", flight)
@@ -230,7 +230,7 @@ func TestPreventiveLessonPreflightAcceptsAnAttemptSendBack(t *testing.T) {
 	execution.recordAttemptTransition(ctx, episode, 1, "assembly",
 		"the package did not compile", "gpt-5.6-luna:low",
 		storage.EpisodeAttemptOutcomeSentBack)
-	execution.recordRunLesson(ctx, scope, "assembly", "the package did not compile", "")
+	execution.recordRunLesson(ctx, scope, "assembly", "the package did not compile", "", "")
 
 	flight := execution.loadPreventiveLessons(ctx, scope)
 	if flight.considered != 1 || len(flight.presented) != 1 || flight.refused != 0 {
@@ -265,7 +265,7 @@ func TestLAD078_CombinedRepairExtractsAndAuditsEachClassifiedLesson(t *testing.T
 		})
 	execution.recordFrontierLessons(ctx, scope, "deterministic-refinement",
 		"two classified debts remain", "repair both",
-		map[string]any{"repair_categories": []string{"completeness", "failure-handling"}})
+		map[string]any{"repair_categories": []string{"completeness", "failure-handling"}}, "")
 	flight := execution.loadPreventiveLessons(ctx, scope)
 	if flight.considered != 2 || len(flight.presented) != 2 || flight.refused != 0 {
 		t.Fatalf("combined lesson preflight = %#v", flight)
@@ -310,13 +310,13 @@ func TestLAD078_LessonKeyReconfirmsThenSupersedesAReformulation(t *testing.T) {
 		}); err != nil {
 		t.Fatal(err)
 	}
-	execution.recordRunLesson(ctx, scope, "assembly", "build failed", "first")
+	execution.recordRunLesson(ctx, scope, "assembly", "build failed", "first", "gpt-5.6-luna:low")
 	first, found, err := execution.repositories.LatestProjectLessonKeyObservation(
 		ctx, scope.projectID, "pipeline-stage-refusal/assembly")
 	if err != nil || !found || first.Action != "created" {
 		t.Fatalf("first key observation = %+v, found=%t, err=%v", first, found, err)
 	}
-	execution.recordRunLesson(ctx, scope, "assembly", "build failed", "second")
+	execution.recordRunLesson(ctx, scope, "assembly", "build failed", "second", "gpt-5.6-terra:low")
 	second, found, err := execution.repositories.LatestProjectLessonKeyObservation(
 		ctx, scope.projectID, "pipeline-stage-refusal/assembly")
 	if err != nil || !found || second.Action != "reconfirmed" ||
@@ -325,7 +325,8 @@ func TestLAD078_LessonKeyReconfirmsThenSupersedesAReformulation(t *testing.T) {
 	}
 	execution.storeLesson(ctx, scope, "run-lesson:assembly:revised",
 		"Build and test the complete package before declaring it finished.",
-		"pipeline-stage-refusal/assembly", "revised evidence", "revised")
+		"pipeline-stage-refusal/assembly", "revised evidence", "revised",
+		"gpt-5.6-sol:low")
 	third, found, err := execution.repositories.LatestProjectLessonKeyObservation(
 		ctx, scope.projectID, "pipeline-stage-refusal/assembly")
 	if err != nil || !found || third.Action != "reformulated" ||

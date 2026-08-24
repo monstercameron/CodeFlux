@@ -24,6 +24,12 @@ type convergence struct {
 	settings pipeline.Settings
 	// rung is the model and effort the run is currently on.
 	rung string
+	// rungHint answers, for a gate, the rung a recorded lesson observed the
+	// gate's failure class already failing on — the smart escalation bypass
+	// (operator directive 2026-08-24: cheapest-first stays for cost, but a
+	// lesson should carry the model that taught it so a later run skips the
+	// rungs already proven insufficient). Nil means no lesson store.
+	rungHint func(gate string) string
 	// seen counts how many times each distinct failure has occurred in this
 	// run, and repeats is the count for the failure just recorded.
 	//
@@ -411,6 +417,46 @@ func (tracker *convergence) record(
 		fingerprintSeparator + failureFingerprint(asked)
 	tracker.seen[print]++
 	tracker.repeats = tracker.seen[print]
+	// Smart escalation bypass: a recalled lesson knows which rung this
+	// gate's failure class was already observed failing on, and re-proving
+	// those rungs spends real attempts re-learning a recorded fact. The
+	// FIRST sighting of the class in this run therefore jumps directly
+	// above the recorded rung — capped by the gate family's own ceiling,
+	// refused for gates escalation cannot help, skipped for rungs that are
+	// down, and inert once the run is already at or above the target.
+	if tracker.repeats == 1 && tracker.rungHint != nil &&
+		!escalationWouldNotHelp[gate] {
+		if hint := tracker.rungHint(gate); hint != "" {
+			if hintIndex := tracker.rungIndex(hint); hintIndex >= 0 {
+				target := hintIndex + 1
+				if ceiling := tracker.maxRungIndex(refinementGateFamily(gate)); target > ceiling {
+					target = ceiling
+				}
+				if last := len(tracker.settings.ModelLadder) - 1; target > last {
+					target = last
+				}
+				if target > tracker.rungIndex(tracker.rung) {
+					next := tracker.settings.ModelLadder[target]
+					if _, down := tracker.rungIsDown(next); !down {
+						from := tracker.rung
+						tracker.rung = next
+						tracker.routeFrom, tracker.routeTo = "", ""
+						tracker.rememberFamilyRung(gate, next)
+						tracker.escalations = append(tracker.escalations,
+							from+" → "+next)
+						tracker.grant()
+						return verdict{
+							Escalated: next,
+							Why: "a recorded lesson observed this " + gate +
+								" failure class already failing on " + hint +
+								", so the run bypasses straight to " + next +
+								" instead of re-proving the rungs below it",
+						}
+					}
+				}
+			}
+		}
+	}
 	acceptanceCycle := tracker.recordAcceptanceAlternation(gate)
 	wideIntegration := tracker.recordGateBreadth(gate)
 	verificationCycle := tracker.recordVerificationAlternation(gate)

@@ -63,7 +63,7 @@ func mem019RecordedLearnedLesson(t *testing.T, gate string) (execution *AgentExe
 	if statement == "" {
 		return execution, scope, "", false
 	}
-	execution.recordRunLesson(ctx, scope, gate, because, "")
+	execution.recordRunLesson(ctx, scope, gate, because, "", "")
 	return execution, scope, statement, true
 }
 

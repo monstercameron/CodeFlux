@@ -643,6 +643,7 @@ func (execution *AgentExecution) recordRunLesson(
 	gate string,
 	because string,
 	detail string,
+	observedRung string,
 ) {
 	if execution == nil || execution.repositories == nil {
 		return
@@ -659,7 +660,7 @@ func (execution *AgentExecution) recordRunLesson(
 		"run-lesson:"+gate+":"+strings.ToLower(strings.TrimSpace(because)),
 		statement, "pipeline-stage-refusal/"+gate,
 		gate+"\x00"+because+"\x00"+detail,
-		traceOneLine(gate+": "+because, 512))
+		traceOneLine(gate+": "+because, 512), observedRung)
 }
 
 // recordFrontierLessons preserves each mechanically classified category in a
@@ -670,12 +671,13 @@ func (execution *AgentExecution) recordFrontierLessons(
 	scope agentScope,
 	aggregateGate, because, detail string,
 	facts map[string]any,
+	observedRung string,
 ) {
 	for _, category := range repairCategoryNames(facts) {
 		if category == aggregateGate {
 			continue
 		}
-		execution.recordRunLesson(ctx, scope, category, because, detail)
+		execution.recordRunLesson(ctx, scope, category, because, detail, observedRung)
 	}
 }
 
@@ -705,9 +707,11 @@ func (execution *AgentExecution) recordToolLesson(
 	if !recognised {
 		return
 	}
+	// Tool refusals are mistakes of mechanics, not of capability; no rung is
+	// recorded because a stronger model is not the remedy for them.
 	execution.storeLesson(ctx, scope, "tool-lesson:"+key, statement,
 		"agent-tool-refusal/"+key, output,
-		traceOneLine("tool refusal: "+key, 512))
+		traceOneLine("tool refusal: "+key, 512), "")
 }
 
 // toolLessonFor names the mistake behind a tool's output, if it is one this
@@ -773,6 +777,7 @@ func (execution *AgentExecution) storeLesson(
 	evidenceType string,
 	evidenceText string,
 	evidenceSummary string,
+	observedRung string,
 ) {
 	content, err := domain.NewObservationHypothesisContent(
 		scope.repositoryID, statement)
@@ -830,7 +835,7 @@ func (execution *AgentExecution) storeLesson(
 			LessonKey: evidenceType, MemoryRevision: outcome.RevisionID,
 			ClassifierVersion: preventiveLessonClassifierVersion,
 			StatementHash:     hex.EncodeToString(statementDigest[:]), TaskID: scope.taskID,
-			Action: action,
+			Action: action, ObservedRung: observedRung,
 		})
 }
 
@@ -1018,5 +1023,32 @@ func preventiveLessonConcept(word string) string {
 		return "arithmetic-average"
 	default:
 		return ""
+	}
+}
+
+// lessonRungHint builds the smart-escalation-bypass lookup: for a gate, the
+// rung the latest recorded lesson observed that gate's failure class failing
+// on, or empty when nothing is recorded. Cached per run — the answer only
+// moves when this run itself records a new observation, and by then the
+// bypass has already fired or been passed.
+func (execution *AgentExecution) lessonRungHint(
+	ctx context.Context, scope agentScope,
+) func(gate string) string {
+	cache := map[string]string{}
+	return func(gate string) string {
+		if hint, seen := cache[gate]; seen {
+			return hint
+		}
+		hint := ""
+		if execution != nil && execution.repositories != nil &&
+			!scope.projectID.IsZero() {
+			if observation, found, err := execution.repositories.LatestProjectLessonKeyObservation(
+				ctx, scope.projectID, "pipeline-stage-refusal/"+gate,
+			); err == nil && found {
+				hint = observation.ObservedRung
+			}
+		}
+		cache[gate] = hint
+		return hint
 	}
 }

@@ -420,3 +420,38 @@ func TestAnEscalatedRunDoesNotInheritTheOldTallies(t *testing.T) {
 			"new rung was never tried: %+v", decision)
 	}
 }
+
+func TestLessonRungHintBypassesRungsAlreadyObservedFailing(t *testing.T) {
+	settings := pipeline.DefaultSettings()
+	tracker := newConvergence(settings)
+	tracker.rungHint = func(gate string) string {
+		if gate == "atom-mutation" {
+			return "gpt-5.6-terra:low"
+		}
+		return ""
+	}
+	verdict := tracker.record("atom-mutation", "2 deliberate defects survived",
+		"kill the survivors")
+	if verdict.Escalated != "gpt-5.6-sol:low" {
+		t.Fatalf("first sighting with a terra-observed lesson must bypass "+
+			"to sol:low; got %+v (rung %s)", verdict, tracker.rung)
+	}
+	// The bypass is inert once at or above the target: the same hint on the
+	// next failure must not escalate again.
+	repeat := tracker.record("atom-mutation", "2 deliberate defects survived",
+		"kill the survivors")
+	if repeat.Escalated != "" {
+		t.Fatalf("a run already at the target must not re-escalate: %+v", repeat)
+	}
+}
+
+func TestLessonRungHintDoesNotFireForTextOnlyGates(t *testing.T) {
+	settings := pipeline.DefaultSettings()
+	tracker := newConvergence(settings)
+	tracker.rungHint = func(string) string { return "gpt-5.6-sol:low" }
+	verdict := tracker.record("atom-documentation", "a doc comment is missing",
+		"write the comment")
+	if verdict.Escalated != "" {
+		t.Fatalf("escalation-would-not-help gates must not bypass: %+v", verdict)
+	}
+}

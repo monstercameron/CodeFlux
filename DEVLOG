@@ -18599,3 +18599,16 @@ Validation: build green; staged binary carries it; remaining rungs resume with C
 Failures-or-discarded-approaches: Changing DefaultLadder itself was rejected -- cheapest-first stays correct for metered keys
 Known-limitations: The availability step-down has less room below sol:low; acceptable, availability failures were transport-wide today, not model-specific
 Next-safe-step: Serial ascent on the sol ladder: finish 6, then 5, then 7
+Dev-Log: DL-20260824-020
+Date: 2026-08-24
+Status: Complete -- the cost-preserving answer to slow ascent: keep cheapest-first, stop re-proving what lessons already recorded
+Change-ID: pending
+Request-or-TODO: Operator directive verbatim: lessons store the model that taught them; smart escalation bypass
+Goal: A failure class that already climbed the ladder starts where it ended
+Assumptions: The rung the failure was OBSERVED failing on is the honest provenance to store (the sendback moment knows it: progress.currentModel() at the lesson call site); bypass target = one above the observed rung, bounded by the existing family ceilings so mechanical/coverage gates keep their cheap caps
+Decisions: (1) Migration 000104 adds observed_rung to project_lesson_key_observations; storage input/insert/select/scan carry it. (2) storeLesson/recordRunLesson/recordFrontierLessons thread the rung; tool lessons record none (mechanics, not capability). (3) convergence.rungHint callback + first-sighting jump in record(), with the same bookkeeping as a stall escalation (down-rung check, family memory, fresh allowance); execution wires lessonRungHint with a per-run cache over LatestProjectLessonKeyObservation
+Files-or-schemas: migrations/000104_lesson_observed_rung.sql; migrations/catalog_gen.go; internal/storage/project_lesson_key_repository.go; internal/coordinator/{run_lessons,agent_execution,agent_convergence}.go and tests
+Validation: bypass unit tests green including family-ceiling clamping discovered in test (integration-tests is coverage-family and correctly capped at terra); full lesson/convergence suites green
+Failures-or-discarded-approaches: Carrying the rung in the lesson STATEMENT was rejected -- statements are deliberately merge-stable per gate; the observation row is the per-occurrence carrier
+Known-limitations: The bypass reads the LATEST observation only; a class observed at sol once and later routinely fixed at luna keeps jumping until a newer observation records the lower rung
+Next-safe-step: Rung 6 resume 12 runs the full stack; lessons recorded from here on power bypasses for rungs 7+

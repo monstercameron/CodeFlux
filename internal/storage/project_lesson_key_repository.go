@@ -21,6 +21,12 @@ type ProjectLessonKeyObservation struct {
 	Ordinal           uint64
 	SupersedesID      *string
 	CreatedAt         time.Time
+	// ObservedRung is the model rung the failure class that produced this
+	// observation was running on, written model:effort, or empty when the
+	// observation predates the column. It powers the smart escalation
+	// bypass: a later run stalling on the same lesson key jumps past rungs
+	// this class was already observed failing at.
+	ObservedRung string
 }
 
 type RecordProjectLessonKeyObservation struct {
@@ -32,6 +38,7 @@ type RecordProjectLessonKeyObservation struct {
 	StatementHash     string
 	TaskID            domain.TaskID
 	Action            string
+	ObservedRung      string
 }
 
 func (repositories *Repositories) LatestProjectLessonKeyObservation(
@@ -68,6 +75,9 @@ func (repositories *Repositories) RecordProjectLessonKeyObservation(
 	if input.Action != "created" && input.Action != "reconfirmed" && input.Action != "reformulated" {
 		return ProjectLessonKeyObservation{}, errors.New("project lesson key action is not declared")
 	}
+	if err := validateBounded("project lesson observed rung", input.ObservedRung, 80); err != nil {
+		return ProjectLessonKeyObservation{}, err
+	}
 	now, micros := repositories.timestamp()
 	var record ProjectLessonKeyObservation
 	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
@@ -95,18 +105,18 @@ func (repositories *Repositories) RecordProjectLessonKeyObservation(
 			`INSERT INTO project_lesson_key_observations (
 			 id, project_id, lesson_key, memory_revision_id, classifier_version,
 			 statement_hash, task_id, action, ordinal, supersedes_observation_id,
-			 created_at_unix_micros
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 created_at_unix_micros, observed_rung
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			input.ID, input.ProjectID, input.LessonKey, input.MemoryRevision,
 			input.ClassifierVersion, input.StatementHash, input.TaskID, input.Action,
-			ordinal, supersedes, micros); err != nil {
+			ordinal, supersedes, micros, input.ObservedRung); err != nil {
 			return repositoryWriteError("record project lesson key observation", err)
 		}
 		record = ProjectLessonKeyObservation{
 			ID: input.ID, ProjectID: input.ProjectID, LessonKey: input.LessonKey,
 			MemoryRevision: input.MemoryRevision, ClassifierVersion: input.ClassifierVersion,
 			StatementHash: input.StatementHash, TaskID: input.TaskID, Action: input.Action,
-			Ordinal: ordinal, CreatedAt: now,
+			Ordinal: ordinal, CreatedAt: now, ObservedRung: input.ObservedRung,
 		}
 		if found {
 			value := latest.ID
@@ -119,7 +129,7 @@ func (repositories *Repositories) RecordProjectLessonKeyObservation(
 
 const projectLessonKeySelect = `SELECT id, project_id, lesson_key,
  memory_revision_id, classifier_version, statement_hash, task_id, action,
- ordinal, supersedes_observation_id, created_at_unix_micros
+ ordinal, supersedes_observation_id, created_at_unix_micros, observed_rung
  FROM project_lesson_key_observations`
 
 func scanProjectLessonKeyObservation(row rowScanner) (ProjectLessonKeyObservation, error) {
@@ -128,7 +138,8 @@ func scanProjectLessonKeyObservation(row rowScanner) (ProjectLessonKeyObservatio
 	var supersedes sql.NullString
 	err := row.Scan(&record.ID, &record.ProjectID, &record.LessonKey,
 		&record.MemoryRevision, &record.ClassifierVersion, &record.StatementHash,
-		&record.TaskID, &record.Action, &ordinal, &supersedes, &micros)
+		&record.TaskID, &record.Action, &ordinal, &supersedes, &micros,
+		&record.ObservedRung)
 	if err != nil {
 		return ProjectLessonKeyObservation{}, err
 	}

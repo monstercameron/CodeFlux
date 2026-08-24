@@ -1248,6 +1248,7 @@ func (execution *AgentExecution) Run(
 	// run is returned through it, so there is one place that knows a run is
 	// stuck and one place that decides what to do about it.
 	progress := newConvergenceAt(execution.settings, implementationRung)
+	progress.rungHint = execution.lessonRungHint(ctx, scope)
 	// awaitingApproval stops the loop when the ladder's next step is one this
 	// machine will not take on its own.
 	awaitingApproval := ""
@@ -1413,20 +1414,22 @@ func (execution *AgentExecution) Run(
 		// down here rather than at the end, because a run that dies later
 		// still learned it, and a lesson only a surviving run records is a
 		// lesson the worst runs never contribute.
-		execution.recordRunLesson(ctx, scope, gate, because, instruction)
+		// The rung THIS attempt actually ran on, captured before anything
+		// below might move progress to a new one for the NEXT attempt
+		// (MEM-002: the transition records what happened to the attempt
+		// that just ran, not what the next one will run on). The lessons
+		// record it too: it is the rung this failure class was OBSERVED on,
+		// which is what the smart escalation bypass reads back.
+		rung := progress.currentModel()
+		execution.recordRunLesson(ctx, scope, gate, because, instruction, rung)
 		execution.recordFrontierLessons(ctx, scope, gate, because, instruction,
-			structuredRepairFacts)
+			structuredRepairFacts, rung)
 		traceBlock("instruct", "what the next attempt is told:", instruction)
 		failure = instruction
 		sentBackBecause = because
 		activeRepairGate = gate
 		activeRepairInstruction = instruction
 		activeRepairBecause = because
-		// The rung THIS attempt actually ran on, captured before anything
-		// below might move progress to a new one for the NEXT attempt
-		// (MEM-002: the transition records what happened to the attempt
-		// that just ran, not what the next one will run on).
-		rung := progress.currentModel()
 		// The stall is judged on why the work came back, not on the prose
 		// telling the model about it.
 		//
