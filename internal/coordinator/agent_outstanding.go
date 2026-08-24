@@ -318,9 +318,23 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 	for _, category := range previous.blockingCategoryNames {
 		priorCategories[category] = true
 	}
+	// The new-declaration lifecycle: adding a function opens its test,
+	// contract, and synthesized-case debts in the same round, and no
+	// single-round repair can close all three — the contract and doc
+	// comment are host-authored a sweep later, the test is the next
+	// round's work. Rung 6 (2026-08-24) could never fix its exit-code
+	// finding: every attempt introduced the fixing function, the guard
+	// read "new obligation category completeness; contracts; untried
+	// cases grew" and restored the tree without it, forever. These debts
+	// cannot be walked away from — the rung cannot go green while any of
+	// them is open — so keeping the work and the debts beats discarding
+	// both.
+	expansionLifecycle := map[string]bool{
+		"completeness": true, "contracts": true, "atom-case-synthesis": true,
+	}
 	disallowedNew := 0
 	for _, category := range candidate.blockingCategoryNames {
-		if !priorCategories[category] &&
+		if !priorCategories[category] && !expansionLifecycle[category] &&
 			!evidenceStrengtheningTransition(previous, candidate, category) {
 			disallowedNew++
 			reasons = append(reasons, "new obligation category "+category)
@@ -339,7 +353,11 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 			"blocking categories grew from %d to %d",
 			previous.blockingCategories, candidate.blockingCategories))
 	}
-	if candidate.owedCases > previous.owedCases {
+	// Case growth alone is the same lifecycle: synthesis derives cases from
+	// whatever declarations exist, so sanctioned expansion grows the case
+	// ledger by construction. It counts as regression only alongside
+	// genuinely disallowed novelty.
+	if candidate.owedCases > previous.owedCases && disallowedNew > 0 {
 		reasons = append(reasons, fmt.Sprintf(
 			"untried cases grew from %d to %d", previous.owedCases,
 			candidate.owedCases))

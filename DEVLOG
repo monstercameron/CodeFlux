@@ -18524,7 +18524,7 @@ Next-safe-step: Swap binaries at the next pause and resume both rungs
 Dev-Log: DL-20260824-014
 Date: 2026-08-24
 Status: Complete -- the session's deepest loop: correct kills reverted by the guard that was supposed to protect progress
-Change-ID: pending
+Change-ID: CL-20260824-017
 Request-or-TODO: Operator goal loop
 Goal: The monotonicity guard never vetoes the repair that closed everything before it
 Assumptions: Adjudication chain held: the model's tests provably killed both mutants (message assertions, single-disjunct probes), the sendback recurred anyway, and the instruct text named the actual mechanism -- "non-monotonic: new obligation category observability... the prior verified frontier has been restored"
@@ -18534,3 +18534,16 @@ Validation: frontier/outstanding suites green; rung 6 relaunched on the fix (res
 Failures-or-discarded-approaches: Suspected the shared mutation-result cache first; its key digests the whole tree including tests, so test edits miss the cache correctly
 Known-limitations: A deferred category surfacing alongside a genuine unrelated regression is still caught -- the rule requires EVERY prior category cleared
 Next-safe-step: Rung 6's kills should survive capture and the exit-diversity work follows; rung 5 hits the same trap-freed path when its queue empties
+Dev-Log: DL-20260824-015
+Date: 2026-08-24
+Status: Complete -- second monotonicity trap in one day: after deferred asks, the new-declaration lifecycle
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: A repair that adds the fixing function survives capture
+Assumptions: Rung 6's cycle showed eight restores; the rejection text itself named completeness+contracts+case growth, all attributable to the one new exitCode function whose structured contract render was refused (prose fallback pending) and whose test was next round's work
+Decisions: (1) expansionLifecycle = {completeness, contracts, atom-case-synthesis} exempt from the novelty veto -- each is either host-authored or deterministically re-asked, and none can stay open at green. (2) owedCases growth demoted to a regression signal only alongside genuinely disallowed novelty, mirroring the existing count rule's own reasoning (rung 144's comment)
+Files-or-schemas: internal/coordinator/agent_outstanding.go
+Validation: frontier/outstanding suites green; both rungs relaunched as resume 8 with veto counters in the monitors
+Failures-or-discarded-approaches: Attributing novelty to specific newly-added declarations was considered and rejected as deep surgery; the category-class exemption achieves the same convergence pressure because green still requires closing every debt
+Known-limitations: A repair could now capture with gratuitous new functions; they still block green until tested/contracted, so the pressure loop holds
+Next-safe-step: Watch resume 8 veto counts stay at zero while frontiers shrink

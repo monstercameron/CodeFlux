@@ -50,8 +50,33 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-017
+Change-ID: CL-20260824-018
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- the monotonicity guard tolerates the new-declaration
+  lifecycle
+Request-or-TODO: Operator goal loop: rung 6 could never land its
+  exit-code fix; every function-adding repair was reverted.
+Outcome: Adding a function opens its test, contract, and synthesized-case
+  debts in the same round, and no single-round repair can close all
+  three -- the contract and doc comment are host-authored a sweep later,
+  the test is the next round's work. The guard read "new obligation
+  category completeness; contracts; untried cases grew" and restored the
+  tree without the fix, forever. completeness, contracts, and
+  atom-case-synthesis no longer count as disallowed novelty, and case
+  growth is a regression only alongside genuinely disallowed novelty.
+  These debts cannot be walked away from -- the rung cannot go green
+  while any is open -- so keeping the work and the debts beats
+  discarding both.
+Affected-behavior: Multi-round repairs that introduce declarations are
+  capturable; scope creep still pays its debts before green.
+Compatibility-or-migration: None.
+Verification: Frontier suites green; both rungs stopped mid-doomed-cycle
+  and resumed on the fix.
+Dev-Log: DL-20260824-015
+
+Change-ID: CL-20260824-017
+Commit: 414b777
 Date: 2026-08-24
 Type: FIX -- deferred-ask categories are progress-revealed, not
   non-monotonic regressions
