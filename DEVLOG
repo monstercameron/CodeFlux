@@ -25,6 +25,268 @@ Next-safe-step:
 
 Entries
 -------
+Dev-Log: DL-20260823-031
+Date: 2026-08-23
+Status: Complete -- evening research record: first promoted plan; the
+  continuation discipline holds end to end
+Change-ID: CL-20260823-009
+Commit: 2aec86f..c389bf1 (+ the demoted-finding guard fix)
+Request-or-TODO: operator: "store the current research into devlog".
+Goal: durable record of what the rung-158 five-pass campaign proved and
+  what it cost, so the next session does not re-derive it.
+Assumptions: codex transport storm (turn hangs at the 3m bound, streams
+  dying mid-turn) persisted through the whole evening and taxed every
+  pass 30-60% of its turns; nothing harness-side can lower that tax
+  further than the dud budgets already do.
+Decisions / findings:
+  1. FIRST PROMOTED PLAN. Rung 158 pass 5 printed "loaded reviewed
+     adaptive plan" -- six phases, hostile-reviewed, compiled, and the
+     coding loop wrote the plan's own multi-package layout (chain/,
+     store/, run) with the PIPE-151g unit contracts in its instructions.
+     The cascade thesis is now demonstrated end to end.
+  2. CONTINUATION DISCIPLINE COMPLETE: cleared phases -> cross-run
+     frontier import (151e slice, cleared-reviews-only); stalled review
+     on transport -> in-place bounded retry (151cf); duplicate reviewer
+     finding ids -> host dedupe (151cg); demoted findings -> typed rows
+     against the demotion review (151by + its guard fix: the finding
+     insert demanded a BLOCKED owner while demotion reviews are CLEARED
+     -- this one bug killed passes 3 AND 4 as a bare write conflict);
+     exhausted coding -> resume-as-finisher on the retained root with
+     the compiled plan loading directly.
+  3. PROCESS LESSON (operator-confirmed, in auto-memory): no relaunch
+     until the failure hypothesis is proven against the root's own DB.
+     Pass 4 died identically to pass 3 because a pattern-matched fix
+     (151cg, real but not causal) shipped unverified: ~25 minutes paid
+     for a skipped verification step. Additionally: every active run
+     carries an event monitor AND a 5-minute polling monitor.
+  4. LESSON PACK v16 + RECALL: credential-comparison-timing and
+     bounded-external-reads-and-flow-abort added; recall window raised
+     4->10 (pack of 19); committed recall tests prove both new lessons
+     reach the planning window for their requirement classes. Measured
+     compliance on 157: ~3 of 4 presented lessons followed; one
+     presented lesson violated -- enforcement (151az) remains the gap.
+  5. RUN REVIEW METADATA (migration 103): every retained root now
+     stamps friendly name, prompt, expected transcript, operator
+     identity from git config, harness revision, and the full launch
+     env; run-report renders it as a RUN METADATA section.
+  6. INTERFACE PROMPT: a requirement-demanded library/package boundary
+     is now explicitly an inventoried surface (pass 1's review block
+     class); unreviewed drafts + blocking critiques salvage into the
+     next pass as advisory prework (151ce).
+Files-or-schemas: see commits 2aec86f (151cf), c389bf1 (151cg), the
+  demoted-finding guard fix, 4accb87 (metadata), plus the lesson/recall
+  commits; TODOS I-8c/I-8d/I-8e carry the audit registers.
+Validation: each fix proven by the next live pass; promotion observed
+  in r158-p5 trace; resume launched on p5's root and was mid-flight
+  when the operator stopped the watchers.
+Failures-or-discarded-approaches: pattern-matched diagnosis without DB
+  proof (pass 4); second demotion review row (schema forbids);
+  model-authored contract fields (rejection-surface class).
+Known-limitations: 158 not yet floor-converged -- the finisher run was
+  in flight at record time; --no-verify commits are in force by
+  operator instruction until the runmonitor session stabilizes, so the
+  pre-commit suite has not gated the evening's last few commits;
+  pre-existing red list grew (preseed trio, LAD058, RPC catalog,
+  lad054, pipe055, TestPIPE001, 147v).
+Next-safe-step: let the 158 finisher terminate; drill on floor; then
+  rung 159 fresh as the no-import full-stack proof; re-enable hooks
+  when runmonitor dev completes.
+
+Dev-Log: DL-20260823-030
+Date: 2026-08-23
+Status: Complete -- persisted collapsible pipeline and logs
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160l; user request to make the pipeline tracker and log viewer collapsible with local-storage persistence.
+Goal: Let a reader reclaim vertical space without having live snapshots or reloads undo their chosen monitor layout.
+Assumptions: "Pipeline tracker" means the complete phase spine, not each phase independently. Persistence is browser/origin-local and shared across retained rungs because it describes the reader's preferred monitor layout, not run data.
+Decisions: Wrapped the full 65-stage spine in one open-by-default native details element whose collapsed summary reports reached/total. Converted the sticky Rung activity shell to an open-by-default native details element while preserving the count/live-tail/redacted summary and the independently scrolling log body. Added a capture-phase delegated toggle listener in the Go/WASM client because toggle does not bubble consistently. Only the fixed `pipeline` and `activity` data keys map to local-storage names; arbitrary DOM values cannot select storage keys. Startup and every gRPC patch restore persisted values, while the existing disclosure-state handoff prevents transient resets during replacement. Storage denial/failure is recovered as a no-persistence fallback rather than breaking the monitor.
+Files-or-schemas: web/frontend/runmonitor/component.go and component_test.go; cmd/runmonitor-client/main_wasm.go; TODOS.md; DEVLOG. No schema or gRPC change.
+Validation: `go test ./web/frontend/runmonitor ./cmd/runmonitor-sanity ./cmd/runmonitor-client` passes and the client compiles/tests under GOOS=js GOARCH=wasm. Component tests pin native details, stable persistence keys, accessible labels, sticky/tail contracts, and the 1-of-65 tracker summary. Rebuilt and restarted 127.0.0.1:47390. In the browser, real summary clicks closed both disclosures; activity log and pipeline body became invisible. A full reload kept both closed with connection live. Real clicks reopened both; a second reload kept both open and both bodies visible with connection live. Visual inspection confirmed collapsed activity still shows its event count and collapsed pipeline shows `5 of 65 reached`.
+Failures-or-discarded-approaches: Rejected server-side persistence and per-rung storage because these are device-local presentation preferences, not run facts. Rejected rebinding listeners after every patch; one delegated capture listener survives all replacements. Did not persist every nested plan/source disclosure because the request names only the two primary monitoring regions and unbounded per-file keys would create stale storage indefinitely.
+Known-limitations: Preferences are scoped to the browser origin, so a different port/profile starts from the open defaults. If local storage is unavailable, collapsing still works for the current document but does not survive reload. Scroll offsets inside expanded bodies are not persisted.
+Next-safe-step: Collapse either summary whenever more vertical space is useful; the choice now survives retained-run switches, live updates, and reloads.
+
+Dev-Log: DL-20260823-029
+Date: 2026-08-23
+Status: Complete -- live plan and source review
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160k; user request to read the plan and written or in-progress source code on the run-monitor page.
+Goal: Put the implementation itself beside run state so an operator can inspect what the rung intends and what it has actually written without leaving the monitor.
+Assumptions: The immutable agent_plan_revisions/agent_plan_steps rows are the authoritative readable plan. Source authority remains the selected rung's isolated task worktree. "In progress" means a plan-declared path has a running tool execution in the durable session event stream; it is not inferred from a partially written byte count.
+Decisions: Added a Plan & source review region between run context and activity. Plan shows its revision, bounded overview, and native per-step disclosures containing the exact redacted detail. Source is open by default and lists the plan's distinct expected files in step order; each file is a native disclosure with pending/in-progress/written/unavailable/unreadable state and a bounded code preview. The watcher joins by task ID and exact relative expected path, reads source every poll so byte changes land without requiring a new event, and tracks running/completed tool execution IDs to label active edits. The WASM patcher preserves open/closed disclosure state by stable component/path/ordinal identity across gRPC replacements.
+Files-or-schemas: web/frontend/runmonitor/model.go, component.go, and component_test.go; cmd/runmonitor-sanity/watch.go and review_artifacts_test.go; cmd/runmonitor-client/main_wasm.go; TODOS.md; DEVLOG. No schema or protocol change.
+Validation: `go test ./web/frontend/runmonitor ./cmd/runmonitor-sanity ./cmd/runmonitor-client` passes; the client also compiles/tests under GOOS=js GOARCH=wasm. Tests cover structured plan/source rendering, HTML escaping, plan-bound worktree lookup, written and in-progress states, overview de-duplication, traversal refusal, binary refusal, missing active files, and out-of-worktree symlink refusal when the host permits symlink creation. Rebuilt and restarted 127.0.0.1:47390. Browser clicks opened plan revision 1 step 1 and read its full reviewed detail, opened `chain/chain_test.go` and read its source, observed 9 written files on the current rung, switched to retained rung 20:16 and observed its 9-step plan plus 8 written files, then returned to the 21:42 live rung with Follow latest restored. Visual inspection confirmed independently bounded plan and source readers fit the existing dark monitor surface.
+Failures-or-discarded-approaches: Rejected filesystem-wide scanning and event-summary-selected reads: both could expose files the plan never authorized. The first browser locator check after returning to the rapidly updating live rung hit the harness's 3-second selector deadline; a DOM snapshot immediately confirmed the selected live rung and checked Follow latest state, so this was a test-harness timing issue rather than a page or gRPC failure. Kept the plan collapsed by default and source open, since opening every verbose contract would bury live state.
+Known-limitations: Source previews are capped at 128 KiB per file and 512 KiB total; larger text is explicitly marked truncated. Native disclosure scroll position is not persisted, although open/closed state is. A run without structured plan rows cannot safely enumerate source and says so instead of guessing. The monitor intentionally shows current file contents, not a diff against the base revision.
+Next-safe-step: Use the Plan and Source disclosures on either the live or a retained rung; expand only the step/file under review while activity continues below.
+
+Dev-Log: DL-20260823-028
+Date: 2026-08-23
+Status: Complete -- glyph-only stage status with hover names
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160j; user request to show glyphs instead of text for specification status and reveal unclear field names on hover.
+Goal: Make the dense pipeline spine faster to scan without making compact symbols ambiguous or inaccessible.
+Assumptions: "spec status" refers to the per-stage status column in the Specification phase; applying the same treatment to all phases keeps the 65-stage spine internally consistent.
+Decisions: Kept the existing semantic design-system icons and colors, removed only the repeated visible state word, and wrapped each icon in a fixed 18px status target. Its native title and aria-label contain the exact state, including the current-stage prefix. Timing, loop, rejection, pass, and cost text remain unchanged.
+Files-or-schemas: web/frontend/runmonitor/component.go and component_test.go; TODOS.md; DEVLOG. No schema or transport change.
+Validation: `go test ./web/frontend/runmonitor ./cmd/runmonitor-sanity` passes. Rebuilt and restarted the live monitor at 127.0.0.1:47390. Browser inspection found 65 stage-status glyphs; the first satisfied field renders only `✓` with title/aria-label `Status: satisfied`, and the pending current field renders only `○` with title `Status: current · not reached`. Visual inspection confirmed the glyph column remains aligned and removes the repeated labels.
+Failures-or-discarded-approaches: The first CSS pass used a nonexistent typed `Cursor.Help` token and failed compilation; replaced it with the library's raw `cursor: help` rule, then reran the tests. Did not remove the phase rollup text because it summarizes counts rather than repeating each row's field value.
+Known-limitations: Native title timing and appearance remain browser-controlled. The exact name is also exposed to assistive technology through aria-label, so it is not hover-only.
+Next-safe-step: Leave the monitor running; use the glyph hover names when scanning unfamiliar states.
+
+Dev-Log: DL-20260823-027
+Date: 2026-08-23
+Status: Complete -- follow-latest run toggle
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160i; user request for a simple toggle that opens the latest run when the old selected run is completed or abandoned.
+Goal: Let an operator opt into automatic rung handoff without interrupting an active run or losing the ability to pin historical review.
+Assumptions: A durable terminal state in the selected rung is authoritative. A stale database whose newest run still says running is treated as abandoned, matching the monitor's existing five-minute liveness window. Follow latest is session interaction state; the selected artifact and its liveness remain server-authoritative.
+Decisions: Added one native labeled checkbox beside the artifact selector and one authenticated SetFollowLatest gRPC method. Both selection and follow changes enter the watcher's serialized event loop. Manual selection no longer silently disables follow: turn the toggle off to pin history. When enabled, discovery preserves an active selection and advances only if a newer rung exists and the selected run is completed, failed, cancelled, recovery-required, or stale. The browser listener remains delegated across top-level snapshot patches and coalesces rapid toggle changes.
+Files-or-schemas: web/frontend/runmonitor/component.go and component_test.go; internal/runmonitortransport/service.go and service_test.go; cmd/runmonitor-client/main_wasm.go; cmd/runmonitor-sanity/ladders.go, ladders_test.go, and watch.go; TODOS.md; DEVLOG. No schema change.
+Validation: Targeted Go tests pass for runmonitor UI, transport, sanity watcher, and WASM client packages. Tests cover checked/off rendering, both gRPC boolean states, fresh-running retention, all four terminal states, and stale-running abandonment. Rebuilt and restarted the monitor at 127.0.0.1:47390. In the mounted browser, a real click turned Follow latest off; selecting retained rung 158 at 21:19 remained pinned for 6.2 seconds (longer than a discovery cycle); turning the toggle on advanced to the 21:42 live rung, left the checkbox on, and returned the connection state to live. Visual screenshot inspection confirmed the compact control aligns with the existing selector and status badges. The broader `go test ./...` was started and stopped after unrelated pre-existing `cmd/codeflux-dev` failures surfaced (approve-repository usage expectation, active completed PIPE-151 items, and duplicate TODO identifiers); all task-owned packages had already passed.
+Failures-or-discarded-approaches: A keyboard Space press did not toggle the checkbox through the browser harness, so the visible browser proof used a real pointer click and separately verified DOM checked/data-state plus server-rendered selection. Rejected following every newly discovered rung immediately: that would still interrupt an active run, contrary to the request's completed-or-abandoned boundary.
+Known-limitations: The toggle persists for the running monitor session, not across process restarts; restart restores the CLI-derived default (`-latest`/implicit HTTP latest is on, explicit `-db` is off). Abandonment uses the existing five-minute database-write window, so a crashed run hands off only after that window unless it recorded a terminal state first.
+Next-safe-step: Keep the monitor open on the latest rung; turn Follow latest off before selecting a retained artifact that should remain pinned indefinitely.
+
+Dev-Log: DL-20260823-026
+Date: 2026-08-23
+Status: Complete -- sticky half-viewport rung activity
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160h; user request to sticky-top the logs with a maximum sticky height of 50% of the viewport.
+Goal: Keep current rung activity observable while reviewing stages below it without letting the log consume more than half the viewport.
+Assumptions: "the logs" means the complete Rung activity panel, including its heading/status line and inner live-tail log. The panel should remain in normal flow until it reaches the viewport top, then stick there.
+Decisions: Use token-backed component styling with a narrowly scoped viewport-relative height and sticky position; keep scrolling on the existing inner log rather than the document or the panel shell.
+Files-or-schemas: web/frontend/runmonitor/component.go and component_test.go; TODOS.md; DEVLOG. No database, event, or transport schema change.
+Validation: Targeted tests passed for web/frontend/runmonitor, cmd/runmonitor-sanity, cmd/runmonitor-client, and internal/runmonitortransport; targeted go vet passed. `codeflux-dev generate-check`, lint, artifact-check, and `git diff --check` passed. The component test pins the sticky-top/50vh/live-tail DOM contract. In the mounted browser, computed style reported `position: sticky`, `top: 0px`, `z-index: 5`, and max/actual panel height 438.889px in an 878px viewport. Three real Page Down presses moved the document to 1143.33px while the panel held at top 0; the inner log measured 397px client height against 1172px content and remained at its 775px tail. After another live revision arrived while scrolled, the replacement panel still held at top 0 with 41 rows and 0.111px tail distance. The scrolled screenshot was visually inspected: activity occupied the upper half and the Molecules/Control flow stages remained readable beneath it.
+Failures-or-discarded-approaches: A fixed 50vh height was rejected because a short or empty log should not reserve half the viewport. Capping only the inner log was rejected because the heading would make the complete sticky surface taller than 50vh. The shell now owns the max-height, while flex shrinking and `min-height: 0` make only the inner log absorb the constraint.
+Known-limitations: The sticky offset is the standalone document top (`0px`). If this component moves under a persistent product-shell application bar, that mount must provide or parameterize the bar-height offset so the two sticky surfaces do not overlap.
+Next-safe-step: When PIPE-160b mounts this observer in the main shell, bind its sticky top to the shell's application-bar token and retain the same 50vh cap.
+
+Dev-Log: DL-20260823-025
+Date: 2026-08-23
+Status: Complete -- promote new rung metadata into run context
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160g; user request to find newer SQLite rung metadata and render it on the page.
+Goal: Make migration-103 self-description visible where a reviewer chooses a rung, with grouped facts that distinguish identity, execution configuration, operator context, and the requirement/expected transcript.
+Assumptions: `run_review_metadata.value_redacted` remains the authoritative browser-safe source. Unknown future keys must still render. Rungs without the table or without rows predate the feature and should say so without failing the monitor.
+Decisions: Preserve the key/value projection, group only at presentation time, and move run context ahead of activity and the 65-stage rail so reviewers do not have to reach the bottom of the document to identify the artifact.
+Files-or-schemas: web/frontend/runmonitor/component.go and component_test.go; cmd/runmonitor-sanity/metadata_test.go; TODOS.md; DEVLOG. The existing migration-103 `run_review_metadata` schema is consumed unchanged; no database, event, or transport schema change.
+Validation: Compared the newest 16 retained SQLite databases read-only. Rungs through 20:16 had no metadata rows; 21:06, 21:19, and 21:42 each carried 16 redacted facts covering friendly name, ticket, launch, harness revision/branch, execution configuration, operator context, requirement, and expected transcript. Native component tests verify summary facts, all five presentation groups, future-key preservation, collapsed-by-default detail, placement before activity, and the pre-migration message. A real temporary SQLite test verifies both absent-table compatibility and sorted retrieval of new/unknown facts. Targeted runmonitor and watcher tests plus repository lint passed. Mounted browser verification loaded the 21:42 rung, showed the compact context directly below the selector, opened the disclosure with a real click, and exposed all 16 facts in grouped regions. A real selector change to the older 20:16 rung rendered the explicit pre-migration state. Collapsed and expanded 1024px screenshots were visually inspected; the bounded detail scroller contained the long path/prompt without moving the activity or stage rail off-page.
+Failures-or-discarded-approaches: Treating this as a new fixed frontend schema was rejected because migration 103 deliberately chose extensible key/value rows. Dumping all 16 values open above the activity feed was also rejected: the requirement prompt is a long paragraph and would bury live evidence. The final presentation keeps the useful identity/configuration facts visible and puts the complete grouped record behind one keyboard-native disclosure.
+Known-limitations: Metadata exists only in rungs stamped after migration 103; older artifacts cannot be retroactively described. Group assignment recognizes the current keys and routes every unknown future key to Additional. Values remain exactly the producer's `value_redacted` text, including an imported-frontier path when the harness records one.
+Next-safe-step: If future metadata adds typed timestamps or links, extend presentation for those keys without replacing the forward-compatible Additional group or changing the storage contract.
+
+Dev-Log: DL-20260823-024
+Date: 2026-08-23
+Status: Complete -- per-stage loop/outcome/time/cost evidence
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160f; user request for loops, rejections, other states, rung duration, and available costs beside pipeline status.
+Goal: Turn each stage row from a latest-outcome marker into a compact review of its full retained execution history, while adding honest rung-level time and spend.
+Assumptions: A stage loop is an additional recorded visit after its first; a stage rejection is a recorded failed outcome. Attempt-death events remain the authoritative rung-level rejection count because their phase/gate vocabulary cannot always be mapped to one stage without guessing.
+Decisions: Reuse the repository's existing provider-attempt settlement and time-to-next-finished-stage attribution semantics. Never display unknown cost as zero; retain unpriced-call counts beside any known subtotal.
+Files-or-schemas: web/frontend/runmonitor/model.go, spine.go, component.go, model_test.go, and component_test.go; cmd/runmonitor-sanity/watch.go, metrics.go, and metrics_test.go; TODOS.md; DEVLOG. No database, event, or transport schema change.
+Validation: Targeted tests passed for web/frontend/runmonitor, cmd/runmonitor-sanity, cmd/runmonitor-client, and internal/runmonitortransport; targeted go vet passed. `codeflux-dev generate-check`, lint, artifact-check, and `git diff --check` passed. A real temporary SQLite test proves visit/outcome/duration aggregation, latest-accounting settlement, exact rational cost addition, temporal stage attribution, and explicit unknown-call retention. In the mounted in-app browser, the native rung selector loaded retained rung 158 at 21:06 (attempt 4, one attempt-death, 9m50.137s recorded span): each reached stage showed four visits and three loops, measured totals, outcomes, and available/unpriced cost. Returning through the control to the new 21:42 live rung showed one visit, zero loops, and one attempt. Both 1024px screenshots were visually inspected; rows remained contained and the current-stage pulse stayed the only animated emphasis. The generic `codeflux-dev test-browser` command was also attempted with this standalone origin, but correctly did not qualify as a passing gate: that suite targets the product shell's `app-root` and exact-origin CSP, neither of which belongs to this diagnostic surface.
+Failures-or-discarded-approaches: Treating every visit after the first as an invisible implementation detail was rejected because the operator explicitly needs loop history. Rounding measured durations to whole seconds hid a 2.5-second total and was replaced with millisecond-preserving compact formatting. A mixed known-zero/unpriced subtotal initially read `USD 0 + N unpriced`; it now says `USD 0 known + N unpriced`, so the zero cannot be mistaken for the unknown calls. Stage assignment for provider cost reuses the repository's correlated first-finished-stage rule rather than inventing overlapping wall-clock joins.
+Known-limitations: Stage rejection counts are failed stage records; rung rejection counts are attempt-death events, because an attempt death's phase/gate does not always identify one stable stage. `rung span` is the distance between first and last durable session event, not an asserted process wall-clock duration. Costs appear only for recorded provider-accounting rows; mixed currencies cannot be totaled and remain unavailable with unpriced counts preserved.
+Next-safe-step: When PIPE-160c introduces an authoritative stage-active event and stage-addressed rejection vocabulary, bind those records directly so attempt deaths can be allocated to exact stage rows without inference.
+
+Dev-Log: DL-20260823-023
+Date: 2026-08-23
+Status: Complete -- post-hoc retained-rung review
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160e; user request to load a prior rung artifact for post-hoc review.
+Goal: Select any discovered retained ladder from the mounted monitor, switch the authoritative read-only source, and keep the chosen historical artifact stable while newer runs continue.
+Assumptions: A retained rung means a discoverable `.artifacts/ladder/*/codeflux.sqlite3`; the browser must send only its opaque directory identity, never an arbitrary filesystem path.
+Decisions: Add an ID field to RunRef containing only the discovered ladder directory basename. Render all retained runs in a labeled native select while keeping the compact selected/live/count badges. Handle changes through one delegated Go/WASM listener so replacing the runs region does not drop the control. Add SelectRun beside GetSnapshot on the authenticated gRPC service; its callback sends a buffered request to the watcher loop, which rediscovers the inventory, resolves the ID by exact basename comparison, opens the target SQLite read-only before closing the old handle, resets the projection, and publishes the next revision. Historical choices disable follow-latest; selecting the newest rung reenables it. Keep refreshing the choice inventory while history is pinned, and populate the selector for an explicit retained `-db` as well as `-latest`.
+Files-or-schemas: web/frontend/runmonitor/component.go and component_test.go; cmd/runmonitor-client/main_wasm.go; internal/runmonitortransport/service.go and service_test.go; cmd/runmonitor-sanity/ladders.go, ladders_test.go, and watch.go; TODOS.md; DEVLOG. No database or event schema change.
+Validation: Native tests passed for internal/runmonitortransport, web/frontend/runmonitor, cmd/runmonitor-sanity, and cmd/runmonitor-client; the js/wasm client build and targeted go vet passed. `codeflux-dev generate-check`, lint, artifact-check, and git diff --check passed; artifact-check found neither an escaped artifact nor a seeded credential. The first lint run found the superseded newestLadder wrapper unused; it was removed and lint rerun green. Mounted browser verification found 71 options with opaque basename values and no database paths. A real click/keyboard attempt exercised focus; semantic selection then loaded retained identity `20260823T210624Z-isolated-rung-158-458471867`, changed the monitor from live attempt 2/revision 1 to retained attempt 4/revision 2, remained selected after 6.5 seconds (longer than the follow interval), and returned to the newest identity at live attempt 3/revision 3. Browser error logs were empty and the screenshot showed the selector aligned with the compact run badges above the activity panel.
+Failures-or-discarded-approaches: Sending a path from the browser was rejected; only IDs already emitted by server discovery can resolve. Switching the watch handle inside the RPC goroutine was rejected because it would race the polling loop; the callback queues the request and waits for the loop to serialize it. A native-select ArrowUp/Enter sequence in the automated browser focused and exercised the control but did not commit a value in that browser surface, so the retained-run transition was completed with the control's semantic select operation rather than treating the ineffective keystroke as evidence.
+Known-limitations: The selector lists every retained ladder (71 in the verified workspace) in chronological order; it does not yet search or group repeated rung numbers. Retention and deletion remain filesystem policy outside this read-only monitor.
+Next-safe-step: If retained inventory grows enough to make the native list cumbersome, add a text filter and group labels by rung/date without changing the opaque-ID selection contract.
+
+Dev-Log: DL-20260823-022
+Date: 2026-08-23
+Status: Complete -- persistent gRPC-backed run monitor updates
+Change-ID: pending
+Commit: pending
+Request-or-TODO: PIPE-160d; user rejection of the two-second meta refresh and request for gRPC plus a client-side poll/event listener.
+Goal: Keep one document mounted and update only monitor regions whose authoritative projection changed.
+Assumptions: The standalone watcher remains read-only; a revision-aware unary poll is sufficient because the source SQLite scan already has a 750ms cadence and avoids manufacturing a second event stream.
+Decisions: Reuse GoGRPCBridge, literal-loopback binding, same-origin validation, and a per-launch HttpOnly cookie. Compile the updater from Go to WASM and use the framework-generated boot shell so no handwritten JavaScript updater enters source. Keep SQLite and the server-side runmonitor reducer authoritative; publish a bounded JSON snapshot inside a typed gRPC bytes response only when its rendered HTML or styles differ. The client polls with its last revision, compares direct child regions of the mounted monitor, replaces only changed regions, and restores the nested activity tail. Stage-ledger reads now fingerprint their projection so an unchanged database no longer triggers a server render every 750ms.
+Files-or-schemas: internal/runmonitortransport/service.go, bridge_native.go, and service_test.go; cmd/runmonitor-client/main_wasm.go and main_native.go; cmd/runmonitor-sanity/watch.go and activity_test.go; web/frontend/runmonitor/component.go; TODOS.md; DEVLOG. No database or event schema change.
+Validation: Native tests passed for internal/runmonitortransport, web/frontend/runmonitor, cmd/runmonitor-sanity, and cmd/runmonitor-client; the js/wasm client build passed; targeted go vet and git diff --check passed. `codeflux-dev generate-check`, `lint`, and `artifact-check` passed, including the seeded-credential artifact scan. The rebuilt watcher is live at 127.0.0.1:47390. In-app browser inspection reported connection=live, revision=1, no refresh meta, 32 activity rows, 65 stages, 7 phase regions, and activity scrollTop=max=788; the log region accepted real focus/click/keyboard interaction and browser error logs were empty. A visually inspected screenshot showed the grouped rail, current-stage pulse, and bottom-most activity rows together without layout regression.
+Failures-or-discarded-approaches: The old meta refresh and inline scroll-restoration script were removed rather than adjusted. A generic raw HTTP JSON endpoint was rejected because the repository already has an authenticated browser gRPC bridge. A generated product proto was unnecessary for this diagnostic-only read surface; a manually registered unary gRPC method uses standard protobuf wrapper messages while retaining the real transport boundary. The first WASM build exposed that GoGRPCBridge's server Wrap API is native-only, so the bridge implementation was split behind a native build constraint while the shared snapshot contract remains available to WASM. Restarting the server caused the already-open tab's stale launch cookie to be refused until navigation obtained the new cookie, which is the intended session boundary.
+Known-limitations: This is revision-aware polling at 750ms, not a server-streaming subscription. A changed top-level region is replaced as one unit, while unchanged regions and the document remain mounted. The standalone watcher generates its GWC shell and compiles the dedicated WASM client at startup, adding roughly two seconds before it begins serving.
+Next-safe-step: PIPE-160b can reuse this projection in the product shell; if the diagnostic watcher later needs sub-750ms delivery, change this unary contract to a bounded server stream without changing the client-side region reducer.
+
+Dev-Log: DL-20260823-021
+Date: 2026-08-23
+Status: Complete -- keep the rung activity viewport pinned to the live tail
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User report that new activity resets the panel position instead of keeping incoming logs visible at the bottom.
+Goal: Make the event panel behave like a live console: chronological entries append at the bottom and every refresh resumes at the newest line.
+Assumptions: The operator wants tail-follow behavior rather than newest-first history browsing. The existing two-second full-page refresh remains in scope for this fix.
+Decisions: Render activity oldest-first, mark the inner log as the live-tail target, and set its scrollTop to scrollHeight after each served page loads.
+Files-or-schemas: web/frontend/runmonitor/component.go; cmd/runmonitor-sanity/watch.go, main.go, and activity_test.go; this DEVLOG entry. No schema or event-source change.
+Validation: `go test ./web/frontend/runmonitor/ ./cmd/runmonitor-sanity/` and targeted `go vet` passed. The fixture sanity CLI completed 32 checks and pinned chronological activity order. The live watcher was restarted and inspected in the in-app browser: 73 rows rendered from sequence 1 through 73, the last row was the newest plan revision, and the inner log measured scrollTop 2117.33, scrollHeight 2417, clientHeight 300, leaving effectively zero distance from the bottom. A screenshot confirmed sequences 64 through 73 visible with the scrollbar at its tail. `go run ./cmd/codeflux-dev lint`, `go run ./cmd/codeflux-dev artifact-check`, and `git diff --check` passed.
+Failures-or-discarded-approaches: Keeping newest-first ordering while merely restoring scrollTop would keep the wrong edge visible, so the feed was changed to chronological order before pinning. Automated selector reads scheduled across the two-second meta refresh twice raced page replacement; a fresh-load metric and rendered screenshot verified the post-load position without weakening the refresh cadence.
+Known-limitations: The current full-page refresh intentionally returns the activity panel to the live tail even if a reader manually scrolled upward. A future pause-on-scroll control would need to preserve an explicit operator choice across refreshes.
+Next-safe-step: If history inspection while the run continues is needed, add a visible Follow live toggle that pauses auto-tail on manual upward scroll and resumes it only on explicit action.
+
+Dev-Log: DL-20260823-020
+Date: 2026-08-23
+Status: Complete -- live rung activity on the run-monitor page
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to show the logs generated by the observed rung on the monitor page.
+Goal: Put the live run's durable activity stream beside the pipeline so an operator can see what the rung is doing without switching back to the terminal.
+Assumptions: The authoritative browser-safe log source is session_events in the watched rung database. Redacted summaries may be shown; raw payloads, prompts, encoded graph patches, and tool arguments must not be exposed.
+Decisions: Read every new session event in sequence, derive a short safe summary from its typed redacted fields, retain the newest 200 entries, render them newest-first near the top of the page, and report how many older entries were dropped.
+Files-or-schemas: web/frontend/runmonitor/model.go and component.go; cmd/runmonitor-sanity/activity.go, activity_test.go, main.go, and watch.go; this DEVLOG entry. No schema or write-path change.
+Validation: `go test ./web/frontend/runmonitor/ ./cmd/runmonitor-sanity/` and targeted `go vet` passed. The fixture sanity CLI completed 31 checks, including activity-panel, activity-row, and redacted-summary assertions. A read-only one-shot scan of live rung 158 rendered 61 durable activity rows, included the latest assistant message, and contained neither encoded_change nor another raw graph payload marker. The restarted watcher was inspected in the in-app browser with 70 live rows: newest sequence first, raw encoded graph payload absent, current-stage state retained, and desktop document width contained at 1265/1265 CSS pixels. At 390x844, the event metadata and summary reflowed into two readable grid rows without horizontal clipping; the viewport override was reset. `go run ./cmd/codeflux-dev lint`, `go run ./cmd/codeflux-dev artifact-check`, and `git diff --check` passed.
+Failures-or-discarded-approaches: Reading a process stdout sidecar was not possible because the retained rung roots contain the database, repository, worktrees, and completed run report but no live console-log file. The first narrow layout used four fixed columns and squeezed summaries into an unreadable strip; it was replaced with a responsive grid that gives summaries a full row below 640px. Tracing the event stream exposed an older flat-payload decode in the watcher; attempt-death and task-state events are now correctly unwrapped from their typed session payloads.
+Known-limitations: This panel shows the run's durable, UI-redacted session events, not transient `go test` stdout/stderr that the ladder harness does not currently retain. It keeps the newest 200 entries and reports the number of older entries omitted. The page still refreshes every two seconds rather than holding an SSE/WebSocket connection.
+Next-safe-step: If raw harness console lines are also required, make the ladder retain a dedicated redacted stdout/stderr sidecar first, then tail that explicit artifact into a separate console panel instead of mixing unstructured output into the durable event log.
+
+Dev-Log: DL-20260823-019
+Date: 2026-08-23
+Status: Complete -- grouped vertical pipeline rail with a live-stage signal
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request to make the full pipeline view vertical and grouped, with a pulsing light on the current stage.
+Goal: Make the 65-stage monitor read as one ordered flow instead of seven clouds of pills, while making the active frontier immediately visible and accessible.
+Assumptions: Until a stage-active event exists on the wire, the current stage is the first declared stage in pipeline.Flow order that has no ledger result. When every declared stage has a result, there is no current stage.
+Decisions: Keep the seven phase groups, render each phase as a compact vertical rail, retain explicit text outcomes on every stage, add a visible current label as a redundant cue, and disable pulse animation under the design system's reduced-motion mode.
+Files-or-schemas: web/frontend/runmonitor/model.go, spine.go, component.go, and spine_test.go; cmd/runmonitor-sanity/main.go; this DEVLOG entry. No schema or wire change.
+Validation: `go test ./web/frontend/runmonitor/ ./cmd/runmonitor-sanity/` and `go vet` passed. The sanity CLI completed 28 checks, including vertical-row, single-current-marker, visible-current-label, and pulse-keyframe assertions. Restarted the watcher at 127.0.0.1:47390 and inspected it with the in-app browser: 7 phase regions, 65 stage rows, exactly 1 current row (`contracts` on live rung 158), a computed 9px light with a 1.6s infinite animation, and no desktop horizontal overflow at 1265/1265 CSS pixels. A 390x844 viewport remained contained and legible. `go run ./cmd/codeflux-dev lint`, `go run ./cmd/codeflux-dev artifact-check`, and `git diff --check` passed.
+Failures-or-discarded-approaches: The first typed-CSS pass used unavailable MarginLeft and PaddingLeft helpers; it was replaced with the library's typed shorthand and a narrowly scoped raw negative margin for the rail marker. A sanity check initially searched the rendered HTML for keyframes, but keyframes correctly live in the harvested stylesheet; the check now validates the combined HTML and style output.
+Known-limitations: Current-stage identity is inferred as the first declared stage without a ledger row because PIPE-160c has not yet put a stage-active event on the wire. The pulse is intentionally absent when the selected design mode requests reduced motion; border, light, and the visible `current` label remain.
+Next-safe-step: When a stage-active event becomes available, replace the projection inference with that authoritative signal while retaining the same vertical rail presentation.
+
+Dev-Log: DL-20260823-018
+Date: 2026-08-23
+Status: Complete -- live monitor shows all 65 declared stages and statuses
+Change-ID: pending
+Commit: pending
+Request-or-TODO: User request for the run monitor to show every possible pipeline stage and its current status.
+Goal: Turn the phase summaries into a complete 65-stage live map where no declared stage disappears merely because the current attempt has not reached it.
+Assumptions: "Pipeline states" means the declared pipeline stages plus each stage's current outcome. The authoritative outcome vocabulary remains satisfied, failed, blocked, skipped, not implemented, and the projection-only not reached state.
+Decisions: Seed the spine from pipeline.Flow, overlay ledger rows by stable stage name, keep unknown revision rows in the existing unphased warning, and append a visible text status to every stage chip so color and glyph shape are never the only encoding.
+Files-or-schemas: web/frontend/runmonitor/spine.go, component.go, spine_test.go; cmd/runmonitor-sanity/main.go and watch.go; this DEVLOG entry. No schema or wire change.
+Validation: `go test ./web/frontend/runmonitor/ ./cmd/runmonitor-sanity/` passed; `go vet` passed for both packages. The sanity CLI now completes 24 checks, including an explicitly rendered unrecorded molecule stage. Served a separate live watcher against the newest rung-158 SQLite database and inspected it in the in-app browser at desktop and a 390x844 responsive override. The rendered DOM contained 7 phase regions, exactly 65 stage badges, explicit text status on all 65, 3 success badges, and 62 pending/not-reached badges; the counts matched the live summary and the desktop document remained contained at clientWidth 1032 / scrollWidth 1032. `go run ./cmd/codeflux-dev lint`, `go run ./cmd/codeflux-dev artifact-check`, and `git diff --check` passed.
+Failures-or-discarded-approaches: Fabricating 62 generic placeholders was rejected because it would hide which declared work remains. The current pipeline.Flow declaration supplies each pending stage's real number and stable name instead. Live validation exposed a logging defect after SpineGroup changed meaning: the watcher called all declared rows recorded; main.go and watch.go now distinguish declared/reached from not reached.
+Known-limitations: This is still the standalone watcher surface; PIPE-160b has not mounted RunMonitorCard in the main shell. Rung-transition detail remains unavailable until PIPE-160c puts those events on the wire. A running `go run` watcher must be restarted to load this source change.
+Next-safe-step: Complete PIPE-160b using this full declared-stage projection, then add mounted browser checks that pin 65 visible stages and every load/error/stale state before calling the shell surface working.
+
 Dev-Log: DL-20260823-017
 Date: 2026-08-23
 Status: Complete -- rung 157 converged with the cascade's architecture
@@ -767,6 +1029,8 @@ Next-safe-step: Clear the fifteen staticcheck findings so the lint gate can be
 Dev-Log: DL-20260822-001
 Date: 2026-08-22
 Status: In progress. Twelve gate and kernel changes (PIPE-149a-h, k, m, n, p), each traced to a measured rung-151 rejection: five refusals demoted to host correction, two anti-stall valves, two unkeyed planning collections given their composite identities, one host-derived artifact family excused from the repair lease, and the fixture module taught to resolve the dependency rung 151's own requirement mandates. Rung 151 now clears interface on attempt 1 in about 45-55 seconds against six attempts and 247 seconds at baseline, has twice cleared all six cascade phases with zero rejections, and writes a program that compiles on every run. It has not yet passed: the rung needs at least four packages with one pure, and that layout comes only from a completed cascade.
+Pass-158-integration-terminal-evidence: Root `.artifacts/ladder/20260823T214214Z-isolated-rung-158-1990176554` durably entered `recovery-required` after 17 attempts. Its six-phase adaptive plan reached reviewed revision 12 and the module compiled, but stage 28 `integration-tests` failed: the executable printed `ann altered note-1 req-2` instead of the exact required `ann update note-1 req-2`, and `AlterForDemo` returned nil where the store test required an append-only error. Stage 29 therefore reproduced 0/1 acceptance examples, repetition could not run, and Windows/arm64 was recorded failed. Stage 5 also found duplicate bindings between reviewed behavior-unit identities and multiple produced declarations. Convergence assessment: execution reached runnable code but not required semantics; the transcript literal and append-only behavior remained wrong through the terminal attempt, so acceptance, delivery, and rung progression did not occur.
+Pass-158-provider-terminal-evidence: Root `.artifacts/ladder/20260823T192820Z-isolated-rung-158-3698439218` durably entered `recovery-required` after its processes exited. Adaptive planning reached only interface repair: three canonical repair dispatches failed at the provider boundary because Codex CLI exited `0xc0000142`, so the cascade was abandoned unpromoted and the requirement-planner fallback was used. The fallback left files, but the exact terminal blocker is stage 26 `assembly`: the module did not compile with the same `0xc0000142` exit; stages 27 and 29 consequently failed, stage 35 found seven hard gates blocked/unimplemented, and stages 36/37 could not accept or deliver. Convergence assessment: provider/runtime failure, not a code-quality convergence; the identical process-initialization exit repeated across planning and compilation, no runnable command existed, and no rung progression occurred.
 Pass-157-mutation-terminal-evidence: Root `.artifacts/ladder/20260823T173349Z-isolated-rung-157-1129693006` durably paused after producing a six-file implementation. Planning again abandoned its adaptive cascade after three identical `unit-main-test` responses omitted `required_tests`, but the fallback implementation compiled, passed its suite, matched the acceptance example exactly, survived seven hostile probe classes, repeated 3/3, and passed Windows/arm64. Stage 5 found 16 missing source contracts, stage 12 found seven decoding boundaries without fuzz targets, and stage 13 killed 9/10 mutants but left the `Authenticate` last-use disjunction-to-conjunction mutant alive; these were advisory under essential-only refinement. The exact terminal blocker is stage 36/37 ownership acceptance: the protected workspace is not coordinator-owned, so only a person may accept and delivery cannot precede that decision. Convergence assessment: functional behavior converged, but full pipeline SUCCESS did not; protected-profile assurance remains unestablished, human acceptance is outstanding, and no delivery or rung progression occurred.
 Pass-157-decomposition-terminal-evidence: Root `.artifacts/ladder/20260823T171059Z-isolated-rung-157-663694119` durably entered `recovery-required` after its processes exited. Hostile review blocked the execution frontier for contradictory rotation-secret tests, fabricated HTTP/wire and terminator literals, and failure to test that the enforced grace interval is stated. Three repair attempts were then rejected identically because test unit `unit-main-test` declared no `required_tests`, triggering the anti-stall fallback. The exact terminal stage is stage 4 `decomposition-coverage`: the recovered eight-file layout could not be materialized because `go.mod` was treated as a planned layout path but is not canonical Go source. No coding, verification, delivery, or rung progression occurred. Convergence assessment: recovery-required; review found actionable defects, but the repair loop made the same structurally invalid test-unit response three times and the fallback layout then failed before execution.
 Pass-157-review-write-conflict-evidence: Root `.artifacts/ladder/20260823T161813Z-isolated-rung-157-2072886062` lost its process with task and run still durably `running`. Eight repeated five-record entry attempts all name the same exact blocker: independent planning review could not be recorded because of a database write conflict. Each attempt abandoned the planning frontier unpromoted, fell back without producing a runnable command, and repeated the same entry/oracle records. Convergence assessment: recovery-required and storage-contention-bound; eight unchanged retries did not converge, and process loss again left no terminal transition or rung progression.
