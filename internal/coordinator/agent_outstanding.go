@@ -1150,7 +1150,17 @@ func (execution *AgentExecution) outstandingWork(
 	// the model repaired code first and only learned in a later attempt which
 	// changed branches needed tests. Named uncovered lines are compatible with
 	// those asks and let one edit repair behavior and its evidence together.
-	uncovered, coverageHeld := uncoveredChangedLines(ctx, scope.worktree, attribution)
+	uncovered, refutedClaims, coverageHeld := uncoveredChangedLines(ctx, scope.worktree, attribution)
+	if refutedClaims != "" {
+		if work.gate == "" {
+			work.gate = "path-coverage"
+			work.because = "an unreachable claim is disproved by the run's own tests"
+		}
+		parts = append(parts, refutedClaims)
+		summaries = append(summaries, "a //codeflux:unreachable claim is disproved")
+		categoryNames = append(categoryNames, "unreachable-claims")
+		categoryDebt["unreachable-claims"] = 1
+	}
 	// Identity is the line's content, not its number, so an insertion above
 	// an uncovered line — a demanded doc comment most of all — does not
 	// change what the debt IS and cannot read as a regression.
@@ -1738,27 +1748,38 @@ func wasOrWere(count int) string {
 // once told about.
 func uncoveredChangedLines(
 	ctx context.Context, worktree string, attribution changeAttribution,
-) (uncovered []string, held bool) {
+) (uncovered []string, refutedClaims string, held bool) {
 	outcome := checkFunctionCoverage(ctx, worktree, attribution)
 	if outcome.Held || outcome.Skipped {
-		return nil, true
+		return nil, "", true
 	}
 	if outcome.Evidence != nil {
+		// A disproved //codeflux:unreachable claim fails the stage before
+		// any line is measured, and the outcome's own detail already
+		// carries the exact repair ("delete the marker; do not delete the
+		// test"). Swallowing it here left rung 5 (2026-08-24) failing the
+		// two coverage stages across four resumes with NO sendback ever
+		// naming the claims — a permanent red nothing was instructing.
+		if raw, present := outcome.Evidence["refuted_unreachable_claims"]; present {
+			if claims, ok := raw.([]string); ok && len(claims) > 0 {
+				return nil, outcome.Detail, false
+			}
+		}
 		if raw, present := outcome.Evidence["uncovered_changed_lines"]; present {
 			if lines, ok := raw.([]string); ok && len(lines) > 0 {
-				return lines, false
+				return lines, "", false
 			}
 		}
 		if raw, present := outcome.Evidence["never_executed"]; present {
 			if names, ok := raw.([]string); ok && len(names) > 0 {
-				return names, false
+				return names, "", false
 			}
 		}
 	}
 	// Failed with nothing itemized — the coverage suite run itself broke.
 	// There is no line to name, but the gate did not hold and the caller
 	// must not say it did.
-	return nil, false
+	return nil, "", false
 }
 
 // uncoveredLineInstruction asks for a test that reaches each line.

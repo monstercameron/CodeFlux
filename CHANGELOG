@@ -50,8 +50,28 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-019
+Change-ID: CL-20260824-020
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- disproved unreachable claims reach the sendback
+Request-or-TODO: Operator goal loop: rung 5 failed both coverage stages
+  across four resumes with no sendback ever naming the claims.
+Outcome: A refuted //codeflux:unreachable claim fails the coverage stages
+  before any line is measured, and the outcome's own detail carries the
+  exact repair ("delete the marker; do not delete the test") -- but
+  uncoveredChangedLines discarded that evidence, so outstandingWork
+  raised no ask and the failure was a permanent red nothing was
+  instructing. The refuted detail now flows into the sendback as its own
+  category.
+Affected-behavior: Wrong unreachable claims get repaired instead of
+  silently failing forever.
+Compatibility-or-migration: None.
+Verification: Outstanding/frontier suites green; rung 5 resumed on the
+  rebuilt binary.
+Dev-Log: DL-20260824-017
+
+Change-ID: CL-20260824-019
+Commit: 8c554cb
 Date: 2026-08-24
 Type: FEATURE -- stage 64's compatibility declaration is mechanically
   derived from the wire-contract diff

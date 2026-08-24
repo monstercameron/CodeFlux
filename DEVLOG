@@ -18550,7 +18550,7 @@ Next-safe-step: Watch resume 8 veto counts stay at zero while frontiers shrink
 Dev-Log: DL-20260824-016
 Date: 2026-08-24
 Status: Complete -- the third adapter-needed appended stage (44 data-model, then 64 compatibility) got its real derivation, this one fully mechanical
-Change-ID: pending
+Change-ID: CL-20260824-019
 Request-or-TODO: Operator goal loop
 Goal: Stage 64 judges the produced wire contract instead of skipping unauthorized
 Assumptions: For name-keyed formats the tag name is the whole wire identity; position is not observable on the wire, so ordinals would falsely refuse struct-field reordering
@@ -18560,3 +18560,16 @@ Validation: derivation tests green (all-additive fresh tree; json name/exclusion
 Failures-or-discarded-approaches: Field ordinals as wire numbers were rejected on the position-is-not-wire-identity argument
 Known-limitations: LegacyReads and MigrationDirection stay empty -- honest for programs with no persisted storage; a rung with real storage will force that half later
 Next-safe-step: Both rungs pick the derivation up at their next binary swap
+Dev-Log: DL-20260824-017
+Date: 2026-08-24
+Status: Complete -- a failing stage with a repair instruction nobody delivered: the fourth silent-red shape of the session
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: Every failing stage's repair path reaches the model
+Assumptions: The stage side was already right (describeRefutedUnreachableClaims names the marker as the thing to delete and forbids deleting the test); only the outstanding-work plumbing dropped it
+Decisions: uncoveredChangedLines returns the refuted detail as its own value; outstandingWork raises it as category "unreachable-claims" in the deterministic batch (not deferred -- it blocks two hard stages)
+Files-or-schemas: internal/coordinator/agent_outstanding.go
+Validation: suites green; rung 5 resume 11 launched with an unreach-mention counter on its monitor
+Failures-or-discarded-approaches: None
+Known-limitations: The category joins the frontier comparison as ordinary novelty; it can only appear when a claim is disproved, which is itself model-authored regression, so vetoing on it is correct
+Next-safe-step: Rung 5's claims repair lands; rungs 6 and 7 converge in parallel
