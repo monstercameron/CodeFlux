@@ -787,6 +787,21 @@ func writeRunReport(output io.Writer, data runReportData) error {
 		return err
 	}
 
+	if len(data.ReviewMetadata) > 0 {
+		if err := write("RUN METADATA\n------------\n"); err != nil {
+			return err
+		}
+		for _, entry := range data.ReviewMetadata {
+			value := strings.ReplaceAll(entry.Value, "\n", "\n  | ")
+			if err := write("%s: %s\n", entry.Key, value); err != nil {
+				return err
+			}
+		}
+		if err := write("\n"); err != nil {
+			return err
+		}
+	}
+
 	if err := write("ASCII WORKFLOW\n--------------\n[task %s]\n", data.Task.ID); err != nil {
 		return err
 	}
