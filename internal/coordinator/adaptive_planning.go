@@ -1388,13 +1388,12 @@ func authenticatedBehaviorDerivationTurn(turn storage.PlanningPhaseTurn) bool {
 }
 
 func (execution *AgentExecution) runAdaptivePlanningBehaviorRepair(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, reviewID string, attempt uint32, binding planningRepairDispatchBinding) (string, error) {
-	base := frontier
-	for index := range base.Nodes {
-		if base.Nodes[index].Phase == planning.PhaseBehavior && base.Nodes[index].State == planning.NodeAccepted {
-			base.Nodes[index].State = planning.NodeInvalidated
-		}
-	}
-	proposed, prompt, schema, reply, eventBody, err := deterministicBehaviorEvidence(base)
+	// The blocked-but-accepted behavior artifact is NOT invalidated here.
+	// Mutating the frontier before deriving corrupted the shared node slice
+	// and made the previous-frontier validation fail (PIPE-151ch); the
+	// derivation itself now supersedes the prior artifact inside the
+	// proposed graph, which is the only place a correction may exist.
+	proposed, prompt, schema, reply, eventBody, err := deterministicBehaviorEvidence(frontier)
 	if err != nil {
 		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, &binding, domain.RepairFailurePatchInvalid, err); failErr != nil {
 			return "", failErr
@@ -2158,14 +2157,60 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 	}
 	result := frontier
 	result.Revision++
+	result.Nodes = append([]planning.Node(nil), frontier.Nodes...)
+	result.Obligations = append([]planning.Obligation(nil), frontier.Obligations...)
+	result.Edges = append([]planning.Edge(nil), frontier.Edges...)
+	result.Dispositions = append([]planning.Disposition(nil), frontier.Dispositions...)
+	// PIPE-151ch: a repair re-derivation arrives with the blocked-but-accepted
+	// behavior artifact still on the frontier. Invalidating it in the CALLER's
+	// graph before deriving made ValidateTransition's previous-frontier check
+	// fail ("planning obligation has no active source"), because the produced
+	// obligation stayed active while its source was invalidated — rung 159's
+	// first cascade died exactly there and degraded to the requirement parser.
+	// The correction happens inside the PROPOSED graph instead, the same shape
+	// supersedeInterfaceArtifact proved: invalidate the artifact, supersede its
+	// obligation toward the replacement, and give the replacement
+	// revision-suffixed identifiers because the invalidated artifact keeps its
+	// own as immutable audit history.
+	nodeID, outputID := "behavior-program", "behavior-obligation-program"
+	superseded, replacedPrior := map[string]bool{}, false
+	for index := range result.Nodes {
+		node := &result.Nodes[index]
+		if node.Phase == planning.PhaseBehavior && node.State == planning.NodeAccepted {
+			for _, produced := range node.ProducedObligationIDs {
+				superseded[produced] = true
+			}
+			node.State = planning.NodeInvalidated
+			replacedPrior = true
+		}
+	}
+	if replacedPrior {
+		nodeID = fmt.Sprintf("behavior-program-r%d", result.Revision)
+		outputID = fmt.Sprintf("behavior-obligation-program-r%d", result.Revision)
+	}
+	for index := range result.Obligations {
+		if superseded[result.Obligations[index].ID] {
+			result.Obligations[index].State = planning.ObligationSuperseded
+			result.Obligations[index].SupersededByID = outputID
+		}
+	}
 	inputs, sourceNodes := []string{}, map[string]bool{}
-	for _, obligation := range frontier.Obligations {
+	for _, obligation := range result.Obligations {
 		if obligation.State == planning.ObligationActive {
 			inputs = append(inputs, obligation.ID)
 			sourceNodes[obligation.SourceNodeID] = true
 		}
 	}
-	nodeID, outputID := "behavior-program", "behavior-obligation-program"
+	// Phase conservation demands every obligation active in the PREVIOUS
+	// frontier be consumed exactly once by the correction, so the superseded
+	// prior behavior obligation is consumed too — with DispositionSuperseded,
+	// the one disposition allowed to consume an inactive obligation.
+	supersededInputs := make([]string, 0, len(superseded))
+	for id := range superseded {
+		supersededInputs = append(supersededInputs, id)
+	}
+	slices.Sort(supersededInputs)
+	inputs = append(inputs, supersededInputs...)
 	result.Nodes = append(result.Nodes, planning.Node{ID: nodeID, Kind: planning.NodeArtifact, Phase: planning.PhaseBehavior, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimBehavior, Subject: "deterministic behavior projection", RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: inputs, ProducedObligationIDs: []string{outputID}, Behavior: &spec})
 	sources := make([]string, 0, len(sourceNodes))
 	for id := range sourceNodes {
@@ -2185,11 +2230,15 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimBehavior, Statement: "deterministically compiled behavior units pending independent review", Authority: planning.AuthorityCoordinator, SourceNodeID: nodeID, State: planning.ObligationActive})
 	for _, input := range inputs {
 		kind, outputs := planning.DispositionPreserved, []string{input}
-		for _, obligation := range frontier.Obligations {
-			if obligation.ID == input {
-				for _, node := range frontier.Nodes {
-					if node.ID == obligation.SourceNodeID && node.Architecture != nil {
-						kind, outputs = planning.DispositionSpecialized, []string{outputID}
+		if superseded[input] {
+			kind, outputs = planning.DispositionSuperseded, []string{outputID}
+		} else {
+			for _, obligation := range frontier.Obligations {
+				if obligation.ID == input {
+					for _, node := range frontier.Nodes {
+						if node.ID == obligation.SourceNodeID && node.Architecture != nil {
+							kind, outputs = planning.DispositionSpecialized, []string{outputID}
+						}
 					}
 				}
 			}
