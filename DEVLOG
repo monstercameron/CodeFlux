@@ -18485,7 +18485,7 @@ Next-safe-step: Rung 5's remaining debts are contracts/fuzz/coverage/review-find
 Dev-Log: DL-20260824-011
 Date: 2026-08-24
 Status: Complete -- rung 6's one remaining finding adjudicated against the real binary: the program said "sensitive input [redacted]" and the checker demanded the pipeline's marker byte-for-byte
-Change-ID: pending
+Change-ID: CL-20260824-014
 Request-or-TODO: Operator goal loop
 Goal: Stage 60's secret-naming proxy judges what the finding's own words claim to judge
 Assumptions: A refusal that states secrecy in prose has given "an indication a secret input was involved" by definition
@@ -18495,3 +18495,16 @@ Validation: PIPE-038 suite green; the rung-6 worktree binary's actual refusal li
 Failures-or-discarded-approaches: None
 Known-limitations: A message could say "secret" gratuitously without naming which input; accepted -- the alternative failed honest refusals
 Next-safe-step: Resume rungs 5 and 6 on rebuilt binaries
+Dev-Log: DL-20260824-012
+Date: 2026-08-24
+Status: Complete -- the surviving-mutant drill extended to the two shapes models keep missing
+Change-ID: pending
+Request-or-TODO: Operator: preseeded lessons for model weaknesses
+Goal: Kill instructions models actually follow for error-path and disjunction mutants
+Assumptions: Rung 5's err==nil inversion survived because its tests assert only non-nil errors -- both branches return SOME error, so the mutant passes every such test
+Decisions: One lesson edit, no new key: mutation-boundary-kill gains the error-classification shape (assert the exact message/kind on each path) and the disjunction shape (one test per disjunct, exclusively true); preseededLessonPackVersion v17 -> v18 so recall re-seeds
+Files-or-schemas: internal/coordinator/run_lessons.go
+Validation: build green; preseed round trip renders the new text (seen in the governed-path test's own output); the failing lesson-path assertion is pre-existing red at HEAD
+Failures-or-discarded-approaches: None
+Known-limitations: Lessons are advisory context; the gates remain the enforcement
+Next-safe-step: Rungs 5 and 6 finishing their shortlists on the v18 binaries

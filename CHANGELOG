@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-014
+Change-ID: CL-20260824-015
 Commit: pending
+Date: 2026-08-24
+Type: CHORE -- mutation lesson teaches error-path and disjunction kills
+Request-or-TODO: Operator directive: preseed lessons for recurring model
+  weaknesses; rung 5's err==nil inversion survived four resumes of
+  non-nil-only assertions.
+Outcome: mutation-boundary-kill now teaches the two shapes the boundary
+  drill missed: a mutated condition whose both sides return an error is
+  distinguished only by WHICH error, so tests must assert the message or
+  classified kind; and an || flipped to && needs one test per disjunct
+  where that disjunct alone is true. Pack bumped to coding-policy-v18.
+Affected-behavior: Recall surfaces the sharpened rule on every rung.
+Compatibility-or-migration: None; the pack version re-seeds cleanly.
+Verification: Build green; the one red lesson-path test
+  (TestPreseededLessonsUseTheGovernedMemoryPath) is pre-existing at HEAD,
+  confirmed before this session's changes.
+Dev-Log: DL-20260824-012
+
+Change-ID: CL-20260824-014
+Commit: 7d4f469
 Date: 2026-08-24
 Type: FIX -- a stated indication of secrecy satisfies the secret-naming
   proxy
