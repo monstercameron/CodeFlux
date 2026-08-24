@@ -3036,8 +3036,31 @@ func interfaceSurfaceShapeDefect(surface InterfaceSurface) string {
 			return fmt.Sprintf("surface %q declares member id %q more than once", surface.ID, input.ID)
 		}
 		seen[input.ID] = true
-		if cleanID(input.Name) == "" || input.Position < -1 || !slices.Contains([]InputTransport{TransportArgv, TransportStdin, TransportAPIField, TransportParameter, TransportEvent, TransportEnvironment, TransportFile, TransportHTTP, TransportSocket, TransportUI, TransportOther}, input.Transport) || !slices.Contains([]InputCardinality{CardinalityRequiredOne, CardinalityOptionalOne, CardinalityRepeated, CardinalityVariadic}, input.Cardinality) || !slices.Contains([]InputDomain{DomainOpaqueString, DomainInteger, DomainBoolean, DomainEnum, DomainPath, DomainJSON, DomainUUID, DomainDate, DomainDecimal, DomainBytes, DomainXML, DomainStream, DomainOther}, input.Domain) || !validBoundaryPolicy(input.MissingPolicy) || !validBoundaryPolicy(input.MalformedPolicy) || len(input.EvidenceIDs) == 0 || hasDuplicateStrings(input.EvidenceIDs) {
-			return fmt.Sprintf("input %q on surface %q has invalid name, position, transport, cardinality, domain, policy, or evidence fields", input.ID, surface.ID)
+		// One message for eight conditions was unactionable: rung 160's
+		// interface phase was rejected identically three times on this line
+		// because nothing named WHICH field was invalid or what value it
+		// held, and the breaker abandoned the cascade (PIPE-151cl). Each
+		// field now fails by name with its value and the accepted set, the
+		// same shape the output checks below already have.
+		switch {
+		case cleanID(input.Name) == "":
+			return fmt.Sprintf("input %q on surface %q has an empty or untrimmed name", input.ID, surface.ID)
+		case input.Position < -1:
+			return fmt.Sprintf("input %q on surface %q has invalid position %d; use -1 for unpositioned or a zero-based position", input.ID, surface.ID, input.Position)
+		case !slices.Contains([]InputTransport{TransportArgv, TransportStdin, TransportAPIField, TransportParameter, TransportEvent, TransportEnvironment, TransportFile, TransportHTTP, TransportSocket, TransportUI, TransportOther}, input.Transport):
+			return fmt.Sprintf("input %q on surface %q has unsupported transport %q; use one of argv, stdin, api-field, parameter, event, environment, file, http, socket, ui-control, or other", input.ID, surface.ID, input.Transport)
+		case !slices.Contains([]InputCardinality{CardinalityRequiredOne, CardinalityOptionalOne, CardinalityRepeated, CardinalityVariadic}, input.Cardinality):
+			return fmt.Sprintf("input %q on surface %q has unsupported cardinality %q; use one of required-one, optional-one, repeated, or variadic", input.ID, surface.ID, input.Cardinality)
+		case !slices.Contains([]InputDomain{DomainOpaqueString, DomainInteger, DomainBoolean, DomainEnum, DomainPath, DomainJSON, DomainUUID, DomainDate, DomainDecimal, DomainBytes, DomainXML, DomainStream, DomainOther}, input.Domain):
+			return fmt.Sprintf("input %q on surface %q has unsupported domain %q; use one of opaque-string, integer, boolean, enum, path, json, uuid, date, decimal, bytes, xml, stream, or other", input.ID, surface.ID, input.Domain)
+		case !validBoundaryPolicy(input.MissingPolicy):
+			return fmt.Sprintf("input %q on surface %q has unsupported missing_policy %q; use one of accepted, rejected, not-applicable, or unspecified", input.ID, surface.ID, input.MissingPolicy)
+		case !validBoundaryPolicy(input.MalformedPolicy):
+			return fmt.Sprintf("input %q on surface %q has unsupported malformed_policy %q; use one of accepted, rejected, not-applicable, or unspecified", input.ID, surface.ID, input.MalformedPolicy)
+		case len(input.EvidenceIDs) == 0:
+			return fmt.Sprintf("input %q on surface %q cites no evidence ids; every input must quote at least one requirement evidence span", input.ID, surface.ID)
+		case hasDuplicateStrings(input.EvidenceIDs):
+			return fmt.Sprintf("input %q on surface %q repeats an evidence id", input.ID, surface.ID)
 		}
 	}
 	for _, output := range surface.Outputs {
