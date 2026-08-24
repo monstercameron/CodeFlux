@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-011
+Change-ID: CL-20260824-012
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- doc authoring runs before the structure sweep; certification
+  cycles carry their own idempotency key
+Request-or-TODO: Operator goal loop: rung 4 resume 3 re-failed stage 17 and
+  then could not record completion.
+Outcome: The structured doc-comment authoring moved from the
+  outstanding-work hook to the top of the structure sweep, before the
+  shared function cache exists (its lifetime rule forbids later writes) --
+  a short-circuited resume (all plan steps validated) never reaches
+  outstanding work at all, so stage 17 re-failed on a comment no turn was
+  ever asked for; the outstanding-work hook remains for mid-loop authoring.
+  The run-to-validation idempotency key now includes the task revision: a
+  candidate reopened after premature certification legitimately certifies
+  the same tree twice, and the run+tree key collided with the first
+  cycle's row.
+Affected-behavior: Short-circuited resumes document their functions; a
+  reopened candidate can complete.
+Compatibility-or-migration: None.
+Verification: Build and PIPE-057/058 suites green; rung 4 resume 4 running
+  on the rebuilt binary.
+Dev-Log: DL-20260824-009
+
+Change-ID: CL-20260824-011
+Commit: e6f70e2
 Date: 2026-08-24
 Type: FEATURE -- structured doc-comment authoring; premature-certification
   reopen; newest-per-stage ledger read

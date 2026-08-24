@@ -308,8 +308,18 @@ func (execution *AgentExecution) transitionVerifiedRunToValidation(
 					EventID: eventID, TaskID: taskID, RunID: runID,
 					ExpectedTaskRevision: taskRevision,
 					ExpectedRunRevision:  runRevision,
+					// The task revision is part of the key: a candidate
+					// reopened from awaiting-review (premature
+					// certification) legitimately certifies the same tree
+					// a second time, and a run+tree key made that second
+					// transition collide with the first cycle's row —
+					// "idempotency key belongs to a different transition",
+					// rung 4 resume 3 (2026-08-24). Each certification
+					// cycle carries its own revision; duplicates WITHIN a
+					// cycle still share one key.
 					IdempotencyKey: agentExecutionKey(
-						"agent-run-validating-", runID.String()+"-"+treeSHA256),
+						"agent-run-validating-", fmt.Sprintf(
+							"%s-%s-taskrev%d", runID, treeSHA256, taskRevision)),
 				},
 			)
 		},

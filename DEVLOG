@@ -18446,7 +18446,7 @@ Next-safe-step: Rung 3 resume 6 should clear stage 60 mechanically and leave onl
 Dev-Log: DL-20260824-008
 Date: 2026-08-24
 Status: Complete -- rung 3 went green (52 satisfied, 10 authorized skips, zero failed); rung 4's doc-comment loop and its premature certification both closed
-Change-ID: pending
+Change-ID: CL-20260824-011
 Request-or-TODO: Operator goal loop; schemas-everywhere directive
 Goal: Close the two generic failure classes rung 4 exposed -- comment placement and the frozen-with-undone-work dead end
 Assumptions: Four identical completeness sendbacks with successful patches in between means the model cannot land PLACEMENT, not substance
@@ -18456,3 +18456,16 @@ Validation: wrap/insert tests green; freeze tests green; the reopen fired on run
 Failures-or-discarded-approaches: Reopening through AcceptanceRepairService was discarded -- it demands a recorded acceptance review with matching revision/report/diff identity, none of which a never-reviewed ladder run has
 Known-limitations: The reopen trusts the newest ledger rows; a stage failed by a since-fixed harness misjudgement reopens a candidate that one fresh sweep would certify anyway, which costs one attempt and nothing else
 Next-safe-step: Rung 4 resume 3 should author main's comment structurally and go green; rung 5 is mid-cascade on the same binary
+Dev-Log: DL-20260824-009
+Date: 2026-08-24
+Status: Complete -- resume 3's paused ending taught both remaining gaps: the doc turn was never asked for, and the second certification cycle collided with the first's idempotency key
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: A rung-4 resume that documents main and records completion
+Assumptions: The reopen worked as designed; the failures after it were independent
+Decisions: (1) authorDocCommentsStructured now runs at the top of examineStructureWithCorrection, after the compiles gate and before newProducedFunctionCache -- the cache's lifetime rule forbids worktree writes once it exists, and the tree digest computed below then identifies the DOCUMENTED tree; the outstanding-work hook stays for mid-loop rounds. (2) transitionVerifiedRunToValidation's idempotency key gains the task revision: "agent-run-validating-<run>-<tree>-taskrev<N>"; within one cycle duplicates share a key, across reopen cycles the revision differs and the second certification is its own transition
+Files-or-schemas: internal/coordinator/{agent_stage_runner,agent_execution_completion}.go
+Validation: build green; PIPE-057/PIPE-058 concurrency-of-sweep suites green; rung 4 resume 4 launched
+Failures-or-discarded-approaches: Hooking the authoring inside the stage-17 case of the concurrent runner was discarded -- it would write to the worktree while sibling checks read it through the shared cache, violating the cache's documented lifetime rule
+Known-limitations: The pre-sweep turn runs on every attempt that still has an undocumented function, bounded by the once-per-function map
+Next-safe-step: Rung 4 resume 4 green, then ascend; rung 5 mid-flight

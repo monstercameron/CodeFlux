@@ -213,6 +213,23 @@ func (execution *AgentExecution) examineStructureWithCorrection(
 		return
 	}
 
+	// STRUCTURED FIRST (operator directive 2026-08-24): missing doc comments
+	// are authored as schema-validated JSON and PLACED by the host before
+	// the read-only sweep begins — the shared function cache's lifetime rule
+	// forbids worktree writes once it exists, and rung 4's short-circuited
+	// resume ("all plan steps validated; final build and test only") never
+	// reached the outstanding-work hook at all, so stage 17 re-failed on a
+	// comment no model turn was ever asked for. Placement here also means
+	// the tree digest below identifies the DOCUMENTED tree.
+	if undocumented, _, err := undocumentedProducedFunctions(
+		newProducedFunctionCache(worktree)); err == nil && len(undocumented) > 0 {
+		names := make([]string, 0, len(undocumented))
+		for _, function := range undocumented {
+			names = append(names, function.Name)
+		}
+		execution.authorDocCommentsStructured(ctx, scope, names)
+	}
+
 	// Derived once, from the base revision the worktree was created at
 	// (PIPE-111/PIPE-111a), and threaded into every stage below that has been
 	// re-scoped to answer only for what this run actually changed rather than
