@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-013
+Change-ID: CL-20260824-014
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- a stated indication of secrecy satisfies the secret-naming
+  proxy
+Request-or-TODO: Operator goal loop: rung 6's refusal "argument 1 is
+  sensitive input [redacted]" was failed for giving "no indication a
+  secret input was even involved".
+Outcome: mentionsARedaction accepts, besides the redaction pipeline's
+  exact marker, a message that states the secrecy in its own words
+  (redact/secret/sensitive, case-insensitive). The verbatim-leak check is
+  unchanged and still fails any message that also prints the value.
+Affected-behavior: Programs that refuse a secret argument and say so stop
+  failing stage 60 on byte-exact marker matching.
+Compatibility-or-migration: None.
+Verification: PIPE-038 suite green; adjudicated against rung 6's real
+  binary output.
+Dev-Log: DL-20260824-011
+
+Change-ID: CL-20260824-013
+Commit: 81d9878
 Date: 2026-08-24
 Type: FIX -- unique-map-key comparator tie proof; argument-blind
   observability waiver

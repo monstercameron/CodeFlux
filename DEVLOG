@@ -18472,7 +18472,7 @@ Next-safe-step: Rung 4 resume 4 green, then ascend; rung 5 mid-flight
 Dev-Log: DL-20260824-010
 Date: 2026-08-24
 Status: Complete -- rung 5 and 6's pauses adjudicated: six killable survivors left to the models with fresh budget, one provable equivalence and one probe over-demand closed in the harness
-Change-ID: pending
+Change-ID: CL-20260824-013
 Request-or-TODO: Operator goal loop
 Goal: Only genuinely model-owned work left on rungs 5 and 6
 Assumptions: Adjudicate every surviving mutant by hand before spending resumes; rung 6's six survivors (overflow-guard boundaries and minInt64/-1 inversions) are all killable by targeted tests, rung 5's err==nil inversion likewise
@@ -18482,3 +18482,16 @@ Validation: full comparator-tie suite (10 tests) and PIPE-038 suite green; both 
 Failures-or-discarded-approaches: The first positive fixture hid a real narrowness -- the proof only accepted body-made maps, and the fixture's parameter-typed map exposed it; widened to param types, which is the more common real shape
 Known-limitations: The unique-key proof refuses maps that arrive through any path other than a parameter type or a same-body make; sound, just narrow
 Next-safe-step: Rung 5's remaining debts are contracts/fuzz/coverage/review-finding plus one killable mutant; rung 6's are six killable mutants, fuzz, and overflow classifications
+Dev-Log: DL-20260824-011
+Date: 2026-08-24
+Status: Complete -- rung 6's one remaining finding adjudicated against the real binary: the program said "sensitive input [redacted]" and the checker demanded the pipeline's marker byte-for-byte
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: Stage 60's secret-naming proxy judges what the finding's own words claim to judge
+Assumptions: A refusal that states secrecy in prose has given "an indication a secret input was involved" by definition
+Decisions: mentionsARedaction widened to case-insensitive redact/secret/sensitive alongside the exact marker; the words prove only NAMING -- printing the value still fails the verbatim-leak branch above. Also established by probe: the model's good exit-code fix had been reverted by a checkpoint restore after a test regression, so the exit-diversity finding is real, still model-owned work
+Files-or-schemas: internal/coordinator/agent_observability.go
+Validation: PIPE-038 suite green; the rung-6 worktree binary's actual refusal line satisfies the widened check
+Failures-or-discarded-approaches: None
+Known-limitations: A message could say "secret" gratuitously without naming which input; accepted -- the alternative failed honest refusals
+Next-safe-step: Resume rungs 5 and 6 on rebuilt binaries
