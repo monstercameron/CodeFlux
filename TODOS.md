@@ -345,7 +345,6 @@ no color-only status.
   per-rung budget deltas -- so the router panel renders escalation live
   instead of after the fact. Reducer + presentation already reserve
   `Transition` vocabulary for this.
-
 ### Cluster E -- Defects found by the 2026-08-21 codebase scan (PIPE-148)
 
 These were found by reading, not by a failing run; each carries its own
@@ -896,6 +895,17 @@ essential mode (151bn) — unblocking it is worth more than new rules):
 - [ ] `PIPE-151cd P2` Pre-existing red: preseeded_lessons_test.go:46
   asserts a lowercase header the builder writes capitalized — fails at
   pristine HEAD; joins the 151bq list.
+- [x] `PIPE-151ch P0` Behavior repair corrupted the frontier: the
+  deterministic re-derivation invalidated the blocked-but-accepted
+  behavior node in the caller's shared node slice, so ValidateTransition
+  failed with "obligation 'behavior-obligation-program' has no active
+  source" and the cascade degraded to the requirement parser (rung 159
+  root 20260824T021655Z; the fallback's single-package transcript-gamer
+  was killed by minPackages). Fixed in the proposal instead: copy the
+  slices, invalidate + supersede toward revision-suffixed replacement
+  ids, consume the prior obligation with DispositionSuperseded for
+  phase conservation. Regression fixture = the real revision-6 frontier
+  (`pipe151ch_behavior_repair_test.go`). Commit c45712a.
 
 ### I-8 Reuse thesis (operator priority 10)
 
@@ -1056,6 +1066,79 @@ identifier still resolves by grep, and the heading above each group names
 the Active section it came from. A completed item that belonged to a chain
 still open is filed under that chain, so the open parent lists only what
 remains.
+
+### Completed under `PIPE-160` (Cluster I, opened 2026-08-23)
+
+- [x] `PIPE-160d P1` Replace the standalone monitor's document refresh with
+  a persistent Go/WASM client over the authenticated same-origin gRPC bridge.
+  Poll by the last observed revision, return no payload when unchanged, patch
+  only changed top-level monitor regions, and keep the activity viewport at
+  the live tail without navigating or reconstructing the document. Verified
+  in the mounted browser at `127.0.0.1:47390`: connection `live`, revision
+  applied, no refresh meta, 65 stages / 7 phases retained, tail distance zero,
+  and no browser-console errors.
+- [x] `PIPE-160e P1` Let the standalone monitor load a retained rung for
+  post-hoc review. Render an accessible selector from discovered ladder
+  artifacts, resolve selections by opaque retained-run identity on the
+  server, switch the read-only SQLite source through authenticated gRPC, and
+  pin historical selection until the operator explicitly returns to live.
+  Mounted verification selected the retained 21:06 rung (attempt 4, revision
+  2), held it beyond the follow interval, then returned to the 21:19 live rung
+  (attempt 3, revision 3) with no browser errors.
+- [x] `PIPE-160f P1` Add compact review metrics beside pipeline status. Every
+  recorded stage now shows visits, loops, failed/passed and other nonzero
+  outcomes, cumulative measured time, and temporally attributed provider cost;
+  the summary shows rung attempts, attempt-death rejections, recorded span,
+  known spend, and explicit unpriced-call counts. Real-SQLite attribution and
+  projection tests passed. Mounted browser verification compared a fresh live
+  rung (`visits 1`, `loops 0`) with the retained 21:06 rung (`visits 4`,
+  `loops 3`) and confirmed unknown spend never becomes a zero-cost claim.
+- [x] `PIPE-160g P1` Promote migration-103 `run_review_metadata` into the
+  standalone monitor's primary review flow. The compact context summary now
+  identifies the rung, launch, model, refinement/audit modes, source revision,
+  and operator immediately below the artifact selector. A native disclosure
+  groups all recorded facts as Identity, Execution, Operator, Specification,
+  or Additional, so unknown future keys remain visible. Browser verification
+  opened all 16 facts on the 21:42 rung and selected the pre-change 20:16 rung,
+  which explicitly reports that its database predates migration 103.
+- [x] `PIPE-160h P1` Keep the Rung activity observer sticky at the viewport
+  top while the pipeline scrolls. The opaque panel is capped at 50vh, its
+  heading remains fixed inside the shell, and the inner live-tail log alone
+  scrolls. Browser measurement at an 878px viewport found a 438.89px panel;
+  after three Page Down presses it held at top `0px`, continued receiving new
+  rows, and kept the inner log within 0.12px of its tail.
+- [x] `PIPE-160i P1` Add a simple Follow latest toggle to the standalone run
+  monitor. When enabled, keep an active selected rung steady, then advance to
+  the newest retained rung after the selected rung completes or is abandoned;
+  when disabled, preserve explicit historical review. The policy is serialized
+  through the authenticated gRPC watcher loop; terminal SQLite run states hand
+  off immediately and a stale running database counts as abandoned. Mounted
+  browser verification pinned the retained 21:19 rung with the toggle off for
+  more than a discovery cycle, then enabled it and observed handoff to the
+  21:42 live rung without navigation or a page refresh.
+- [x] `PIPE-160j P2` Replace repeated per-stage status words with the design
+  system's semantic glyphs. Each glyph retains its exact field value through
+  a native hover title and accessible name, while elapsed time and historical
+  metrics remain readable text. Mounted browser verification found all 65
+  stage glyphs, including `✓` for satisfied and `○` for not reached, with
+  matching status titles and no visible repeated status labels.
+- [x] `PIPE-160k P1` Make the selected rung's plan and source readable in the
+  standalone monitor. The Plan disclosure renders the persisted overview and
+  every structured step; Source renders only plan-declared relative files from
+  that rung's isolated task worktree, marked pending, in progress, written,
+  truncated, unavailable, or unreadable. Previews are bounded, HTML escaped,
+  traversal/binary/out-of-worktree symlinks are refused, and disclosure state
+  survives live gRPC snapshot patches. Browser verification read the current
+  rung's 10-step plan and 9 written files, opened `chain/chain_test.go`, then
+  loaded the retained 20:16 rung's 9-step plan and 8 written files before
+  returning to the latest live rung.
+- [x] `PIPE-160l P2` Make Rung activity and the complete Pipeline tracker
+  independently collapsible and persist each preference locally. Both are
+  native disclosures, retain useful collapsed summaries, and use fixed
+  monitor-scoped local-storage keys restored after startup and every gRPC
+  patch. Browser verification closed both, reloaded and found both bodies
+  hidden, then reopened both, reloaded and found both bodies visible with the
+  connection still live.
 
 ### Archived from Active Adaptive-Planning Refinement (Rung 35)
 
