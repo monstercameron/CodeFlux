@@ -895,6 +895,17 @@ essential mode (151bn) — unblocking it is worth more than new rules):
 - [ ] `PIPE-151cd P2` Pre-existing red: preseeded_lessons_test.go:46
   asserts a lowercase header the builder writes capitalized — fails at
   pristine HEAD; joins the 151bq list.
+- [ ] `PIPE-151cj P1` Judged-only gates never instruct the model: rung
+  159 pass 4 reached the floor with contracts failed (the same
+  //codeflux:behavior-unit id on THREE declarations despite the binding
+  instruction's "exactly once") and atom-fuzz failed (7 decoding
+  boundaries, zero fuzz targets) — neither ever produced a sendback,
+  because both are evaluated only in the post-floor flow ledger. Two
+  candidate levers, operator to choose: (a) a deterministic assembly
+  check refusing duplicate behavior-unit markers (cheap, host-side,
+  same shape as the planned-layout checks); (b) promote atom-fuzz
+  derivation into required_tests the way PIPE-151bv host-fills
+  raw-output tests ("write FuzzXxx for each named decoding boundary").
 - [x] `PIPE-151ch P0` Behavior repair corrupted the frontier: the
   deterministic re-derivation invalidated the blocked-but-accepted
   behavior node in the caller's shared node slice, so ValidateTransition
