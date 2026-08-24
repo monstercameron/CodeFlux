@@ -50,8 +50,28 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-015
+Change-ID: CL-20260824-016
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- the surviving-defect ask permits error-message assertions
+Request-or-TODO: Operator goal loop: rungs 5 and 6 both looped on
+  killable error-path mutants.
+Outcome: survivingDefectInstruction states the one exception to its
+  anti-overfit clause: when original and mutant BOTH produce an error,
+  the observable difference is which error, so asserting the exact
+  refusal text or classified kind is required, not overfitting. All four
+  current survivors (err==nil inversion, TOTAL-prefix length boundary,
+  apikey disjunction, argument-index in an overflow message) need
+  exactly this or a single-disjunct probe.
+Affected-behavior: The mutation sendback stops steering models away from
+  the only assertions that can kill error-path mutants.
+Compatibility-or-migration: None.
+Verification: Build green; staged as coordinator.next.exe for the next
+  resume cycle.
+Dev-Log: DL-20260824-013
+
+Change-ID: CL-20260824-015
+Commit: 5a3b75b
 Date: 2026-08-24
 Type: CHORE -- mutation lesson teaches error-path and disjunction kills
 Request-or-TODO: Operator directive: preseed lessons for recurring model

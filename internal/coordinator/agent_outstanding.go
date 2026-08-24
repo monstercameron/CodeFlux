@@ -1912,6 +1912,13 @@ func survivingDefectInstruction(survivors []string, testsPassed bool) string {
 			"mutated expression affects. Do not read the implementation source, " +
 			"search for the original expression, or assert an exact code/token " +
 			"shape: those tests overfit this mutant without proving semantics. " +
+			"One exception is not overfitting: when the original and mutated " +
+			"paths BOTH produce an error — an inverted err check inside an " +
+			"error-classification block, or a mutated value inside an error " +
+			"message — the only observable difference is WHICH error comes " +
+			"out, so assert the exact refusal text or classified kind the " +
+			"correct path produces; a test that only checks err != nil " +
+			"passes under both and kills nothing. " +
 			"Do not change the production code to suit a test. If probing a " +
 			"survivor's boundary convinces you the CURRENT production " +
 			"behaviour is itself wrong there — an overflow, a misplaced " +

@@ -18498,7 +18498,7 @@ Next-safe-step: Resume rungs 5 and 6 on rebuilt binaries
 Dev-Log: DL-20260824-012
 Date: 2026-08-24
 Status: Complete -- the surviving-mutant drill extended to the two shapes models keep missing
-Change-ID: pending
+Change-ID: CL-20260824-015
 Request-or-TODO: Operator: preseeded lessons for model weaknesses
 Goal: Kill instructions models actually follow for error-path and disjunction mutants
 Assumptions: Rung 5's err==nil inversion survived because its tests assert only non-nil errors -- both branches return SOME error, so the mutant passes every such test
@@ -18508,3 +18508,16 @@ Validation: build green; preseed round trip renders the new text (seen in the go
 Failures-or-discarded-approaches: None
 Known-limitations: Lessons are advisory context; the gates remain the enforcement
 Next-safe-step: Rungs 5 and 6 finishing their shortlists on the v18 binaries
+Dev-Log: DL-20260824-013
+Date: 2026-08-24
+Status: Complete -- the mutation ask no longer fights the lesson that teaches error-path kills
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: Models stop looping on killable error-path mutants
+Assumptions: All four current survivors adjudicated killable by hand (r5: err==nil needs a message assertion since the mutant emits %!w(<nil>) garbage, "TOTAL " at exactly len 6 distinguishes >= from >; r6: an apikey-only token exercises the lone disjunct, the overflow message's argument index needs exact-text assertion)
+Decisions: One sentence block in survivingDefectInstruction carving the error-path exception out of the anti-overfit clause, matching coding-policy-v18's lesson so ask and lesson pull the same direction
+Files-or-schemas: internal/coordinator/agent_outstanding.go
+Validation: build green; binary staged as coordinator.next.exe per the live-run staging rule
+Failures-or-discarded-approaches: None
+Known-limitations: Message assertions couple tests to refusal wording; accepted -- the wording IS the contract for classified errors
+Next-safe-step: Swap binaries at the next pause and resume both rungs
