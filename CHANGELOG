@@ -50,8 +50,33 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-010
+Change-ID: CL-20260824-011
 Commit: pending
+Date: 2026-08-24
+Type: FEATURE -- structured doc-comment authoring; premature-certification
+  reopen; newest-per-stage ledger read
+Request-or-TODO: Operator: schemas everywhere a model output has a shape;
+  the goal loop's stop-fix-resume discipline on rung 4's doc-comment loop.
+Outcome: Missing doc comments are authored as schema-validated JSON (one
+  focused turn, names pinned by enum) and PLACED by the host immediately
+  above the declaration -- rung 4 spent four attempts writing main's
+  comment inside the function body, correct substance in the wrong position
+  every time. Resume-as-finisher now reopens an awaiting-review candidate
+  whose own newest ledger records a failed or not-implemented
+  machine-satisfiable required stage: such a candidate was certified
+  prematurely and was otherwise unfixable by any resume; person-gated
+  blocks never reopen. storage.ListNewestPipelineStages supplies the
+  latest-per-stage read both need.
+Affected-behavior: The doc-comment failure class is closed generically; a
+  frozen candidate with real undone work resumes instead of refusing.
+Compatibility-or-migration: None.
+Verification: Wrap/insert round-trip tests green; freeze-path tests green;
+  rung 4 resume 3 reopened its frozen root through the recorded transition
+  and is re-running on the new binary; rung 5 launched fresh.
+Dev-Log: DL-20260824-008
+
+Change-ID: CL-20260824-010
+Commit: f5ea35b
 Date: 2026-08-24
 Type: FIX -- observability: stdin fed to a stdin-blind program is not
   supplied input

@@ -830,9 +830,24 @@ func (execution *AgentExecution) outstandingWork(
 	}
 
 	attribution := execution.resolveAttribution(ctx, scope)
-	if gaps, err := findCompletenessGaps(
-		scope.worktree, execution.settings, attribution,
-	); err == nil && !gaps.Empty() {
+	gaps, gapsErr := findCompletenessGaps(
+		scope.worktree, execution.settings, attribution)
+	if gapsErr == nil && len(gaps.UndocumentedAtoms) > 0 {
+		// STRUCTURED FIRST (operator directive 2026-08-24): a missing doc
+		// comment is authored as schema-validated JSON and PLACED by the
+		// host — rung 4 spent four attempts writing main's comment inside
+		// the function body, correct substance in the wrong position every
+		// time, and placement is formatting. Once per function per run; the
+		// prose ask below remains the fallback.
+		if authored := execution.authorDocCommentsStructured(
+			ctx, scope, gaps.UndocumentedAtoms); authored > 0 {
+			if regaps, reErr := findCompletenessGaps(
+				scope.worktree, execution.settings, attribution); reErr == nil {
+				gaps = regaps
+			}
+		}
+	}
+	if err := gapsErr; err == nil && !gaps.Empty() {
 		if work.gate == "" {
 			work.gate = "completeness"
 			work.because = "the work was not finished"

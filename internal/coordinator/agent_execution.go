@@ -44,6 +44,10 @@ type AgentExecution struct {
 	// to one structured attempt per function per run; the prose ask remains
 	// the fallback for anything it could not land.
 	structuredContractAuthored map[string]bool
+	// structuredDocAuthored limits structured doc-comment authoring to one
+	// attempt per function per run, exactly as structuredContractAuthored
+	// does for contracts.
+	structuredDocAuthored map[string]bool
 	// structuredDataModel caches the run's validated stage-44 declaration,
 	// authored by one structured turn, so each sweep re-validates the same
 	// declaration instead of re-asking; it is dropped if the produced type
@@ -215,7 +219,21 @@ func (execution *AgentExecution) Run(
 	// worker produce a different digest. Only a recorded reopen transition
 	// moves the task back to running and restores model/write authority.
 	if err := requireActiveCandidate(ctx, execution.repositories, taskID); err != nil {
-		return err
+		// One recorded exception: a candidate frozen WITH undone required
+		// work in its own newest ledger was certified prematurely, and the
+		// resume-as-finisher's job is to finish it. The reopen is itself a
+		// recorded transition; anything short of that keeps the freeze.
+		if !errors.Is(err, ErrCertifiedCandidateFrozen) {
+			return err
+		}
+		reopened, reopenErr := reopenPrematurelyCertifiedCandidate(
+			ctx, execution.repositories, taskID)
+		if reopenErr != nil || !reopened {
+			return err
+		}
+		if err := requireActiveCandidate(ctx, execution.repositories, taskID); err != nil {
+			return err
+		}
 	}
 	scope, err := execution.resolveScope(ctx, taskID)
 	if err != nil {

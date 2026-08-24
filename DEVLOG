@@ -18433,7 +18433,7 @@ Next-safe-step: Rung 4's resume sweep should leave only model work (doc comment,
 Dev-Log: DL-20260824-007
 Date: 2026-08-24
 Status: Complete -- rung 3's five byte-identical observability sendbacks were the harness demanding an echo of input the program never reads
-Change-ID: pending
+Change-ID: CL-20260824-010
 Request-or-TODO: Operator goal loop: stop, fix, resume when a run loops
 Goal: Stop rung 3 grinding resumes against an unsatisfiable stage-60 finding
 Assumptions: Five identical sendback texts over 23 minutes with patches landing in between is a loop on the gate, not on the model
@@ -18443,3 +18443,16 @@ Validation: PIPE-038 suite green including the new detector test; rung 3 stopped
 Failures-or-discarded-approaches: Threading a stdinConsumed parameter through classifyObservabilityResult was discarded -- fourteen test call sites for a fact the caller can express by clearing the scenario field
 Known-limitations: Exotic stdin consumption (os.NewFile(0), /dev/stdin) reads as stdin-blind and waives an echo the program could have given; under-demanding in that corner beats failing every argument-driven program
 Next-safe-step: Rung 3 resume 6 should clear stage 60 mechanically and leave only the molecule-property composition ask
+Dev-Log: DL-20260824-008
+Date: 2026-08-24
+Status: Complete -- rung 3 went green (52 satisfied, 10 authorized skips, zero failed); rung 4's doc-comment loop and its premature certification both closed
+Change-ID: pending
+Request-or-TODO: Operator goal loop; schemas-everywhere directive
+Goal: Close the two generic failure classes rung 4 exposed -- comment placement and the frozen-with-undone-work dead end
+Assumptions: Four identical completeness sendbacks with successful patches in between means the model cannot land PLACEMENT, not substance
+Decisions: (1) Structured doc-comment authoring (agent_doc_comment_structured.go): the completeness branch asks the model for prose per undocumented function through a strict schema (function names as enum, every one required), wrapDocComment forces the Go convention (name first, // lines, wrapped), insertPlainDocComments mirrors the atom-block inserter minus contract validation and verifies attachment through the parser's own Doc reading; once per function per run, prose ask stays the fallback. (2) Rung 4 resume 1 completed AFTER the last poll and certified to awaiting-review with atom-documentation still failed -- the bounded documentation rounds gave up, the freeze made the failure permanently unfixable, and the review-repair reopen path needs an acceptance review nobody recorded. reopenPrematurelyCertifiedCandidate moves awaiting-review back to running through the recorded TransitionTask (a domain-valid transition) ONLY when the newest ledger records a failed/not-implemented machine-satisfiable stage; person-gate blocks keep the freeze. (3) storage.ListNewestPipelineStages is the latest-per-stage read (MAX(attempt) per stage), the same shape the run monitor's misread taught
+Files-or-schemas: internal/coordinator/{agent_doc_comment_structured,agent_doc_comment_structured_test,certified_candidate_freeze,agent_outstanding,agent_execution}.go; internal/storage/pipeline_stage_repository.go
+Validation: wrap/insert tests green; freeze tests green; the reopen fired on rung 4's real root ("reopened from awaiting-review" in resume 3's trace) and the run is executing; build clean
+Failures-or-discarded-approaches: Reopening through AcceptanceRepairService was discarded -- it demands a recorded acceptance review with matching revision/report/diff identity, none of which a never-reviewed ladder run has
+Known-limitations: The reopen trusts the newest ledger rows; a stage failed by a since-fixed harness misjudgement reopens a candidate that one fresh sweep would certify anyway, which costs one attempt and nothing else
+Next-safe-step: Rung 4 resume 3 should author main's comment structurally and go green; rung 5 is mid-cascade on the same binary

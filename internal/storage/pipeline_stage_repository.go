@@ -370,6 +370,42 @@ func scanPipelineStageRows(rows pipelineStageScanner) ([]PipelineStageRecord, er
 	return records, rows.Err()
 }
 
+// ListNewestPipelineStages returns each stage's latest-recorded row across
+// every attempt of one task, in stage order. This is the honest "where does
+// the flow stand now" read: an attempt that re-judged only some stages
+// leaves the others' newest verdicts standing from earlier attempts, and
+// reading only MAX(attempt)'s rows renders those stages as never decided —
+// the exact misread that showed a live run as hours-stuck (2026-08-24).
+func (repositories *Repositories) ListNewestPipelineStages(
+	ctx context.Context,
+	taskID domain.TaskID,
+) ([]PipelineStageRecord, error) {
+	rows, err := repositories.database.sql.QueryContext(
+		ctx,
+		`SELECT r.task_id, r.attempt, r.stage_number, r.stage_name, r.state,
+			r.gate_redacted, r.detail_redacted, r.evidence_json,
+			r.started_at_unix_micros, r.finished_at_unix_micros, r.elapsed_measured,
+			r.rationale_code, r.decision_rationale_redacted, r.decision_actor,
+			r.candidate_model, r.verification_method, r.evidence_source,
+			r.assurance_strength, r.independence, r.claims_json,
+			r.reproducibility_json, r.telemetry_schema_version, r.evidence_level
+		 FROM pipeline_stage_records r
+		 JOIN (SELECT stage_number, MAX(attempt) AS attempt
+			FROM pipeline_stage_records WHERE task_id = ?
+			GROUP BY stage_number) newest
+		 ON r.stage_number = newest.stage_number AND r.attempt = newest.attempt
+		 WHERE r.task_id = ?
+		 ORDER BY r.stage_number
+		 LIMIT ?`,
+		taskID, taskID, pipelineStageReadLimit,
+	)
+	if err != nil {
+		return nil, classify("list newest pipeline stages", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanPipelineStageRows(rows)
+}
+
 // ListPipelineStagesForRun returns one exact run's flow in stage order. Run
 // reports use this surface so a later run for the same task cannot be folded
 // into the selected run's evidence.
