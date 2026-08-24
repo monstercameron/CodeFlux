@@ -99,7 +99,7 @@ func (execution *AgentExecution) examineAppendedStages(
 	// 44: the data-model population is the named types the produced source
 	// introduces; zero types is a mechanically empty declaration set.
 	ledger.decide(ctx, pipeline.StageDataModel,
-		dataModelStageOutcome(scope.worktree))
+		execution.dataModelStageOutcome(ctx, scope))
 
 	// 64: the compatibility population is the produced tree's wire contract —
 	// serialization-tagged struct fields and persisted-storage schemas; a
@@ -350,35 +350,6 @@ func difficultyRatingStageOutcome(worktree string) stageOutcome {
 		"%d declared contract(s) rated through the PIPE-086/087 rubric, "+
 			"each tier justified by a property of the contract", len(names)),
 		evidence)
-}
-
-// dataModelStageOutcome records the mechanically empty population when the
-// produced source introduces no named type at all.
-func dataModelStageOutcome(worktree string) stageOutcome {
-	_, files, err := parseProducedGoFiles(worktree)
-	if err != nil {
-		return broke("the produced source could not be parsed: "+err.Error(), nil)
-	}
-	types := 0
-	for path, file := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			if _, isType := node.(*ast.TypeSpec); isType {
-				types++
-			}
-			return true
-		})
-	}
-	if types == 0 {
-		return skippedEmptyPopulation(
-			"the produced source introduces no named type, so there is no "+
-				"data model to declare invariants or unrepresentable states for",
-			"named types introduced by the produced source",
-			"go/ast type-declaration scan of every produced file")
-	}
-	return checkDataModel(pipeline.DataModelDeclaration{}, false)
 }
 
 // compatibilityStageOutcome records the mechanically empty population when

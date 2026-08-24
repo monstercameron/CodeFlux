@@ -18351,7 +18351,7 @@ Next-safe-step: Build PIPE-148z's writer from provenance the run actually holds,
 Dev-Log: DL-20260824-001
 Date: 2026-08-24
 Status: Complete -- the planning cascade completes end to end on trivial requirements, all 65 stages are wired and decided, and the two 2026-08-21 security findings are closed
-Change-ID: pending
+Change-ID: CL-20260824-006
 Request-or-TODO: Operator directive (2026-08-24): run the ladder from rung 1, fix whatever blocks it, and make every pipeline stage pass -- the harness must be generic over any programming problem
 Goal: A rung-1 run whose ledger carries 65 decided rows, whose cascade plans with a model, and whose delivered code satisfies every gate the ladder verdict reads
 Assumptions: The ladder verdict (a failed row fails the rung) is the authority the runs must satisfy, so where the run and the ladder disagreed, the side that was wrong was established per defect rather than assumed
@@ -18365,7 +18365,7 @@ Next-safe-step: Rerun rung 1 under the round-A build; then assemble stage 57's f
 Dev-Log: DL-20260824-002
 Date: 2026-08-24
 Status: Complete -- the evidence bundle's fail-closed rule now coexists with honest empty populations, fault injection assembles against real boundaries, and stage 65 is a real model reviewer
-Change-ID: pending
+Change-ID: CL-20260824-006
 Request-or-TODO: Operator directive continuation: every one of the 65 stages must pass or carry an authorized reason, and the wiring must be generic over any programming problem
 Goal: A rung whose evidence bundle holds because every hard stage either produced a verdict or recorded a typed, re-derivable reason it had nothing to judge
 Assumptions: The bundle's rule -- a runtime "nothing to do" skip fails closed -- is right for gates whose absence of work cannot be re-derived, and wrong for gates quantifying over a population the run itself mechanically established to be empty; the fix is a TYPED skip authority, never a loosened bundle
@@ -18379,7 +18379,7 @@ Next-safe-step: Read pass 6's ledger; if the bundle holds and no gate fails, asc
 Dev-Log: DL-20260824-003
 Date: 2026-08-24
 Status: Complete -- rung 1 formally green under the all-stages bar; rung 2's harder shape drove three more generic fixes
-Change-ID: pending
+Change-ID: CL-20260824-006
 Request-or-TODO: Operator directive continuation: ascend the rungs, fixing whatever blocks convergence
 Goal: Rung 2 converges on the same 65-stage bar rung 1 passed
 Assumptions: A gate that fails at the final sweep but is never presented to the coding model is a harness defect, not a model defect -- the run cannot converge on debt nobody asked it to clear
@@ -18393,7 +18393,7 @@ Next-safe-step: Read pass 4's ledger; a green rung 2 ascends to rung 3
 Dev-Log: DL-20260824-004
 Date: 2026-08-24
 Status: Complete -- the rung-2 grind's true root was a wrong classification, not a weak model; the operator caught the monitoring failure that hid it
-Change-ID: pending
+Change-ID: CL-20260824-006
 Request-or-TODO: Operator: "how have you not detected scores and scores of looping over such a simple prompt?" and, earlier, "if it's too hard to be generic, add a rule to the preseeded rules/lessons"
 Goal: Stop asking models for the impossible, and stop the monitor from mistaking local motion for progress
 Assumptions: A mutant that survives four runs of competent attempts deserves adjudication by hand before a fifth; the adjudication showed BOTH rung-2 survivors are provably equivalent -- flipping `value > 0` outward adds only value == 0, where the sibling conjunct demands total > MaxInt64, unsatisfiable for int64 -- so no test could ever kill them and every attempt spent there was spent on an impossibility
@@ -18407,7 +18407,7 @@ Next-safe-step: Resume rung 2 on the new binary; with the survivors reclassified
 Dev-Log: DL-20260824-005
 Date: 2026-08-24
 Status: Complete -- the last two rung-2 gates were both harness misjudgements of correct, idiomatic produced work; both now judge the program's own semantics
-Change-ID: pending
+Change-ID: CL-20260824-006, CL-20260824-007
 Request-or-TODO: Operator: the run monitor misread as hours-stuck-in-planning; and "each stage focused... structured where feasible"
 Goal: A rung-2 sweep where every remaining failure is real
 Assumptions: When the same gate survives a landed fix, adjudicate by hand against the real tree before spending another resume -- both remaining failures fell to that
@@ -18417,3 +18417,16 @@ Validation: runmonitor-sanity suite green; observability suite green including t
 Failures-or-discarded-approaches: Two template designs fell to the real bytes before the third held: quote-span replacement desynced on redaction-eaten quotes, and letters-only without input stripping still leaked input words through the unbalanced span
 Known-limitations: The letters-only class comparison would equate two failure classes that differ only in digits or punctuation; acceptable against the alternative of failing correct programs on redaction artifacts. Nothing here is committed
 Next-safe-step: Resume 9 converges the root; a green sweep closes rung 2 and the ascent moves to rung 3
+Dev-Log: DL-20260824-006
+Date: 2026-08-24
+Status: Complete -- rung 4's two surviving mutants were both provably equivalent, and rung 4's typed tree turned stage 44's "not derived" skip unauthorized; both harness gaps are closed
+Change-ID: pending
+Request-or-TODO: Operator: ascend the rungs, every stage must pass, JSON schemas everywhere a model output has a shape
+Goal: A rung-4 sweep whose only remaining work is the model's own
+Assumptions: Same drill as rung 2 -- when a mutation gate survives fixes, adjudicate the survivors by hand against the real tree before spending resumes on an unkillable ask
+Decisions: (1) Two tie-point equivalence proofs (mutation_equivalent_comparator_tie.go): the guarded tie point -- a relational flip is observable only at operand equality, and a comparison enclosed in a branch whose own condition conjoins `X != Y` over the same operands can never see that point (rung 4's `count >` inside its difference guard); and identical elements -- the final tie-break of a sort.Slice less function whose earlier clauses are field-difference guard-returns runs with every guarded field pinned equal, so when the element struct's whole field set is covered the tied pair are identical values and no permutation of identical values changes the sorted slice (rung 4's `word <`). Both refuse calls, assignments, escaping closures, uncovered fields, unresolved slice types -- refusal keeps a mutant live. (2) Stage 44 gets its real derivation as one focused structured turn (agent_data_model_structured.go): the harness scans the produced type declarations mechanically, the schema pins entry names to an enum of the scanned type names and requires exactly one entry per type, the model authors only kinds, invariants, and unrepresentable states, pipeline.ValidateDataModel stays the sole gate, and the validated declaration is cached for the run until the type set outgrows it. The brief teaches the honest escape for plain types: type-system-level exclusions count
+Files-or-schemas: internal/coordinator/{mutation_equivalent_comparator_tie,mutation_equivalent_comparator_tie_test,agent_data_model_structured,agent_data_model_structured_test}.go; agent_stage_mutation.go (classifier entry); agent_stage_appended.go (stage 44 routes through the authoring method); agent_execution.go (structuredDataModel cache field); also sweeping in the prior resumes' uncommitted calibrations: pipe027 call-site-count matcher widening and agent_outstanding's sharpened molecule-property and observability asks
+Validation: seven comparator-tie tests green including rung 4's comparator verbatim and five refusal cases; data-model decode round trip green against pipeline.ValidateDataModel; go build clean; rung 4 resumed on the rebuilt binary
+Failures-or-discarded-approaches: None discarded; the first fixture draft miscounted its own line numbers, which the tests caught immediately
+Known-limitations: The identical-elements proof reads only sort.Slice/sort.SliceStable with an inline func literal and a same-function make/var/composite-literal slice resolution; named comparators and cross-function slices stay live mutants by design. The data-model turn re-asks on a failed decode each sweep rather than capping attempts
+Next-safe-step: Rung 4's resume sweep should leave only model work (doc comment, evidence bundle recompute); rung 3 still owes a composition-level property and the observability input echo

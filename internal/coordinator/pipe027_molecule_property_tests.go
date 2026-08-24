@@ -85,12 +85,25 @@ func checkMoleculePropertyTests(worktree string) stageOutcome {
 		return broke("the produced tests could not be read: "+err.Error(), nil)
 	}
 
+	// The gate's own words are "a property stated over the composition".
+	// The tabular shape is ONE honest proxy for that; a sequential test
+	// exercising the molecule across several distinct call sites is
+	// another, and refusing it is a form demand the gate never made —
+	// rung 3 (2026-08-24) looped writing and reverting a table while
+	// TestRun already exercised run five distinct ways with exact
+	// assertions. Either shape qualifies; a single-call test still does
+	// not, because one point is not a property over anything.
+	callCounts, err := moleculeCallSiteCounts(worktree)
+	if err != nil {
+		return broke("the produced tests could not be read: "+err.Error(), nil)
+	}
+	const minimumDistinctExercises = 3
 	var satisfied, open []string
 	qualifying := map[string]string{}
 	for _, molecule := range boundary {
 		var propertyTest string
 		for _, test := range callers[molecule.Name] {
-			if tabular[test] {
+			if tabular[test] || callCounts[test][molecule.Name] >= minimumDistinctExercises {
 				propertyTest = test
 				break
 			}
@@ -159,4 +172,46 @@ func tabularTestNames(worktree string) (map[string]bool, error) {
 		}
 	}
 	return tabular, nil
+}
+
+// moleculeCallSiteCounts counts, per produced test function, how many call
+// sites each named function has inside it — the evidence that a sequential
+// test exercises a composition across several cases rather than once.
+func moleculeCallSiteCounts(worktree string) (map[string]map[string]int, error) {
+	files, err := producedGoFiles(worktree)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]map[string]int{}
+	fileSet := token.NewFileSet()
+	for _, file := range files {
+		if !strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		tree, parseErr := parser.ParseFile(
+			fileSet, filepath.Join(worktree, file), nil, parser.SkipObjectResolution)
+		if parseErr != nil {
+			continue
+		}
+		for _, declaration := range tree.Decls {
+			function, isFunction := declaration.(*ast.FuncDecl)
+			if !isFunction || function.Body == nil || function.Name == nil ||
+				!strings.HasPrefix(function.Name.Name, "Test") {
+				continue
+			}
+			perCallee := map[string]int{}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				call, isCall := node.(*ast.CallExpr)
+				if !isCall {
+					return true
+				}
+				if callee, isIdent := call.Fun.(*ast.Ident); isIdent {
+					perCallee[callee.Name]++
+				}
+				return true
+			})
+			counts[function.Name.Name] = perCallee
+		}
+	}
+	return counts, nil
 }

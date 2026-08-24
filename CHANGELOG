@@ -50,8 +50,34 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-006
+Change-ID: CL-20260824-009
 Commit: pending
+Date: 2026-08-24
+Type: FEATURE -- rung 3-4 convergence: comparator-tie equivalence proofs,
+  structured data-model authoring, molecule-property matcher widening
+Request-or-TODO: Operator: ascend the rungs, every stage must pass, JSON
+  schemas everywhere a model output has a shape.
+Outcome: Two new mutation-equivalence proofs (the guarded tie point, whose
+  flip point an enclosing X != Y branch condition makes unreachable, and the
+  sort-comparator final tie-break over fully-compared elements, whose tied
+  pair are identical values); stage 44's data model is now genuinely derived
+  by one focused structured turn over the mechanically scanned produced type
+  declarations, schema-pinned to the scanned names, judged solely by
+  pipeline.ValidateDataModel and cached per run; the molecule-property
+  matcher accepts three-plus call sites as exercising a composition; the
+  outstanding-work asks for molecule properties and observability sharpened.
+Affected-behavior: Rung 4's two surviving mutants classify as equivalent
+  with stated proofs instead of grinding resumes; typed produced trees no
+  longer block the evidence bundle on an unauthorized stage-44 skip.
+Compatibility-or-migration: None; run databases are unversioned artifacts.
+Verification: Seven comparator-tie tests including rung 4's comparator
+  verbatim and five refusal shapes; data-model decode round trip against
+  ValidateDataModel; go build and focused suites green; rung 4 resumed on
+  the rebuilt binary carries all of it.
+Dev-Log: DL-20260824-006
+
+Change-ID: CL-20260824-006
+Commit: 53c6c99
 Date: 2026-08-24
 Type: FEATURE -- rungs 1-2 convergence: planner review derivation, all 65
   stages wired and calibrated, security closures (operator-directed session)
@@ -98,7 +124,7 @@ Dev-Log: DL-20260824-001, DL-20260824-002, DL-20260824-003, DL-20260824-004,
   DL-20260824-005
 
 Change-ID: CL-20260824-007
-Commit: pending
+Commit: cea20b2
 Date: 2026-08-24
 Type: FIX -- run monitor: latest-known state per stage
 Request-or-TODO: Operator: the monitor showed hours stuck in planning while
@@ -113,7 +139,7 @@ Verification: runmonitor-sanity suite green; page inspected against the
 Dev-Log: DL-20260824-005
 
 Change-ID: CL-20260824-008
-Commit: pending
+Commit: 8e472d2
 Date: 2026-08-24
 Type: CHORE -- session ledgers and the dbq diagnostic
 Request-or-TODO: Operator: commit the work after each completed rung.

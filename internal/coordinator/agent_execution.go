@@ -44,6 +44,11 @@ type AgentExecution struct {
 	// to one structured attempt per function per run; the prose ask remains
 	// the fallback for anything it could not land.
 	structuredContractAuthored map[string]bool
+	// structuredDataModel caches the run's validated stage-44 declaration,
+	// authored by one structured turn, so each sweep re-validates the same
+	// declaration instead of re-asking; it is dropped if the produced type
+	// set stops being covered by it.
+	structuredDataModel *pipeline.DataModelDeclaration
 	// escalate builds a model by name, so a run that has stopped making
 	// progress can move up its ladder. It is nil when the coordinator was
 	// handed a model directly rather than a key to build one from — a test

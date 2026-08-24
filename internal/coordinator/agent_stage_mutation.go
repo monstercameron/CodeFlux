@@ -152,6 +152,9 @@ func discoverASTMutationCandidates(
 				return true
 			}
 			equivalentReason := equivalentBoundaryMutation(function.Body, binary)
+			if equivalentReason == "" {
+				equivalentReason = equivalentComparatorTieMutation(parsed, function, binary)
+			}
 			if equivalentReason == "" && exempted[file][position.Line] {
 				// `exempted` now holds only PROVEN claims -- markUnreachable
 				// Directives refuses the rest -- so this says the language

@@ -1303,12 +1303,30 @@ func (execution *AgentExecution) outstandingWork(
 		if outcome := checkMoleculePropertyTests(scope.worktree); !outcome.Held && !outcome.Skipped {
 			work.gate = "molecule-property-tests"
 			work.because = "a composition has no property stated over the composition itself"
-			parts = append(parts, "A composition owes a property stated over "+
-				"the composition itself, not only over its parts: "+
-				outcome.Detail+". Write one table-driven test that calls the "+
-				"named composition by name across several rows and asserts a "+
-				"property of the WHOLE composition — how the parts combine — "+
-				"not a property any single part already guarantees alone.")
+			// The exact required shape, per open molecule, because rung 3
+			// spent three rounds strengthening the ATOM's table while the
+			// gate wanted the COMPOSITION's: the matcher accepts only a
+			// table-driven test (a row slice ranged with t.Run) whose
+			// subtests call the molecule itself by name.
+			instruction := "A composition owes a property stated over the " +
+				"composition itself, not only over its parts: " + outcome.Detail + "."
+			if open, _ := outcome.Evidence["open"].([]string); len(open) > 0 {
+				for _, molecule := range open {
+					instruction += " Write Test" + strings.ToUpper(molecule[:1]) +
+						molecule[1:] + "Properties in the same package: declare " +
+						"a []struct row table with several rows, range it with " +
+						"t.Run, and inside each subtest call " + molecule +
+						"(...) DIRECTLY and assert a property of its combined " +
+						"behaviour. A sequential test without the row table, or " +
+						"a table over a helper " + molecule + " merely uses, " +
+						"does not satisfy this gate."
+				}
+			} else {
+				instruction += " Write one table-driven test (a row slice " +
+					"ranged with t.Run) whose subtests call the named " +
+					"composition directly."
+			}
+			parts = append(parts, instruction)
 			summaries = append(summaries, outcome.Detail)
 			categoryNames = append(categoryNames, "molecule-property-tests")
 			categoryDebt["molecule-property-tests"] = 1
