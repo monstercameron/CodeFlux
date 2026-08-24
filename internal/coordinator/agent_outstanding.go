@@ -429,7 +429,16 @@ func evidenceStrengtheningTransition(
 	switch category {
 	case "atom-fuzz-repair":
 		return prior["atom-fuzz-target"] && !current["atom-fuzz-target"]
-	case "atom-mutation":
+	case "atom-mutation", "molecule-property-tests", "observability":
+		// The three asks outstandingWork defers behind len(parts) == 0: each
+		// is raised only once every other debt is clear, so its first
+		// appearance PROVES the repair closed everything that came before
+		// it. Rung 6 (2026-08-24) looped forever on the missing entries
+		// here: the model killed both surviving mutants, the deferred
+		// observability ask surfaced in the now-empty queue, the guard read
+		// "new obligation category observability" as regression, and the
+		// restore threw the kills away — progress itself triggered the
+		// veto, every cycle.
 		for priorCategory := range prior {
 			if current[priorCategory] {
 				return false

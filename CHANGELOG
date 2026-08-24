@@ -50,8 +50,31 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-016
+Change-ID: CL-20260824-017
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- deferred-ask categories are progress-revealed, not
+  non-monotonic regressions
+Request-or-TODO: Operator goal loop: rung 6 looped forever with correct
+  mutation kills repeatedly reverted.
+Outcome: outstandingWork defers three asks behind an otherwise-empty debt
+  queue (atom-mutation already had its escape; molecule-property-tests and
+  observability did not). When the model killed both surviving mutants,
+  the deferred observability ask surfaced in the now-empty queue, the
+  monotonicity guard read "new obligation category observability" as
+  regression, and the checkpoint restore threw the kills away -- progress
+  itself triggered the veto, every cycle. All three deferred categories
+  now share the atom-mutation strengthening rule: first appearance with
+  every prior category cleared is revealed work, not regression.
+Affected-behavior: Repairs that clear the whole prior frontier are
+  captured even when a deferred ask surfaces behind them.
+Compatibility-or-migration: None.
+Verification: Outstanding/frontier suites green; rung 6 stopped mid-doomed
+  cycle and resumed on the fixed binary.
+Dev-Log: DL-20260824-014
+
+Change-ID: CL-20260824-016
+Commit: cb66960
 Date: 2026-08-24
 Type: FIX -- the surviving-defect ask permits error-message assertions
 Request-or-TODO: Operator goal loop: rungs 5 and 6 both looped on

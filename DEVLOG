@@ -18511,7 +18511,7 @@ Next-safe-step: Rungs 5 and 6 finishing their shortlists on the v18 binaries
 Dev-Log: DL-20260824-013
 Date: 2026-08-24
 Status: Complete -- the mutation ask no longer fights the lesson that teaches error-path kills
-Change-ID: pending
+Change-ID: CL-20260824-016
 Request-or-TODO: Operator goal loop
 Goal: Models stop looping on killable error-path mutants
 Assumptions: All four current survivors adjudicated killable by hand (r5: err==nil needs a message assertion since the mutant emits %!w(<nil>) garbage, "TOTAL " at exactly len 6 distinguishes >= from >; r6: an apikey-only token exercises the lone disjunct, the overflow message's argument index needs exact-text assertion)
@@ -18521,3 +18521,16 @@ Validation: build green; binary staged as coordinator.next.exe per the live-run 
 Failures-or-discarded-approaches: None
 Known-limitations: Message assertions couple tests to refusal wording; accepted -- the wording IS the contract for classified errors
 Next-safe-step: Swap binaries at the next pause and resume both rungs
+Dev-Log: DL-20260824-014
+Date: 2026-08-24
+Status: Complete -- the session's deepest loop: correct kills reverted by the guard that was supposed to protect progress
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: The monotonicity guard never vetoes the repair that closed everything before it
+Assumptions: Adjudication chain held: the model's tests provably killed both mutants (message assertions, single-disjunct probes), the sendback recurred anyway, and the instruct text named the actual mechanism -- "non-monotonic: new obligation category observability... the prior verified frontier has been restored"
+Decisions: evidenceStrengtheningTransition's atom-mutation case generalizes to the full deferred-ask set (molecule-property-tests, observability): appearance is sanctioned exactly when no prior category persists, which is precisely what len(parts)==0 deferral guarantees at raise time
+Files-or-schemas: internal/coordinator/agent_outstanding.go
+Validation: frontier/outstanding suites green; rung 6 relaunched on the fix (resume 7)
+Failures-or-discarded-approaches: Suspected the shared mutation-result cache first; its key digests the whole tree including tests, so test edits miss the cache correctly
+Known-limitations: A deferred category surfacing alongside a genuine unrelated regression is still caught -- the rule requires EVERY prior category cleared
+Next-safe-step: Rung 6's kills should survive capture and the exit-diversity work follows; rung 5 hits the same trap-freed path when its queue empties
