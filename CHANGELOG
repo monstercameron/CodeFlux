@@ -50,8 +50,30 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-023
+Change-ID: CL-20260824-024
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- the exit-diversity repair names its own failure mode;
+  observability joins the lesson vocabulary
+Request-or-TODO: Operator: rung 6 spent six cycles on one exit-code
+  remapping, every attempt dying the same way.
+Outcome: The observability ask now states the repair's boundary
+  explicitly for the exit-diversity finding: the WHOLE repair is the exit
+  mapping over EXISTING sentinels/prefixes, no diagnostic rewording, and
+  the code/message-asserting tests updated in the same change -- the six
+  dead attempts all reworded messages their own tests asserted. And
+  "observability" enters sharpLessons, so its refusals finally mint
+  observations (with rungs) and the smart escalation bypass can arm for
+  the gate that needed it most.
+Affected-behavior: The exit-diversity round gets a repair boundary
+  instead of a goal restatement.
+Compatibility-or-migration: None.
+Verification: Lesson suites green; rung 6 resume 15 relaunched on the
+  sharpened ask.
+Dev-Log: DL-20260824-021
+
+Change-ID: CL-20260824-023
+Commit: 876354b
 Date: 2026-08-24
 Type: FEATURE -- lessons record their observed rung; smart escalation
   bypass

@@ -872,7 +872,8 @@ func lessonStatement(gate, because, detail string) string {
 // lesson that differs per run is a lesson that never merges and fills the
 // context with restatements of one idea.
 var sharpLessons = map[string]string{
-	"contracts": "Declare primitive semantic facts for every produced core function in its source atom contract. Keep implementation agreement separate from task-intent soundness and completeness, and derive purity, retry, parallelism, and memoization instead of asserting them independently.",
+	"observability": "Give each distinct failure class its own exit code at the process boundary by matching EXISTING sentinel errors or message prefixes; never reword a diagnostic while remapping codes, and update any test asserting an exact code or message in the same change. A failure message must name the operation and the provoking input, naming but never printing a declared secret.",
+	"contracts":     "Declare primitive semantic facts for every produced core function in its source atom contract. Keep implementation agreement separate from task-intent soundness and completeness, and derive purity, retry, parallelism, and memoization instead of asserting them independently.",
 	"assembly": "Build the package before reporting the work finished. A run " +
 		"that does not compile has produced nothing.",
 	"acceptance": "Reproduce the acceptance examples exactly, byte for byte, " +

@@ -1400,7 +1400,15 @@ func (execution *AgentExecution) outstandingWork(
 				"output or exit codes: "+outcome.Detail+". Make each "+
 				"failure message name the operation and the input that "+
 				"provoked it (never printing a declared secret), and give "+
-				"distinct failure classes distinct messages.")
+				"distinct failure classes distinct messages. When the "+
+				"finding is that distinguishable diagnostics all share one "+
+				"exit code, the WHOLE repair is the exit mapping: match the "+
+				"existing sentinel errors or existing message prefixes to "+
+				"distinct codes in the process boundary, do not reword any "+
+				"diagnostic while doing it, and update any test that asserts "+
+				"an exit code or exact message in the same change — six "+
+				"attempts on one rung died rewording messages their own "+
+				"tests asserted (2026-08-24).")
 			summaries = append(summaries, outcome.Detail)
 			categoryNames = append(categoryNames, "observability")
 			categoryDebt["observability"] = 1

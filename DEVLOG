@@ -18602,7 +18602,7 @@ Next-safe-step: Serial ascent on the sol ladder: finish 6, then 5, then 7
 Dev-Log: DL-20260824-020
 Date: 2026-08-24
 Status: Complete -- the cost-preserving answer to slow ascent: keep cheapest-first, stop re-proving what lessons already recorded
-Change-ID: pending
+Change-ID: CL-20260824-023
 Request-or-TODO: Operator directive verbatim: lessons store the model that taught them; smart escalation bypass
 Goal: A failure class that already climbed the ladder starts where it ended
 Assumptions: The rung the failure was OBSERVED failing on is the honest provenance to store (the sendback moment knows it: progress.currentModel() at the lesson call site); bypass target = one above the observed rung, bounded by the existing family ceilings so mechanical/coverage gates keep their cheap caps
@@ -18612,3 +18612,16 @@ Validation: bypass unit tests green including family-ceiling clamping discovered
 Failures-or-discarded-approaches: Carrying the rung in the lesson STATEMENT was rejected -- statements are deliberately merge-stable per gate; the observation row is the per-occurrence carrier
 Known-limitations: The bypass reads the LATEST observation only; a class observed at sol once and later routinely fixed at luna keeps jumping until a newer observation records the lower rung
 Next-safe-step: Rung 6 resume 12 runs the full stack; lessons recorded from here on power bypasses for rungs 7+
+Dev-Log: DL-20260824-021
+Date: 2026-08-24
+Status: Complete -- the six-cycle exit-code loop diagnosed to its exact failure mode and both halves closed
+Change-ID: pending
+Request-or-TODO: Operator: "how is rung 6 still failing to complete"
+Goal: The exit-diversity repair lands in one round
+Assumptions: Every dead attempt paired the code remap with diagnostic rewording, breaking its own exact-message tests; the ask never said not to
+Decisions: (1) The observability ask's exit-diversity branch states the repair boundary: existing sentinels only, no rewording, tests in the same change. (2) sharpLessons gains "observability" so recordRunLesson stops early-returning for the gate -- observations now mint with observed rungs, arming the smart escalation bypass for it. Also found consumed-nowhere Settings.StageModels while hunting levers; left for a future chain
+Files-or-schemas: internal/coordinator/{agent_outstanding,run_lessons}.go
+Validation: lesson suites green; resume 15 running the sharpened ask
+Failures-or-discarded-approaches: Wiring StageModels as the per-stage override was considered and deferred -- it is declared but consumed nowhere, a feature not a fix
+Known-limitations: The ask text now references one rung's history; acceptable, it names the failure mode generically
+Next-safe-step: Resume 15's observability round should land the mapping; then rung 5, then rung 7, serially
