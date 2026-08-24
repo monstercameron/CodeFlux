@@ -402,6 +402,23 @@ func equivalentIdenticalElementComparatorTie(
 		}
 	}
 	if len(uncovered) > 0 {
+		// Second proof shape (rung 5, 2026-08-24): the tied pair need not be
+		// identical when the compared field can never tie at all. A slice
+		// built by exactly one append of a composite literal whose compared
+		// field is a map-range KEY holds pairwise-distinct values in that
+		// field — map keys are unique by definition — so the equality point
+		// the flip moves is unreachable between distinct elements, whatever
+		// the other fields hold. (sort never compares an element with
+		// itself, so the i==j tie is not reachable either.)
+		if comparatorKeyUniqueByConstruction(function, sliceName, mutatedField) {
+			return "the flip is observable only when two compared " +
+				elementName + " elements share the same " + mutatedField +
+				", and every element's " + mutatedField + " is a map key " +
+				"from the single range-append that builds the slice — map " +
+				"keys are pairwise distinct, so the tie can never occur and " +
+				"the mutant behaves identically on every input; no test can " +
+				"distinguish it"
+		}
 		return ""
 	}
 	return "the flip is observable only at the final tie-break's equality " +
@@ -412,6 +429,212 @@ func equivalentIdenticalElementComparatorTie(
 		"identical values, and no permutation of identical values changes " +
 		"the sorted slice — the mutant behaves identically on every input " +
 		"and no test can distinguish it"
+}
+
+// comparatorKeyUniqueByConstruction proves the compared field pairwise
+// distinct across the sorted slice: within function, sliceName is written
+// only by its make/empty-literal initialization and by EXACTLY ONE
+// `sliceName = append(sliceName, T{...})` whose composite literal assigns
+// field from the key variable of the enclosing map range — and that key
+// variable is never reassigned inside the range body. Any other write to
+// the slice, a second append, an unkeyed literal, a non-map range, or an
+// unreadable shape refuses the proof.
+func comparatorKeyUniqueByConstruction(
+	function *ast.FuncDecl, sliceName, field string,
+) bool {
+	appends := 0
+	otherWrites := false
+	keyed := false
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		assign, isAssign := node.(*ast.AssignStmt)
+		if !isAssign {
+			return true
+		}
+		for position, target := range assign.Lhs {
+			identifier, isIdent := target.(*ast.Ident)
+			if !isIdent || identifier.Name != sliceName {
+				continue
+			}
+			if position >= len(assign.Rhs) && len(assign.Rhs) != 1 {
+				otherWrites = true
+				continue
+			}
+			value := assign.Rhs[0]
+			if len(assign.Rhs) > position {
+				value = assign.Rhs[position]
+			}
+			switch typed := value.(type) {
+			case *ast.CallExpr:
+				callee, calleeIsIdent := typed.Fun.(*ast.Ident)
+				if !calleeIsIdent {
+					otherWrites = true
+					continue
+				}
+				switch callee.Name {
+				case "make":
+					continue
+				case "append":
+					appends++
+					if appendBuildsUniqueKeyedElement(
+						function, typed, sliceName, field) {
+						keyed = true
+					}
+				default:
+					otherWrites = true
+				}
+			case *ast.CompositeLit:
+				if len(typed.Elts) != 0 {
+					otherWrites = true
+				}
+			default:
+				otherWrites = true
+			}
+		}
+		return true
+	})
+	return appends == 1 && keyed && !otherWrites
+}
+
+// appendBuildsUniqueKeyedElement reports whether call is
+// `append(sliceName, T{... field: KEY ...})` sitting inside a range over a
+// map — made in this function's body or received as a map-typed parameter —
+// with KEY the range's key variable, never reassigned inside the range body.
+func appendBuildsUniqueKeyedElement(
+	function *ast.FuncDecl, call *ast.CallExpr, sliceName, field string,
+) bool {
+	body := function.Body
+	if len(call.Args) != 2 {
+		return false
+	}
+	base, baseIsIdent := call.Args[0].(*ast.Ident)
+	literal, isLiteral := call.Args[1].(*ast.CompositeLit)
+	if !baseIsIdent || base.Name != sliceName || !isLiteral {
+		return false
+	}
+	keyName := ""
+	for _, element := range literal.Elts {
+		pair, isPair := element.(*ast.KeyValueExpr)
+		if !isPair {
+			return false
+		}
+		name, nameIsIdent := pair.Key.(*ast.Ident)
+		if !nameIsIdent {
+			return false
+		}
+		if name.Name != field {
+			continue
+		}
+		value, valueIsIdent := pair.Value.(*ast.Ident)
+		if !valueIsIdent {
+			return false
+		}
+		keyName = value.Name
+	}
+	if keyName == "" {
+		return false
+	}
+	// Locate the range statement enclosing this append whose key is keyName
+	// and whose ranged expression is a map made in this body.
+	proven := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		if proven {
+			return false
+		}
+		ranged, isRange := node.(*ast.RangeStmt)
+		if !isRange || ranged.Body == nil || !nodeWithin(ranged.Body, call) {
+			return true
+		}
+		key, keyIsIdent := ranged.Key.(*ast.Ident)
+		if !keyIsIdent || key.Name != keyName {
+			return true
+		}
+		source, sourceIsIdent := ranged.X.(*ast.Ident)
+		if !sourceIsIdent || !identIsMap(function, source.Name) {
+			return true
+		}
+		reassigned := false
+		ast.Inspect(ranged.Body, func(inner ast.Node) bool {
+			switch typed := inner.(type) {
+			case *ast.AssignStmt:
+				for _, target := range typed.Lhs {
+					if identifier, ok := target.(*ast.Ident); ok &&
+						identifier.Name == keyName {
+						reassigned = true
+					}
+				}
+			case *ast.IncDecStmt:
+				if identifier, ok := typed.X.(*ast.Ident); ok &&
+					identifier.Name == keyName {
+					reassigned = true
+				}
+			case *ast.UnaryExpr:
+				if typed.Op == token.AND {
+					if identifier, ok := typed.X.(*ast.Ident); ok &&
+						identifier.Name == keyName {
+						reassigned = true
+					}
+				}
+			}
+			return !reassigned
+		})
+		if !reassigned {
+			proven = true
+		}
+		return false
+	})
+	return proven
+}
+
+// identIsMap reports whether name is a map inside function: either one of
+// its parameters carries an explicit map type, or the body assigns it from
+// `make(map[...]...)` or a map composite literal.
+func identIsMap(function *ast.FuncDecl, name string) bool {
+	if function.Type != nil && function.Type.Params != nil {
+		for _, field := range function.Type.Params.List {
+			if _, isMap := field.Type.(*ast.MapType); !isMap {
+				continue
+			}
+			for _, parameter := range field.Names {
+				if parameter.Name == name {
+					return true
+				}
+			}
+		}
+	}
+	return identMadeAsMap(function.Body, name)
+}
+
+// identMadeAsMap reports whether name is assigned from `make(map[...]...)`
+// (or a map composite literal) somewhere in body.
+func identMadeAsMap(body *ast.BlockStmt, name string) bool {
+	made := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		assign, isAssign := node.(*ast.AssignStmt)
+		if !isAssign {
+			return true
+		}
+		for position, target := range assign.Lhs {
+			identifier, isIdent := target.(*ast.Ident)
+			if !isIdent || identifier.Name != name || position >= len(assign.Rhs) {
+				continue
+			}
+			switch value := assign.Rhs[position].(type) {
+			case *ast.CallExpr:
+				callee, calleeIsIdent := value.Fun.(*ast.Ident)
+				if calleeIsIdent && callee.Name == "make" && len(value.Args) > 0 {
+					if _, isMap := value.Args[0].(*ast.MapType); isMap {
+						made = true
+					}
+				}
+			case *ast.CompositeLit:
+				if _, isMap := value.Type.(*ast.MapType); isMap {
+					made = true
+				}
+			}
+		}
+		return true
+	})
+	return made
 }
 
 // sortedFieldNames lists a field set deterministically for the reason text.

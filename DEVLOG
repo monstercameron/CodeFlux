@@ -18459,7 +18459,7 @@ Next-safe-step: Rung 4 resume 3 should author main's comment structurally and go
 Dev-Log: DL-20260824-009
 Date: 2026-08-24
 Status: Complete -- resume 3's paused ending taught both remaining gaps: the doc turn was never asked for, and the second certification cycle collided with the first's idempotency key
-Change-ID: pending
+Change-ID: CL-20260824-012
 Request-or-TODO: Operator goal loop
 Goal: A rung-4 resume that documents main and records completion
 Assumptions: The reopen worked as designed; the failures after it were independent
@@ -18469,3 +18469,16 @@ Validation: build green; PIPE-057/PIPE-058 concurrency-of-sweep suites green; ru
 Failures-or-discarded-approaches: Hooking the authoring inside the stage-17 case of the concurrent runner was discarded -- it would write to the worktree while sibling checks read it through the shared cache, violating the cache's documented lifetime rule
 Known-limitations: The pre-sweep turn runs on every attempt that still has an undocumented function, bounded by the once-per-function map
 Next-safe-step: Rung 4 resume 4 green, then ascend; rung 5 mid-flight
+Dev-Log: DL-20260824-010
+Date: 2026-08-24
+Status: Complete -- rung 5 and 6's pauses adjudicated: six killable survivors left to the models with fresh budget, one provable equivalence and one probe over-demand closed in the harness
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: Only genuinely model-owned work left on rungs 5 and 6
+Assumptions: Adjudicate every surviving mutant by hand before spending resumes; rung 6's six survivors (overflow-guard boundaries and minInt64/-1 inversions) are all killable by targeted tests, rung 5's err==nil inversion likewise
+Decisions: (1) comparatorKeyUniqueByConstruction: exactly one `s = append(s, T{field: KEY})` builds the sorted slice, KEY is the range key of a map (map-typed parameter or make(map...) in the body), KEY never reassigned in the range body, no other write to the slice -- then the compared field is pairwise distinct and the tie the flip moves is unreachable (sort never compares an element with itself). Second-append and non-key-field fixtures refuse. (2) producedSourceReadsArguments (os.Args or any flag.* selector) gates argument scenarios exactly as producedSourceReadsStdin gates stdin: channel-blind programs are classified as given nothing on that channel; the probe still feeds it; the secret leak check survives on the secret fields
+Files-or-schemas: internal/coordinator/{mutation_equivalent_comparator_tie,mutation_equivalent_comparator_tie_test,agent_observability}.go
+Validation: full comparator-tie suite (10 tests) and PIPE-038 suite green; both rungs resumed
+Failures-or-discarded-approaches: The first positive fixture hid a real narrowness -- the proof only accepted body-made maps, and the fixture's parameter-typed map exposed it; widened to param types, which is the more common real shape
+Known-limitations: The unique-key proof refuses maps that arrive through any path other than a parameter type or a same-body make; sound, just narrow
+Next-safe-step: Rung 5's remaining debts are contracts/fuzz/coverage/review-finding plus one killable mutant; rung 6's are six killable mutants, fuzz, and overflow classifications

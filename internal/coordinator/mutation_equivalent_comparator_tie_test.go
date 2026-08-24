@@ -196,3 +196,83 @@ func run(words []wordCount) {
 			reason)
 	}
 }
+
+// Rung 5's aggregate, in shape: the comparator's single key is a map-range
+// key, so no two elements can tie on it even though Amount is uncompared.
+const rung5Aggregate = `package main
+
+import "sort"
+
+type entry struct {
+	Name   string
+	Amount int64
+}
+
+func aggregate(totals map[string]int64) []entry {
+	result := make([]entry, 0, len(totals))
+	for name, amount := range totals {
+		result = append(result, entry{Name: name, Amount: amount})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result
+}
+`
+
+func TestUniqueMapKeyComparatorTieIsEquivalent(t *testing.T) {
+	file, function, binary := comparatorTieFixture(t, rung5Aggregate, "aggregate", 15)
+	reason := equivalentComparatorTieMutation(file, function, binary)
+	if !strings.Contains(reason, "map keys are pairwise distinct") {
+		t.Fatalf("a comparator over a map-key field can never tie; got %q", reason)
+	}
+}
+
+func TestUniqueMapKeyProofRefusesASecondAppend(t *testing.T) {
+	source := `package main
+
+import "sort"
+
+type entry struct {
+	Name   string
+	Amount int64
+}
+
+func aggregate(totals map[string]int64) []entry {
+	result := make([]entry, 0, len(totals))
+	for name, amount := range totals {
+		result = append(result, entry{Name: name, Amount: amount})
+	}
+	result = append(result, entry{Name: "total", Amount: 0})
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result
+}
+`
+	file, function, binary := comparatorTieFixture(t, source, "aggregate", 16)
+	if reason := equivalentComparatorTieMutation(file, function, binary); reason != "" {
+		t.Fatalf("a second append can duplicate the key; got %q", reason)
+	}
+}
+
+func TestUniqueMapKeyProofRefusesANonKeyField(t *testing.T) {
+	source := `package main
+
+import "sort"
+
+type entry struct {
+	Name   string
+	Amount int64
+}
+
+func aggregate(totals map[string]int64) []entry {
+	result := make([]entry, 0, len(totals))
+	for name, amount := range totals {
+		result = append(result, entry{Name: name, Amount: amount})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Amount < result[j].Amount })
+	return result
+}
+`
+	file, function, binary := comparatorTieFixture(t, source, "aggregate", 15)
+	if reason := equivalentComparatorTieMutation(file, function, binary); reason != "" {
+		t.Fatalf("amounts are range VALUES and can collide; got %q", reason)
+	}
+}

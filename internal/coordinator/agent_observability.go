@@ -432,6 +432,7 @@ func (execution *AgentExecution) probeObservability(
 		return nil, 0, false, err
 	}
 	readsStdin := producedSourceReadsStdin(worktree)
+	readsArguments := producedSourceReadsArguments(worktree)
 	binaries := filepath.Join(worktree, ".codeflux-observability-probe")
 	if err := os.MkdirAll(binaries, 0o755); err != nil {
 		return nil, 0, false, err
@@ -463,14 +464,21 @@ func (execution *AgentExecution) probeObservability(
 				scenario.stdin, observabilityProbeTimeout, nil)
 			// Input on a channel the program never reads is not supplied
 			// input: rung 3's argument-driven command looped five sendbacks
-			// on "reproduce the standard input" for bytes it never consumed
-			// (2026-08-24). The probe still FEEDS the stdin — the observed
-			// behavior is unchanged — but a stdin-blind program is
-			// classified as though the scenario supplied none, so the echo
-			// requirement falls back honestly to naming what IS missing.
+			// on "reproduce the standard input" for bytes it never consumed,
+			// and rungs 5 and 6's stdin-driven commands then failed the
+			// mirror image — "reproduce the argument" for argv they never
+			// read (2026-08-24). The probe still FEEDS both channels — the
+			// observed behavior is unchanged — but a channel-blind program
+			// is classified as though the scenario supplied nothing there,
+			// so the echo requirement falls back honestly to naming what IS
+			// missing. The secret scenario's verbatim-leak check keys on
+			// the secret fields, which survive the clearing.
 			classified := scenario
 			if !readsStdin {
 				classified.stdin = ""
+			}
+			if !readsArguments {
+				classified.arguments = nil
 			}
 			outcome := classifyObservabilityResult(command, classified, result, runErr)
 			if outcome.failed {
@@ -535,6 +543,44 @@ func (execution *AgentExecution) checkObservability(
 func observabilityDetail(findings []string, probed int) string {
 	return fmt.Sprintf("%d produced command(s) probed; %d observability "+
 		"finding(s): %s", probed, len(findings), strings.Join(findings, "; "))
+}
+
+// producedSourceReadsArguments reports whether the produced non-test source
+// consumes command-line arguments at all: any reference to os.Args, or any
+// use of the flag package (which reads os.Args itself). The same fail-closed
+// rule as producedSourceReadsStdin: a parse failure reports true and keeps
+// the stricter echo requirement.
+func producedSourceReadsArguments(worktree string) bool {
+	_, files, err := parseProducedGoFiles(worktree)
+	if err != nil {
+		return true
+	}
+	for path, file := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		consumed := false
+		ast.Inspect(file, func(node ast.Node) bool {
+			selector, isSelector := node.(*ast.SelectorExpr)
+			if !isSelector {
+				return true
+			}
+			base, isIdent := selector.X.(*ast.Ident)
+			if !isIdent {
+				return true
+			}
+			if (base.Name == "os" && selector.Sel.Name == "Args") ||
+				base.Name == "flag" {
+				consumed = true
+				return false
+			}
+			return true
+		})
+		if consumed {
+			return true
+		}
+	}
+	return false
 }
 
 // producedSourceReadsStdin reports whether the produced non-test source

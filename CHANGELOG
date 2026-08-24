@@ -50,8 +50,34 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-012
+Change-ID: CL-20260824-013
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- unique-map-key comparator tie proof; argument-blind
+  observability waiver
+Request-or-TODO: Operator goal loop: rungs 5 and 6 paused; adjudication of
+  their survivors and findings.
+Outcome: Third comparator-tie equivalence proof: a sort comparator whose
+  compared field is populated, by the single range-append that builds the
+  slice, from a map's range key (parameter-typed or body-made map) can
+  never tie -- map keys are pairwise distinct -- so widening its strict
+  comparison is unobservable regardless of uncompared fields (rung 5's
+  aggregate). And the observability probe's mirror-image waiver: argument
+  scenarios fed to a program that never reads os.Args or the flag package
+  are classified as supplying no input, exactly as stdin already is for
+  stdin-blind programs; the probe still feeds both channels, and the
+  secret verbatim-leak check keys on fields that survive the clearing.
+Affected-behavior: Rung 5's sort survivor classifies as equivalent with a
+  stated proof; stdin-driven programs stop failing stage 60 over argv they
+  never consume.
+Compatibility-or-migration: None.
+Verification: Three unique-key tests (positive, second-append refusal,
+  non-key-field refusal) plus the full comparator-tie and PIPE-038 suites
+  green; rungs 5 and 6 resumed on the rebuilt binaries.
+Dev-Log: DL-20260824-010
+
+Change-ID: CL-20260824-012
+Commit: 64641cf
 Date: 2026-08-24
 Type: FIX -- doc authoring runs before the structure sweep; certification
   cycles carry their own idempotency key
