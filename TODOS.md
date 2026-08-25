@@ -781,6 +781,11 @@ New and distinct:
   starts on luna, wants terra); TestRPCContractCatalogMatchesProduct
   Descriptor (70 vs 75 RPCs); TestPIPE147v (environmental — scans
   retained reports); TestPIPE001 hang (151be). Diagnose separately.
+  2026-08-25 addition: TestPIPE019b_MultiLineAcceptanceRequirementReaches
+  ABoundPlanThroughRun HANGS at pristine HEAD (verified via git-archive
+  copy, 300s timeout; the run's worker goroutine is gone while the test's
+  waitFor polls attempt-1 stage rows forever — the run ends without
+  recording a full attempt-1 ledger). Joins the 151be hang family.
 - [x] `PIPE-151bs P0` The raw-oracle acceptance grounds in its surface's
   outputs. Runs 4 and 6 both died wedged between a hostile review
   demanding direct output sources on the acceptance oracle and the
@@ -814,6 +819,22 @@ New and distinct:
   demands the cache refuse a resubmission keyed by (run, phase, frontier
   hash, schema, validator version, rejection hash) without a provider
   call at all, reopening only when an input changes.
+  PROGRESS (2026-08-25, CL-20260825-006): the RUN-GLOBAL half is LANDED
+  as a durable per-normalized-rejection count — the cascade loop's two
+  breaker branches take max(in-memory streak, count of retained
+  rejections whose digit-free text the current report contains) and
+  abandon at three, so a re-entered cascade pays ONE turn instead of
+  three (rung 6 paid 8 turns/187k tokens across three blind re-entries).
+  Per-text counting also closes 151br's ALTERNATING-pair evasion.
+  Transport-abandoned turns never count (reply_sha256 IS NOT NULL,
+  test-pinned). A literal refuse-BEFORE-call cache keyed on prompt/schema
+  hashes was built and DISCARDED the same session with evidence: rung
+  6's eight turns all carry different prompt hashes (attempt-varying
+  prompt context), so byte-identical resubmission never occurs on real
+  transports — the zero-call half is unimplementable on that key. STILL
+  OPEN: validator version in any key; whether a frontier-hash-keyed
+  refusal (input identity above the prompt encoding) can honestly reach
+  zero-call.
 
 ### I-8d Rung-157 run-10 audit, CodeFlux-only (operator, 2026-08-23)
 
@@ -926,6 +947,75 @@ essential mode (151bn) — unblocking it is worth more than new rules):
   ids, consume the prior obligation with DispositionSuperseded for
   phase conservation. Regression fixture = the real revision-6 frontier
   (`pipe151ch_behavior_repair_test.go`). Commit c45712a.
+
+### I-8f Rung-6 artifact audit (operator, 2026-08-25)
+
+The operator's deep audit of ladder root
+`20260824T155346Z-isolated-rung-6-1005401659` (RPN calculator): 213
+attempts, 309 provider turns, 10.87M input tokens, ~12.9h wall for a
+288-byte routine task, converged with a verified candidate and zero
+registrations. Rows mapped to standing tickets: run-global rejection
+cache 151bo/151bz (rung 6 re-entered the cascade three times — 15:53,
+16:05, 16:45 — and repaid the identical 7-violation rejection each
+time; the per-cascade streak breaker fired all three times and saved
+nothing across entries); registry-from-certified-candidate 151bf;
+identity closure 151m; contract verdict split 151bi; failure-path
+inventory from contracts 151ax (stage 53 "declares no failure path"
+beside contracts declaring writer/evaluation failures); secret-argument
+consistency 151ax (threat model secret_count=0, security-verification
+skipped for "no secret", observability probing a "declared secret
+argument" — and the produced calculator SHIPPED a
+secret/password/token substring redaction path with exit code 5 that
+no requirement line asked for, the strongest verifier-invented-
+semantics evidence yet). New and distinct:
+
+- [x] `PIPE-151cl P0` The interface validator refuses a variadic argv
+  inventory. All 8 planning turns (187,374 input tokens exactly) died
+  on "acceptance argument N is not exactly bound" because the
+  acceptance checks demand one positionally-bound argv input per
+  example token with the literal token in constraints — while the
+  model's first reply already proposed the semantically correct
+  inventory: ONE variadic argv input at position 0 for "treats its
+  command-line arguments as an RPN expression". Fixed: variadicArgvTail
+  feeds the exactly-bound check, acceptanceInputCompatible (which also
+  guards the 151bd fallback and the diagnosis), and a shared
+  appendArgvBindings in both binding builders; the refusal now names
+  the variadic alternative. `pipe151cl_variadic_argv_test.go`;
+  CL-20260825-001.
+- [x] `PIPE-151cm P0` Registry sanitizer emits unparseable Go. Stage 40
+  skipped 2 of 3 atoms with "parse sanitized source: 77:6: expected
+  1 expression". Root cause reproduced against the rung-6 main.go: the
+  labelled-credential rules read Go's `:=` as label separator, so
+  `for index, token := range tokens` became `token: [REDACTED] range
+  tokens`. Fixed: after `:=` only a quoted literal redacts, and a bare
+  value never starts with `=` (also cures `token == expected`); all
+  config/env forms redact as before, full redact suite green.
+  `internal/redact/pipe151cm_go_source_test.go`; CL-20260825-002.
+- [x] `PIPE-151cn P1` The registration skip detail collapses every skip
+  reason into "0 of N carried schema-v1 documentation"
+  (recordRegistrationStageResult's default branch) — rung 6's atoms
+  DID carry valid schema-v1 docs. Fixed: registrationSkipDetail names
+  the actual reasons, sorted with counts, with an explicit reasonless
+  fallback. `pipe151cn_registration_detail_test.go`; CL-20260825-003.
+- [x] `PIPE-151co P1` Crash-recovery hard-codes `./cmd/produced`: rung
+  6's entrypoint is `cmd/generated`, so the stage skipped as
+  inapplicable on a run that had a runnable command. Fixed:
+  discoverCrashRecoveryEntrypoints walks the module for package-main
+  dirs, selects protocol-following ones (state-dir + effects.log
+  markers), runs trials per entry, and the skip distinguishes "no entry
+  point" from "entry points exist (named), none follows the protocol" —
+  a non-protocol program still skips rather than false-fails.
+  `pipe151co_crash_recovery_discovery_test.go`; CL-20260825-004.
+- [x] `PIPE-151cq P1` Molecule registration demands verification "in
+  the current attempt": the converging resume attempt re-verifies
+  nothing already green, so the molecule that verified in an earlier
+  attempt of the same run can never register at convergence. Fixed:
+  reVerificationHeldThisAttempt backfills atom-verification,
+  molecule-verification, and atom-mutation rows absent from the current
+  attempt from ListNewestPipelineStages; current-attempt rows are never
+  overridden and 151bg fail-closed behavior is unchanged. Digest-pinned
+  cross-attempt evidence stays with 151bj/151bf.
+  `pipe151cq_registration_newest_evidence_test.go`; CL-20260825-005.
 
 ### I-8 Reuse thesis (operator priority 10)
 

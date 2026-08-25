@@ -50,8 +50,40 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260825-005
+Change-ID: CL-20260825-006
 Commit: pending
+Date: 2026-08-25
+Type: FIX -- run-global planning rejection bound (PIPE-151bo)
+Request-or-TODO: PIPE-151bo; operator's rung-6 audit ("fix all this shit").
+Outcome: The identical-rejection breaker's three-strike bound is now
+  durable: on every planning retry error the cascade loop also counts the
+  graph's RETAINED rejections (reply arrived, validator refused) whose
+  digit-free text the current report contains, and abandons at three
+  total. A re-entered cascade pays one turn instead of three -- rung 6
+  re-entered its interface cascade three times and paid eight sol turns
+  (187,374 input tokens) for one unchanged rejection because the in-memory
+  streak started blind each entry. Counting per normalized text instead of
+  per consecutive streak also closes 151br's alternating-pair evasion.
+Affected-behavior: Both breaker branches in the cascade loop (retry and
+  repair-progress). Transport-abandoned turns (no reply retained) never
+  count, so dropped sockets cannot walk a run toward abandonment. A
+  storage-read failure counts nothing and the in-memory streak remains the
+  floor.
+Compatibility-or-migration: None; read-only over planning_phase_turns.
+  NOTE: a first implementation refused re-dispatch pre-call keyed on
+  (phase, prompt sha, schema sha) and was discarded the same session:
+  rung 6's own DB shows all eight turns carried DIFFERENT prompt hashes,
+  so byte-identical inputs never recur on real transports -- while
+  scripted fixtures, whose PreparePrompt ignores context, collide on every
+  same-phase call and the cache starved them.
+Verification: go test ./internal/storage -run TestPIPE151bo (retained
+  rejections listed, transport losses excluded); go test
+  ./internal/coordinator -run TestPIPE151bo (digit-free containment
+  counting, interleaving counted, fresh rejection inherits nothing).
+Dev-Log: DL-20260825-006
+
+Change-ID: CL-20260825-005
+Commit: 1d1a120
 Date: 2026-08-25
 Type: FIX -- registration consumes newest verification evidence (PIPE-151cq)
 Request-or-TODO: PIPE-151cq; operator's rung-6 audit.

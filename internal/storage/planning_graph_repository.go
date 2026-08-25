@@ -1127,6 +1127,57 @@ func (repositories *Repositories) PlanningPhaseTurnByDispatchKey(
 	return turn, nil
 }
 
+// ListPlanningPhaseRejections returns every rejection this graph has
+// retained from a provider turn whose reply actually arrived, oldest
+// first. This is the read side of the PIPE-151bo run-global rejection
+// bound: the coordinator normalizes these against the current retry report
+// so a rejection the run already paid for keeps counting toward the
+// three-strike abandonment across cascade re-entries — rung 6 re-entered
+// its interface cascade three times and paid eight sol turns for one
+// unchanged rejection because the in-memory streak started blind each
+// time.
+//
+// Only a turn whose reply was retained counts (reply_sha256 not null):
+// AbandonPlanningPhaseDispatch also records state='rejected' for a turn
+// lost at the transport before any answer existed, and counting THOSE
+// would let dropped sockets walk a run toward abandonment.
+func (repositories *Repositories) ListPlanningPhaseRejections(
+	ctx context.Context,
+	graphID string,
+) ([]string, error) {
+	if repositories == nil || repositories.database == nil {
+		return nil, errors.New("list planning rejections: repository is unavailable")
+	}
+	if cleanStorageID(graphID) == "" {
+		return nil, errors.New("list planning rejections: identity is invalid")
+	}
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT coalesce(rejection_redacted, '')
+		 FROM planning_phase_turns
+		 WHERE graph_id = ? AND state = 'rejected'
+		   AND reply_sha256 IS NOT NULL AND rejection_redacted IS NOT NULL
+		 ORDER BY created_at_unix_micros ASC`,
+		graphID)
+	if err != nil {
+		return nil, classify("list planning rejections", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var rejections []string
+	for rows.Next() {
+		var rejection string
+		if err := rows.Scan(&rejection); err != nil {
+			return nil, classify("list planning rejections", err)
+		}
+		if strings.TrimSpace(rejection) != "" {
+			rejections = append(rejections, rejection)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, classify("list planning rejections", err)
+	}
+	return rejections, nil
+}
+
 func (repositories *Repositories) AcceptPlanningPhase(
 	ctx context.Context,
 	turnID string,

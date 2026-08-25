@@ -18796,7 +18796,7 @@ Dev-Log: DL-20260825-005
 Date: 2026-08-25
 Status: Complete
 Change-ID: CL-20260825-005
-Commit: pending
+Commit: 1d1a120
 Request-or-TODO: PIPE-151cq (rung-6 audit)
 Goal: Registration consumes each verification stage's newest recorded row when the
   current attempt records none -- rung 6 converged at attempt 213 with
@@ -18827,3 +18827,53 @@ Known-limitations: Cross-attempt evidence is not digest-pinned; a unit edited af
   reopen logic refusing certification when any newest MaySatisfy stage failed.
 Next-safe-step: PIPE-151bo's refuse-before-call rejection cache for the planning
   cascade.
+
+Dev-Log: DL-20260825-006
+Date: 2026-08-25
+Status: Complete -- redesigned once mid-session; see failures below
+Change-ID: CL-20260825-006
+Commit: pending
+Request-or-TODO: PIPE-151bo (run-global half; rung-6 audit evidence)
+Goal: A cascade re-entry stops repaying rejections the run already recorded -- rung 6
+  entered its interface cascade three times (15:53, 16:05, 16:45), the in-memory
+  breaker fired each time, and the run still paid 8 sol turns for one unchanged
+  rejection.
+Assumptions: What recurs across re-entries is the VALIDATOR'S verdict, not the input
+  bytes: rung 6's own planning_phase_turns show all eight turns with DIFFERENT
+  provider_prompt_sha256 values (the prompt embeds attempt-varying context).
+Decisions: Durable per-normalized-rejection count. Storage reader
+  ListPlanningPhaseRejections(graphID) returns retained rejections only
+  (state='rejected' AND reply_sha256 IS NOT NULL -- AbandonPlanningPhaseDispatch also
+  writes state='rejected' for transport losses, and counting those would let dropped
+  sockets walk a run toward abandonment; test-pinned). The cascade loop's two breaker
+  branches take max(in-memory streak, durable count of digit-free rejection texts the
+  current report contains) and abandon at three. Per-normalized-text counting also
+  closes 151br's alternating-pair evasion. Within one fresh cascade the durable count
+  tracks the old streak exactly, so no behavior change there.
+Files-or-schemas: internal/storage/planning_graph_repository.go,
+  internal/coordinator/pipe151bo_planning_rejection_cache.go (new),
+  internal/coordinator/agent_execution.go,
+  internal/storage/pipe151bo_rejection_cache_test.go (new),
+  internal/coordinator/pipe151bo_rejection_cache_test.go (new)
+Validation: go test ./internal/storage -run TestPIPE151bo; go test
+  ./internal/coordinator -run TestPIPE151bo; go vet clean; the
+  Interface|Acceptance coordinator family green with the pre-existing
+  TestPIPE019b hang skipped (see below).
+Failures-or-discarded-approaches: FIRST DESIGN DISCARDED: a refuse-before-call cache
+  keyed (graph, phase, prompt sha, schema sha) at all five model-paid dispatch sites.
+  Two proofs against it, both from this session: (1) rung 6's eight turns all carry
+  different prompt hashes, so the cache would have refused NOTHING on the exact run
+  it was built for; (2) scripted engine fixtures' PreparePrompt returns only the task
+  goal, so every same-phase call collides and the cache starved the cascade --
+  found while chasing a TestPIPE019b hang that turned out to be PRE-EXISTING at
+  pristine HEAD (verified via git-archive copy; recorded under 151bq). The guards
+  were fully reverted before the redesign landed.
+Known-limitations: The bound is per-graph; imported frontier turns (151ca) carry the
+  source run's rejections into the count, which is arguably correct but undesigned.
+  Validator version is still not part of any key. UNDETERMINED at commit time:
+  TestAUDIT009f2_StaleAcceptanceAuthorityIsRefusedThenFreshAcceptSucceeds failed once
+  in the fixed tree (247s, an atom-fuzz sendback loop never reaching awaiting-review);
+  the pristine-HEAD comparison run was interrupted by an operator stop order, so
+  whether it is pre-existing or a regression is not yet established.
+Next-safe-step: Rung 7 pass p2 on the staged binary; watch whether a planner
+  re-entry now abandons after one paid turn.

@@ -565,6 +565,13 @@ func (execution *AgentExecution) Run(
 					} else {
 						lastRetryReason, identicalRetries = reason, 1
 					}
+					// PIPE-151bo: the durable per-normalized-rejection count
+					// keeps the three-strike bound across cascade re-entries
+					// and interleavings the in-memory streak cannot see.
+					if durable := execution.durablePlanningRejectionCount(
+						ctx, graphID, repairProgress.report); durable > identicalRetries {
+						identicalRetries = durable
+					}
 					if identicalRetries >= 3 {
 						diagnostic := fmt.Sprintf(
 							"Adaptive planning repeated the same repair report %d times in a row; "+
@@ -592,6 +599,16 @@ func (execution *AgentExecution) Run(
 						identicalRetries++
 					} else {
 						lastRetryReason, identicalRetries = reason, 1
+					}
+					// PIPE-151bo: rung 6 re-entered this cascade three times
+					// and the in-memory streak started blind each time — the
+					// durable count makes the recorded history bind, so a
+					// re-entered cascade pays one turn, not three. Counting
+					// per normalized text also closes 151br's alternating-
+					// pair evasion.
+					if durable := execution.durablePlanningRejectionCount(
+						ctx, graphID, retry.report); durable > identicalRetries {
+						identicalRetries = durable
 					}
 					if identicalRetries >= 3 {
 						diagnostic := fmt.Sprintf(
