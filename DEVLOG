@@ -18677,7 +18677,7 @@ Dev-Log: DL-20260825-001
 Date: 2026-08-25
 Status: Complete
 Change-ID: CL-20260825-001
-Commit: pending
+Commit: 4b85437
 Request-or-TODO: PIPE-151cl; operator: "fix all this shit" over the rung-6 audit findings
 Goal: The interface validator accepts a variadic argv inventory -- rung 6's eight identical
   "not exactly bound" rejections (187,374 input tokens) refused the semantically correct
@@ -18706,3 +18706,37 @@ Known-limitations: A variadic tail with an empty extent binds nothing; a surface
   same as the pre-existing all-optional case.
 Next-safe-step: Replay the rung-6 interface reply against the validator in a fixture
   (the reply is retained in planning_phase_turns) if a stronger end-to-end pin is wanted.
+
+Dev-Log: DL-20260825-002
+Date: 2026-08-25
+Status: Complete
+Change-ID: CL-20260825-002
+Commit: pending
+Request-or-TODO: PIPE-151cm (rung-6 audit)
+Goal: The registry sanitizer stops corrupting Go source whose variables are named
+  token/secret/password -- rung 6's stage 40 skipped 2 of 3 atoms with "parse sanitized
+  source: 77:6: expected 1 expression".
+Assumptions: `:=` in produced Go is the short-declaration operator, never a key-value
+  separator; the only credential shape after `:=` is a quoted literal (a secret written
+  into code), which stays redacted even though the redacted form does not parse -- an
+  atom carrying a literal credential SHOULD fail registration.
+Decisions: Reproduced first against the rung-6 main.go through the real pipeline
+  (BoundaryLogPersistence): `for index, token := range tokens` became
+  `token: [REDACTED] range tokens`. Both labelled rules (password/passwd/pwd/secret/token
+  and authorization/x-api-key/api-key) now (a) treat `:=` as one unit that redacts only
+  quoted literals, and (b) refuse a bare value starting with `=` -- which also cures the
+  `token == expected` comparison corruption. All config/env forms (`token: v`, `token=v`,
+  quoted values) redact exactly as before; the full redact suite (security-abuse,
+  unlabelled-credential, gate) passes unchanged.
+Files-or-schemas: internal/redact/redact.go, internal/redact/pipe151cm_go_source_test.go (new)
+Validation: go test ./internal/redact -count=1 -- ok, including the two new regression
+  tests (credential-named Go survives byte-identical and parses; literal secrets in all
+  labelled forms still redact).
+Failures-or-discarded-approaches: A parse-check-and-fallback in registrationImplementation
+  was rejected: storing unredacted worktree bytes is the one outcome the boundary exists
+  to prevent, and a Go-aware redaction mode is a bigger design than the defect needs.
+Known-limitations: Ungofmt'd `token:="literal"` (no spaces) still redacts into unparseable
+  Go -- correct precedence (never store the literal), and gofmt'd produced code never
+  hits it. Artifacts stored by earlier runs under the old rule remain corrupt in their DBs.
+Next-safe-step: PIPE-151cn -- surface the real skip reasons so a sanitizer failure is
+  never reported as missing documentation again.

@@ -315,8 +315,14 @@ var patterns = []secretPattern{
 			return match[:index] + " " + Marker
 		},
 	},
+	// PIPE-151cm: `:=` is a short-declaration operator in produced Go, not a
+	// key-value separator, so after `:=` only a quoted literal is a secret (a
+	// literal credential assigned in code), and a bare value never starts
+	// with `=` — otherwise `token := range tokens` reads as label `token`,
+	// separator `:`, value `=`, and the sanitized source no longer parses.
+	// Rung 6 lost 2 of 3 atom registrations to exactly that corruption.
 	{
-		expression: regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[-_ ]?key)\s*[:=]\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s,;]{8,})`),
+		expression: regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[-_ ]?key)\s*(?::=\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}')|[:=]\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s,;=][^\s,;]{7,}))`),
 		replace: func(match string) string {
 			index := strings.IndexAny(match, ":=")
 			if index < 0 {
@@ -386,8 +392,15 @@ var patterns = []secretPattern{
 	// Labelled passwords in configuration, environment output, and pasted
 	// command lines. Deliberately broad: over-redacting a non-secret value
 	// costs legibility, under-redacting one leaks a credential.
+	//
+	// PIPE-151cm: the same `:=`/`=`-start carve-out as the api-key rule
+	// above. A Go loop or declaration whose variable is named token, secret,
+	// or password (`for _, token := range tokens`, `if token == expected`)
+	// is code, not a credential, and redacting the `=` corrupted every
+	// sanitized source that used those names. A quoted literal after `:=`
+	// stays redacted — that IS a credential written into code.
 	{
-		expression: regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token)\s*[:=]\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s,;]+)`),
+		expression: regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token)\s*(?::=\s*(?:"[^"\r\n]+"|'[^'\r\n]+')|[:=]\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s,;=][^\s,;]*))`),
 		replace:    labelledSecretReplacement,
 	},
 }

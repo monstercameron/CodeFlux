@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260825-001
+Change-ID: CL-20260825-002
 Commit: pending
+Date: 2026-08-25
+Type: FIX -- redaction no longer corrupts credential-named Go code (PIPE-151cm)
+Request-or-TODO: PIPE-151cm; operator's rung-6 audit.
+Outcome: The labelled-credential rules treat `:=` as the short-declaration
+  operator it is: after `:=` only a quoted literal redacts, and a bare
+  value never starts with `=`. `for index, token := range tokens` no longer
+  becomes `token: [REDACTED] range tokens` -- the corruption that made the
+  registry sanitizer emit unparseable Go ("parse sanitized source: 77:6")
+  and cost rung 6 two of its three atom registrations. `token == expected`
+  comparisons are cured by the same carve-out.
+Affected-behavior: BoundaryLogPersistence and every other redaction
+  boundary using the labelled password/token and api-key rules. All
+  config/env credential forms redact exactly as before (suite-pinned);
+  literal quoted secrets assigned in code still redact.
+Compatibility-or-migration: Source artifacts stored by earlier runs under
+  the old rule remain corrupt in their own DBs.
+Verification: go test ./internal/redact -count=1 -- full suite including
+  security-abuse and unlabelled-credential tests, plus two new regression
+  tests (rung-6 source survives byte-identical and parses; literal secrets
+  still redact).
+Dev-Log: DL-20260825-002
+
+Change-ID: CL-20260825-001
+Commit: 4b85437
 Date: 2026-08-25
 Type: FIX -- interface validator accepts variadic argv (PIPE-151cl)
 Request-or-TODO: PIPE-151cl; operator's rung-6 audit.
