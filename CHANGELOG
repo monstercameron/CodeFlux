@@ -50,8 +50,26 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-026
+Change-ID: CL-20260824-027
 Commit: pending
+Date: 2026-08-25
+Type: CHORE -- research synthesis of the rungs 1-7 ascent
+Request-or-TODO: Operator: update the devlog with all the research so far.
+Outcome: DL-20260824-024 records the full findings in one entry: ladder
+  state with flagged operator interventions, the four monotonicity traps
+  and their capture-cadence and stale-row companions, the measured
+  convergence economics and the requirements-front-loading thesis for the
+  next epoch, the host-authored-repairs doctrine and its boundary, the
+  four mutation equivalence proofs, probe-honesty rules, the smart
+  escalation bypass, and the measured environment traps.
+Affected-behavior: None; ledger only.
+Compatibility-or-migration: None.
+Verification: Every claim traces to a session commit, run database, or
+  recorded probe.
+Dev-Log: DL-20260824-024
+
+Change-ID: CL-20260824-026
+Commit: 15bce77
 Date: 2026-08-25
 Type: CHORE -- diagnostic-input-echo preseeded lesson; pack v19
 Request-or-TODO: Operator: inject preseeded lessons when the harness has a
