@@ -18628,7 +18628,7 @@ Next-safe-step: Resume 15's observability round should land the mapping; then ru
 Dev-Log: DL-20260824-022
 Date: 2026-08-24
 Status: Complete -- the trace showed it exactly: go test ./... ok at 1309s, checkpoint discarded at 1338s, reason "new obligation category path-coverage"
-Change-ID: pending
+Change-ID: CL-20260824-025
 Request-or-TODO: Operator goal loop
 Goal: The exit-code repair survives capture
 Assumptions: Same argument as the other lifecycle categories: a debt that cannot stay open at green is pressure enough; discarding passing work is not protection
@@ -18638,3 +18638,16 @@ Validation: frontier suites green; resume 18 launched on the rebuilt binary
 Failures-or-discarded-approaches: None
 Known-limitations: A repair can now capture with sloppy uncovered additions; the coverage gate still blocks green until they are tested
 Next-safe-step: Resume 18 lands exit codes with coverage as the follow-on round; rung 6 green closes the serial queue's head
+Dev-Log: DL-20260824-023
+Date: 2026-08-25
+Status: Complete -- the observability echo pattern promoted from per-run sendback prose to a preseeded rule
+Change-ID: pending
+Request-or-TODO: Operator directive: preseed lessons for convergence trouble
+Goal: The input-echo repair shape recalled on every rung
+Assumptions: The exit-code half already has its lesson (sharpLessons observability, CL-024); the echo half was still only in the finding text
+Decisions: diagnostic-input-echo added to the preseeded pack; v18 -> v19
+Files-or-schemas: internal/coordinator/run_lessons.go
+Validation: build green; resume 17 on the v19 binary
+Failures-or-discarded-approaches: None
+Known-limitations: Advisory context as ever; the gate enforces
+Next-safe-step: Rung 5's echo round lands; then the int64 review finding is the last item

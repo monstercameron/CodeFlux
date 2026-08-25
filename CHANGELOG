@@ -50,8 +50,26 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-025
+Change-ID: CL-20260824-026
 Commit: pending
+Date: 2026-08-25
+Type: CHORE -- diagnostic-input-echo preseeded lesson; pack v19
+Request-or-TODO: Operator: inject preseeded lessons when the harness has a
+  hard time converging; rung 5's decode-error echo is the current grind.
+Outcome: New pack lesson diagnostic-input-echo: standard-library decode
+  errors do not reproduce the offending text, so wrap them with a bounded
+  snippet of the provoking input (%q, first ~40 bytes) at the boundary
+  where the input is known; argument-provoked failures quote the argument;
+  declared secrets are named or shown redacted, never printed; unrelated
+  diagnostics stay unworded. Pack bumped to coding-policy-v19.
+Affected-behavior: Every rung recalls the echo pattern instead of
+  rediscovering it.
+Compatibility-or-migration: None; the pack re-seeds by version.
+Verification: Build green; rung 5 resume 17 running the v19 binary.
+Dev-Log: DL-20260824-023
+
+Change-ID: CL-20260824-025
+Commit: eff0dff
 Date: 2026-08-24
 Type: FIX -- path-coverage joins the expansion lifecycle
 Request-or-TODO: Operator goal loop: rung 6's exit-code repair passed the
