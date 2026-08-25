@@ -18711,7 +18711,7 @@ Dev-Log: DL-20260825-002
 Date: 2026-08-25
 Status: Complete
 Change-ID: CL-20260825-002
-Commit: pending
+Commit: d2478e1
 Request-or-TODO: PIPE-151cm (rung-6 audit)
 Goal: The registry sanitizer stops corrupting Go source whose variables are named
   token/secret/password -- rung 6's stage 40 skipped 2 of 3 atoms with "parse sanitized
@@ -18740,3 +18740,23 @@ Known-limitations: Ungofmt'd `token:="literal"` (no spaces) still redacts into u
   hits it. Artifacts stored by earlier runs under the old rule remain corrupt in their DBs.
 Next-safe-step: PIPE-151cn -- surface the real skip reasons so a sanitizer failure is
   never reported as missing documentation again.
+
+Dev-Log: DL-20260825-003
+Date: 2026-08-25
+Status: Complete
+Change-ID: CL-20260825-003
+Commit: pending
+Request-or-TODO: PIPE-151cn (rung-6 audit)
+Goal: A zero-registration ledger row names the actual skip reasons instead of the
+  blanket "0 of N carried schema-v1 //codeflux:atom documentation" sentence.
+Assumptions: The detail line is what skip-audit entries and the run report surface;
+  reasons are already collected per record, so the fix is presentation, not collection.
+Decisions: Extracted registrationSkipDetail (deterministically sorted, per-reason
+  counts, explicit "no skip reason was recorded" fallback) so the message is unit-
+  testable without an AgentExecution.
+Files-or-schemas: internal/coordinator/agent_stage_registration.go,
+  internal/coordinator/pipe151cn_registration_detail_test.go (new)
+Validation: go test ./internal/coordinator -run TestPIPE151cn -count=1 -- ok.
+Failures-or-discarded-approaches: None.
+Known-limitations: Existing rows in old run DBs keep the misleading sentence.
+Next-safe-step: PIPE-151co crash-recovery entrypoint discovery.

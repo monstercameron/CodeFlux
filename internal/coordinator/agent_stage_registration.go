@@ -901,9 +901,7 @@ func recordRegistrationStageResult(
 		detail = fmt.Sprintf("%d of %d produced %s(s) registered with schema-v1 documentation",
 			registered, len(records), kind)
 	default:
-		detail = fmt.Sprintf(
-			"0 of %d produced %s(s) carried schema-v1 //codeflux:atom documentation eligible for registration",
-			len(records), kind)
+		detail = registrationSkipDetail(kind, len(records), skipReasons)
 	}
 
 	evidence := map[string]any{
@@ -929,6 +927,36 @@ func recordRegistrationStageResult(
 		StartedAt:      time.Now(),
 		Decision:       stageDecisionTelemetry(stage, state, detail, evidence, ""),
 	})
+}
+
+// registrationSkipDetail names the actual refusals when nothing registered.
+//
+// PIPE-151cn: rung 6's ledger said "0 of 3 carried schema-v1 documentation"
+// while every atom carried valid docs — the real reasons (a sanitizer parse
+// failure, the error-only effect policy, attempt-scoped verification) sat
+// only in the evidence JSON, and the audit chased documentation shape for a
+// defect that had nothing to do with documentation. The detail line is what
+// the skip-audit and the run report surface, so it must carry the reasons
+// themselves, deterministically ordered.
+func registrationSkipDetail(kind string, candidates int, skipReasons map[string]int) string {
+	reasons := make([]string, 0, len(skipReasons))
+	for reason := range skipReasons {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	parts := make([]string, 0, len(reasons))
+	for _, reason := range reasons {
+		if count := skipReasons[reason]; count > 1 {
+			parts = append(parts, fmt.Sprintf("%s (x%d)", reason, count))
+		} else {
+			parts = append(parts, reason)
+		}
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("0 of %d produced %s(s) registered, and no skip reason was recorded", candidates, kind)
+	}
+	return fmt.Sprintf("0 of %d produced %s(s) registered: %s",
+		candidates, kind, strings.Join(parts, "; "))
 }
 
 // registerAndRecordProducedDeclarations is recallKnownAtoms's single call

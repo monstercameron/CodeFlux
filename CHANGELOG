@@ -50,8 +50,24 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260825-002
+Change-ID: CL-20260825-003
 Commit: pending
+Date: 2026-08-25
+Type: FIX -- registration skip detail names actual reasons (PIPE-151cn)
+Request-or-TODO: PIPE-151cn; operator's rung-6 audit.
+Outcome: A zero-registration ledger row now reports the collected skip
+  reasons (sorted, with per-reason counts) instead of the blanket "0 of N
+  carried schema-v1 //codeflux:atom documentation" sentence -- which rung 6
+  recorded while every produced atom carried valid documentation, hiding a
+  sanitizer parse failure and two policy refusals in the evidence JSON.
+Affected-behavior: Stage 40/41 detail lines and the skip-audit entries that
+  surface them.
+Compatibility-or-migration: None; existing rows in old run DBs unchanged.
+Verification: go test ./internal/coordinator -run TestPIPE151cn.
+Dev-Log: DL-20260825-003
+
+Change-ID: CL-20260825-002
+Commit: d2478e1
 Date: 2026-08-25
 Type: FIX -- redaction no longer corrupts credential-named Go code (PIPE-151cm)
 Request-or-TODO: PIPE-151cm; operator's rung-6 audit.
