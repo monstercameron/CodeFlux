@@ -50,8 +50,26 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-024
+Change-ID: CL-20260824-025
 Commit: pending
+Date: 2026-08-24
+Type: FIX -- path-coverage joins the expansion lifecycle
+Request-or-TODO: Operator goal loop: rung 6's exit-code repair passed the
+  whole suite and was still reverted.
+Outcome: New production lines are momentarily uncovered by definition,
+  and their coverage is the next round's work -- the guard read "new
+  obligation category path-coverage" on the lines the repair had just
+  added and discarded passing work, the fourth lifecycle veto of the day.
+  path-coverage joins the exemption; the hard gate itself keeps the
+  convergence pressure.
+Affected-behavior: Code-adding repairs survive capture with their
+  coverage debt attached instead of being discarded.
+Compatibility-or-migration: None.
+Verification: Frontier suites green; rung 6 resume 18 running the fix.
+Dev-Log: DL-20260824-022
+
+Change-ID: CL-20260824-024
+Commit: 3b9d4f0
 Date: 2026-08-24
 Type: FIX -- the exit-diversity repair names its own failure mode;
   observability joins the lesson vocabulary

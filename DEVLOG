@@ -18615,7 +18615,7 @@ Next-safe-step: Rung 6 resume 12 runs the full stack; lessons recorded from here
 Dev-Log: DL-20260824-021
 Date: 2026-08-24
 Status: Complete -- the six-cycle exit-code loop diagnosed to its exact failure mode and both halves closed
-Change-ID: pending
+Change-ID: CL-20260824-024
 Request-or-TODO: Operator: "how is rung 6 still failing to complete"
 Goal: The exit-diversity repair lands in one round
 Assumptions: Every dead attempt paired the code remap with diagnostic rewording, breaking its own exact-message tests; the ask never said not to
@@ -18625,3 +18625,16 @@ Validation: lesson suites green; resume 15 running the sharpened ask
 Failures-or-discarded-approaches: Wiring StageModels as the per-stage override was considered and deferred -- it is declared but consumed nowhere, a feature not a fix
 Known-limitations: The ask text now references one rung's history; acceptable, it names the failure mode generically
 Next-safe-step: Resume 15's observability round should land the mapping; then rung 5, then rung 7, serially
+Dev-Log: DL-20260824-022
+Date: 2026-08-24
+Status: Complete -- the trace showed it exactly: go test ./... ok at 1309s, checkpoint discarded at 1338s, reason "new obligation category path-coverage"
+Change-ID: pending
+Request-or-TODO: Operator goal loop
+Goal: The exit-code repair survives capture
+Assumptions: Same argument as the other lifecycle categories: a debt that cannot stay open at green is pressure enough; discarding passing work is not protection
+Decisions: path-coverage added to expansionLifecycle with the rung-6 evidence in the comment
+Files-or-schemas: internal/coordinator/agent_outstanding.go
+Validation: frontier suites green; resume 18 launched on the rebuilt binary
+Failures-or-discarded-approaches: None
+Known-limitations: A repair can now capture with sloppy uncovered additions; the coverage gate still blocks green until they are tested
+Next-safe-step: Resume 18 lands exit codes with coverage as the follow-on round; rung 6 green closes the serial queue's head

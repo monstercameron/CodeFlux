@@ -336,6 +336,13 @@ func semanticFrontierRegression(previous, candidate outstanding) []string {
 		// (2026-08-24) had its tabular-parser repairs vetoed twice for
 		// "new obligation category atom-fuzz-target".
 		"atom-fuzz-target": true,
+		// New production lines are momentarily uncovered by definition, and
+		// their coverage is the NEXT round's work: rung 6's exit-code repair
+		// passed the whole suite and was still reverted for "new obligation
+		// category path-coverage" — the lines it had just added (2026-08-24,
+		// the fourth lifecycle veto of the day). A hard gate no run can
+		// finish around keeps the pressure; discarding passing work does not.
+		"path-coverage": true,
 	}
 	disallowedNew := 0
 	for _, category := range candidate.blockingCategoryNames {
