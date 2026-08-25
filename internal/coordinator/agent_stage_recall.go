@@ -700,6 +700,38 @@ func reVerificationHeldThisAttempt(
 	if err != nil {
 		return false, false, nil, nil, false
 	}
+	// PIPE-151cq: a short-circuited resume re-judges only some stages, so a
+	// converging attempt often records NO verification row of its own while
+	// the newest verdicts stand from earlier attempts — rung 6 converged at
+	// attempt 213 with molecule-verification SATISFIED (recorded at an
+	// earlier attempt) and registration refusing every unit for having no
+	// verification "in the current attempt"; 213 attempts, a verified
+	// candidate, and zero registrations. A verification stage the current
+	// attempt did not record falls back to that stage's newest recorded row
+	// — the same latest-per-stage read the certification reopen and the run
+	// report already use. A row the current attempt DID record is never
+	// overridden, so a fresh failure still refuses.
+	present := map[pipeline.Number]bool{}
+	for _, record := range records {
+		present[record.Stage] = true
+	}
+	if !present[pipeline.StageAtomVerification] ||
+		!present[pipeline.StageMoleculeVerification] ||
+		!present[pipeline.StageAtomMutation] {
+		if newest, newestErr := execution.repositories.ListNewestPipelineStages(
+			ctx, scope.taskID); newestErr == nil {
+			for _, record := range newest {
+				switch record.Stage {
+				case pipeline.StageAtomVerification,
+					pipeline.StageMoleculeVerification,
+					pipeline.StageAtomMutation:
+					if !present[record.Stage] {
+						records = append(records, record)
+					}
+				}
+			}
+		}
+	}
 	for _, record := range records {
 		switch record.Stage {
 		case pipeline.StageAtomVerification:

@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260825-004
+Change-ID: CL-20260825-005
 Commit: pending
+Date: 2026-08-25
+Type: FIX -- registration consumes newest verification evidence (PIPE-151cq)
+Request-or-TODO: PIPE-151cq; operator's rung-6 audit.
+Outcome: When the current attempt records no atom-verification,
+  molecule-verification, or atom-mutation row (a short-circuited resume
+  re-judges only some stages), registration falls back to each stage's
+  newest recorded row -- the same latest-per-stage read the certification
+  reopen uses. Rung 6 converged at attempt 213 with molecule-verification
+  SATISFIED from an earlier attempt and zero registrations.
+Affected-behavior: Registration admission scope; a row the current attempt
+  did record is never overridden, and PIPE-151bg fail-closed behavior (no
+  evidence anywhere registers nothing) is unchanged, test-pinned.
+Compatibility-or-migration: None.
+Verification: go test ./internal/coordinator -run
+  'TestPIPE151cq|TestPIPE151bg|TestPIPE048' -- all 7 pass.
+Dev-Log: DL-20260825-005
+
+Change-ID: CL-20260825-004
+Commit: 5aa1cea
 Date: 2026-08-25
 Type: FIX -- crash-recovery discovers entry points (PIPE-151co)
 Request-or-TODO: PIPE-151co; operator's rung-6 audit.

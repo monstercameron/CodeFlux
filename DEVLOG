@@ -18765,7 +18765,7 @@ Dev-Log: DL-20260825-004
 Date: 2026-08-25
 Status: Complete
 Change-ID: CL-20260825-004
-Commit: pending
+Commit: 5aa1cea
 Request-or-TODO: PIPE-151co (rung-6 audit)
 Goal: Crash-recovery discovers entry points from the produced tree instead of the
   literal ./cmd/produced -- rung 6's cmd/generated command read as "no entry point".
@@ -18791,3 +18791,39 @@ Known-limitations: Protocol detection is a source-marker heuristic; a program ca
   both markers without honoring the protocol fails its trials rather than skipping,
   which is the correct direction of error.
 Next-safe-step: PIPE-151cq molecule registration verification scope.
+
+Dev-Log: DL-20260825-005
+Date: 2026-08-25
+Status: Complete
+Change-ID: CL-20260825-005
+Commit: pending
+Request-or-TODO: PIPE-151cq (rung-6 audit)
+Goal: Registration consumes each verification stage's newest recorded row when the
+  current attempt records none -- rung 6 converged at attempt 213 with
+  molecule-verification SATISFIED from an earlier attempt and registration refusing
+  every unit for lacking verification "in the current attempt": 213 attempts, a
+  verified candidate, zero registrations.
+Assumptions: A short-circuited resume re-judges only some stages, so absence of a
+  current-attempt row is not absence of evidence; the latest-per-stage read
+  (ListNewestPipelineStages) is the same "where does the flow stand now" view the
+  certification reopen and the run report already trust, and its own doc comment
+  names this exact misread.
+Decisions: reVerificationHeldThisAttempt backfills only the three stages it reads
+  (atom-verification, molecule-verification, atom-mutation) from newest rows, and
+  only when the current attempt recorded none -- a fresh failure in the current
+  attempt is never overridden. Refusal wording updated from "in the current attempt"
+  to "in this run's newest verification evidence". PIPE-151bg fail-closed behavior
+  unchanged: no evidence in any attempt still registers nothing.
+Files-or-schemas: internal/coordinator/agent_stage_recall.go,
+  internal/coordinator/agent_stage_registration.go (wording),
+  internal/coordinator/pipe151cq_registration_newest_evidence_test.go (new)
+Validation: go test ./internal/coordinator -run
+  'TestPIPE151cq|TestPIPE151bg|TestPIPE048' -count=1 -- all 7 pass.
+Failures-or-discarded-approaches: Content-digest guarding of cross-attempt evidence
+  (verification rows carry no unit digests today; that belongs to 151bj/151bf's
+  certified-candidate restructuring).
+Known-limitations: Cross-attempt evidence is not digest-pinned; a unit edited after
+  its newest verification row could in principle register stale -- bounded by the
+  reopen logic refusing certification when any newest MaySatisfy stage failed.
+Next-safe-step: PIPE-151bo's refuse-before-call rejection cache for the planning
+  cascade.

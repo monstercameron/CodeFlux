@@ -129,7 +129,7 @@ func (execution *AgentExecution) registerVerifiedAtoms(
 		if !verified[name] {
 			refused = append(refused, registrationRecord{
 				Name:       name,
-				SkipReason: "this exact atom has no successful direct verification in the current attempt",
+				SkipReason: "this exact atom has no successful direct verification in this run's newest verification evidence",
 			})
 			continue
 		}
@@ -347,7 +347,7 @@ func (execution *AgentExecution) registerVerifiedMolecules(
 		if !verified[name] {
 			refused = append(refused, registrationRecord{
 				Name:       name,
-				SkipReason: "this exact molecule has no successful direct verification in the current attempt",
+				SkipReason: "this exact molecule has no successful direct verification in this run's newest verification evidence",
 			})
 			continue
 		}
