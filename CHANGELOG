@@ -50,8 +50,31 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260824-027
+Change-ID: CL-20260825-001
 Commit: pending
+Date: 2026-08-25
+Type: FIX -- interface validator accepts variadic argv (PIPE-151cl)
+Request-or-TODO: PIPE-151cl; operator's rung-6 audit.
+Outcome: A single trailing variadic/repeated argv input now covers every
+  acceptance argument from its position onward in the exactly-bound check,
+  acceptanceInputCompatible, and both acceptance binding builders (strict
+  and 151bd raw-oracle fallback). Rung 6's planner proposed exactly that
+  inventory on its first turn and was refused eight times (187,374 input
+  tokens) because the checks demanded one positionally-bound input per
+  literal example token. The unbound refusal now names the variadic
+  alternative so a retry is a repair rather than a guess.
+Affected-behavior: Interface-phase validation and acceptance-vector
+  compilation; the variadic tail binds once with the space-joined consumed
+  tail (the parsed example remains the executable oracle). More than one
+  repeated argv input, or a fixed input at or past it, stays refused.
+Compatibility-or-migration: None.
+Verification: go test ./internal/coordinator -run
+  'TestPIPE151cl|TestAcceptanceInputCompatibility' -- ok, pre-existing
+  exactness suite unchanged.
+Dev-Log: DL-20260825-001
+
+Change-ID: CL-20260824-027
+Commit: 878ad29
 Date: 2026-08-25
 Type: CHORE -- research synthesis of the rungs 1-7 ascent
 Request-or-TODO: Operator: update the devlog with all the research so far.

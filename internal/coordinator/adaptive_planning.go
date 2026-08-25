@@ -3031,12 +3031,23 @@ func validateInterfaceEvidenceWithAnnotations(requirement string, answer interfa
 		for position, argument := range example.Arguments {
 			covered := false
 			for _, s := range answer.Interfaces {
+				// PIPE-151cl: a single trailing variadic/repeated argv input
+				// covers every argument from its position onward. Rung 6's
+				// planner proposed exactly that — one variadic input for
+				// "treats its command-line arguments as an RPN expression" —
+				// and this check refused all seven example tokens eight turns
+				// in a row, because no variadic inventory can list each
+				// literal acceptance token at its own fixed position.
+				if tail, ok := variadicArgvTail(s); ok && int32(position) >= tail.Position {
+					covered = true
+					continue
+				}
 				for _, input := range s.Inputs {
 					covered = covered || input.Transport == "argv" && input.Position == int32(position) && slices.ContainsFunc(input.Constraints, func(value string) bool { return slices.Contains(strings.Fields(value), argument) })
 				}
 			}
 			if !covered {
-				refusals = append(refusals, fmt.Errorf("acceptance argument %d=%q is not exactly bound", position, argument))
+				refusals = append(refusals, fmt.Errorf("acceptance argument %d=%q is not exactly bound: bind it at argv position %d with the exact token in a constraints entry, or declare one final variadic argv input at or before position %d that consumes the remaining arguments", position, argument, position, position))
 			}
 		}
 		// Raw stdin acceptance is coordinator-owned and bound during graph
@@ -3074,6 +3085,43 @@ func uniqueAcceptanceCLI(requirement string, answer interfacePhaseAnswer) (inter
 	return matched[0], true
 }
 
+// variadicArgvTail returns the surface's single trailing variadic/repeated
+// argv input, when exactly one exists and no other argv input sits at or
+// beyond its position. A trailing variadic input covers every argument from
+// its position onward — that is what variadic MEANS on argv, where a
+// repeated field has no extent marker other than the end of the vector.
+//
+// PIPE-151cl: rung 6 is why this exists. The natural inventory for "treats
+// its command-line arguments as an RPN expression" is one variadic argv
+// input, the planner proposed exactly that on its first turn, and every
+// acceptance check refused it — eight sol turns and 187k input tokens paid
+// for the identical rejection before the cascade degraded to the
+// deterministic parser. More than one repeated argv input, or a fixed input
+// at or past the repeated one, has no derivable extent and stays refused.
+func variadicArgvTail(surface interfaceAnswer) (interfaceInputAnswer, bool) {
+	var tail interfaceInputAnswer
+	found := false
+	for _, input := range surface.Inputs {
+		if input.Transport != "argv" || input.Position < 0 ||
+			(input.Cardinality != "variadic" && input.Cardinality != "repeated") {
+			continue
+		}
+		if found {
+			return interfaceInputAnswer{}, false
+		}
+		tail, found = input, true
+	}
+	if !found {
+		return interfaceInputAnswer{}, false
+	}
+	for _, input := range surface.Inputs {
+		if input.Transport == "argv" && input.ID != tail.ID && input.Position >= tail.Position {
+			return interfaceInputAnswer{}, false
+		}
+	}
+	return tail, true
+}
+
 // acceptanceInputCompatible selects an invocation surface without consulting
 // its outputs. Output identity is a separate proof boundary; using the full
 // acceptance matcher here would make output-decomposition validation circular.
@@ -3081,12 +3129,21 @@ func acceptanceInputCompatible(example acceptanceExample, surface interfaceAnswe
 	if surface.Kind != "cli" {
 		return false
 	}
+	tail, hasTail := variadicArgvTail(surface)
 	argvByPosition := make(map[int32]int, len(example.Arguments))
 	stdinInputs := make(map[string]interfaceInputAnswer)
 	for _, input := range surface.Inputs {
 		switch input.Transport {
 		case "argv":
 			if input.Position < 0 {
+				return false
+			}
+			if hasTail && input.ID == tail.ID {
+				continue
+			}
+			if input.Cardinality == "variadic" || input.Cardinality == "repeated" {
+				// A repeated argv input that is not the single trailing tail
+				// has no derivable extent (variadicArgvTail refused it).
 				return false
 			}
 			if int(input.Position) >= len(example.Arguments) {
@@ -3102,10 +3159,23 @@ func acceptanceInputCompatible(example acceptanceExample, surface interfaceAnswe
 			return false
 		}
 	}
-	if len(argvByPosition) != len(example.Arguments) {
+	// With a trailing variadic input, the fixed inputs account for exactly
+	// the positions before it and the tail consumes the rest; a repeated
+	// (one-or-more) tail must consume at least one argument.
+	fixedExtent := len(example.Arguments)
+	if hasTail {
+		if int(tail.Position) > len(example.Arguments) {
+			return false
+		}
+		if tail.Cardinality == "repeated" && int(tail.Position) == len(example.Arguments) {
+			return false
+		}
+		fixedExtent = int(tail.Position)
+	}
+	if len(argvByPosition) != fixedExtent {
 		return false
 	}
-	for position := range example.Arguments {
+	for position := 0; position < fixedExtent; position++ {
 		if argvByPosition[int32(position)] != 1 {
 			return false
 		}
@@ -3713,16 +3783,37 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 	return result, nil
 }
 
+// appendArgvBindings binds the example's argv tokens to the surface's
+// inputs: fixed positions each bind their own token, and a trailing
+// variadic input binds the remaining arguments as one space-joined value —
+// the graph validator refuses a vector binding one input twice, and the
+// acceptance oracle runs from the parsed example itself, so the joined tail
+// is explanatory, not executable (PIPE-151cl).
+func appendArgvBindings(vector *planning.InterfaceAcceptanceVector, example acceptanceExample, item interfaceAnswer) {
+	tail, hasTail := variadicArgvTail(item)
+	for _, input := range item.Inputs {
+		if hasTail && input.ID == tail.ID {
+			continue
+		}
+		if input.Transport == "argv" && input.Position >= 0 && int(input.Position) < len(example.Arguments) {
+			vector.InputBindings = append(vector.InputBindings, planning.InterfaceAcceptanceInput{InputID: input.ID, Position: input.Position, Value: example.Arguments[input.Position]})
+		}
+	}
+	if hasTail && int(tail.Position) < len(example.Arguments) {
+		vector.InputBindings = append(vector.InputBindings, planning.InterfaceAcceptanceInput{
+			InputID:  tail.ID,
+			Position: tail.Position,
+			Value:    strings.Join(example.Arguments[tail.Position:], " "),
+		})
+	}
+}
+
 func acceptanceCandidate(example acceptanceExample, item interfaceAnswer) (planning.InterfaceAcceptanceVector, bool) {
 	vector := planning.InterfaceAcceptanceVector{SurfaceID: item.ID}
 	if !acceptanceInputCompatible(example, item) {
 		return planning.InterfaceAcceptanceVector{}, false
 	}
-	for _, input := range item.Inputs {
-		if input.Transport == "argv" && input.Position >= 0 && int(input.Position) < len(example.Arguments) {
-			vector.InputBindings = append(vector.InputBindings, planning.InterfaceAcceptanceInput{InputID: input.ID, Position: input.Position, Value: example.Arguments[input.Position]})
-		}
-	}
+	appendArgvBindings(&vector, example, item)
 	if example.Stdin != "" {
 		if len(item.Grammars) != 1 {
 			return planning.InterfaceAcceptanceVector{}, false

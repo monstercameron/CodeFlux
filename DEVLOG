@@ -18654,7 +18654,7 @@ Next-safe-step: Rung 5's echo round lands; then the int64 review finding is the 
 Dev-Log: DL-20260824-024
 Date: 2026-08-25
 Status: Research synthesis -- the full findings of the rungs 1-7 ascent (2026-08-24/25), written while the ladder is operator-paused
-Change-ID: pending
+Change-ID: CL-20260824-027
 Request-or-TODO: Operator: update the devlog with all the research so far
 Goal: One entry a future session can load instead of replaying twenty resumes of archaeology
 Assumptions: None -- everything below is measured from this session's runs, ledgers, and probes
@@ -18672,3 +18672,37 @@ Validation: Every claim traces to a commit, a run database, or a probe recorded 
 Failures-or-discarded-approaches: API transport as a speed lever (no credits -- the reason codex is mandatory); sol-first ladder as default (operator: cost-first stays, bypass instead); StageModels as a quick per-stage override (declared but consumed nowhere -- future chain)
 Known-limitations: Rungs 5 and 7 unfinished by operator stop order; the front-loading thesis is designed, not yet implemented
 Next-safe-step: On operator go: rung 5's certification sweep, then rung 7; then the requirements-brief front-loading epoch (candidate PIPE-162)
+
+Dev-Log: DL-20260825-001
+Date: 2026-08-25
+Status: Complete
+Change-ID: CL-20260825-001
+Commit: pending
+Request-or-TODO: PIPE-151cl; operator: "fix all this shit" over the rung-6 audit findings
+Goal: The interface validator accepts a variadic argv inventory -- rung 6's eight identical
+  "not exactly bound" rejections (187,374 input tokens) refused the semantically correct
+  proposal the model made on its first turn.
+Assumptions: A trailing variadic/repeated argv input consumes every argument from its
+  position onward; more than one repeated argv input, or a fixed input at or past it, has
+  no derivable extent and stays refused. Acceptance vectors are consumed only inside
+  planning validation/diagnostics (grepped: no execution-side reader), so the tail binds
+  as one space-joined value without changing what executes -- the parsed example remains
+  the oracle.
+Decisions: One helper (variadicArgvTail) feeds all three consumers: the exactly-bound
+  refusal loop, acceptanceInputCompatible (which also guards the 151bd raw-oracle
+  fallback and acceptanceMatchDiagnosis), and a shared appendArgvBindings used by both
+  binding builders. The unbound refusal now names the variadic alternative so a retry is
+  a repair rather than a guess (PIPE-147e shape). The gate-policy site string
+  "is not exactly bound" is preserved for interfaceGateClassFor.
+Files-or-schemas: internal/coordinator/adaptive_planning.go,
+  internal/coordinator/pipe151bd_interface_acceptance_fallback.go,
+  internal/coordinator/pipe151cl_variadic_argv_test.go (new)
+Validation: go test ./internal/coordinator -run 'TestPIPE151cl|TestAcceptanceInputCompatibility'
+  -count=1 -- ok, including the pre-existing exactness suite unchanged.
+Failures-or-discarded-approaches: Binding the tail one-argument-per-position was refused
+  by design: the graph validator rejects a vector that binds one input twice.
+Known-limitations: A variadic tail with an empty extent binds nothing; a surface whose
+  only input is a zero-extent variadic still fails the "binds no input" graph check, the
+  same as the pre-existing all-optional case.
+Next-safe-step: Replay the rung-6 interface reply against the validator in a fixture
+  (the reply is retained in planning_phase_turns) if a stronger end-to-end pin is wanted.

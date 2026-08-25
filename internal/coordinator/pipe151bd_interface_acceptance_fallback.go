@@ -66,12 +66,7 @@ func rawOracleAcceptanceCandidate(
 	if !acceptanceInputCompatible(example, item) {
 		return planning.InterfaceAcceptanceVector{}, false
 	}
-	for _, input := range item.Inputs {
-		if input.Transport == "argv" && input.Position >= 0 && int(input.Position) < len(example.Arguments) {
-			vector.InputBindings = append(vector.InputBindings,
-				planning.InterfaceAcceptanceInput{InputID: input.ID, Position: input.Position, Value: example.Arguments[input.Position]})
-		}
-	}
+	appendArgvBindings(&vector, example, item)
 	if example.Stdin != "" {
 		if len(item.Grammars) != 1 {
 			return planning.InterfaceAcceptanceVector{}, false
