@@ -50,8 +50,27 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260825-003
+Change-ID: CL-20260825-004
 Commit: pending
+Date: 2026-08-25
+Type: FIX -- crash-recovery discovers entry points (PIPE-151co)
+Request-or-TODO: PIPE-151co; operator's rung-6 audit.
+Outcome: checkCrashRecovery discovers package-main entry points across the
+  produced tree and selects the ones following the durable-effect-log
+  protocol, instead of keying applicability on the literal ./cmd/produced
+  directory. Rung 6's cmd/generated command recorded "no entry point" while
+  a runnable command existed; a tree whose entry points cannot honor the
+  protocol still skips, now naming what was found and why it cannot be
+  driven.
+Affected-behavior: Stage 58 applicability and skip wording; trials run per
+  discovered protocol entry point.
+Compatibility-or-migration: None.
+Verification: go test ./internal/coordinator -run 'TestPIPE151co|TestPIPE036'
+  -- all 7 pass, PIPE-036 family unchanged.
+Dev-Log: DL-20260825-004
+
+Change-ID: CL-20260825-003
+Commit: e8a298c
 Date: 2026-08-25
 Type: FIX -- registration skip detail names actual reasons (PIPE-151cn)
 Request-or-TODO: PIPE-151cn; operator's rung-6 audit.

@@ -414,7 +414,8 @@ var ResourceClasses = []StageResourceClass{
 	{StageCrashRecovery, ResourceClassSuiteRead,
 		"checkCrashRecovery (internal/coordinator/agent_stage_crash_" +
 			"recovery.go) builds and repeatedly executes the produced " +
-			"cmd/produced binary and kills it with os.Process.Kill; it reads " +
+			"tree's discovered durable-effect-log entry points and kills " +
+			"them with os.Process.Kill; it reads " +
 			"the worktree's source to build it and writes only to a check-" +
 			"owned temporary state directory outside the produced tree, " +
 			"never rewriting a produced source file, so it may run " +

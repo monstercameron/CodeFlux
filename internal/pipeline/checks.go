@@ -314,8 +314,11 @@ var Checks = []StageCheck{
 	// PIPE-026, and PIPE-027 left themselves above, for the same reason.
 	{StageMoleculeMutation, "checkMoleculeMutation", true, ""},
 	// PIPE-036. checkCrashRecovery (internal/coordinator/agent_stage_crash_
-	// recovery.go) is real and directly tested: it builds the produced
-	// program's cmd/produced entry point, kills it via os.Process.Kill at a
+	// recovery.go) is real and directly tested: it discovers the produced
+	// tree's package-main entry points that follow the durable-effect-log
+	// protocol (PIPE-151co replaced the literal ./cmd/produced convention
+	// after rung 6's cmd/generated command read as "no entry point"),
+	// builds each, kills it via os.Process.Kill at a
 	// bounded, recorded number of sampled points across its own durable
 	// effect log, restarts it against the same state directory, and fails
 	// by name when a restart repeats an effect the log already recorded

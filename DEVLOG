@@ -18745,7 +18745,7 @@ Dev-Log: DL-20260825-003
 Date: 2026-08-25
 Status: Complete
 Change-ID: CL-20260825-003
-Commit: pending
+Commit: e8a298c
 Request-or-TODO: PIPE-151cn (rung-6 audit)
 Goal: A zero-registration ledger row names the actual skip reasons instead of the
   blanket "0 of N carried schema-v1 //codeflux:atom documentation" sentence.
@@ -18760,3 +18760,34 @@ Validation: go test ./internal/coordinator -run TestPIPE151cn -count=1 -- ok.
 Failures-or-discarded-approaches: None.
 Known-limitations: Existing rows in old run DBs keep the misleading sentence.
 Next-safe-step: PIPE-151co crash-recovery entrypoint discovery.
+
+Dev-Log: DL-20260825-004
+Date: 2026-08-25
+Status: Complete
+Change-ID: CL-20260825-004
+Commit: pending
+Request-or-TODO: PIPE-151co (rung-6 audit)
+Goal: Crash-recovery discovers entry points from the produced tree instead of the
+  literal ./cmd/produced -- rung 6's cmd/generated command read as "no entry point".
+Assumptions: The durable-effect-log protocol requirement is correct and unchanged; a
+  program that cannot honor the trial's contract (an RPN calculator) must skip, not
+  fail -- blind discovery-and-kill would have flipped rung 6 from false-skip to
+  false-fail. Protocol membership is detectable mechanically from source markers
+  ("state-dir" + "effects.log"), the same fragments the fixture and the trial contract
+  share.
+Decisions: discoverCrashRecoveryEntrypoints walks the module (skipping hidden dirs,
+  vendor, testdata, nested modules), splits package-main dirs into protocol-following
+  vs all, runs the trial suite per discovered entry, and the skip now distinguishes
+  "no package-main entry point at all" from "entry points exist (named) and none
+  follows the protocol". checks.go and resource_classes.go prose updated to match.
+Files-or-schemas: internal/coordinator/agent_stage_crash_recovery.go,
+  internal/pipeline/checks.go, internal/pipeline/resource_classes.go,
+  internal/coordinator/pipe151co_crash_recovery_discovery_test.go (new)
+Validation: go test ./internal/coordinator -run 'TestPIPE151co|TestPIPE036' -count=1
+  -- all 7 pass, including the pre-existing PIPE-036 family unchanged.
+Failures-or-discarded-approaches: go list for discovery (toolchain cost and module
+  context for what a bounded walk answers deterministically).
+Known-limitations: Protocol detection is a source-marker heuristic; a program carrying
+  both markers without honoring the protocol fails its trials rather than skipping,
+  which is the correct direction of error.
+Next-safe-step: PIPE-151cq molecule registration verification scope.

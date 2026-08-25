@@ -3,9 +3,13 @@ package coordinator
 import (
 	"context"
 	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +24,15 @@ import (
 const (
 	crashRecoveryModeIdempotent  = "idempotent"
 	crashRecoveryModeDuplicating = "duplicating"
-	crashRecoveryEntryPackage    = "./cmd/produced"
 )
+
+// crashRecoveryProtocolMarkers are the source fragments a package-main
+// directory must carry for this stage to treat it as following the
+// durable-effect-log protocol runCrashRecoveryTrial drives: the state-dir
+// flag it is launched with and the effects log the verdict reads. A
+// produced program without both cannot honor the trial's contract, and
+// killing it would prove nothing about recovery.
+var crashRecoveryProtocolMarkers = []string{"state-dir", "effects.log"}
 
 // crashRecoveryKillPoints is the bounded, recorded set of points this stage
 // samples with a kill (PIPE-036). AGENTS.md forbids an unbounded loop, and
@@ -67,33 +78,47 @@ const crashRecoveryLaunchTimeout = 8 * time.Second
 
 // checkCrashRecovery is StageCrashRecovery's performer (PIPE-036).
 //
-// It builds the produced program's fixed entry point, cmd/produced, and --
-// if the run's own produced tree follows the durable-effect-log protocol
-// runCrashRecoveryTrial's own comment states -- kills it at
-// crashRecoveryKillPoints's bounded, recorded set of sampled points and
+// It discovers the produced tree's package-main entry points, selects the
+// ones whose source follows the durable-effect-log protocol
+// runCrashRecoveryTrial's own comment states, and -- for each -- kills it
+// at crashRecoveryKillPoints's bounded, recorded set of sampled points and
 // requires every restart to leave no torn state and repeat no
 // correctness-bearing effect.
 //
-// A produced tree with no cmd/produced entry point records skipped, not
-// failed: most runs build a library or a service with nothing this stage's
-// fixed protocol can drive, and unlike PIPE-023's resource declarations
-// nothing upstream in the flow yet obliges a produced program to expose
-// this convention, so silence here is an honest absence rather than a
-// defect. See this stage's Checks entry (checks.go) for that gap, named
-// rather than hidden.
+// PIPE-151co: applicability previously keyed on the literal directory
+// ./cmd/produced. Rung 6's produced command lives under cmd/generated, so
+// the run recorded "no entry point" while an entry point existed —
+// discovery now runs over the tree itself. The protocol requirement is
+// unchanged: a produced tree whose entry points cannot honor the trial's
+// contract records skipped, not failed, and the skip names what was found,
+// because most runs build a program with nothing this stage's fixed
+// protocol can drive, and unlike PIPE-023's resource declarations nothing
+// upstream in the flow yet obliges a produced program to expose this
+// convention. See this stage's Checks entry (checks.go) for that gap,
+// named rather than hidden.
 func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 	moduleRoot, err := moduleRootIn(worktree)
 	if err != nil {
 		return broke(fmt.Sprintf("crash-recovery: locate module root: %v", err), nil)
 	}
-	entryDir := filepath.Join(moduleRoot, filepath.FromSlash(
-		strings.TrimPrefix(crashRecoveryEntryPackage, "./")))
-	if info, statErr := os.Stat(entryDir); statErr != nil || !info.IsDir() {
-		return skippedEmptyPopulation(fmt.Sprintf(
-			"crash-recovery: no %s entry point in this run's produced tree; "+
-				"nothing to kill and restart", crashRecoveryEntryPackage),
-			"produced "+crashRecoveryEntryPackage+" entry points following the durable-effect-log convention",
-			"filesystem stat of the produced tree")
+	entries, mains, err := discoverCrashRecoveryEntrypoints(moduleRoot)
+	if err != nil {
+		return broke(fmt.Sprintf("crash-recovery: discover entry points: %v", err), nil)
+	}
+	if len(entries) == 0 {
+		detail := "crash-recovery: no package-main entry point in this run's " +
+			"produced tree; nothing to kill and restart"
+		if len(mains) > 0 {
+			detail = fmt.Sprintf(
+				"crash-recovery: %d package-main entry point(s) in this run's "+
+					"produced tree (%s) and none follows the durable-effect-log "+
+					"protocol (a state-dir flag with intent/effects/outcome "+
+					"logs); nothing this stage's fixed protocol can drive",
+				len(mains), strings.Join(mains, ", "))
+		}
+		return skippedEmptyPopulation(detail,
+			"produced entry points following the durable-effect-log convention",
+			"package-main scan of the produced tree")
 	}
 
 	scratch, err := os.MkdirTemp("", "codeflux-crash-recovery-")
@@ -102,46 +127,51 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 
-	binary := filepath.Join(scratch, builtBinaryName("produced"))
-	build := exec.CommandContext(ctx, "go", "build", "-o", binary, crashRecoveryEntryPackage)
-	build.Dir = moduleRoot
-	if output, buildErr := build.CombinedOutput(); buildErr != nil {
-		return broke(fmt.Sprintf("crash-recovery: %s does not build: %s",
-			crashRecoveryEntryPackage, strings.TrimSpace(string(output))), nil)
-	}
-
 	var (
 		duplicated []string
 		incomplete []string
 	)
-	for index, killDelay := range crashRecoveryKillPoints {
-		stateDir := filepath.Join(scratch, fmt.Sprintf("trial-%d", index))
-		result, trialErr := runCrashRecoveryTrial(ctx, binary, stateDir,
-			killDelay, crashRecoveryStepCount, crashRecoveryStepDelay,
-			crashRecoveryModeIdempotent, false)
-		evidence := map[string]any{"kill_points_sampled": len(crashRecoveryKillPoints)}
-		if trialErr != nil {
-			return broke(fmt.Sprintf(
-				"crash-recovery: trial at kill point %s errored: %v",
-				killDelay, trialErr), evidence)
+	for entryIndex, entry := range entries {
+		binary := filepath.Join(scratch, builtBinaryName(fmt.Sprintf("produced-%d", entryIndex)))
+		build := exec.CommandContext(ctx, "go", "build", "-o", binary, entry)
+		build.Dir = moduleRoot
+		if output, buildErr := build.CombinedOutput(); buildErr != nil {
+			return broke(fmt.Sprintf("crash-recovery: %s does not build: %s",
+				entry, strings.TrimSpace(string(output))), nil)
 		}
-		if !result.Completed {
-			incomplete = append(incomplete, killDelay.String())
-			continue
-		}
-		for _, effect := range result.DuplicatedEffects {
-			duplicated = append(duplicated,
-				fmt.Sprintf("%s (kill at %s)", effect, killDelay))
+		for index, killDelay := range crashRecoveryKillPoints {
+			stateDir := filepath.Join(scratch, fmt.Sprintf("trial-%d-%d", entryIndex, index))
+			result, trialErr := runCrashRecoveryTrial(ctx, binary, stateDir,
+				killDelay, crashRecoveryStepCount, crashRecoveryStepDelay,
+				crashRecoveryModeIdempotent, false)
+			evidence := map[string]any{
+				"kill_points_sampled": len(crashRecoveryKillPoints),
+				"entry_points":        entries,
+			}
+			if trialErr != nil {
+				return broke(fmt.Sprintf(
+					"crash-recovery: %s trial at kill point %s errored: %v",
+					entry, killDelay, trialErr), evidence)
+			}
+			if !result.Completed {
+				incomplete = append(incomplete, fmt.Sprintf("%s at %s", entry, killDelay))
+				continue
+			}
+			for _, effect := range result.DuplicatedEffects {
+				duplicated = append(duplicated,
+					fmt.Sprintf("%s (%s, kill at %s)", effect, entry, killDelay))
+			}
 		}
 	}
 
 	evidence := map[string]any{
 		"kill_points_sampled": len(crashRecoveryKillPoints),
+		"entry_points":        entries,
 	}
 	if len(incomplete) > 0 {
 		return broke(fmt.Sprintf(
-			"crash-recovery: %d of %d sampled kill(s) never reached completion "+
-				"within %d restarts: %s", len(incomplete), len(crashRecoveryKillPoints),
+			"crash-recovery: %d sampled kill(s) never reached completion "+
+				"within %d restarts: %s", len(incomplete),
 			crashRecoveryMaxRestarts, strings.Join(incomplete, ", ")), evidence)
 	}
 	if len(duplicated) > 0 {
@@ -150,9 +180,89 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 			strings.Join(duplicated, "; ")), evidence)
 	}
 	return held(fmt.Sprintf(
-		"the produced program was killed and restarted at %d sampled points "+
-			"with no torn state and no repeated effect",
+		"%d produced entry point(s) (%s) killed and restarted at %d sampled "+
+			"points each with no torn state and no repeated effect",
+		len(entries), strings.Join(entries, ", "),
 		len(crashRecoveryKillPoints)), evidence)
+}
+
+// discoverCrashRecoveryEntrypoints walks the module for package-main
+// directories and splits them into the ones whose source carries every
+// crashRecoveryProtocolMarkers fragment (returned first, as ./-relative
+// package paths the go tool accepts) and the full package-main inventory
+// (returned second, for an honest skip message). Nested modules, hidden
+// directories, vendor, and testdata are outside the produced population.
+//
+// PIPE-151co: discovery replaces the literal ./cmd/produced convention that
+// made rung 6 — whose command lives under cmd/generated — read as "no entry
+// point in this run's produced tree".
+func discoverCrashRecoveryEntrypoints(moduleRoot string) (protocol, mains []string, err error) {
+	walkErr := filepath.WalkDir(moduleRoot, func(path string, entry fs.DirEntry, visitErr error) error {
+		if visitErr != nil {
+			return visitErr
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		name := entry.Name()
+		if path != moduleRoot {
+			if strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata" || name == "node_modules" {
+				return fs.SkipDir
+			}
+			if _, statErr := os.Stat(filepath.Join(path, "go.mod")); statErr == nil {
+				return fs.SkipDir
+			}
+		}
+		listing, readErr := os.ReadDir(path)
+		if readErr != nil {
+			return readErr
+		}
+		isMain := false
+		markers := map[string]bool{}
+		for _, file := range listing {
+			if file.IsDir() || !strings.HasSuffix(file.Name(), ".go") ||
+				strings.HasSuffix(file.Name(), "_test.go") {
+				continue
+			}
+			content, fileErr := os.ReadFile(filepath.Join(path, file.Name()))
+			if fileErr != nil {
+				return fileErr
+			}
+			tree, parseErr := parser.ParseFile(token.NewFileSet(), file.Name(),
+				content, parser.PackageClauseOnly)
+			if parseErr != nil || tree.Name == nil || tree.Name.Name != "main" {
+				continue
+			}
+			isMain = true
+			for _, marker := range crashRecoveryProtocolMarkers {
+				if strings.Contains(string(content), marker) {
+					markers[marker] = true
+				}
+			}
+		}
+		if !isMain {
+			return nil
+		}
+		relative, relErr := filepath.Rel(moduleRoot, path)
+		if relErr != nil {
+			return relErr
+		}
+		packagePath := "./" + filepath.ToSlash(relative)
+		if relative == "." {
+			packagePath = "."
+		}
+		mains = append(mains, packagePath)
+		if len(markers) == len(crashRecoveryProtocolMarkers) {
+			protocol = append(protocol, packagePath)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return nil, nil, walkErr
+	}
+	sort.Strings(protocol)
+	sort.Strings(mains)
+	return protocol, mains, nil
 }
 
 // crashRecoveryTrialResult is one kill-and-restart trial's outcome.
