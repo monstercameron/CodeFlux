@@ -257,22 +257,34 @@ var Checks = []StageCheck{
 	// pipe025_concurrency_model.go), the thin coordinator-package wrapper
 	// TestPIPE004a_EveryDeclaredStagePerformerExists requires (see
 	// StageDifficultyRating's own entry above). It calls
-	// ValidateConcurrencyModel unchanged and reports skippedWith, never
-	// held, when nothing has adapted a run's design into a concurrency
-	// model yet.
+	// ValidateConcurrencyModel unchanged.
+	//
+	// WIRED SINCE 2026-08-24 (PIPE-163h refresh). The call site exists:
+	// examineAppendedStages derives a model with deriveConcurrencyModel and
+	// records this row. What the deriver can carry is the honest ZERO-UNIT
+	// case only -- it reports underived the moment a goroutine, channel,
+	// select, send or sync import appears -- so a held row here is always the
+	// empty model and never a modelled concurrent design. The gap that
+	// remains is a deriver for a program that HAS concurrency, not a missing
+	// call site.
 	{StageConcurrencyModel, "checkConcurrencyModel", true, ""},
 	// PIPE-026. NewDependencyBudget (pipe026_dependency_budget.go) is real
 	// and directly tested: it refuses an admitted-but-unpinned dependency
 	// with *UnpinnedDependencyError, refuses an admitted-and-pinned but
 	// unjustified one with the distinct *UnjustifiedDependencyError, and
 	// returns an honest empty DependencyBudget for a nil or empty entry
-	// list. What is Unestablished is the call site: nothing in
-	// AgentExecution.Run (agent_execution.go, not owned by this lane, and
-	// reserved for the single wiring packet) yet adapts a run's declared
-	// dependency entries into this constructor and records this stage's
-	// ledger row through pipelineLedger. This is the same honestly-stated
-	// gap PIPE-048, PIPE-049, and PIPE-085 left themselves above, for the
-	// same reason.
+	// list.
+	//
+	// WIRED SINCE 2026-08-24 (PIPE-163h refresh). The call site exists:
+	// examineAppendedStages derives entries with deriveDependencyBudget --
+	// from what the PRODUCED FILES IMPORT, not from go.mod, which is read
+	// only to learn the run's own module path -- and records this row. What
+	// the deriver can carry is the EMPTY budget only: it reports underived
+	// the moment a third-party import appears, so it has no path that
+	// populates an entry, and the stage records that in entry_derivation
+	// rather than letting entry_count: 0 read as a measured absence of
+	// dependencies. The gap that remains is a deriver that can size a real
+	// dependency, not a missing call site.
 	//
 	// Performer names checkDependencyBudget (internal/coordinator/
 	// pipe026_dependency_budget.go), the thin coordinator-package wrapper

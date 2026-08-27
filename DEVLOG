@@ -18922,3 +18922,45 @@ Known-limitations: PIPE-165f (openaimodel onto NewOpenAIProvider) is BLOCKED
   SchemaFlux tree are unreachable until a release cut bumps go.mod.
 Next-safe-step: 165f ruling, then the vendor-client deletion; SchemaFlux
   release cut to pick up the native codex provider.
+
+Dev-Log: DL-20260827-002
+Date: 2026-08-27
+Status: Complete -- five tickets and one verification lane, one package
+Change-ID: CL-20260827-002
+Commit: pending
+Request-or-TODO: PIPE-164a, PIPE-166a (vocabulary half), PIPE-167a (registry
+  half), PIPE-170a (signature), PIPE-171v1, PIPE-171 (registry extension)
+Goal: One typed vocabulary for everything a stage says about itself --
+  population, skip authority, measured-vs-unmeasured claims, telemetry
+  attributes, and every numeric bound -- so drift between producers and
+  consumers fails a test instead of surviving in prose.
+Assumptions: Presence-of-key is disclosure: Derivation=="derived" writes NO
+  key, so ParseStageEvidence must never invent one (bug #1 of the wave did
+  exactly that and broke EvidenceDigest joins).
+Decisions: Own codeflux.* attribute constants rather than an otel dependency
+  (zero semconv reuse for a custom namespace); open-append-close per stage-log
+  record after a Windows handle leak proved long-lived handles were 23 latent
+  defects across 7 lanes' files; sibling ResourceBounds table instead of
+  widening RetryBoundKind (the closed set is pinned at six, and a kind named
+  durable-capture-bound under a retry vocabulary makes the type's name false);
+  shared units, separate kinds, one shared go/ast scanner.
+Files-or-schemas: internal/pipeline/{evidence,stage_log,retry_bounds,
+  retry_bounds_table,resource_bounds,pipe170a_failure_signature}.go, checks.go,
+  conformance + family + fuzz tests, testdata/rung6_stage_evidence.tsv,
+  testdata/fuzz regression seeds.
+Validation: full package green 1.4s; fuzz 60s x2 per target x2 targets after
+  fixes (13M+ execs round-trip, 3.5M+ stage-log joins); mutation checks on
+  vocabulary gates and registry scanning; integration lane re-verified.
+Failures-or-discarded-approaches: Parser totality was claimed and false six
+  ways (consumed-then-dropped derived; blank-key deletion; leading-space key
+  renaming destroying values; two established_by writers disagreeing
+  verbatim-vs-trimmed; near-miss vocabulary split across two disagreeing
+  gates); the scan silently skipped shift-expression constants -- both of the
+  bounds submitted for registration would have been invisible.
+Known-limitations: EvidenceDigest's "unhashable" sentinel collides all
+  unhashable envelopes (unreachable from durable rows; patch recorded in
+  test); attribute gate has no segment-length ceiling; the size-ceiling
+  exemption sweep ("it is a size limit, not a retry count" stopped being a
+  complete answer once size limits became representable) is open follow-up.
+Next-safe-step: Coordinator-side envelope migration commits next (they
+  consume this vocabulary); 171v2f for the reported redaction/breaker items.

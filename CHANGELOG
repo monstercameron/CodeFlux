@@ -50,6 +50,42 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-002
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- typed evidence envelope, stage telemetry vocabulary, and the
+  bound registries (PIPE-164a, 166a, 167a, 170a, 171, 171v1)
+Request-or-TODO: PIPE-164 ("standardize the shape of the objects passing
+  through the pipeline"), PIPE-166 (otel-style slogs per stage), PIPE-167
+  (sensible retry configs), PIPE-170a (normalized failure signature),
+  PIPE-171/171v1 (adversarial verification wave).
+Outcome: internal/pipeline gains the typed stage-evidence envelope
+  (StagePopulation/StageSkip/StageClaims/StageEvidence; ParseStageEvidence is
+  total; Flatten round-trips; closed SkipAuthority set; Derivation where
+  presence-of-key IS the disclosure), the 14-attribute codeflux.* stage-log
+  vocabulary with CheckAttributeVocabulary and the open-append-close JSONL
+  sink (SIGKILL-durable, no held handle), the 28-entry retry-bound registry
+  with both-directions go/ast conformance scanning, the sibling 9-entry
+  ResourceBounds registry (bytes unit; queue/batch/shutdown/durable-capture
+  kinds; out-of-scope ruling list), and NormalizeFailureSignature (rung 6:
+  825 narrations -> 91 signatures). The adversarial wave hardened all of it:
+  8 real bugs fixed (parser totality broken six ways incl. a fuzzer-found
+  durable-row rewrite dependent on sibling-key presence; case-sensitive
+  ARBITRARY classification; ZeroByDesign rule absent from Validate), 13M+
+  fuzz executions clean after fixes, 2 crashers committed as regression
+  seeds, and the scan gained shift-expression support after being caught
+  silently skipping N<<M bounds.
+Affected-behavior: Byte-compatible flattening proven against 71 real rung-6
+  rows (testdata corpus, secret-scanned); vocabulary collisions and
+  near-miss skip keys fail loudly; every representable bound must be
+  registered or the scan fails.
+Compatibility-or-migration: Additive package surface; checks.go gains the
+  envelope hook. No schema change.
+Verification: go test ./internal/pipeline full package; FuzzParseStage-
+  EvidenceRoundTrip 13M+ execs; 125 pinned assertions across 164a/166a/167a
+  families; V1's 20 tests green through lane B's registry extension.
+Dev-Log: DL-20260827-002
+
 Change-ID: CL-20260827-001
 Commit: pending
 Date: 2026-08-27
