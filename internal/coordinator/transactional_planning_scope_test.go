@@ -839,3 +839,39 @@ func planningScopeGraph(t *testing.T) planning.Graph {
 	}
 	return graph
 }
+
+// PIPE-174p. A pure removal must be observable. The removed artifact
+// survives byte-identical inside the retained invalidated predecessor, and
+// when its parent is envelope-excluded (a deferred semantic's parent is the
+// interface spec) nothing else changes either: taking the last retained copy
+// as "current" made rung 6 attempt 8's correct remove-artifact repair hash
+// as "no observable artifact change" three identical turns running
+// (2026-08-27). Current now comes from the live view, where absence is the
+// signal.
+func TestPIPE174p_ARemovalOfAnEnvelopeParentedChildIsObservable(t *testing.T) {
+	deferred := planning.InterfaceDeferredSemantic{
+		ID: "semantic-acceptance-vector", ScopeID: "surface-a", Statement: "duplicate of the acceptance vector"}
+	base := planningScopeGraph(t)
+	base.Nodes[0].Interface.DeferredSemantics = []planning.InterfaceDeferredSemantic{deferred}
+
+	invalidated := base.Nodes[0]
+	invalidated.State = planning.NodeInvalidated
+	repaired := base.Nodes[0]
+	copySpec := *base.Nodes[0].Interface
+	copySpec.DeferredSemantics = nil
+	repaired.ID = "node-interface-r2"
+	repaired.Interface = &copySpec
+	after := base
+	after.Nodes = []planning.Node{invalidated, repaired}
+
+	observed, err := observePlanningRepairScope(base, after, []repair.Surface{
+		{Kind: repair.SurfaceAPI, Name: "semantic-acceptance-vector"}})
+	if err != nil {
+		t.Fatalf("the removal was not admitted: %v", err)
+	}
+	if !slices.ContainsFunc(observed.ChangedIDs, func(id string) bool {
+		return strings.HasPrefix(id, "semantic-acceptance-vector")
+	}) {
+		t.Fatalf("the removed artifact must appear in the observed scope, got %v", observed.ChangedIDs)
+	}
+}

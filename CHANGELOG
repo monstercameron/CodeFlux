@@ -50,8 +50,36 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-031
+Change-ID: CL-20260827-032
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- PIPE-174p: a pure removal is an observable repair change
+Request-or-TODO: Operator ("run rung 6 again..."); live rung-6 attempt
+  8 forensics, 2026-08-27.
+Outcome: Attempt 8's interface review asked the repair to REMOVE a
+  deferred semantic that duplicated the acceptance vector. The model
+  answered with exactly one correct remove-artifact operation, three
+  turns running, and the host rejected each as "normalized to its
+  unchanged accepted base": the scope observer derived every
+  artifact's "current" definition from the LAST RETAINED copy, and a
+  removed artifact survives byte-identical inside the invalidated
+  predecessor. Because a deferred semantic's parent is the interface
+  spec -- an envelope the observer deliberately excludes -- nothing
+  else changed either, so a correct deletion was structurally
+  invisible. indexPlanningArtifacts now derives "current" from the
+  LIVE view (invalidated nodes excluded): absence is the removal
+  signal, history still feeds the distinct-definition set, and
+  reversion detection is unchanged.
+Affected-behavior: internal/coordinator/transactional_planning_scope.go
+  (indexPlanningArtifacts) + the PIPE-174p pin reproducing the live
+  removal shape (envelope-parented child, retained invalidated copy).
+Compatibility-or-migration: none.
+Verification: scope/repair/interface/execution coordinator families
+  green, including the retained-history reversion pin.
+Dev-Log: DL-20260827-032
+
+Change-ID: CL-20260827-031
+Commit: 8d2350b
 Date: 2026-08-27
 Type: FIX -- PIPE-174o: the rebase evidence guard counts hard
   dependencies only, matching the scheduler it guards

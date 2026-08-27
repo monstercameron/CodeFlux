@@ -19880,7 +19880,7 @@ Date: 2026-08-27
 Status: Complete -- guard and scheduler now speak the same dependency
   dialect
 Change-ID: CL-20260827-031
-Commit: pending
+Commit: 8d2350b
 Request-or-TODO: rung-6 attempt 7 forensics
 Goal: A repair epoch whose successors carry soft ordering edges can
   rebase and promote instead of ending the cascade.
@@ -19904,3 +19904,35 @@ Known-limitations: attempt 7 also showed negative knowledge does not
   PIPE-175g authority-lattice cost made visible.
 Next-safe-step: rebuild ladder binary; rung 6 attempt 8 for a
   review-cleared seal.
+
+Dev-Log: DL-20260827-032
+Date: 2026-08-27
+Status: Complete -- deletions now exist as far as the lease observer is
+  concerned
+Change-ID: CL-20260827-032
+Commit: pending
+Request-or-TODO: rung-6 attempt 8 forensics
+Goal: A hostile-review finding that demands a removal can be repaired
+  at all.
+Assumptions: Attempt 8's turn ledger and the staged base candidate are
+  authoritative: "semantic-acceptance-vector" exists in the base, the
+  model's single remove-artifact operation names it exactly, and all
+  three rejections carry the unchanged-base diagnostic.
+Decisions: Fix the observer, not the envelope exclusion: surface-level
+  children were already visible through their parent's membership
+  hash, and only envelope-parented children (deferred semantics,
+  spec-level collections) were blind, so the general live-view rule
+  subsumes the special case without widening any lease. The second
+  normalize pass reuses the same walker with repointed capture maps
+  rather than a parallel implementation.
+Files-or-schemas: as in CL-20260827-032.
+Validation: family runs; the live counterexample is attempt 8's triple
+  identical rejection.
+Failures-or-discarded-approaches: hashing an occurrence count (the
+  retained-copy count is unchanged by a removal, so it observes
+  nothing).
+Known-limitations: attempt 8 will have degraded to the parser fallback
+  by the time this lands; attempt 9 on the fixed binary is the live
+  validation.
+Next-safe-step: rebuild ladder binary, rung 6 attempt 9, render the
+  plan and cascade.

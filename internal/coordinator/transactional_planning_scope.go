@@ -200,6 +200,39 @@ func indexPlanningArtifacts(graph planning.Graph) (planningArtifactIndex, error)
 	if _, err := normalize(document, ""); err != nil {
 		return planningArtifactIndex{}, err
 	}
+	// PIPE-174p. "Current" comes from the LIVE view, invalidated nodes
+	// excluded. Taking the last retained copy as current made a pure
+	// REMOVAL hash as no change at all whenever the removed artifact's
+	// parent is envelope-excluded: the artifact survives byte-identical in
+	// the retained invalidated predecessor. Rung 6 attempt 8 paid three
+	// identical turns for a correct remove-artifact repair of a deferred
+	// semantic -- whose parent is the interface spec, an envelope -- and
+	// the observer reported "no observable artifact change" every time
+	// (2026-08-27). History still feeds Definitions, so reversion
+	// detection is unchanged; an id absent from the live view carries an
+	// empty current, which is exactly the removal signal.
+	liveGraph := graph
+	liveGraph.Nodes = make([]planning.Node, 0, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		if node.State != planning.NodeInvalidated {
+			liveGraph.Nodes = append(liveGraph.Nodes, node)
+		}
+	}
+	liveBody, err := json.Marshal(liveGraph)
+	if err != nil {
+		return planningArtifactIndex{}, err
+	}
+	var liveDocument any
+	if err := json.Unmarshal(liveBody, &liveDocument); err != nil {
+		return planningArtifactIndex{}, err
+	}
+	fullDefinitions, fullIntrinsicDefinitions := definitions, intrinsicDefinitions
+	definitions, intrinsicDefinitions = map[string][]string{}, map[string][]string{}
+	currentDefinitions, currentIntrinsicDefinitions = map[string]string{}, map[string]string{}
+	if _, err := normalize(liveDocument, ""); err != nil {
+		return planningArtifactIndex{}, err
+	}
+	definitions, intrinsicDefinitions = fullDefinitions, fullIntrinsicDefinitions
 	for id, hashes := range definitions {
 		slices.Sort(hashes)
 		// A repair frontier retains the accepted predecessor and appends a
