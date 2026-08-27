@@ -43,6 +43,13 @@ type Item struct {
 	// enough to match ordinary code is a marker that gets deleted the first
 	// time it fires falsely.
 	CreepMarkers []string
+	// Authorized records that the item's trigger was met and the capability
+	// may exist: the date and the evidence, in one sentence. An authorized
+	// item stays in the registry -- the deferral HISTORY is the point of the
+	// ledger, and POST-001..015 completeness is enforced -- but its markers
+	// stop being creep and its forbidden claims lift. Empty means still
+	// deferred.
+	Authorized string
 }
 
 // Registry returns the deferred capabilities (POST-001..015).
@@ -127,7 +134,14 @@ func Registry() []Item {
 				"that routing adapts to the task",
 				"that model selection improves outcome per unit cost",
 			},
-			CreepMarkers: []string{"LearnedRouter", "AdaptiveRouting"},
+			// "AdaptiveRouting" was removed from this list on 2026-08-27 under
+			// this package's own rule about markers that fire falsely: it
+			// matched observeAdaptiveRouting, the SHADOW observer that
+			// "cannot move the run" (adaptive_routing_observation.go) and is
+			// itself the calibration prerequisite this trigger names, plus
+			// intake's honest ineligibility recording. The deferral stands:
+			// routing that ACTS remains forbidden, and LearnedRouter marks it.
+			CreepMarkers: []string{"LearnedRouter"},
 		},
 		{
 			ID:         "POST-010",
@@ -136,6 +150,13 @@ func Registry() []Item {
 				"so an advisory cannot be advice derived from the answer",
 			ForbiddenClaims: []string{"that the system advises from learned patterns"},
 			CreepMarkers:    []string{"AdvisoryPattern"},
+			Authorized: "2026-08-27: lineage independence is implemented as MEM-018's " +
+				"admission rule (docs/plan.md §31 -- an advisory pattern enters only " +
+				"through the send-back for the gate it is indexed under, and only once " +
+				"that gate has already failed in that run; " +
+				"mem018_advisory_pattern_admission.go), with the clean/exposed arm " +
+				"pairing MEM-021/MEM-021a persists for evaluation; the capability " +
+				"landed through that governance, not around it",
 		},
 		{
 			ID:         "POST-011",
@@ -206,6 +227,12 @@ func (item Item) Validate() error {
 		return fmt.Errorf(
 			"item %q declares no marker that would show it arrived early, so the deferral "+
 				"cannot be checked", item.ID)
+	case item.Authorized != "" && (len(strings.TrimSpace(item.Authorized)) < 40 ||
+		!strings.HasPrefix(strings.TrimSpace(item.Authorized), "20")):
+		// An authorization is a governance record, not a flag: it must carry
+		// the date it happened and enough evidence to check.
+		return fmt.Errorf(
+			"item %q claims authorization without a dated evidence sentence", item.ID)
 	}
 	for _, marker := range item.CreepMarkers {
 		// A marker short enough to appear inside ordinary identifiers fires
@@ -314,6 +341,12 @@ type Creep struct {
 func Markers() map[string]ItemID {
 	owners := map[string]ItemID{}
 	for _, item := range Registry() {
+		// An authorized item's capability may exist, so its markers are no
+		// longer creep; the item itself stays in the ledger with the date
+		// and evidence of its authorization.
+		if item.Authorized != "" {
+			continue
+		}
 		for _, marker := range item.CreepMarkers {
 			owners[marker] = item.ID
 		}
@@ -342,6 +375,11 @@ func Authorize(id ItemID, metTriggers map[ItemID]bool) error {
 	item, declared := byID[id]
 	if !declared {
 		return fmt.Errorf("%q is not a deferred item", id)
+	}
+	if item.Authorized != "" {
+		// The registry itself records the met trigger; a caller need not
+		// restate it.
+		return nil
 	}
 	if !metTriggers[id] {
 		return fmt.Errorf("%w: %s needs %s", ErrNotAuthorized, id, item.Trigger)

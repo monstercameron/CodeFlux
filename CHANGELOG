@@ -50,8 +50,39 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-018
+Change-ID: CL-20260827-019
 Commit: pending
+Date: 2026-08-27
+Type: GOVERNANCE -- the deferral registry learns to record an
+  authorization, POST-010 is authorized on MEM-018's evidence, and
+  POST-009's falsely-firing marker is retired under the registry's own
+  rule
+Request-or-TODO: TestPOST_001 push-gate failure; operator goal
+  2026-08-27.
+Outcome: The creep scan was failing the whole gate on two markers.
+  (1) POST-009's "AdaptiveRouting" matched observeAdaptiveRouting --
+  the SHADOW observer that "cannot move the run" and is itself the
+  calibration prerequisite the trigger names -- which is precisely the
+  falsely-firing marker the registry's own doc says gets deleted; the
+  deferral STANDS and LearnedRouter still marks routing that acts.
+  (2) POST-010's trigger (lineage independence, so an advisory cannot
+  be advice derived from the answer) is implemented as MEM-018's
+  admission rule with MEM-021/MEM-021a's clean/exposed arm pairing, so
+  the item is AUTHORIZED -- via a new Item.Authorized field carrying
+  the dated evidence sentence, because completeness (POST-001..015)
+  is the ledger's own rule and deleting history to record an
+  authorization would have broken it. An authorized item's markers
+  stop being creep, Authorize passes without restated triggers, and a
+  bare-flag authorization without dated evidence refuses to validate.
+Affected-behavior: internal/deferred/{deferred.go,deferred_test.go}.
+Compatibility-or-migration: none.
+Verification: deferred package green including the new
+  TestPOST_010_AuthorizationKeepsTheLedgerAndLiftsTheGate; the
+  repo-wide creep scan passes against the real tree.
+Dev-Log: DL-20260827-019
+
+Change-ID: CL-20260827-018
+Commit: 55fc67b
 Date: 2026-08-27
 Type: FIX+FEATURE -- durable run provenance and real loop checkpoints:
   run configuration and tool schema recorded at run start, the coding

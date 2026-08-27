@@ -79,6 +79,12 @@ func TestPOST_003_AMarkerBelongsToExactlyOneItem(t *testing.T) {
 	owners := Markers()
 	total := 0
 	for _, item := range Registry() {
+		// An authorized item's markers are deliberately absent from the
+		// creep map (Markers skips them); only still-deferred markers can
+		// collide in a report.
+		if item.Authorized != "" {
+			continue
+		}
 		total += len(item.CreepMarkers)
 	}
 	if len(owners) != total {
@@ -229,4 +235,36 @@ func repositoryRootForDeferral(t *testing.T) string {
 		t.Fatalf("repository root %q has no go.mod: %v", root, err)
 	}
 	return root
+}
+
+// TestPOST_010_AuthorizationKeepsTheLedgerAndLiftsTheGate pins the authorized
+// shape: the item stays declared (completeness holds), its markers stop being
+// creep, Authorize passes without restated triggers, and a bare-flag
+// authorization without dated evidence is refused.
+func TestPOST_010_AuthorizationKeepsTheLedgerAndLiftsTheGate(t *testing.T) {
+	var authorized *Item
+	for _, item := range Registry() {
+		if item.ID == "POST-010" {
+			value := item
+			authorized = &value
+		}
+	}
+	if authorized == nil || authorized.Authorized == "" {
+		t.Fatal("POST-010 must remain declared, carrying its authorization record")
+	}
+	if !strings.HasPrefix(authorized.Authorized, "2026-08-27") ||
+		!strings.Contains(authorized.Authorized, "MEM-018") {
+		t.Fatalf("the authorization does not carry its date and evidence: %q", authorized.Authorized)
+	}
+	if _, claimed := Markers()["AdvisoryPattern"]; claimed {
+		t.Fatal("an authorized item's marker is still reported as creep")
+	}
+	if err := Authorize("POST-010", nil); err != nil {
+		t.Fatalf("an authorized item refused to start: %v", err)
+	}
+	bare := *authorized
+	bare.Authorized = "yes"
+	if err := bare.Validate(); err == nil {
+		t.Fatal("a bare-flag authorization without dated evidence validated")
+	}
 }

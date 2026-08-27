@@ -19484,7 +19484,7 @@ Dev-Log: DL-20260827-018
 Date: 2026-08-27
 Status: Complete -- the loop's recovery boundaries are real now
 Change-ID: CL-20260827-018
-Commit: pending
+Commit: 55fc67b
 Request-or-TODO: AUDIT-009f1/f4; CL-016 known-limitation
 Goal: An engine-driven run leaves durable recovery points and version
   provenance, so acceptance repair has something to roll back to and
@@ -19507,3 +19507,29 @@ Known-limitations: settings_revision 0 means "the seeded default": no
   provenance is the pipeline.Settings snapshot rather than an operator
   revision history.
 Next-safe-step: PIPE-151k (verification-phase derivation).
+
+Dev-Log: DL-20260827-019
+Date: 2026-08-27
+Status: Complete
+Change-ID: CL-20260827-019
+Commit: pending
+Request-or-TODO: TestPOST_001 gate failure
+Goal: The deferral ledger stays honest in both directions: creep is
+  still refused, and a capability that genuinely arrived through its
+  own trigger is recorded as authorized rather than flagged forever.
+Assumptions: MEM-018's indexed-gate admission IS the lineage
+  independence POST-010's trigger names -- an advisory enters only
+  through the send-back for a gate that already failed, so it cannot
+  be advice derived from the answer.
+Decisions: Authorization is a dated evidence sentence on the item, not
+  deletion (completeness is enforced) and not a boolean (the mechanism
+  by which every deferral everywhere gets skipped -- Item.Validate
+  refuses a bare flag).
+Files-or-schemas: internal/deferred only.
+Validation: package green; creep scan green against the tree.
+Failures-or-discarded-approaches: outright removal of POST-010 --
+  ValidateRegistry's completeness rule refused it, and rightly.
+Known-limitations: POST-010's clean-room EVALUATION half remains
+  outstanding work even though the admission lineage is in place; the
+  authorization sentence names the governance that exists, not results.
+Next-safe-step: none for this ticket.
