@@ -120,10 +120,19 @@ func TestCheckpointCanonicalStateNormalizesListsAndRejectsNewerSchema(
 		normalized.StateSHA256 != result.State.StateSHA256 {
 		t.Fatal("nil and empty checkpoint lists produced different identities")
 	}
+	// Settings revision 0 is storage's seeded default row (migrations/000002)
+	// and therefore a REAL binding: every task under the default settings
+	// carries it, and refusing it refused every such task's checkpoints. The
+	// run-configuration digest is what proves the binding exists.
+	defaultSettings := result.State.Snapshot
+	defaultSettings.Provider.SettingsRevision = 0
+	if _, err := Canonicalize(defaultSettings); err != nil {
+		t.Fatalf("the seeded default settings revision was refused: %v", err)
+	}
 	invalidProvider := result.State.Snapshot
-	invalidProvider.Provider.SettingsRevision = 0
+	invalidProvider.Provider.RunConfigurationSHA256 = ""
 	if _, err := Canonicalize(invalidProvider); err == nil {
-		t.Fatal("zero settings revision was accepted in provider binding")
+		t.Fatal("a missing run-configuration digest was accepted in provider binding")
 	}
 	newer := strings.Replace(
 		result.State.JSON,

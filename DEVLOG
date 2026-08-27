@@ -19459,7 +19459,7 @@ Dev-Log: DL-20260827-017
 Date: 2026-08-27
 Status: Complete
 Change-ID: CL-20260827-017
-Commit: pending
+Commit: 9ef5797
 Request-or-TODO: PIPE-151f
 Goal: The fallback plan inherits what the hostile review proved, so an
   abandoned cascade costs its machinery but not its knowledge.
@@ -19479,3 +19479,31 @@ Known-limitations: The inherited constraints inform the coding loop's
   exists.
 Next-safe-step: wire RecordRunConfiguration (see CL-016 note), then the
   verification-phase derivation (PIPE-151k).
+
+Dev-Log: DL-20260827-018
+Date: 2026-08-27
+Status: Complete -- the loop's recovery boundaries are real now
+Change-ID: CL-20260827-018
+Commit: pending
+Request-or-TODO: AUDIT-009f1/f4; CL-016 known-limitation
+Goal: An engine-driven run leaves durable recovery points and version
+  provenance, so acceptance repair has something to roll back to and
+  the sealed report can name what ran.
+Assumptions: The capture path's own validation chain (plan binding,
+  budget, policy, run configuration, tool schema) is correct and stays;
+  what was missing was the writers ahead of it.
+Decisions: Provenance failure is said-and-dropped at run start (the
+  PIPE-166 rule): every run before today ran without it, and the
+  downstream layers already state its absence honestly. The loop's
+  checkpoint ports stay declared-absent for fixtures that never wired
+  an application (the repository's own optional-port shape).
+Files-or-schemas: as in CL-20260827-018.
+Validation: refusal-chain walk on live fixture runs (provenance ->
+  capture -> schema), then AUDIT-009f1 end to end.
+Failures-or-discarded-approaches: none; each seam held on first
+  verification once its predecessor was closed.
+Known-limitations: settings_revision 0 means "the seeded default": no
+  flow yet creates real settings revisions, so effective-configuration
+  provenance is the pipeline.Settings snapshot rather than an operator
+  revision history.
+Next-safe-step: PIPE-151k (verification-phase derivation).

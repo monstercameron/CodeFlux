@@ -50,8 +50,43 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-017
+Change-ID: CL-20260827-018
 Commit: pending
+Date: 2026-08-27
+Type: FIX+FEATURE -- durable run provenance and real loop checkpoints:
+  run configuration and tool schema recorded at run start, the coding
+  loop's checkpoint boundaries wired to the real adapter, and the
+  seeded default settings revision admitted as the real binding it is
+Request-or-TODO: AUDIT-009f1/f4 push-gate failures; the CL-016
+  known-limitation; operator goal 2026-08-27.
+Outcome: Three unwired seams, closed together because each hid the
+  next. (1) recordRunProvenance (run start, say-and-drop): the
+  effective pipeline.Settings snapshot and executor.ToolSchemaVersion
+  now persist per run -- RecordRunConfiguration and RecordRunToolSchema
+  finally have production callers, so sealed reports can bind known
+  versions and checkpoint capture can read what it snapshots. (2) The
+  coding loop's Checkpoints/PlanApprovalCheckpoints ports were ALWAYS
+  the no-op journal, so no engine-driven run ever held a versioned
+  checkpoint and every acceptance-repair rollback had nothing to
+  restore to; they now carry the real LaneACheckpointAdapter whenever
+  the application wired one, keeping the declared-absent no-op for
+  bare fixtures. (3) checkpoint.Canonicalize refused
+  SettingsRevision == 0, but 0 is storage's own seeded default
+  settings row (migrations/000002) bound to every task under default
+  settings -- the digest is what proves the binding; the schema now
+  refuses a missing digest instead of the default revision.
+Affected-behavior: internal/coordinator/{agent_run_provenance.go,
+  agent_execution.go}; internal/storage/task_repository.go
+  (GetTaskSettingsRevision); internal/checkpoint/schema.go.
+Compatibility-or-migration: none; new rows only.
+Verification: AUDIT-009f1 green -- a real engine run now captures
+  plan-approved and material-edit checkpoints and LatestCheckpoint
+  finds them; checkpoint package green with the pin updated to refuse
+  a missing digest rather than the default revision.
+Dev-Log: DL-20260827-018
+
+Change-ID: CL-20260827-017
+Commit: 9ef5797
 Date: 2026-08-27
 Type: FEATURE -- confirmed hostile-review findings survive cascade
   fallback (PIPE-151f)

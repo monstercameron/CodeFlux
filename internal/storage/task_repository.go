@@ -167,6 +167,29 @@ func createTaskTransaction(
 	return task, nil
 }
 
+// GetTaskSettingsRevision reads the settings revision the task was bound to
+// at creation. Run provenance records against exactly this binding: the
+// run_configurations trigger refuses any other revision.
+func (repositories *Repositories) GetTaskSettingsRevision(
+	ctx context.Context,
+	taskID domain.TaskID,
+) (uint64, error) {
+	if taskID.IsZero() {
+		return 0, errors.New("task ID must not be empty")
+	}
+	var revision uint64
+	if err := repositories.database.sql.QueryRowContext(
+		ctx,
+		`SELECT settings_revision
+		 FROM task_settings_bindings
+		 WHERE task_id = ?`,
+		taskID,
+	).Scan(&revision); err != nil {
+		return 0, classify("read task settings binding", err)
+	}
+	return revision, nil
+}
+
 func taskSettingsRevisionTransaction(
 	ctx context.Context,
 	transaction *Transaction,

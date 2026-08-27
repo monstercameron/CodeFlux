@@ -663,6 +663,15 @@ the operator's own; tickets keep that order.
 - [ ] `PIPE-151k P1` Zero coordinator derivations engaged in R151; the
   deterministic later-phase derivations must actually run once semantics
   promote.
+  STATUS 2026-08-27: the mechanism now exists and is exercised -- the
+  in-run resume router dispatches behavior and execution to the
+  deterministic coordinator derivations once semantics promote
+  (adaptive_planning.go interface-phase router; behavior-from-
+  architecture-v1 turns asserted in adaptive_planning_test.go).
+  Verification remains a deliberate model turn: its requirement
+  assertions are model authority, merged through the deterministic
+  apply. Close after one live cascade shows the derivation turns in a
+  retained run report.
 
 ### I-3 One semantic graph for verifier and registry (operator priority 4)
 

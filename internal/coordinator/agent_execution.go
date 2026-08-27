@@ -101,6 +101,14 @@ type AgentExecution struct {
 	// nil for ordinary product runs while the durable epoch integration remains
 	// incomplete; the paid rung fixture enables the explicit bridge.
 	planningRepairManager planningRepairProjectionManager
+	// loopCheckpoints is the real durable checkpoint adapter for the coding
+	// loop's material-edit / before-risky / plan-approved boundaries. Nil in
+	// bare fixtures; the loop then keeps its declared-absent no-op, exactly
+	// like every other honestly-unwired port. Until 2026-08-27 this was
+	// ALWAYS the no-op, so no engine-driven run ever held a versioned
+	// checkpoint and every acceptance-repair rollback had nothing to restore
+	// to (AUDIT-009f1/f4).
+	loopCheckpoints *LaneACheckpointAdapter
 	// mutationResultsStore backs PIPE-107's shared mutation result: the
 	// critic's blind-spot finder and the structural gate's atom-mutation
 	// stage both ask checkMutations the same question when they land on the
@@ -252,6 +260,10 @@ func (execution *AgentExecution) Run(
 	// without recording an outcome has produced work nobody has judged, and
 	// recovery-required says that while failed does not.
 	defer execution.ensureTerminal(ctx, scope, taskID, runID)
+	// Durable run provenance before anything the run does can want it:
+	// checkpoint capture and the sealed report's version bindings both read
+	// these two rows (agent_run_provenance.go).
+	execution.recordRunProvenance(ctx, scope, runID)
 
 	execution.say(ctx, scope, events.KindMessageFinal,
 		"Starting work in an isolated worktree.")
@@ -1139,6 +1151,16 @@ func (execution *AgentExecution) Run(
 	); persistenceErr == nil {
 		planSteps = persistence
 	}
+	// The durable checkpoint boundaries, when the application wired the real
+	// adapter (buildAgentExecution). Run provenance is recorded at run start
+	// (agent_run_provenance.go) precisely so this capture path can read the
+	// run configuration it snapshots.
+	var loopCheckpointStore agentloop.CheckpointStore = agentNoDurableJournal{}
+	var loopPlanApprovedStore agentloop.PlanApprovedCheckpointStore = agentNoDurableJournal{}
+	if execution.loopCheckpoints != nil {
+		loopCheckpointStore = execution.loopCheckpoints
+		loopPlanApprovedStore = execution.loopCheckpoints
+	}
 	var journals []*agentToolJournal
 	buildLoop := func(model agentloop.FixedModel) (*agentloop.ExecutionLoop, error) {
 		// Registration and journaling belong to the selected model, not to the
@@ -1157,8 +1179,8 @@ func (execution *AgentExecution) Run(
 			Model: model, Authority: authority, Tools: narrator,
 			Journal: journal, PromptProjections: journal,
 			TurnReplies: journal, PlanSteps: planSteps,
-			Checkpoints:             agentNoDurableJournal{},
-			PlanApprovalCheckpoints: agentNoDurableJournal{},
+			Checkpoints:             loopCheckpointStore,
+			PlanApprovalCheckpoints: loopPlanApprovedStore,
 			Control:                 agentActiveControl{},
 			Interrupts:              agentActiveControl{},
 			// Re-read the files the run may change, for the rounds after one
@@ -3502,6 +3524,7 @@ func buildAgentExecution(
 	// of the other direction is somebody's repository handed over without them.
 	execution.managedWorkspaceRoot = options.WorktreeRoot
 	execution.pipelineTuningAutoApprove = options.PipelineTuningAutoApprove
+	execution.loopCheckpoints = checkpointing.checkpoints
 	if options.PipelineTuningTransactionalRepair {
 		execution.planningRepairManager = newTransactionalPlanningRepairManager(repositories)
 	}

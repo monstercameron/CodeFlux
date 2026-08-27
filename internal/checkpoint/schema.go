@@ -270,8 +270,13 @@ func validateSnapshot(value Snapshot) error {
 		!validSHA256(value.Tools.CatalogSHA256) {
 		return errors.New("checkpoint tool binding is invalid")
 	}
-	if value.Provider.SettingsRevision == 0 ||
-		!validSHA256(value.Provider.RunConfigurationSHA256) {
+	// Settings revision 0 is storage's own seeded default row
+	// (migrations/000002: CHECK (revision >= 0), with revision 0 inserted and
+	// every pre-existing task bound to it), so 0 is a real binding, not an
+	// absent one. What proves the run configuration exists is the recorded
+	// content digest; refusing revision 0 refused every task running under
+	// the default settings, which is every task.
+	if !validSHA256(value.Provider.RunConfigurationSHA256) {
 		return errors.New("checkpoint run-configuration binding is invalid")
 	}
 	providerFields := []string{
