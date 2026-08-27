@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-011
+Commit: pending
+Date: 2026-08-27
+Type: FIX -- the timeline retains attempt deaths instead of calling them
+  unsupported (pre-existing registry gap; unblocks the push gate)
+Request-or-TODO: Push-gate refusal 2026-08-27; the gap dates to the
+  2026-08-21/22 checkpoint that added session.attempt.death without a
+  timeline presentation, hidden since by a bypassed push.
+Outcome: web/frontend/timelinecard registers session.attempt.death (one
+  item per durable death, correctness-bearing, polite), projects it as a
+  summary line naming attempt, phase, cause, and recovered-vs-terminal,
+  and covers it in the fixed fixture. A dedicated card shape is
+  deliberately deferred to PIPE-160b, which puts attempt-death on the
+  session wire; until then the timeline retains the fact rather than
+  rendering "unsupported durable event".
+Affected-behavior: web/frontend/timelinecard only.
+Compatibility-or-migration: None.
+Verification: full timelinecard package green; failure verified
+  PRE-EXISTING by running the suite at Monday's HEAD from a git-archive
+  copy (identical failure).
+Dev-Log: DL-20260827-011
+
 Change-ID: CL-20260827-010
 Commit: pending
 Date: 2026-08-27

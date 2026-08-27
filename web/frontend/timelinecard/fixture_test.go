@@ -68,6 +68,10 @@ func fixedEventFixture(t *testing.T) []events.SessionEvent {
 		{events.KindTaskProjectionInvalidated, events.Payload{TaskProjectionInvalidated: &events.TaskProjectionInvalidated{
 			Entity: "budget", Revision: 2,
 		}}},
+		{events.KindAttemptDeath, events.Payload{AttemptDeath: &events.AttemptDeath{
+			Attempt: 3, Phase: "planning-interface", Gate: "stage-40-gate",
+			Cause: "interface response rejected", Terminal: false,
+		}}},
 		{events.KindError, events.Payload{Error: &events.UserError{Code: events.ErrorCodeConflict, RedactedMessage: "state changed", Retryable: true}}},
 	}
 	result := make([]events.SessionEvent, len(payloads))

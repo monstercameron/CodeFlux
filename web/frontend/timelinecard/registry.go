@@ -95,6 +95,7 @@ var descriptors = []Descriptor{
 	{events.KindChangeAcceptanceUpdated, "session.change.acceptance.updated", KindUnknown, "retain the durable acceptance revision while task projection owns its bound decision state", true, false, AnnouncementPolite},
 	{events.KindTaskProjectionInvalidated, "session.task.projection.invalidated", KindUnknown, "one content-free refresh notice per invalidated authoritative entity revision", true, false, AnnouncementPolite},
 	{events.KindError, "session.error", KindError, "one safe error item per durable sequence", true, false, AnnouncementPolite},
+	{events.KindAttemptDeath, "session.attempt.death", KindUnknown, "one item per durable death; a recovered death and a terminal one are different facts and both are retained", true, false, AnnouncementPolite},
 }
 
 func Registry() []Descriptor { return slices.Clone(descriptors) }

@@ -108,6 +108,19 @@ func Project(event events.SessionEvent) (Card, error) {
 		}
 		card.Kind = KindRecovery
 		card.Recovery = &Recovery{CheckpointID: checkpointID, Reason: value.RedactedReason}
+	case events.KindAttemptDeath:
+		// A summary presentation, not a dedicated card yet: the death's three
+		// dimensions (phase, gate, correction) get their own card shape when
+		// PIPE-160b puts attempt-death on the session wire; until then the
+		// timeline retains the fact instead of calling it unsupported.
+		value := event.Payload.AttemptDeath
+		outcome := "recovered by retry"
+		if value.Terminal {
+			outcome = "terminal"
+		}
+		summary := fmt.Sprintf("Attempt %d died in %s (%s), %s.",
+			value.Attempt, value.Phase, value.Cause, outcome)
+		return UnknownFallback(string(event.Kind), event.Sequence, event.Timestamp, summary), nil
 	case events.KindTaskProjectionInvalidated:
 		return UnknownFallback(
 			string(event.Kind), event.Sequence, event.Timestamp,

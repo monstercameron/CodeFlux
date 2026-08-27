@@ -19269,3 +19269,29 @@ Known-limitations: docs/index.html + docs/assets/ sit UNTRACKED with
   session.
 Next-safe-step: Push; then the operator decision queue (165f, SchemaFlux
   release cut, 172c rates, 173a lane assignment).
+
+Dev-Log: DL-20260827-011
+Date: 2026-08-27
+Status: Complete -- the push gate found real debt and it is paid, not
+  bypassed
+Change-ID: CL-20260827-011
+Commit: pending
+Request-or-TODO: pre-push full-suite gate refusal
+Goal: An unbypassed push. The gate refused on one package; the fix is the
+  debt itself, not the gate.
+Assumptions: The registry exhaustiveness test is the product working as
+  designed -- a durable event without a presentation is invisible
+  operator-facing state.
+Decisions: KindUnknown summary presentation with a real message, the
+  ChangeAcceptance/TaskProjectionInvalidated precedent, rather than a new
+  card shape ahead of PIPE-160b's wire work.
+Files-or-schemas: web/frontend/timelinecard/{registry,project}.go,
+  fixture_test.go.
+Validation: package green; attempt-death summary asserts the recovered-
+  vs-terminal distinction the payload's own doc calls the load-bearing
+  one.
+Failures-or-discarded-approaches: A full AttemptDeath card struct --
+  rejected as design-ahead-of-need while the wire kind (160b) is still
+  blocked.
+Known-limitations: Summary-only until 160b lands the wire and the card.
+Next-safe-step: Re-push; pause per operator instruction.
