@@ -74,10 +74,14 @@ func TestLaneACheckpointAdapterMapsControlAndAgentTriggers(t *testing.T) {
 			)
 		}
 	}
+	// The checkpoint schema is trigger-shaped: before-risky attribution
+	// carries the permission decision and action digest ONLY, and refuses a
+	// ToolRequestID outright (checkpoint/capture.go). The adapter forwarding
+	// the loop's full attribution was rejected live on rung 6 (2026-08-27).
 	risky := capture.commands[2].Attribution
 	if risky.PermissionDecisionID != "grant-17" ||
 		risky.ActionSHA256 != strings.Repeat("a", 64) ||
-		risky.ToolRequestID != "tool-risky" {
+		risky.ToolRequestID != "" {
 		t.Fatalf("risky attribution = %#v", risky)
 	}
 }

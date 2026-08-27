@@ -19795,7 +19795,7 @@ Dev-Log: DL-20260827-028
 Date: 2026-08-27
 Status: Complete -- the demotion holds at both authorship sites
 Change-ID: CL-20260827-028
-Commit: pending
+Commit: 1fcf734
 Request-or-TODO: rung-6 live cascade forensics, attempt 5
 Goal: One classification rule, enforced wherever an unresolved entry
   can be authored, so no path reintroduces a compile-blocking class the
@@ -19817,3 +19817,22 @@ Failures-or-discarded-approaches: none.
 Known-limitations: as DL-027 (prompt-side rule still a candidate).
 Next-safe-step: attempt 6 on the fixed binary; render the sealed plan
   with costs.
+
+Dev-Log: DL-20260827-029
+Date: 2026-08-27
+Status: Complete -- pin realigned to the schema the adapter enforces
+Change-ID: CL-20260827-029
+Commit: pending
+Request-or-TODO: gate-full5 failure triage
+Goal: The full gate is green at HEAD so the 30-commit stack can push.
+Assumptions: The schema is the authority: capture.go refuses a
+  before-risky attribution that carries a ToolRequestID, so the old
+  expectation was pinning a rejected shape.
+Decisions: Pin-only change; no product code moved.
+Files-or-schemas: as in CL-20260827-029.
+Validation: family run green. gate-full5 also logged one transient
+  "stage log dropped a record: no space left on device" warning; C: has
+  228GB free now, so it is noted as unexplained rather than acted on.
+Failures-or-discarded-approaches: none.
+Known-limitations: none.
+Next-safe-step: push; the pre-push hook reruns the full suite at HEAD.

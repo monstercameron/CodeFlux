@@ -50,8 +50,28 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-028
+Change-ID: CL-20260827-029
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- the lane-A checkpoint adapter pin catches up with the
+  trigger-shaped attribution schema
+Request-or-TODO: gate-full5 (the first full gate to reach the
+  coordinator package since the attribution fix landed).
+Outcome: TestLaneACheckpointAdapterMapsControlAndAgentTriggers still
+  expected before-risky attribution to carry the loop's ToolRequestID;
+  the checkpoint schema refuses exactly that (before-risky = permission
+  decision + action digest ONLY, checkpoint/capture.go), which is the
+  rule the adapter was fixed to on live rung-6 evidence. The pin now
+  asserts an empty ToolRequestID alongside the permission fields.
+Affected-behavior: internal/coordinator/
+  task_control_checkpoint_adapter_test.go (pin only).
+Compatibility-or-migration: none.
+Verification: the adapter and repair-completion checkpoint families
+  green; gate rerun at push time.
+Dev-Log: DL-20260827-029
+
+Change-ID: CL-20260827-028
+Commit: 1fcf734
 Date: 2026-08-27
 Type: FIX -- a repair cannot smuggle the blocking class back past the
   initial demotion
