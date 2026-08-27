@@ -48,6 +48,17 @@ type Options struct {
 	StyleDirective string
 	Timeout        time.Duration
 	PromptAudit    *PromptAudit
+	// Price is the rate table this model's turns are accounted at. The codex
+	// subscription itself is unmetered, but the operator ruled (2026-08-27)
+	// that subscription turns are tracked at the model's market/API rates so
+	// a run's spend is comparable across transports -- an invisible cost
+	// layer is still a cost. The caller states the rates because this
+	// package must not hold a second copy of the tier table. Left zero, the
+	// price stays UnknownAmount: a bare model nobody priced reports unknown,
+	// never a confident zero and never invented rates (tier-pricing audit
+	// F2: 309 rung-6 rows carried cost_known=1 at $0.00 beside 221k output
+	// tokens).
+	Price providers.TokenPrice
 }
 
 // Model invokes an isolated, read-only Codex process for each model turn.
@@ -57,7 +68,34 @@ type Model struct {
 	identity providers.ModelIdentity
 	price    providers.TokenPrice
 	audit    *PromptAudit
+	// dispatch is the transport one turn rides. Nil means the direct
+	// codex-exec shell-out, which is every existing caller. The SchemaFlux
+	// layer (PIPE-165b) sets it, and setting it is the ONLY thing that layer
+	// changes -- rendering, the prompt audit, the lifecycle accounting and
+	// the provenance attestation above and below the dispatch stay exactly
+	// where they are, so a flagged turn and a direct turn cannot diverge in
+	// evidence or produce different numbers of accounting rows.
+	dispatch turnDispatch
+	// engine is the BOTTOM of the chain: the codex-exec shell-out that
+	// CodexExecProvider.Complete drives. It is a separate field from
+	// dispatch on purpose (PIPE-165e).
+	//
+	// dispatch is the SchemaFlux chain a turn rides; engine is what sits
+	// underneath that chain. Collapsing them into one resolved transport is
+	// what made the provider able to call itself: Complete would resolve the
+	// dispatch, get the SchemaFlux chain, and re-enter its own bottom. Two
+	// fields with two names cannot make that mistake.
+	//
+	// Nil means dispatchCodexTurn, which is what production always uses --
+	// New never sets it. It exists so an in-package test can script the
+	// shell-out and drive the whole real chain above it hermetically.
+	engine turnDispatch
 }
+
+// turnDispatch delivers already-rendered bytes and returns what the turn was.
+type turnDispatch func(
+	ctx context.Context, prompt, schema []byte, structured bool,
+) (reply []byte, events []byte, usage providers.Usage, err error)
 
 // New constructs a model that uses the current user's Codex login.
 func New(options Options) (*Model, error) {
@@ -73,15 +111,23 @@ func New(options Options) (*Model, error) {
 	if _, err := exec.LookPath(options.Executable); err != nil {
 		return nil, fmt.Errorf("find the Codex CLI: %w", err)
 	}
-	zero, err := providers.NewExactAmount("USD", 0, 1)
-	if err != nil {
-		return nil, err
+	// The caller's rate table, or unknown -- never a confident zero. The
+	// subscription is unmetered, so any price here is the operator's ruled
+	// shadow price (market/API rates, stated by the caller); a bare model
+	// nobody priced reports UnknownAmount, which a report cannot render as
+	// $0.00 beside real token counts. (Tier-pricing audit F2, 2026-08-27:
+	// 309 rung-6 rows carried cost_known=1 at $0 beside 221k output tokens.)
+	price := options.Price
+	statedByCaller := price.Input.Known || price.CachedInput.Known ||
+		price.CacheWrite.Known || price.Output.Known || price.Reasoning.Known
+	if !statedByCaller {
+		unknown := providers.UnknownAmount("USD")
+		price = providers.TokenPrice{
+			Input: unknown, CachedInput: unknown, CacheWrite: unknown,
+			Output: unknown, Reasoning: unknown,
+		}
 	}
-	price := providers.TokenPrice{
-		Input: zero, CachedInput: zero, CacheWrite: zero,
-		Output: zero, Reasoning: zero,
-	}
-	return &Model{
+	model := &Model{
 		options: options,
 		identity: providers.ModelIdentity{
 			Provider: providers.ProviderIdentity{
@@ -92,7 +138,13 @@ func New(options Options) (*Model, error) {
 		},
 		price: price,
 		audit: options.PromptAudit,
-	}, nil
+	}
+	noteRetiredModelLayerIfSet()
+	// PIPE-165e: the SchemaFlux dispatch is installed HERE, by the only
+	// constructor, so no caller can build a model that bypasses it. The
+	// layer used to be a second construction step a call site had to
+	// remember, guarded by an environment variable; both are gone.
+	return withSchemaFluxDispatch(model)
 }
 
 func (model *Model) Identity() providers.ModelIdentity { return model.identity }
@@ -191,15 +243,78 @@ func (model *Model) ObserveThink(
 		}()
 	}
 
+	turnStarted := time.Now()
+	traceCodexTurnBegin(model.options.Model, model.options.Effort,
+		structured, len(prompt))
+	defer func() {
+		traceCodexTurnEnd(model.options.Model, time.Since(turnStarted), turn, err)
+	}()
+	if model.dispatch == nil {
+		err = ErrNoTransportInstalled
+		return agent.ModelTurn{}, err
+	}
+	reply, events, usage, dispatchErr := model.dispatch(
+		ctx, prompt, schema, structured)
+	if dispatchErr != nil {
+		err = dispatchErr
+		return agent.ModelTurn{}, err
+	}
+	turn, turnErr := model.turnFromReply(requestID, input, reply, usage, structured)
+	return model.withPromptProvenance(turn, prompt, schema, reply, events, "", "provider"), turnErr
+}
+
+// codexEngine resolves the bottom of the chain. Production is always
+// dispatchCodexTurn; an in-package test may script it.
+func (model *Model) codexEngine() turnDispatch {
+	if model.engine != nil {
+		return model.engine
+	}
+	return model.dispatchCodexTurn
+}
+
+// ErrNoTransportInstalled reports a Model that reached dispatch without one.
+//
+// It replaces the nil-means-direct fallback PIPE-165e retired. That fallback
+// was a second production path wearing a zero value: a model built any way
+// other than through New silently shelled out to codex-exec while every doc
+// comment in the package said turns ride SchemaFlux. New always installs the
+// dispatch, so nil here means a Model literal built inside this package, and
+// saying so loudly beats dispatching a turn nobody meant to dispatch.
+var ErrNoTransportInstalled = errors.New(
+	"codex model has no transport installed; build it with New")
+
+// dispatchCodexTurn is the transport: one isolated codex-exec invocation that
+// turns already-rendered prompt and schema bytes into a reply, the raw JSONL
+// event stream, and the usage the CLI reported.
+//
+// PIPE-165e: THIS IS NOW CodexExecProvider'S PRIVATE ENGINE AND NOTHING
+// ELSE'S. It is called from exactly one place, CodexExecProvider.Complete,
+// which is the bottom of the SchemaFlux chain -- so a turn goes ObserveThink
+// -> model.dispatch -> SchemaFlux -> the provider -> here, and there is no
+// longer any route that reaches it without passing through SchemaFlux.
+//
+// It must NOT be reached through model.dispatch. That would be a cycle: the
+// dispatch IS the SchemaFlux chain whose bottom is the provider that calls
+// this. Complete therefore names this method directly rather than resolving
+// a transport, which is what keeps the recursion structurally impossible
+// rather than merely untested.
+//
+// Everything above this function stays where it was. The lifecycle accounting,
+// the prompt audit, the request identity and the settle defer are ObserveThink's
+// and remain ObserveThink's -- the transport is the only part that varies, and
+// the one accountant is the part that does not.
+func (model *Model) dispatchCodexTurn(
+	ctx context.Context, prompt, schema []byte, structured bool,
+) (reply []byte, events []byte, usage providers.Usage, err error) {
 	temporary, err := os.MkdirTemp("", "codeflux-codex-model-")
 	if err != nil {
-		return agent.ModelTurn{}, fmt.Errorf("create isolated Codex directory: %w", err)
+		return nil, nil, usage, fmt.Errorf("create isolated Codex directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(temporary) }()
 	schemaPath := filepath.Join(temporary, "output.schema.json")
 	replyPath := filepath.Join(temporary, "reply.json")
 	if err := os.WriteFile(schemaPath, schema, 0o600); err != nil {
-		return agent.ModelTurn{}, fmt.Errorf("write Codex output schema: %w", err)
+		return nil, nil, usage, fmt.Errorf("write Codex output schema: %w", err)
 	}
 
 	// PIPE-150k: the turn bound splits by turn kind. The tension PIPE-149u
@@ -245,16 +360,12 @@ func (model *Model) ObserveThink(
 	// the run database. One line out, one line back, same categories as the
 	// API adapter, so a watcher can see a turn begin, see it end, and read
 	// the gap between the two as the turn's real cost.
-	turnStarted := time.Now()
-	traceCodexTurnBegin(model.options.Model, model.options.Effort,
-		structured, len(prompt))
-	defer func() {
-		traceCodexTurnEnd(model.options.Model, time.Since(turnStarted), turn, err)
-	}()
 	runErr := command.Run()
-	usage, completed := usageFromJSONL(stdout.Bytes())
+	var completed bool
+	usage, completed = usageFromJSONL(stdout.Bytes())
 	failure := failureFromJSONL(stdout.Bytes())
-	reply, readErr := readBounded(replyPath, maximumReplyBytes)
+	var readErr error
+	reply, readErr = readBounded(replyPath, maximumReplyBytes)
 	_ = model.audit.store(context.WithoutCancel(ctx), prompt, schema, reply,
 		stdout.Bytes(), model.options.Model, model.options.Effort, usage,
 		readErr == nil && completed && runErr == nil)
@@ -265,7 +376,7 @@ func (model *Model) ObserveThink(
 		// rung 151 pass 32's diagnosis to the wrong limit entirely
 		// (PIPE-150n: reports must not misattribute).
 		if ctx.Err() != nil {
-			return agent.ModelTurn{}, fmt.Errorf(
+			return nil, nil, usage, fmt.Errorf(
 				"codex model turn ended by the caller's deadline, not the "+
 					"%s turn bound: %w", bound, ctx.Err())
 		}
@@ -277,7 +388,7 @@ func (model *Model) ObserveThink(
 		// full work attempt and fed the stall counter, which is how rung 151
 		// pass 34 escalated to a rung that then hung three straight times
 		// for fifteen of its twenty-five coding minutes.
-		return agent.ModelTurn{}, fmt.Errorf(
+		return nil, nil, usage, fmt.Errorf(
 			"%w: codex model turn exceeded %s: %v",
 			providers.ErrTransport, bound, turnCtx.Err())
 	}
@@ -296,22 +407,21 @@ func (model *Model) ObserveThink(
 			// requests are non-retryable: resending an identical rejected schema
 			// cannot succeed and must not create an attempt loop.
 			if failure != "" {
-				return agent.ModelTurn{}, fmt.Errorf(
+				return nil, nil, usage, fmt.Errorf(
 					"%w: Codex CLI ended before a completed structured turn: %v: %s",
 					codexFailureCause(failure), runErr, failure)
 			}
-			return agent.ModelTurn{}, fmt.Errorf(
+			return nil, nil, usage, fmt.Errorf(
 				"%w: Codex CLI ended before a completed structured turn: %v",
 				providers.ErrTransport, runErr)
 		}
 		if readErr != nil {
-			return agent.ModelTurn{}, fmt.Errorf("read Codex structured reply: %w", readErr)
+			return nil, nil, usage, fmt.Errorf("read Codex structured reply: %w", readErr)
 		}
-		return agent.ModelTurn{}, fmt.Errorf(
+		return nil, nil, usage, fmt.Errorf(
 			"%w: Codex CLI returned no completed turn event", providers.ErrTransport)
 	}
-	turn, turnErr := model.turnFromReply(requestID, input, reply, usage, structured)
-	return model.withPromptProvenance(turn, prompt, schema, reply, stdout.Bytes(), "", "provider"), turnErr
+	return reply, stdout.Bytes(), usage, nil
 }
 
 // PreparePrompt returns the exact redacted request boundary ObserveThink will

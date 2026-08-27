@@ -18832,7 +18832,7 @@ Dev-Log: DL-20260825-006
 Date: 2026-08-25
 Status: Complete -- redesigned once mid-session; see failures below
 Change-ID: CL-20260825-006
-Commit: pending
+Commit: 77b9fc0
 Request-or-TODO: PIPE-151bo (run-global half; rung-6 audit evidence)
 Goal: A cascade re-entry stops repaying rejections the run already recorded -- rung 6
   entered its interface cascade three times (15:53, 16:05, 16:45), the in-memory
@@ -18877,3 +18877,48 @@ Known-limitations: The bound is per-graph; imported frontier turns (151ca) carry
   whether it is pre-existing or a regression is not yet established.
 Next-safe-step: Rung 7 pass p2 on the staged binary; watch whether a planner
   re-entry now abandons after one paid turn.
+
+Dev-Log: DL-20260827-001
+Date: 2026-08-27
+Status: Complete -- three tickets and one operator ruling landed as one layer
+Change-ID: CL-20260827-001
+Commit: pending
+Request-or-TODO: PIPE-165b (adapter), PIPE-165d (default flip), PIPE-165e
+  (retirement), PIPE-172a (shadow pricing ruling)
+Goal: One transport. The direct codex-exec dispatch and the SchemaFlux layer
+  were two production paths distinguished by an environment variable; the
+  operator ruled no non-SchemaFlux LLM handling survives.
+Assumptions: SchemaFlux is transport-and-decode ONLY (PIPE-165a ruling):
+  CodeFlux renders prompt bytes, or every durable ProviderPromptSHA256 would
+  stop matching -- rung 6's eight planning turns all carry DIFFERENT prompt
+  hashes, so evidence continuity is per-render, not per-cache.
+Decisions: Deletion over deprecation (a deprecated selector is still a
+  selector); engine/dispatch as two named fields so the provider cannot
+  re-enter the chain (a copy would hide the cycle, not remove it); per-call
+  schemaflux.NewClient("").WithProviderInstance -- ops package globals exist
+  at v1.2.0 and two runs in one process configuring each other through them
+  is the invisible failure; usage mapping keeps Known:false for a transport
+  that reported nothing; shadow price stated by the CALLER because this
+  package must not hold a second copy of the tier table.
+Files-or-schemas: internal/codexmodel/{model,schemaflux_model,
+  schemaflux_provider}.go, pipe165b_schemaflux_layer_test.go,
+  pipe165b_source_scan_test.go, tier_pricing_f2_test.go; go.mod, go.sum.
+Validation: full codexmodel suite green; the 165b comparative proofs were
+  converted to single-path form with the transport-received-vs-attested
+  keeper intact and a recursion counter guard (a recursion would hang, not
+  assert); mutation checks: first adapter draft REJECTED for silently having
+  zero accounting; byte-identity half rewritten to assert what the transport
+  was HANDED after it failed to detect divergence.
+Failures-or-discarded-approaches: A distinct layered type with its own
+  ObserveThink (no BeginLogicalRequest/CompleteLogicalRequest -- zero
+  accounting rows while claiming reuse); the 165d opt-out itself, superseded
+  same-day by the operator's no-legacy ruling; UnknownAmount-only pricing,
+  superseded same-day by the market-rates ruling (the default-unknown half
+  survives for unpriced models).
+Known-limitations: PIPE-165f (openaimodel onto NewOpenAIProvider) is BLOCKED
+  on an operator evidence-hash ruling; TRANSPORT=api still rides the
+  hand-rolled vendor client until then. The schemaflux dependency is the
+  proxy v1.2.0 -- lane E's codex/ package and observer wiring in the local
+  SchemaFlux tree are unreachable until a release cut bumps go.mod.
+Next-safe-step: 165f ruling, then the vendor-client deletion; SchemaFlux
+  release cut to pick up the native codex provider.

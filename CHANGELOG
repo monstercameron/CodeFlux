@@ -50,8 +50,48 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260825-006
+Change-ID: CL-20260827-001
 Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- SchemaFlux becomes the codex transport (PIPE-165b/d/e), with
+  operator-ruled shadow pricing (PIPE-172a)
+Request-or-TODO: PIPE-165a..e; operator: "schemaflow to handle all llm related
+  code", "schemaflux is the new default, but make sure schemaflux can use codex
+  auth", "make sure none of the non schemaflux llm handling code sticks
+  around"; tier-pricing audit F2 + operator ruling "use market rates/api
+  pricing for the models".
+Outcome: Every codex turn now rides SchemaFlux. The adapter
+  (schemaflux_provider.go) wraps the same codex-exec shell-out as a SchemaFlux
+  Provider behind a per-call client (never package globals); PIPE-165e then
+  retired selection entirely -- the CODEFLUX_MODEL_LAYER constants and
+  predicate are DELETED, withSchemaFluxDispatch is folded into New and
+  unexported, and a stale env var earns one trace notice instead of silent
+  disobedience. A latent recursion (provider resolving its own dispatch from
+  inside Complete) is impossible by construction: Model.dispatch is the chain,
+  Model.engine is the shell-out bottom, and Complete names only the engine.
+  The nil-transport fallback is ErrNoTransportInstalled, not a quiet second
+  path. Pricing: Options.Price carries the operator's shadow rate table
+  verbatim (market/API rates for subscription turns, cross-transport
+  comparability); a model nobody priced defaults to UnknownAmount -- never
+  the confident $0.00 that put cost_known=1 on 309 rung-6 rows beside 221,056
+  output tokens.
+Affected-behavior: internal/codexmodel only. Rendering, prompt audit, request
+  identity, lifecycle accounting, and the four provenance SHAs are untouched
+  and unduplicated -- byte-identity and sent-vs-attested proofs pin this
+  (11-test single-path suite; the direct shape survives as a test oracle, not
+  production code). No API key is ever supplied: the client's only provider is
+  the codex-exec adapter. SchemaFlux RetryPolicy returns (0,0) -- CodeFlux is
+  the one accountant.
+Compatibility-or-migration: go.mod adds github.com/monstercameron/schemaflux
+  v1.2.0. Callers of codexmodel.New are unchanged in signature; the deleted
+  layer symbols were never committed, so no released surface is removed.
+Verification: go test ./internal/codexmodel (full suite incl. TestPIPE165e_*,
+  both tier_pricing_f2 pins); go build ./...; dispatchCodexTurn verified to
+  have exactly one caller; integration lane re-verified independently.
+Dev-Log: DL-20260827-001
+
+Change-ID: CL-20260825-006
+Commit: 77b9fc0
 Date: 2026-08-25
 Type: FIX -- run-global planning rejection bound (PIPE-151bo)
 Request-or-TODO: PIPE-151bo; operator's rung-6 audit ("fix all this shit").
