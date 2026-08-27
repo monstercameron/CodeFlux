@@ -50,8 +50,37 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-026
+Change-ID: CL-20260827-027
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- a blocking-ambiguity claim carries a burden of proof:
+  uncited kind-"other" blockers demote instead of token-matching the
+  model's concession phrasing
+Request-or-TODO: Operator ("run rung 6 through planning and show me the
+  plan"); live rung-6 attempt 4 forensics, 2026-08-27.
+Outcome: CL-026's demotion keyed on the conceding tokens ("acceptance",
+  "contradict"); attempt 4's model reworded the same concession as
+  "consistent with an expression over integers" and sailed past it,
+  leaving the same compile-blocking entry. Inverted: the class is
+  DEFINED by whether alternatives change acceptance, so a kind-"other"
+  blocking-ambiguity keeps its class only when its constraint CITES
+  distinguishing evidence (differ/conflict/distinguish); an uncited
+  claim demotes to implementation-choice with a durable recorded
+  decision. Retained acceptance vectors still arbitrate a wrong
+  assumption downstream at execution; a retained fake blocker kills
+  planning with certainty. Non-"other" kinds and requires-user are
+  untouched, and the CL-026 pre-dispatch guard still ends a genuine
+  blocker's cascade at zero execution cost.
+Affected-behavior: internal/coordinator/adaptive_planning.go
+  (normalizeInterfaceUncertainty demotion) + pipe174m pins repinned on
+  both live wordings verbatim.
+Compatibility-or-migration: none.
+Verification: PIPE174/149/151, interface-normalization, and execution
+  families green at this tree.
+Dev-Log: DL-20260827-027
+
+Change-ID: CL-20260827-026
+Commit: bbc4edd
 Date: 2026-08-27
 Type: FIX -- the cascade's last three blockers, measured live: the
   fresh-identity mint collision, the non-contradiction "blocking"

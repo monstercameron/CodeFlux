@@ -2476,17 +2476,26 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		for unresolvedIndex := range answer.Interfaces[index].Unresolved {
 			unresolved := &answer.Interfaces[index].Unresolved[unresolvedIndex]
 			constraint := strings.ToLower(unresolved.Constraint)
-			// The class is DEFINED by whether alternatives change acceptance.
-			// A "blocking" entry whose own constraint bounds the choice by
-			// non-contradiction ("must not contradict", "without
-			// contradicting") concedes in its own words that every
-			// non-contradicting alternative is acceptable -- the
-			// implementation-choice contract verbatim. Rung 6 classified
-			// integer-division rounding this way and the entry survived to
-			// execution compile, where no execution answer can lawfully
-			// resolve it: three identical rejections and a one-step-from-seal
-			// cascade abandonment (2026-08-27).
-			if unresolved.Class == "blocking-ambiguity" && ((unresolved.PolicyKind == "other" && (strings.Contains(constraint, "acceptance") || strings.Contains(constraint, "contradict"))) || unresolved.PolicyKind == "occurrence") {
+			// The class is DEFINED by whether alternatives change acceptance,
+			// so a blocking claim carries a burden of proof: its constraint
+			// must CITE the distinguishing evidence (readings that differ,
+			// conflict, or otherwise distinguish accepted outcomes). A
+			// kind-"other" entry whose constraint only demands consistency
+			// concedes in its own words that every consistent alternative is
+			// acceptable -- the implementation-choice contract verbatim.
+			// Rung 6 classified integer-division rounding as blocking twice,
+			// in different wordings ("without contradicting the required RPN
+			// evaluation", then "consistent with an expression over
+			// integers"): token-matching the conceding phrases loses to the
+			// next rewording, while the compiler refuses the class outright
+			// and no execution answer can lawfully resolve it (three
+			// identical rejections, one step from the seal, 2026-08-27). A
+			// demoted entry still gets a durable recorded decision, and the
+			// retained acceptance vectors still arbitrate it downstream; a
+			// retained fake blocker kills planning with certainty.
+			if unresolved.Class == "blocking-ambiguity" && (unresolved.PolicyKind == "occurrence" ||
+				(unresolved.PolicyKind == "other" && !strings.Contains(constraint, "differ") &&
+					!strings.Contains(constraint, "conflict") && !strings.Contains(constraint, "distinguish"))) {
 				unresolved.Class = "implementation-choice"
 			}
 		}

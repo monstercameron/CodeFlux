@@ -42,20 +42,26 @@ func pipe174mClassOf(t *testing.T, answer interfacePhaseAnswer, id string) strin
 	return ""
 }
 
-// The exact rung-6 entry: kind "other", class blocking-ambiguity, constraint
-// "Division must operate over integers without contradicting the required RPN
-// evaluation semantics". A constraint that bounds the choice by
-// non-contradiction concedes every non-contradicting alternative is
-// acceptable, which is the definition of implementation-choice.
-func TestPIPE174m_NonContradictionBoundedBlockingAmbiguityIsAnImplementationChoice(t *testing.T) {
-	answer := normalizeInterfaceUncertainty("evaluates an RPN expression", pipe174mAnswer(
-		interfaceUnresolvedAnswer{
-			ID: "unresolved-division-semantics", ScopeID: "if-rpn-cli", PolicyKind: "other",
-			Field: "integer division rounding behavior", Class: "blocking-ambiguity",
-			Constraint: "Division must operate over integers without contradicting the required RPN evaluation semantics.",
-		}))
-	if got := pipe174mClassOf(t, answer, "unresolved-division-semantics"); got != "implementation-choice" {
-		t.Fatalf("a non-contradiction-bounded ambiguity must demote to implementation-choice, got %q", got)
+// Both live rung-6 wordings, verbatim: attempt 3 bounded the choice by
+// non-contradiction, attempt 4 reworded the same concession as consistency.
+// A blocking claim must cite the evidence that distinguishes its
+// alternatives; a constraint that only demands consistency concedes every
+// consistent alternative is acceptable, which is the definition of
+// implementation-choice.
+func TestPIPE174m_AConsistencyBoundedBlockingAmbiguityIsAnImplementationChoice(t *testing.T) {
+	for id, constraint := range map[string]string{
+		"unresolved-division-semantics": "Division must operate over integers without contradicting the required RPN evaluation semantics.",
+		"unresolved-division-rounding":  "Division must produce behavior consistent with an expression over integers.",
+	} {
+		answer := normalizeInterfaceUncertainty("evaluates an RPN expression", pipe174mAnswer(
+			interfaceUnresolvedAnswer{
+				ID: id, ScopeID: "if-rpn-cli", PolicyKind: "other",
+				Field: "integer division rounding behavior", Class: "blocking-ambiguity",
+				Constraint: constraint,
+			}))
+		if got := pipe174mClassOf(t, answer, id); got != "implementation-choice" {
+			t.Fatalf("%s: an uncited blocking claim must demote to implementation-choice, got %q", id, got)
+		}
 	}
 }
 

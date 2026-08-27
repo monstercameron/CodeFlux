@@ -19725,7 +19725,7 @@ Date: 2026-08-27
 Status: Complete -- every rejection class observed across rung-6
   attempts 1-3 now has a host fix and a byte-shaped pin
 Change-ID: CL-20260827-026
-Commit: pending
+Commit: bbc4edd
 Request-or-TODO: rung-6 live cascade forensics, attempts 2 and 3
 Goal: The six-phase cascade seals a CompiledPlan instead of abandoning
   one step from it.
@@ -19754,3 +19754,39 @@ Known-limitations: a GENUINE blocking ambiguity now ends the cascade at
   surfacing a clarification question, not a better retry.
 Next-safe-step: rebuild the ladder binary, relaunch rung 6, render the
   sealed plan for the operator.
+
+Dev-Log: DL-20260827-027
+Date: 2026-08-27
+Status: Complete -- the demotion no longer races the model's vocabulary
+Change-ID: CL-20260827-027
+Commit: pending
+Request-or-TODO: rung-6 live cascade forensics, attempt 4
+Goal: The interface phase cannot smuggle an unprovable blocker past
+  planning in fresh wording.
+Assumptions: Two independent rung-6 interface turns classified integer
+  division rounding as blocking-ambiguity with consistency-modality
+  constraints ("without contradicting...", "consistent with..."), and
+  the acceptance vector (3 4 + 2 * 7 -) never divides: the alternatives
+  cannot change acceptance, so the class was wrong by its own
+  definition both times.
+Decisions: Burden inversion over token accretion. Chasing conceding
+  phrases loses to the next rewording; requiring the blocker to cite
+  what distinguishes its alternatives is the schema's own evidence
+  discipline applied to the one slot the entry has (constraint). The
+  failure mode this trades INTO -- a genuine blocker written without
+  citing its evidence gets assumed and decided -- is recoverable
+  downstream (acceptance vectors are enforced at build/run) and is the
+  posture an autonomous ladder needs anyway; the failure mode it trades
+  OUT OF (certain cascade death) is not.
+Files-or-schemas: as in CL-20260827-027.
+Validation: family runs; attempt-4 exe stopped by PID before its guard
+  fired so the fallback would not spend paid coding turns on a plan the
+  fixed binary can seal.
+Failures-or-discarded-approaches: adding "consistent" to the token list
+  (loses to the next synonym); gating demotion on AmbiguityAssume (the
+  ladder runs Ask, so it would never fire where it is needed).
+Known-limitations: the interface instruction still invites the
+  misclassification; a prompt-side rule ("classify blocking only when
+  retained evidence distinguishes the alternatives") would cut the
+  demotion's workload and is a candidate follow-up, not done here.
+Next-safe-step: attempt 5 on the fixed binary; render the sealed plan.
