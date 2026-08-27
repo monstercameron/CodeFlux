@@ -434,34 +434,37 @@ func interfaceRepairPromptCandidate(frontier planning.Graph, scheduled []repair.
 	return json.RawMessage(encoded), result, nil
 }
 
-func decodeInterfaceRepairAnswer(raw string) (interfaceRepairAnswer, error) {
+func decodeInterfaceRepairAnswer(raw string) (interfaceRepairAnswer, []string, error) {
+	// PIPE-151i: resolve trivially mechanical shape mismatches before the
+	// strict decode, so a semantically exact answer is not a wasted paid turn.
+	raw, corrections := normalizeRepairAnswerShapes(raw, interfaceRepairShapeExpectations())
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var answer interfaceRepairAnswer
 	if err := decoder.Decode(&answer); err != nil {
-		return interfaceRepairAnswer{}, err
+		return interfaceRepairAnswer{}, corrections, err
 	}
 	if len(answer.Operations) == 0 || len(answer.Operations) > 32 {
-		return interfaceRepairAnswer{}, errors.New("interface repair requires 1..32 atomic operations")
+		return interfaceRepairAnswer{}, corrections, errors.New("interface repair requires 1..32 atomic operations")
 	}
 	for _, operation := range answer.Operations {
 		if strings.TrimSpace(operation.ArtifactID) == "" || strings.Contains(operation.Field, ".") || operation.Field == "id" {
-			return interfaceRepairAnswer{}, errors.New("interface repair operation has invalid target or field")
+			return interfaceRepairAnswer{}, corrections, errors.New("interface repair operation has invalid target or field")
 		}
 		switch operation.Op {
 		case "replace-field", "add-child":
 			if operation.Field == "" || operation.ValueJSON == "" || !json.Valid([]byte(operation.ValueJSON)) {
-				return interfaceRepairAnswer{}, errors.New("interface repair operation has invalid JSON value")
+				return interfaceRepairAnswer{}, corrections, errors.New("interface repair operation has invalid JSON value")
 			}
 		case "remove-artifact":
 			if operation.Field != "" || operation.ValueJSON != "" {
-				return interfaceRepairAnswer{}, errors.New("remove-artifact must omit field and value")
+				return interfaceRepairAnswer{}, corrections, errors.New("remove-artifact must omit field and value")
 			}
 		default:
-			return interfaceRepairAnswer{}, fmt.Errorf("unsupported interface repair operation %q", operation.Op)
+			return interfaceRepairAnswer{}, corrections, fmt.Errorf("unsupported interface repair operation %q", operation.Op)
 		}
 	}
-	return answer, nil
+	return answer, corrections, nil
 }
 
 type interfaceJSONLocation struct{ object map[string]any }
@@ -555,23 +558,23 @@ func removeInterfaceJSONScopedDependents(value any, removedScopeID string) (any,
 	}
 }
 
-func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfacePhaseAnswer, error) {
-	operations, err := decodeInterfaceRepairAnswer(raw)
+func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfacePhaseAnswer, []string, error) {
+	operations, corrections, err := decodeInterfaceRepairAnswer(raw)
 	if err != nil {
-		return interfacePhaseAnswer{}, err
+		return interfacePhaseAnswer{}, corrections, err
 	}
 	current, err := acceptedInterfaceRepairSource(frontier)
 	if err != nil {
-		return interfacePhaseAnswer{}, err
+		return interfacePhaseAnswer{}, corrections, err
 	}
 	base := interfaceAnswerFromSpecification(*current)
 	body, err := json.Marshal(base)
 	if err != nil {
-		return interfacePhaseAnswer{}, err
+		return interfacePhaseAnswer{}, corrections, err
 	}
 	var document any
 	if err := json.Unmarshal(body, &document); err != nil {
-		return interfacePhaseAnswer{}, err
+		return interfacePhaseAnswer{}, corrections, err
 	}
 	baseRemovable := make(map[string]bool, len(operations.Operations))
 	for _, operation := range operations.Operations {
@@ -592,7 +595,7 @@ func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfaceP
 				if baseRemovable[operation.ArtifactID] {
 					continue
 				}
-				return interfacePhaseAnswer{}, fmt.Errorf(
+				return interfacePhaseAnswer{}, corrections, fmt.Errorf(
 					"atomic interface repair target %q does not exist or is a root; the repairable artifact ids on the frozen base are: %s",
 					operation.ArtifactID, strings.Join(interfaceJSONArtifactIDs(document), ", "))
 			}
@@ -606,50 +609,50 @@ func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfaceP
 			// the real inventory sat in the frozen base document the host
 			// holds. A rejection that names the valid ids is a repair
 			// instruction; one that only says "does not exist" is a dare.
-			return interfacePhaseAnswer{}, fmt.Errorf(
+			return interfacePhaseAnswer{}, corrections, fmt.Errorf(
 				"atomic interface repair target %q does not exist; the repairable artifact ids on the frozen base are: %s",
 				operation.ArtifactID, strings.Join(interfaceJSONArtifactIDs(document), ", "))
 		}
 		switch operation.Op {
 		case "replace-field":
 			if _, exists := location.object[operation.Field]; !exists {
-				return interfacePhaseAnswer{}, fmt.Errorf("atomic interface repair field %q does not exist on %q", operation.Field, operation.ArtifactID)
+				return interfacePhaseAnswer{}, corrections, fmt.Errorf("atomic interface repair field %q does not exist on %q", operation.Field, operation.ArtifactID)
 			}
 			if _, objectArray := interfaceRepairAddChildObjectSchemas()[operation.Field]; objectArray {
-				return interfacePhaseAnswer{}, fmt.Errorf("atomic interface repair field %q is an object-array container; use exact add-child or remove-artifact operations", operation.Field)
+				return interfacePhaseAnswer{}, corrections, fmt.Errorf("atomic interface repair field %q is an object-array container; use exact add-child or remove-artifact operations", operation.Field)
 			}
 			var replacement any
 			if err := json.Unmarshal([]byte(operation.ValueJSON), &replacement); err != nil {
-				return interfacePhaseAnswer{}, err
+				return interfacePhaseAnswer{}, corrections, err
 			}
 			location.object[operation.Field] = replacement
 		case "add-child":
 			children, ok := location.object[operation.Field].([]any)
 			if !ok {
-				return interfacePhaseAnswer{}, fmt.Errorf("atomic interface repair field %q is not a child array", operation.Field)
+				return interfacePhaseAnswer{}, corrections, fmt.Errorf("atomic interface repair field %q is not a child array", operation.Field)
 			}
 			var child any
 			if err := json.Unmarshal([]byte(operation.ValueJSON), &child); err != nil {
-				return interfacePhaseAnswer{}, err
+				return interfacePhaseAnswer{}, corrections, err
 			}
 			childObject, ok := child.(map[string]any)
 			if !ok || strings.TrimSpace(fmt.Sprint(childObject["id"])) == "" {
-				return interfacePhaseAnswer{}, errors.New("atomic interface repair child requires an ID")
+				return interfacePhaseAnswer{}, corrections, errors.New("atomic interface repair child requires an ID")
 			}
 			location.object[operation.Field] = append(children, child)
 		}
 	}
 	encoded, err := json.Marshal(document)
 	if err != nil {
-		return interfacePhaseAnswer{}, err
+		return interfacePhaseAnswer{}, corrections, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	var result interfacePhaseAnswer
 	if err := decoder.Decode(&result); err != nil {
-		return interfacePhaseAnswer{}, err
+		return interfacePhaseAnswer{}, corrections, err
 	}
-	return result, nil
+	return result, corrections, nil
 }
 
 // interfaceJSONArtifactIDs collects every artifact id in the frozen base

@@ -115,8 +115,11 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	// batch's patches form one ancestry chain, the integrated candidate IS
 	// the chain's tip; the merge fold remains for genuinely parallel groups.
 	mergedJSON := ""
-	if tipIndex := sequentialPatchChainTip(revisions, patches); tipIndex >= 0 {
+	chainTip := -1
+	if tipIndex := sequentialPatchChainTip(revisions, patches); tipIndex >= 0 &&
+		stagedChainReachesBase(revisions, patches[tipIndex], batch.BaseRevisionID) {
 		mergedJSON = patchJSON[tipIndex]
+		chainTip = tipIndex
 	} else {
 		mergedJSON, err = mergePlanningDocuments(string(integrationBaseJSON), patchJSON)
 		if err != nil {
@@ -126,6 +129,47 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	var graph planning.Graph
 	if err := json.Unmarshal([]byte(mergedJSON), &graph); err != nil {
 		return preparedPlanningRepairCandidate{}, err
+	}
+	// PIPE-149x. A sequential batch's tip is an ACCUMULATED document: every
+	// link in its staged ancestry was already transition-validated at staging
+	// (transactional_planning_patch_lifecycle.go) against the exact base it
+	// dispatched on, and strict promotion re-verifies every repair turn the
+	// same link-by-link way (repair_epoch_durable_repository.go). Re-reading
+	// that N-step chain as ONE step from the batch base refuses recorded
+	// supersession as invention: an interface repair mints a fresh
+	// `if-inventory-r<N>` node per correction, so a chain that repaired twice
+	// carries the first correction's node invalidated -- a node the batch
+	// base never had -- and `ValidateTransition` answers "adds unauthorized
+	// node", killing a cascade whose every step was legal (rung 151, pass 20).
+	// The tip link is re-verified against its OWN staged parent here; the
+	// merge fold below keeps the whole-composite check, because a genuinely
+	// parallel merge is a new document no staging step ever validated.
+	if chainTip >= 0 {
+		tip := patches[chainTip]
+		if tip.ParentRevisionID == nil {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf(
+				"validate integrated planning transition: chain tip %s has no staged parent", tip.ID)
+		}
+		var parentJSON string
+		if *tip.ParentRevisionID != batch.BaseRevisionID {
+			parentPayload, parentErr := manager.repositories.LoadPlanningCandidatePayload(
+				ctx, projectID, *tip.ParentRevisionID)
+			if parentErr != nil {
+				return preparedPlanningRepairCandidate{}, fmt.Errorf(
+					"load chain tip staged parent %s: %w", *tip.ParentRevisionID, parentErr)
+			}
+			parentJSON = parentPayload.GraphRedactedJSON
+		} else {
+			parentJSON = basePayload.GraphRedactedJSON
+		}
+		var parentGraph planning.Graph
+		if err := json.Unmarshal([]byte(parentJSON), &parentGraph); err != nil {
+			return preparedPlanningRepairCandidate{}, err
+		}
+		if err := planning.ValidateTransition(parentGraph, graph, phase); err != nil {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf(
+				"validate integrated planning transition: %w", err)
+		}
 	}
 	// PIPE-149r. The integrated candidate is ONE revision past the batch base,
 	// whatever the staged patches happened to be numbered.
@@ -157,8 +201,15 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	if err != nil {
 		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
 	}
-	if err := planning.ValidateTransition(baseGraph, graph, phase); err != nil {
-		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning transition: %w", err)
+	if chainTip < 0 {
+		if err := planning.ValidateTransition(baseGraph, graph, phase); err != nil {
+			return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning transition: %w", err)
+		}
+	} else if err := graph.Validate(); err != nil {
+		// The chain path validated the tip against its staged parent above,
+		// pre-renumbering; the renumbered document still has to be a valid
+		// graph on its own.
+		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
 	}
 	candidateHash := planningHash(string(canonicalJSON))
 	revisionID, err := domain.NewStagedRevisionID()

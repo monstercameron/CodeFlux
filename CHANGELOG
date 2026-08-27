@@ -50,6 +50,44 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-013
+Commit: pending
+Date: 2026-08-27
+Type: FIX -- three cascaded-planner defects: the settling-read pause failure
+  (PIPE-173b), repair payloads killed by trivial shape mismatches
+  (PIPE-151i), and the chain-tip integration refusing recorded
+  supersession (PIPE-149x)
+Request-or-TODO: Operator goal 2026-08-27 ("get the cascaded planner ...
+  perfected and bug free ... high quality plans, low cost, shortest
+  viable wall clock"); PIPE-173b, PIPE-151i, PIPE-149x.
+Outcome: (1) The review pause's frontier read retries through the
+  settling window (ten reads, 100ms apart, context-aware) and a final
+  refusal names the observed recovery/turn states instead of one
+  synthesized conflict. (2) A repair payload whose only defect is
+  string-vs-[]string (or its inverse, or structured value_json) is
+  host-corrected before the strict decode, the correction said out loud;
+  a two-element array for a declared string stays refused -- that is a
+  choice, not a shape. (3) PrepareFinalCandidate validates a sequential
+  batch's accumulated tip against its OWN staged parent -- each earlier
+  link was already validated at staging and strict promotion re-verifies
+  every turn link-by-link -- instead of re-reading N legal steps as one
+  and refusing the first correction's superseded node as an unauthorized
+  add, which killed rung 151's cleanest cascade. A chain that does not
+  reach the batch base falls back to the merge path unchanged.
+Affected-behavior: internal/coordinator/{adaptive_planning.go,
+  pipe151i_repair_shape_normalization.go,
+  transactional_planning_atomic_{delta,semantics}.go,
+  transactional_planning_runner.go,
+  transactional_planning_epoch_finalize.go,
+  transactional_planning_integration.go}; tests beside each.
+Compatibility-or-migration: none; no schema or wire change.
+Verification: pipe173b (4 tests incl. exact A/B failure shape), pipe151i
+  (7 tests incl. the Sol death shape and refusal preservation), pipe149x
+  (planning: each staged link legal + composite reading refused;
+  coordinator: chain reachability); full planning package green;
+  transactional/atomic families green; repo lint clean.
+Dev-Log: DL-20260827-013
+
 Change-ID: CL-20260827-012
 Commit: pending
 Date: 2026-08-27

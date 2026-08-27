@@ -71,6 +71,14 @@ Open follow-ons this cluster deliberately did NOT take:
 
 
 - [ ] `PIPE-149x BLOCKER` `validate integrated planning transition: planning
+  FIXED 2026-08-27 (CL-20260827-013). The predecessor question is
+  answered: a sequential batch's tip is validated against its OWN
+  staged parent (staging and strict promotion already validate
+  link-by-link; finalize was the one site re-reading N legal steps as
+  one). Chain reachability to the batch base gates the shortcut; the
+  merge path and its whole-composite validation stand for parallel
+  groups. Incident replayed from the retained 2026-08-22 rung-15 DB.
+  PIPE-151e's delta-transactionality redesign remains open.
   transition adds unauthorized node "if-inventory-r8"` -- a node named for
   revision 8 inside a graph at revision 7. Killed rung 151's 2026-08-22 pass
   20, which was otherwise the cleanest planning result of that session (zero
@@ -629,6 +637,10 @@ the operator's own; tickets keep that order.
   file-oriented prose, not authoritative behavioral units; derive units from
   the requirement's semantics.
 - [ ] `PIPE-151i P1` Planner repair schema robustness: a Sol repair died on
+  FIXED 2026-08-27 (CL-20260827-013): host-corrected zero-choice shape
+  mismatches (bare-string member lists, one-element scalar arrays,
+  structured value_json) before the strict decode, narrated; a
+  two-element array for a declared string stays refused.
   string-vs-[]string; host-correct trivial shape mismatches (the PIPE-149a
   pattern applied to repair payloads).
 - [ ] `PIPE-151j P1` Planning provenance and telemetry honesty: revision
@@ -1946,6 +1958,9 @@ refinement), then full coverage of the remainder.
   acceptance criterion: a run exceeding its hard token ceiling must stop.
   Evidence: lane A exit report 2026-08-27, real rung-6 DB counts.
 - [ ] `PIPE-173b P1` Planning review pause fails permanently on an
+  FIXED 2026-08-27 (CL-20260827-013): bounded retry through the
+  settling window, final refusal names the observed states;
+  pipe173b_frontier_settle_test.go pins all four arms.
   eventually-consistent read. adaptive_planning.go:145 synthesizes
   storage.ErrConflict from a READ-state mismatch: LoadRecoverablePlanning-
   Turn is a single-shot read with no retry, so a not-yet-settled accepted

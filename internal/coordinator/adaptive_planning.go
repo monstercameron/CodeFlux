@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
@@ -137,16 +138,64 @@ func (execution *AgentExecution) pauseForAdaptivePlanningReview(ctx context.Cont
 	if err != nil {
 		return fmt.Errorf("authorize adaptive planning review pause: %w", err)
 	}
-	recovery, err := execution.repositories.LoadRecoverablePlanningTurn(
-		ctx, graphID, taskID, runID, scope.revision, requirementRevision)
-	if err != nil || recovery.State != storage.PlanningRecoveryAcceptedUnreviewed ||
-		recovery.Turn.State != "accepted" ||
-		recovery.Turn.AcceptedRevision != recovery.Graph.Revision {
-		return fmt.Errorf("authorize adaptive planning review pause: accepted current frontier required: %w", storage.ErrConflict)
+	recovery, err := awaitAcceptedPlanningFrontier(ctx,
+		adaptivePlanningFrontierSettleDelay, func() (storage.RecoverablePlanningTurn, error) {
+			return execution.repositories.LoadRecoverablePlanningTurn(
+				ctx, graphID, taskID, runID, scope.revision, requirementRevision)
+		})
+	if err != nil {
+		return fmt.Errorf("authorize adaptive planning review pause: %w", err)
 	}
 	return execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
 		"Adaptive planning is durably paused for an independent hostile review. Resume this same run only after its current frontier is cleared.",
 		graphID, recovery.Graph.Revision, recovery.Turn.ID)
+}
+
+// adaptivePlanningFrontierSettleDelay is the pause between re-reads while an
+// accepted planning frontier settles. Ten reads bound the wait at about one
+// second, well inside the write path's observed settling window.
+const adaptivePlanningFrontierSettleDelay = 100 * time.Millisecond
+
+// awaitAcceptedPlanningFrontier reads the recoverable planning turn until it
+// holds an accepted, unreviewed current frontier.
+//
+// PIPE-173b: the accepted frontier the review pause authorizes against is
+// written by the acceptance path moments before the pause runs, and a
+// single-shot read here turned that ordinary settling window into a permanent
+// failure (A/B: 1/15 bare, 2/15 under 168c's redaction sweep). The read is
+// retried briefly, and a final refusal names what was actually observed
+// instead of collapsing four causes into one synthesized conflict.
+func awaitAcceptedPlanningFrontier(
+	ctx context.Context,
+	settleDelay time.Duration,
+	load func() (storage.RecoverablePlanningTurn, error),
+) (storage.RecoverablePlanningTurn, error) {
+	var recovery storage.RecoverablePlanningTurn
+	var err error
+	for attempt := 0; ; attempt++ {
+		recovery, err = load()
+		if err == nil && recovery.State == storage.PlanningRecoveryAcceptedUnreviewed &&
+			recovery.Turn.State == "accepted" &&
+			recovery.Turn.AcceptedRevision == recovery.Graph.Revision {
+			return recovery, nil
+		}
+		if attempt >= 9 {
+			if err != nil {
+				return storage.RecoverablePlanningTurn{}, fmt.Errorf(
+					"load the recoverable planning turn: %w", err)
+			}
+			return storage.RecoverablePlanningTurn{}, fmt.Errorf(
+				"accepted current frontier required, observed recovery state %q, turn state %q, accepted revision %d against graph revision %d: %w",
+				recovery.State, recovery.Turn.State,
+				recovery.Turn.AcceptedRevision, recovery.Graph.Revision,
+				storage.ErrConflict)
+		}
+		select {
+		case <-ctx.Done():
+			return storage.RecoverablePlanningTurn{}, ctx.Err()
+		case <-time.After(settleDelay):
+		}
+	}
 }
 
 func (execution *AgentExecution) pauseForAdaptivePlanning(ctx context.Context, scope agentScope, taskID domain.TaskID, runID domain.RunID, message, requiredGraphID string, requiredRevision uint64, requiredTurnID string) error {
@@ -1058,7 +1107,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 	var answer interfacePhaseAnswer
 	var decodeErr error
 	if options.RepairBinding != nil {
-		answer, decodeErr = applyAtomicInterfaceRepair(frontier, turn.PromptEvidence.ReplyRedacted)
+		var shapeCorrections []string
+		answer, shapeCorrections, decodeErr = applyAtomicInterfaceRepair(frontier, turn.PromptEvidence.ReplyRedacted)
+		if decodeErr == nil && len(shapeCorrections) > 0 {
+			execution.say(ctx, scope, events.KindMessageFinal,
+				repairShapeCorrectionLine("interface", shapeCorrections))
+		}
 	} else {
 		answer, decodeErr = decodeInterfacePhaseAnswer(turn.PromptEvidence.ReplyRedacted)
 	}
@@ -1281,7 +1335,12 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	var answer semanticsPhaseAnswer
 	var decodeErr error
 	if options.RepairReviewID != "" {
-		answer, decodeErr = applyAtomicSemanticsRepair(frontier, turn.PromptEvidence.ReplyRedacted, allowed)
+		var shapeCorrections []string
+		answer, shapeCorrections, decodeErr = applyAtomicSemanticsRepair(frontier, turn.PromptEvidence.ReplyRedacted, allowed)
+		if decodeErr == nil && len(shapeCorrections) > 0 {
+			execution.say(ctx, scope, events.KindMessageFinal,
+				repairShapeCorrectionLine("semantics", shapeCorrections))
+		}
 	} else {
 		answer, decodeErr = decodeSemanticsPhaseAnswer(turn.PromptEvidence.ReplyRedacted, allowed)
 	}

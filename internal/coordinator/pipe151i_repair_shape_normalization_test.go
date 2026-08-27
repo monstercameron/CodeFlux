@@ -1,0 +1,114 @@
+package coordinator
+
+// PIPE-151i: a paid Sol repair turn died on string-vs-[]string. These pin the
+// host's mechanical shape corrections: the exact death shape now decodes, the
+// correction is named, and nothing outside the declared table is touched.
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestPIPE151iSemanticsBareStringMemberListDecodes is the death shape: a
+// semantically exact add-relation whose source_ids arrived as a bare string.
+func TestPIPE151iSemanticsBareStringMemberListDecodes(t *testing.T) {
+	raw := `{"operations":[{"op":"add-relation","relation_id":"relation-a",` +
+		`"kind":"composition","subject_source_id":"src-subject",` +
+		`"source_ids":"src-only","relation_ids":[],"member_id":""}]}`
+	answer, corrections, err := decodeSemanticsRepairAnswer(raw)
+	if err != nil {
+		t.Fatalf("the bare-string member list still kills the turn: %v", err)
+	}
+	if len(corrections) != 1 || !strings.Contains(corrections[0], "operations[0].source_ids") {
+		t.Fatalf("the correction is not named for the reader: %v", corrections)
+	}
+	operation := answer.Operations[0]
+	if len(operation.SourceIDs) != 1 || operation.SourceIDs[0] != "src-only" {
+		t.Fatalf("the wrapped member is not the one the model sent: %v", operation.SourceIDs)
+	}
+}
+
+// TestPIPE151iSemanticsSingleElementScalarUnwraps is the inverse mismatch: a
+// declared string arriving as its own one-element array.
+func TestPIPE151iSemanticsSingleElementScalarUnwraps(t *testing.T) {
+	raw := `{"operations":[{"op":"replace-kind","relation_id":["relation-a"],` +
+		`"kind":"composition","subject_source_id":"","source_ids":[],` +
+		`"relation_ids":[],"member_id":""}]}`
+	answer, corrections, err := decodeSemanticsRepairAnswer(raw)
+	if err != nil {
+		t.Fatalf("the one-element array still kills the turn: %v", err)
+	}
+	if len(corrections) != 1 || !strings.Contains(corrections[0], "operations[0].relation_id") {
+		t.Fatalf("the correction is not named: %v", corrections)
+	}
+	if answer.Operations[0].RelationID != "relation-a" {
+		t.Fatalf("the unwrapped value is not the one sent: %q", answer.Operations[0].RelationID)
+	}
+}
+
+// TestPIPE151iInterfaceStructuredValueJSONReencodes: value_json declares a
+// string carrying JSON; a model that sent the JSON directly is re-encoded,
+// not refused.
+func TestPIPE151iInterfaceStructuredValueJSONReencodes(t *testing.T) {
+	raw := `{"operations":[{"op":"replace-field","artifact_id":"input-a",` +
+		`"field":"constraints","value_json":["repaired constraint"]}]}`
+	answer, corrections, err := decodeInterfaceRepairAnswer(raw)
+	if err != nil {
+		t.Fatalf("the structured value_json still kills the turn: %v", err)
+	}
+	if len(corrections) != 1 || !strings.Contains(corrections[0], "operations[0].value_json") {
+		t.Fatalf("the correction is not named: %v", corrections)
+	}
+	if answer.Operations[0].ValueJSON != `["repaired constraint"]` {
+		t.Fatalf("the re-encoding is not the value sent: %q", answer.Operations[0].ValueJSON)
+	}
+}
+
+// TestPIPE151iMultiElementScalarStaysRefused: a two-element array for a
+// declared string has no mechanical resolution — choosing one would be a
+// semantic decision, and the strict decoder keeps refusing it.
+func TestPIPE151iMultiElementScalarStaysRefused(t *testing.T) {
+	raw := `{"operations":[{"op":"replace-kind","relation_id":["relation-a","relation-b"],` +
+		`"kind":"composition","subject_source_id":"","source_ids":[],` +
+		`"relation_ids":[],"member_id":""}]}`
+	_, corrections, err := decodeSemanticsRepairAnswer(raw)
+	if err == nil {
+		t.Fatal("a two-element array for a declared string was accepted; that is a choice, not a shape")
+	}
+	if len(corrections) != 0 {
+		t.Fatalf("a refusal must not also claim corrections: %v", corrections)
+	}
+}
+
+// TestPIPE151iCleanPayloadUntouched: a payload already in its declared shape
+// passes through byte-identical with no correction claimed.
+func TestPIPE151iCleanPayloadUntouched(t *testing.T) {
+	raw := `{"operations":[{"op":"remove-artifact","artifact_id":"input-b","field":"","value_json":""}]}`
+	normalized, corrections := normalizeRepairAnswerShapes(raw, interfaceRepairShapeExpectations())
+	if normalized != raw || len(corrections) != 0 {
+		t.Fatalf("a clean payload was rewritten: %q, %v", normalized, corrections)
+	}
+}
+
+// TestPIPE151iNonJSONPassesThroughForTheDecoderToName: garbage is not
+// repaired into anything; the strict decoder owns that refusal.
+func TestPIPE151iNonJSONPassesThroughForTheDecoderToName(t *testing.T) {
+	raw := `not json at all`
+	normalized, corrections := normalizeRepairAnswerShapes(raw, semanticsRepairShapeExpectations())
+	if normalized != raw || len(corrections) != 0 {
+		t.Fatalf("garbage was rewritten: %q, %v", normalized, corrections)
+	}
+	if _, _, err := decodeSemanticsRepairAnswer(raw); err == nil {
+		t.Fatal("garbage decoded")
+	}
+}
+
+// TestPIPE151iUnknownFieldStaysRefused: normalization must not launder a
+// field the schema does not declare; DisallowUnknownFields still holds.
+func TestPIPE151iUnknownFieldStaysRefused(t *testing.T) {
+	raw := `{"operations":[{"op":"remove-artifact","artifact_id":"input-b","field":"",` +
+		`"value_json":"","invented":"x"}]}`
+	if _, _, err := decodeInterfaceRepairAnswer(raw); err == nil {
+		t.Fatal("an undeclared field survived normalization")
+	}
+}

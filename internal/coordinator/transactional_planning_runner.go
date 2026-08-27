@@ -8,6 +8,7 @@ import (
 
 	agentloop "codeflux.dev/codeflux/internal/agent"
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/events"
 	"codeflux.dev/codeflux/internal/planning"
 	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/storage"
@@ -357,7 +358,12 @@ func (execution *AgentExecution) recoverCanonicalPlanningRepairResponse(
 	switch turn.Phase {
 	case planning.PhaseInterface:
 		var answer interfacePhaseAnswer
-		answer, err = applyAtomicInterfaceRepair(base, turn.ReplyRedacted)
+		var shapeCorrections []string
+		answer, shapeCorrections, err = applyAtomicInterfaceRepair(base, turn.ReplyRedacted)
+		if err == nil && len(shapeCorrections) > 0 {
+			execution.say(ctx, scope, events.KindMessageFinal,
+				repairShapeCorrectionLine("interface", shapeCorrections))
+		}
 		if err == nil {
 			// The frozen base was normalized before it was accepted. Re-normalizing
 			// the complete document here would turn a bounded atomic operation into

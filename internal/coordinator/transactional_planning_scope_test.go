@@ -400,7 +400,7 @@ func TestRestrictInterfaceRepairDeltaDropsUnscheduledWholePhaseCopies(t *testing
 func TestAtomicInterfaceRepairChangesOneArtifactOnFrozenBase(t *testing.T) {
 	frontier := planningScopeGraph(t)
 	frontier.Nodes[0].Interface.Surfaces[0].Inputs[1].Constraints = []string{"old"}
-	answer, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"input-a","field":"constraints","value_json":"[\"repaired constraint\"]"}]}`)
+	answer, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"input-a","field":"constraints","value_json":"[\"repaired constraint\"]"}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,10 +413,10 @@ func TestAtomicInterfaceRepairChangesOneArtifactOnFrozenBase(t *testing.T) {
 	if got := answer.Interfaces[0].Inputs[1].Constraints; len(got) != 1 || got[0] != "old" {
 		t.Fatalf("atomic repair clobbered the sibling: %#v", got)
 	}
-	if _, err := applyAtomicInterfaceRepair(frontier, `{"interfaces":[]}`); err == nil {
+	if _, _, err := applyAtomicInterfaceRepair(frontier, `{"interfaces":[]}`); err == nil {
 		t.Fatal("whole-phase interface replacement was accepted by the atomic repair decoder")
 	}
-	removed, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"input-b","field":"","value_json":""}]}`)
+	removed, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"input-b","field":"","value_json":""}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestAtomicInterfaceRemovalCascadesOnlyExactScopedUnresolvedLeaves(t *testin
 		{ID: "unresolved-input-a", ScopeID: "input-a", PolicyKind: "other", Field: "a", Class: "implementation-choice", Constraint: "a"},
 		{ID: "unresolved-input-b", ScopeID: "input-b", PolicyKind: "other", Field: "b", Class: "implementation-choice", Constraint: "b"},
 	}
-	answer, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"input-a","field":"","value_json":""}]}`)
+	answer, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"input-a","field":"","value_json":""}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,14 +448,14 @@ func TestAtomicInterfaceRepairAllowsExplicitRemovalAfterScopedCascade(t *testing
 	frontier.Nodes[0].Interface.Surfaces[0].Unresolved = []planning.InterfaceUnresolved{{
 		ID: "unresolved-input-a", ScopeID: "input-a", PolicyKind: "missing", Field: "value", Class: "implementation-choice", Constraint: "choose admission",
 	}}
-	answer, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"input-a","field":"","value_json":""},{"op":"remove-artifact","artifact_id":"unresolved-input-a","field":"","value_json":""}]}`)
+	answer, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"input-a","field":"","value_json":""},{"op":"remove-artifact","artifact_id":"unresolved-input-a","field":"","value_json":""}]}`)
 	if err != nil {
 		t.Fatalf("explicit dependent cleanup after host cascade was rejected: %v", err)
 	}
 	if len(answer.Interfaces[0].Inputs) != 1 || answer.Interfaces[0].Inputs[0].ID != "input-b" || len(answer.Interfaces[0].Unresolved) != 0 {
 		t.Fatalf("atomic cascade result=%#v", answer.Interfaces[0])
 	}
-	if _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"never-existed","field":"","value_json":""}]}`); err == nil {
+	if _, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"remove-artifact","artifact_id":"never-existed","field":"","value_json":""}]}`); err == nil {
 		t.Fatal("unknown removal became idempotent")
 	}
 }
@@ -501,7 +501,7 @@ func TestAtomicInterfaceRepairPromptUsesPatchDocumentIDsNotCanonicalSurfaceIDs(t
 	if _, _, err := interfaceRepairPromptCandidate(frontier, []repair.Surface{{Kind: repair.SurfaceAPI, Name: "srf-canonical-storage-id"}}); err == nil {
 		t.Fatal("canonical storage identity was accepted as an interface operation target")
 	}
-	if _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"input-a","field":"constraints","value_json":"[\"fixed\"]"}]}`); err != nil {
+	if _, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"input-a","field":"constraints","value_json":"[\"fixed\"]"}]}`); err != nil {
 		t.Fatalf("advertised operation target was not accepted by the host applier: %v", err)
 	}
 }
@@ -602,11 +602,11 @@ func TestAtomicInterfaceRepairReplaceFieldSchemasExposeExactArtifactKeys(t *test
 
 func TestAtomicInterfaceRepairForbidsWholeObjectArrayReplacement(t *testing.T) {
 	frontier := planningScopeGraph(t)
-	_, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"surface-a","field":"inputs","value_json":"[]"}]}`)
+	_, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"surface-a","field":"inputs","value_json":"[]"}]}`)
 	if err == nil || !strings.Contains(err.Error(), "object-array container") {
 		t.Fatalf("whole inputs replacement error = %v, want atomic object-array refusal", err)
 	}
-	if _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"input-a","field":"constraints","value_json":"[\"bounded\"]"}]}`); err != nil {
+	if _, _, err := applyAtomicInterfaceRepair(frontier, `{"operations":[{"op":"replace-field","artifact_id":"input-a","field":"constraints","value_json":"[\"bounded\"]"}]}`); err != nil {
 		t.Fatalf("bounded scalar-array field replacement was rejected: %v", err)
 	}
 }
@@ -728,7 +728,7 @@ func TestAtomicSemanticsRepairAddsMembersWithoutReconstructingRelation(t *testin
 	}}}
 	allowed := map[string]bool{"source-output": true, "source-input": true, "source-status": true, "source-cookie": true}
 	raw := `{"operations":[{"op":"add-source-id","relation_id":"relation-session","kind":"","subject_source_id":"","source_ids":[],"relation_ids":[],"member_id":"source-cookie"},{"op":"add-relation-id","relation_id":"relation-session","kind":"","subject_source_id":"","source_ids":[],"relation_ids":[],"member_id":"relation-logout"}]}`
-	answer, err := applyAtomicSemanticsRepair(frontier, raw, allowed)
+	answer, _, err := applyAtomicSemanticsRepair(frontier, raw, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -746,7 +746,7 @@ func TestAtomicSemanticsRepairAddsMembersWithoutReconstructingRelation(t *testin
 
 func TestAtomicSemanticsRepairRejectsWholeRelationReplacement(t *testing.T) {
 	frontier := planning.Graph{Nodes: []planning.Node{{ID: "semantics", Phase: planning.PhaseSemantics, State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{{ID: "relation-a", Kind: "constraint", SubjectSourceID: "source-a", SourceIDs: []string{"source-b"}}}}}}}
-	if _, err := applyAtomicSemanticsRepair(frontier, `{"relations":[{"id":"relation-a","kind":"constraint","subject_source_id":"source-a","source_ids":["source-b"],"relation_ids":[]}]}`, map[string]bool{"source-a": true, "source-b": true}); err == nil {
+	if _, _, err := applyAtomicSemanticsRepair(frontier, `{"relations":[{"id":"relation-a","kind":"constraint","subject_source_id":"source-a","source_ids":["source-b"],"relation_ids":[]}]}`, map[string]bool{"source-a": true, "source-b": true}); err == nil {
 		t.Fatal("whole relation replacement was accepted by atomic semantics repair")
 	}
 }
@@ -761,12 +761,12 @@ func TestAtomicSemanticsRepairExactAddsAreIdempotentButChangedRedefinitionConfli
 	}}}
 	allowed := map[string]bool{"source-output": true, "source-input": true, "source-cookie": true}
 	exactReplay := `{"operations":[{"op":"add-source-id","relation_id":"relation-session","kind":"","subject_source_id":"","source_ids":[],"relation_ids":[],"member_id":"source-cookie"},{"op":"add-relation-id","relation_id":"relation-session","kind":"","subject_source_id":"","source_ids":[],"relation_ids":[],"member_id":"relation-login"},{"op":"add-relation","relation_id":"relation-session","kind":"state-flow","subject_source_id":"source-output","source_ids":["source-input","source-cookie"],"relation_ids":["relation-login"],"member_id":""}]}`
-	answer, err := applyAtomicSemanticsRepair(frontier, exactReplay, allowed)
+	answer, _, err := applyAtomicSemanticsRepair(frontier, exactReplay, allowed)
 	if err != nil || len(answer.Relations) != 1 || !slices.Equal(answer.Relations[0].SourceIDs, []string{"source-input", "source-cookie"}) {
 		t.Fatalf("exact atomic add replay=%#v err=%v", answer, err)
 	}
 	changed := `{"operations":[{"op":"add-relation","relation_id":"relation-session","kind":"constraint","subject_source_id":"source-output","source_ids":["source-input"],"relation_ids":[],"member_id":""}]}`
-	if _, err := applyAtomicSemanticsRepair(frontier, changed, allowed); err == nil {
+	if _, _, err := applyAtomicSemanticsRepair(frontier, changed, allowed); err == nil {
 		t.Fatal("changed add-relation replay was accepted")
 	}
 }

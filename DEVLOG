@@ -19325,3 +19325,40 @@ Known-limitations: The decoder/emitter path for the new wire kind (the
   on the wire yet -- this commit makes it representable and covered,
   not yet flowing.
 Next-safe-step: Re-push; pause per operator instruction.
+
+Dev-Log: DL-20260827-013
+Date: 2026-08-27
+Status: Complete -- the planner stops paying for its own bookkeeping
+Change-ID: CL-20260827-013
+Commit: pending
+Request-or-TODO: operator goal (cascaded planner perfected); PIPE-173b/151i/149x
+Goal: Remove the three verified convergence killers inside the cascade:
+  a timing flake that failed pauses, a decoder that discarded paid
+  correct answers over shape, and a finalize rule that refused legal
+  sequential repair chains.
+Assumptions: The incident evidence is authoritative: lane A's 5x15 A/B
+  table for 173b; the rung-151 pass-20 retained DB for 149x (read
+  directly: one batch based on the epoch root, patch -> integration ->
+  patch staged on that integration, so the tip carries the first
+  correction's node invalidated -- a node the root never had).
+Decisions: 149x is fixed at the VALIDATION SITE, not by teaching
+  ValidateTransition composite vocabulary: staging validates every link
+  against its actual dispatch base
+  (transactional_planning_patch_lifecycle.go) and strict promotion
+  re-verifies every turn the same link-by-link way
+  (repair_epoch_durable_repository.go), so finalize validating tip vs
+  staged parent makes finalize agree with both neighbours. The composite
+  refusal itself is pinned as CORRECT for genuinely merged documents.
+  151i corrections are bounded to zero-semantic-choice shapes and are
+  narrated; anything else still refuses.
+Files-or-schemas: as in CL-20260827-013.
+Validation: targeted families + full internal/planning green; lint clean.
+Failures-or-discarded-approaches: extending ValidateTransition to admit
+  recorded supersession was read end to end and declined -- it would
+  relax four interlocking rules (unauthorized-add, output conservation,
+  phase conservation, obligation authority) whose chain semantics are
+  PIPE-151e's open in-run delta-transactionality redesign, not a fix.
+Known-limitations: 151e (delta transactionality) and 151f (findings
+  surviving fallback) remain open; the verification phase still spends a
+  model turn where behavior/execution are coordinator-derived.
+Next-safe-step: PIPE-151f, then verification-phase derivation (151k).

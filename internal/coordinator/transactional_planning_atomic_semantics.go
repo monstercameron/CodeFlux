@@ -38,26 +38,29 @@ func semanticsRepairInstruction() string {
 	return `Repair only the assigned hostile-review group through atomic semantic operations. Never return a relations array and never reconstruct an existing relation. active_group_base_candidate is the immutable accepted relation document. For add-relation, supply relation_id, kind, subject_source_id, complete source_ids and complete relation_ids, with member_id="". For add-source-id or add-relation-id, name one existing relation_id and one member_id; all other value fields must be empty. For remove-source-id or remove-relation-id, choose the exact wrong member inside a relation explicitly leased by active_group.scheduled_surfaces; all other value fields must be empty. The host constrains which relations are writable, while you decide the correct member repair from the finding and current candidate. For replace-kind, set only relation_id and kind. For replace-subject-source-id, set only relation_id and subject_source_id. Existing source_ids and relation_ids are host-preserved automatically and cannot be lost by omission. Use the smallest operation set that fixes active_group.finding_ids; every unmentioned relation and member is immutable.`
 }
 
-func decodeSemanticsRepairAnswer(raw string) (semanticsRepairAnswer, error) {
+func decodeSemanticsRepairAnswer(raw string) (semanticsRepairAnswer, []string, error) {
+	// PIPE-151i: resolve string-vs-[]string and its inverse before the strict
+	// decode, so a semantically exact answer is not a wasted paid turn.
+	raw, corrections := normalizeRepairAnswerShapes(raw, semanticsRepairShapeExpectations())
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var answer semanticsRepairAnswer
 	if err := decoder.Decode(&answer); err != nil {
-		return answer, err
+		return answer, corrections, err
 	}
 	if len(answer.Operations) == 0 || len(answer.Operations) > 64 {
-		return answer, errors.New("semantics repair requires 1..64 atomic operations")
+		return answer, corrections, errors.New("semantics repair requires 1..64 atomic operations")
 	}
-	return answer, nil
+	return answer, corrections, nil
 }
 
 // applyAtomicSemanticsRepair turns atomic member edits into the existing typed
 // delta representation. Only touched relations are returned, so the normal
 // repair merger continues to preserve every omitted relation exactly.
-func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map[string]bool) (semanticsPhaseAnswer, error) {
-	answer, err := decodeSemanticsRepairAnswer(raw)
+func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map[string]bool) (semanticsPhaseAnswer, []string, error) {
+	answer, corrections, err := decodeSemanticsRepairAnswer(raw)
 	if err != nil {
-		return semanticsPhaseAnswer{}, err
+		return semanticsPhaseAnswer{}, corrections, err
 	}
 	current := map[string]semanticRelationAnswer{}
 	for _, node := range frontier.Nodes {
@@ -66,7 +69,7 @@ func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map
 		}
 		for _, relation := range node.Semantics.Relations {
 			if _, exists := current[relation.ID]; exists {
-				return semanticsPhaseAnswer{}, fmt.Errorf("semantics repair source repeats relation %q", relation.ID)
+				return semanticsPhaseAnswer{}, corrections, fmt.Errorf("semantics repair source repeats relation %q", relation.ID)
 			}
 			current[relation.ID] = semanticRelationAnswer{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: append([]string(nil), relation.SourceIDs...), RelationIDs: append([]string(nil), relation.RelationIDs...)}
 		}
@@ -80,12 +83,12 @@ func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map
 		switch operation.Op {
 		case "add-relation":
 			if operation.MemberID != "" || operation.Kind == "" || operation.SubjectSourceID == "" {
-				return semanticsPhaseAnswer{}, fmt.Errorf("invalid add-relation operation for %q", operation.RelationID)
+				return semanticsPhaseAnswer{}, corrections, fmt.Errorf("invalid add-relation operation for %q", operation.RelationID)
 			}
 			proposed := semanticRelationAnswer{ID: operation.RelationID, Kind: operation.Kind, SubjectSourceID: operation.SubjectSourceID, SourceIDs: append([]string(nil), operation.SourceIDs...), RelationIDs: append([]string(nil), operation.RelationIDs...)}
 			if exists {
 				if relation.Kind != proposed.Kind || relation.SubjectSourceID != proposed.SubjectSourceID || !slices.Equal(relation.SourceIDs, proposed.SourceIDs) || !slices.Equal(relation.RelationIDs, proposed.RelationIDs) {
-					return semanticsPhaseAnswer{}, fmt.Errorf("add-relation changed existing relation %q", operation.RelationID)
+					return semanticsPhaseAnswer{}, corrections, fmt.Errorf("add-relation changed existing relation %q", operation.RelationID)
 				}
 				// Exact replay from a later hostile-review batch is a no-op. The
 				// retained relation still participates in the typed delta so the
@@ -95,7 +98,7 @@ func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map
 			}
 		case "add-source-id", "add-relation-id", "remove-source-id", "remove-relation-id":
 			if !exists || operation.MemberID == "" || !emptyValues(operation) {
-				return semanticsPhaseAnswer{}, fmt.Errorf("invalid %s operation for %q", operation.Op, operation.RelationID)
+				return semanticsPhaseAnswer{}, corrections, fmt.Errorf("invalid %s operation for %q", operation.Op, operation.RelationID)
 			}
 			var members *[]string
 			if operation.Op == "add-source-id" || operation.Op == "remove-source-id" {
@@ -110,22 +113,22 @@ func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map
 				}
 			} else {
 				if index < 0 {
-					return semanticsPhaseAnswer{}, fmt.Errorf("%s member %q does not exist on %q", operation.Op, operation.MemberID, operation.RelationID)
+					return semanticsPhaseAnswer{}, corrections, fmt.Errorf("%s member %q does not exist on %q", operation.Op, operation.MemberID, operation.RelationID)
 				}
 				*members = append((*members)[:index:index], (*members)[index+1:]...)
 			}
 		case "replace-kind":
 			if !exists || operation.Kind == "" || operation.MemberID != "" || operation.SubjectSourceID != "" || len(operation.SourceIDs) != 0 || len(operation.RelationIDs) != 0 {
-				return semanticsPhaseAnswer{}, fmt.Errorf("invalid replace-kind operation for %q", operation.RelationID)
+				return semanticsPhaseAnswer{}, corrections, fmt.Errorf("invalid replace-kind operation for %q", operation.RelationID)
 			}
 			relation.Kind = operation.Kind
 		case "replace-subject-source-id":
 			if !exists || operation.SubjectSourceID == "" || operation.MemberID != "" || operation.Kind != "" || len(operation.SourceIDs) != 0 || len(operation.RelationIDs) != 0 {
-				return semanticsPhaseAnswer{}, fmt.Errorf("invalid replace-subject-source-id operation for %q", operation.RelationID)
+				return semanticsPhaseAnswer{}, corrections, fmt.Errorf("invalid replace-subject-source-id operation for %q", operation.RelationID)
 			}
 			relation.SubjectSourceID = operation.SubjectSourceID
 		default:
-			return semanticsPhaseAnswer{}, fmt.Errorf("unsupported semantics repair operation %q", operation.Op)
+			return semanticsPhaseAnswer{}, corrections, fmt.Errorf("unsupported semantics repair operation %q", operation.Op)
 		}
 		current[operation.RelationID] = relation
 		touched[operation.RelationID] = true
@@ -137,7 +140,8 @@ func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map
 	slices.SortFunc(delta.Relations, func(a, b semanticRelationAnswer) int { return strings.Compare(a.ID, b.ID) })
 	encoded, err := json.Marshal(delta)
 	if err != nil {
-		return semanticsPhaseAnswer{}, err
+		return semanticsPhaseAnswer{}, corrections, err
 	}
-	return decodeSemanticsPhaseAnswer(string(encoded), allowed)
+	answer2, decodeErr := decodeSemanticsPhaseAnswer(string(encoded), allowed)
+	return answer2, corrections, decodeErr
 }

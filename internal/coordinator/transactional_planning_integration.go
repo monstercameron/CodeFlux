@@ -310,6 +310,42 @@ func mergePlanningDocuments(baseJSON string, candidateJSON []string) (string, er
 // integrated result) accumulates all changes into that tip, so the tip is
 // the integrated document and no re-merge against the batch base is needed
 // (PIPE-151cm).
+// stagedChainReachesBase reports whether walking the tip's staged ancestry
+// (parent revision ids, integrations included) reaches the batch base. The
+// chain-tip shortcut and the tip-vs-parent validation in PrepareFinalCandidate
+// are sound only for a chain actually rooted at the base this batch claims;
+// anything else falls back to the three-way merge and its whole-composite
+// validation.
+func stagedChainReachesBase(
+	revisions []domain.CanonicalRepairRevision,
+	tip domain.CanonicalRepairRevision,
+	baseID domain.StagedRevisionID,
+) bool {
+	if tip.ID == baseID {
+		return false
+	}
+	byID := make(map[domain.StagedRevisionID]domain.CanonicalRepairRevision, len(revisions))
+	for _, revision := range revisions {
+		byID[revision.ID] = revision
+	}
+	current, bound := tip.ID, len(revisions)+1
+	for range bound {
+		revision, ok := byID[current]
+		if !ok || revision.ParentRevisionID == nil {
+			return false
+		}
+		parent := *revision.ParentRevisionID
+		if parent == baseID {
+			return true
+		}
+		if parent == current {
+			return false
+		}
+		current = parent
+	}
+	return false
+}
+
 func sequentialPatchChainTip(
 	revisions []domain.CanonicalRepairRevision,
 	patches []domain.CanonicalRepairRevision,
