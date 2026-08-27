@@ -50,8 +50,43 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-020
+Change-ID: CL-20260827-021
 Commit: pending
+Date: 2026-08-27
+Type: FIX+GOVERNANCE -- the TODOS structure gates pass on truth: the
+  archive sweep, the identifier grammar that stopped inventing
+  duplicates, and two registration pins updated to the fail-closed
+  contract PIPE-151bg established
+Request-or-TODO: TestPIPE148o/TestREPO050/TestPIPE052/TestR36
+  push-gate failures; operator goal 2026-08-27.
+Outcome: (1) 25 completed items interleaved in two Active sections
+  moved to Completed Chains (a new "Archived from Active Protected
+  Assurance and Semantic Spine" archive; the Pipeline Convergence
+  archive extended), with the traceability index naming the new
+  archive. (2) REPO050's identifier grammar admitted at most one
+  suffix letter, truncating PIPE-139aa to PIPE-139a and reporting 27
+  phantom duplicates per family; the suffix now admits the shapes the
+  file actually uses, and the one GENUINE duplicate that remained --
+  PIPE-163b declared both done-with-evidence and still-open -- lost
+  its stale open stub. (3) TestPIPE052's "fail-open" pin asserted
+  reverification_checked=false while its own body seeds satisfied
+  verification rows -- the fail-open contract was deliberately removed
+  by PIPE-151bg; the pin (renamed ...WithSeededProvenVerification)
+  now asserts the seeded evidence IS consulted. TestR36 gains the same
+  seeding every other registration fixture carries, keeping its actual
+  claim (classifier identity reaches both registries) intact.
+Affected-behavior: TODOS.md (structure only; no ticket content
+  changed beyond removing one stale duplicate stub);
+  cmd/codeflux-dev/todos_identity_test.go;
+  internal/coordinator/{agent_stage_registration_test.go,
+  atom_documentation_derive_test.go}.
+Compatibility-or-migration: none.
+Verification: TestPIPE148o (all four), TestREPO050, TestPIPE052
+  family, TestR36ClassifierIdentityDrivesContracts all green.
+Dev-Log: DL-20260827-021
+
+Change-ID: CL-20260827-020
+Commit: 49b1717
 Date: 2026-08-27
 Type: FIX -- a restored checkpoint IS the captured state: patch
   preservation works from plain acceptance checkpoints, and restore

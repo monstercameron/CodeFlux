@@ -224,6 +224,12 @@ func main() {}
 	execution, scope := recallFixture(t)
 	execution.redactor = registrationTestRedactionPipeline(t)
 	scope.revision = "r36-identity"
+	// PIPE-151bg: registration is fail-closed on absent verification
+	// evidence, so this fixture -- like every other registration fixture --
+	// seeds satisfied verification rows naming the classified declarations.
+	// The test's claim is unchanged: classifier identity carries all the way
+	// into both registries.
+	seedUnitVerificationProvenBy(t, execution, scope, "editDistance", "readBlocks", "run")
 	_, registration := execution.recallKnownAtoms(context.Background(), scope, worktree)
 	if !registration.atom.Held || !registration.molecule.Held {
 		t.Fatalf("classification did not reach both registries: atom=%s molecule=%s",

@@ -19538,7 +19538,7 @@ Dev-Log: DL-20260827-020
 Date: 2026-08-27
 Status: Complete -- rollback restores the state that existed
 Change-ID: CL-20260827-020
-Commit: pending
+Commit: 49b1717
 Request-or-TODO: AUDIT-009f4
 Goal: A rejected or rolled-back repair leaves the exact pre-repair
   state, provably -- the trigger that verifies it can actually pass.
@@ -19560,3 +19560,28 @@ Failures-or-discarded-approaches: relaxing the outcome trigger to
 Known-limitations: a preservation commit with no parent (unborn
   branch) would fail the soft reset loudly; no fixture reaches that.
 Next-safe-step: rerun the full AUDIT-009 family, then the whole gate.
+
+Dev-Log: DL-20260827-021
+Date: 2026-08-27
+Status: Complete
+Change-ID: CL-20260827-021
+Commit: pending
+Request-or-TODO: the four remaining named push-gate families
+Goal: The structural gates pass because the document and the pins are
+  true, not because anything was bypassed.
+Assumptions: PIPE-151bg's fail-closed registration is operator-settled
+  (its evidence is in the code's own comments); pins of the pre-151bg
+  fail-open contract are stale, not authoritative.
+Decisions: Fix the grammar rather than rename ~90 tickets; archive by
+  mechanical sweep preserving item blocks byte-for-byte; keep the
+  DONE-with-evidence PIPE-163b declaration and delete the stale open
+  stub (the evidence entry is the true record).
+Files-or-schemas: as in CL-20260827-021.
+Validation: all four families green; TODOS.md backup retained at
+  .artifacts/scratch/TODOS.backup.md for this session.
+Failures-or-discarded-approaches: a first scripted grammar edit leaked
+  python quoting into the Go source (caught immediately by the test's
+  own vacuity guard -- "examining nothing").
+Known-limitations: TestPIPE036's kill-timing flake remains the one
+  known intermittent in the full gate.
+Next-safe-step: full gate, then push.

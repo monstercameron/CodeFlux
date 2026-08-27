@@ -14,7 +14,11 @@ import (
 // top-level checkbox introducing an identifier -- and nothing else. Evidence
 // bullets, prose, and cross-references all name identifiers too, and none of
 // them declares one.
-var todoCheckboxPattern = regexp.MustCompile("^- \\[[ xX]\\] `([A-Za-z0-9]+-[0-9]+[a-z]?)")
+// The suffix admits the identifier shapes the file actually uses: single
+// letters (PIPE-147k), double letters (PIPE-139aa, PIPE-151bg), and
+// letter-digit-letter (PIPE-171v2f). The old single-optional-letter grammar
+// truncated PIPE-139aa to PIPE-139a and reported 27 phantom duplicates.
+var todoCheckboxPattern = regexp.MustCompile("^- \\[[ xX]\\] `([A-Za-z0-9]+-[0-9]+[a-z0-9]*)")
 
 // TestREPO050_EveryTaskIdentifierIsDeclaredExactlyOnce is the ratchet for the
 // drift REPO-050 repaired. Two shapes of it had accumulated, and neither is

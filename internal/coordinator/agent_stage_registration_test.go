@@ -592,12 +592,16 @@ func TestPIPE052_ReuseIsNotAdmittedWhenThisRunsVerificationFailed(t *testing.T) 
 	}
 }
 
-// TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists proves the
-// fail-open half of PIPE-052's own boundary: recall's existing, already
-// relied-on binding behaviour (PIPE-050/PIPE-051) must not regress for a
-// caller -- like every fixture in agent_stage_recall_test.go -- that never
-// wrote a StageAtomVerification row at all.
-func TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists(t *testing.T) {
+// TestPIPE052_ReuseStillAdmittedWithSeededProvenVerification: the reuse
+// binding behaviour (PIPE-050/PIPE-051) must not regress for a fixture whose
+// verification evidence arrives through the per-name proven seed. This test
+// originally pinned PIPE-052's fail-open half -- reuse admitted with NO
+// verification row, reverification_checked false -- and that contract was
+// deliberately removed by PIPE-151bg (registration and admission are
+// fail-closed; absence of verification evidence is not verification), which
+// is why its own body seeds satisfied rows: without them recall cannot hold
+// at all. The pin now states the post-151bg truth the body creates.
+func TestPIPE052_ReuseStillAdmittedWithSeededProvenVerification(t *testing.T) {
 	execution, scope := recallFixture(t)
 
 	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("ReserveFunds"))
@@ -613,8 +617,9 @@ func TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists(t *testing.T
 		t.Fatalf("expected the renamed function to still be recalled as reused "+
 			"when no verification evidence exists, got %v", reused)
 	}
-	if checked, _ := outcome.Evidence["reverification_checked"].(bool); checked {
-		t.Fatal("expected reverification_checked to be false when nothing was ever recorded")
+	if checked, _ := outcome.Evidence["reverification_checked"].(bool); !checked {
+		t.Fatal("the seeded satisfied verification rows were not consulted; " +
+			"post-151bg admission must read them rather than fail open")
 	}
 }
 
@@ -629,8 +634,8 @@ func TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists(t *testing.T
 // Proven to discriminate against a defective admitReuseDecisions that
 // downgraded every reuse decision whenever verificationChecked is true
 // (rather than only when verificationHeld is false): that defect would
-// still pass TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists
-// (which never sets verificationChecked at all) but would fail this test,
+// still pass TestPIPE052_ReuseStillAdmittedWithSeededProvenVerification
+// (whose seeded rows all hold) but would fail this test,
 // because here verificationChecked is true and verificationHeld is also
 // true, and the reuse decision must survive both.
 func TestPIPE052_ReuseIsAdmittedWhenThisRunsVerificationExplicitlyHeld(t *testing.T) {

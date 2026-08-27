@@ -327,39 +327,6 @@ Governed by the same frontend rules as every other surface: Go/WASM +
 GoWebComponents v5 only, deterministic reducers, every data state distinct,
 no color-only status.
 
-- [x] `PIPE-160a P1` Reduce ledger rows + session events into the monitor
-  projection. Done: `runmonitor.Reduce` applies wholesale ledger reads
-  (keyed by stage name, stale rows removed) and stream events
-  (attempt-death, task-state-changed) with sequence-based dedup; rollups and
-  spine grouping file appended registration stages under their work phase
-  via `pipeline.PhaseOf`. Verification: package tests cover wholesale
-  replacement, redelivery absorption, no-alias discipline, and counts-vs-
-  rollups agreement (`go test ./web/frontend/runmonitor/`). Includes
-  `cmd/runmonitor-sanity`, a CLI that replays a fixed update sequence (or a
-  JSON ledger file) through the projection, logs every step to stderr,
-  checks the rendered HTML for required markers, and writes
-  `.artifacts/runmonitor/{monitor.html,summary.json}` for inspection. Also
-  `-db <path>`: read-only SQLite watch mode tailing `session_events` and
-  `pipeline_stage_records` from a live run's database — verified against the
-  real rung-155 database with counts matching its run report.
-  - CLOSED 2026-08-27 (lane L1). The CLI's own HTML check had never passed:
-    the `visible current-stage label` needle was written as `</span>current `
-    and no render has ever produced that byte sequence, so `runmonitor-sanity`
-    exited 1 before writing either artifact and the "writes
-    {monitor.html,summary.json}" clause above was false. The root cause was a
-    real defect, not merely a bad needle: PIPE-160j replaced the repeated
-    per-stage status words with a glyph and took the current-stage marker with
-    them, leaving the spine's frontier encoded in border colour, light colour
-    and a pulse -- and the pulse is removed for reduced-motion users, so at
-    that setting colour alone carried it, which the repository forbids. Fixed
-    by rendering a visible `current` marker on the one row that has it
-    (`run-monitor-stage-current`, aria-hidden because the status glyph's
-    accessible name already says it). Evidence: `go test
-    ./web/frontend/runmonitor/` (3 new tests: visible at both motion settings,
-    exactly one marker, none once the flow completes); `go run
-    ./cmd/runmonitor-sanity` now reports SANITY OK across 32 steps and writes
-    both artifacts; `-db` watch verified against the retained rung-6 and
-    rung-7 ladder databases with counts matching direct SQL.
 - [ ] `PIPE-160b P1` Wire the monitor into the shell as a secondary route or
   STEP 1 DONE 2026-08-27 (CL-20260827-012): SESSION_EVENT_KIND_
   ATTEMPT_DEATH = 26 on the wire, all four registry consumers cover
@@ -586,10 +553,6 @@ the operator's own; tickets keep that order.
   is unestablished; the strict path blocks; essential mode may proceed for
   harness finetuning but must record the unmet protected profile as a named,
   visible annotation on the acceptance decision, never silence.
-- [x] `PIPE-151b P1` Split skip-audit scope: report `core_skip_audit` and
-  `protected_profile_skip_audit` separately (or one global audit), so "zero
-  unimplemented stages" can no longer sit beside 24 visibly unimplemented
-  protected stages.
 - [ ] `PIPE-151c P1` Independent evidence predicates: functional-pass,
   profile-completion, promotability, and review-readiness must be separate
   computed values. Today `artifact_outcome=not-review-ready` and
@@ -623,20 +586,6 @@ the operator's own; tickets keep that order.
   Sol's two high-severity authority findings (including HTTP-body
   requirements invented from CLI output) died with the cascade. Convert
   confirmed findings into durable constraints every fallback plan inherits.
-- [x] `PIPE-151g P0` Compile reviewed semantic IDs/contracts into
-  implementation declarations BEFORE source synthesis: today
-  `planning_semantic_binding="unbound"`, `declared_count=0`, and the
-  contract stage fails on 16 required functions after the fact.
-  LANDED AS THE HOST-COMPILED SLICE (operator: "fix the part that would
-  help, limit the scope"): planning.CompileUnitContracts projects each
-  BehaviorUnit's contract (inputs/outputs/transitions/invariants by
-  source role, DependsOn from the dependency graph, oracle attachments,
-  ContractSHA256) deterministically from the reviewed graph — the model
-  authors NOTHING new, no phase gains schema, no gate gains a rule. The
-  sealed CompiledPlan carries them; the synthesis binding instruction
-  renders them bounded; the contracts stage records
-  planning_unit_contracts. Registry/verification CONSUMPTION of these
-  contracts remains PIPE-151m/151s.
 - [ ] `PIPE-151h P1` The deterministic fallback decomposition is
   file-oriented prose, not authoritative behavioral units; derive units from
   the requirement's semantics.
@@ -675,112 +624,8 @@ the operator's own; tickets keep that order.
 
 ### I-3 One semantic graph for verifier and registry (operator priority 4)
 
-- [x] `PIPE-151m P1` Split structural classification, semantic identity,
-  verification identity, and registry identity; `atom_identity_closed=true`
-  is currently claimed while nothing has a validated semantic identity.
-  LANDED 2026-08-27. computeAtomIdentitySplit
-  (internal/coordinator/pipe151m_identity_split.go) establishes the four
-  notions separately -- structural membership (computeAtomIdentityClosure,
-  unchanged, still proven by atom_identity_closure_test.go), semantic
-  documentation identity (producedFunction.SemanticIdentity, READ not
-  re-derived, because a second derivation would be a fifth notion),
-  verification, and registry admission -- and `atom_identity_closed` is now
-  their conjunction, so it cannot hold on membership agreement alone.
-  Reported from the recall stage row (agent_stage_recall.go) beside
-  atom_structural_identity_closed, atom_semantic_identity_closed,
-  atom_semantic_identities_missing/owed/established and
-  atom_registry_identities_admitted. Evidence: TestPIPE151m_* (5) in
-  internal/coordinator/pipe151_effect_analyzer_test.go, including a
-  discrimination control that the analyzer really does compute a semantic
-  identity from validated schema-v1 documentation (fixture lifted verbatim
-  from the rung-6 artifact's exitCode declaration) and a wiring test on the
-  real recall row. Mutation-checked three ways -- semantic notion forced
-  closed, semantic identity never established, recall row reverted to the
-  old closure.Closed() -- each caught.
-- [x] `PIPE-151n P1` Effect analyzer false negatives: `decodeJSON` (reads
-  r.Body), `writeResult` (mutates response), `Open` (opens a DB),
-  `newSessionToken` (crypto randomness) all marked pure.
-  LANDED 2026-08-27. Four independent causes, four narrow repairs
-  (internal/coordinator/pipe151_effect_analyzer.go plus three call sites in
-  agent_stage_structure.go): capabilityIsUsed now recognises a capability
-  reached through a FIELD of a declared parameter (r.Body), reusing
-  receiverRootedExpression; capabilityParameterEffects unwraps a pointer
-  parameter and resolves its type through capabilityParameterEffectByType,
-  whose io entries are the previous switch verbatim and whose net/http
-  entries are new (http.Request.consume, http.ResponseWriter.emit);
-  effectPackages gains database/sql and crypto/rand by init merge (the
-  PIPE-134 pattern, to avoid colliding in a shared map literal). Evidence:
-  TestPIPE151n_* (5) in pipe151_effect_analyzer_test.go, fixtures copied
-  from the run's own produced source in
-  .artifacts/ladder/20260822T215943Z-isolated-rung-15-2030956441. All four
-  failed first with effects = []. Discrimination control: a function that
-  only json.Marshals and hex-encodes is still pure, so the vocabulary was
-  not widened back to PIPE-139's blanket rule.
-- [x] `PIPE-151p P1` Effect analyzer false positives: read-only store
-  methods (`Account`, `SessionName`) labeled `receiver.Store.write`;
-  receiver mutability conflated with observed effects.
-  LANDED 2026-08-27 AS A RE-ATTRIBUTION, NOT AN AMNESTY. Cause:
-  observedReceiverAccess read every method call rooted at the receiver as a
-  DEFINITE mutation, so s.db.QueryRow(...) -- a database read through a
-  field -- became a claim that the Store changed. Fix: resolve the
-  receiver's own struct field types from the produced source itself
-  (collectDeclaredStructFields; `db *sql.DB` is declared three lines above
-  the method) and, where a field resolves to a known standard-library
-  capability, name the call as that capability -- Account and SessionName
-  now carry database/sql.DB.QueryRow, CreateAccount carries
-  database/sql.DB.Exec -- instead of receiver.Store.write. A field that does
-  NOT resolve keeps the old conservative reading, so PIPE-139's
-  container/list control (TestReceiverMutationIsAPrimitiveEffect...) still
-  holds unchanged, as does the stored-implementation path, which is passed
-  nil fields because it re-parses a declaration without its struct
-  declarations. Evidence: TestPIPE151p_* (3) in
-  pipe151_effect_analyzer_test.go, including a control that assignment
-  through the receiver (s.db = other) is still a definite write.
-- [x] `PIPE-151q P1` Separate production from test effects in global
-  capability analysis (main_test.go's subprocess build pollutes "the
-  program starts other processes").
-  LANDED 2026-08-27. checkGlobalInvariants (agent_stage_checks.go) now
-  routes each produced file by isProducedTestFile: `capabilities`,
-  `primitive_process_capabilities` and the propagation pass describe
-  PRODUCTION source only, and a declared restriction can no longer be
-  exceeded by test scaffolding. The suite's reach is SEPARATED, never
-  dropped: new evidence keys test_only_capabilities, test_capability_sources
-  and test_primitive_process_capabilities, plus a trailing `; its tests
-  additionally ...` clause on the detail sentence, so both halves stay
-  visible and distinguishable. Evidence: TestPIPE151q_* (4) in
-  pipe151_effect_analyzer_test.go, over the rung-6 artifact's real
-  subprocess idiom (.artifacts/ladder/20260824T155346Z-isolated-rung-6-
-  1005401659 -> worktrees/.../cmd/generated/main_test.go). Mutation-checked:
-  disabling the split makes an RPN calculator report that it starts other
-  processes, reads the filesystem AND reads its command-line arguments, and
-  all three assertions fail. Control: production os/exec still reports, and
-  still exceeds a declared processes restriction.
 - [ ] `PIPE-151r P1/P2` Resolve `propagated_capability_bindings=null`:
   injected interfaces/receivers into precise final effects.
-- [x] `PIPE-151s P1` Registry eligibility: an `error` return can be a
-  deterministic VALUE (pure validators are wrongly rejected as effectful);
-  a receiver IS semantic input (`LoginAllowed` wrongly rejected as
-  "takes no arguments"); the registry must admit explicitly effectful
-  atoms/molecules, not only pure value functions. 30 registry gaps in R151.
-  LANDED 2026-08-27 in atomAdmissionRefusal (atom_identity.go), which is the
-  one place all three notions ask, so classifier/schema/registry move
-  together by construction. (1) INPUTS: the no-arguments rule now also asks
-  for a receiver, so `func (a Account) LoginAllowed() error` is admitted and
-  a package-level function with neither is still refused. (2) AN ERROR IS A
-  VALUE: the sole-error clause is gone -- it said nothing purity did not
-  already say -- so pure validators (ValidateName/ValidateAddress/
-  ValidatePassword) are admitted. (3) EFFECTFUL IS NOT INADMISSIBLE: an atom
-  is admitted when it is pure OR every effect it has is NAMED
-  (atomEffectsAreEstablished), which is the rule molecules have always had.
-  It FAILS CLOSED on an unestablished effect: unclassified_external_call and
-  a `.write-possible` receiver marker are the absence of a name, not a name,
-  and both still refuse. Evidence: TestPIPE151s_* (5) in
-  pipe151_effect_analyzer_test.go over the R151 domain/store/web fixtures;
-  the four defect cases failed first. Every prior admission test still
-  passes unchanged (TestATaskLocalProcedureIsNotWorthRegistering,
-  TestRegistrationJudgesTheSameAtomsTheAskAsksFor,
-  TestAnInScopeRefusalAlwaysCarriesItsReason,
-  TestTheClassifierAndTheRegistryCannotDisagree).
 
 ### I-4 Protected assurance stages (operator priority 5)
 
@@ -883,26 +728,10 @@ probes are `PIPE-151z`; the snapshot count and host-derived progression are
 `PIPE-151a` (strict path blocks; essential mode annotates by operator
 directive). New and distinct:
 
-- [x] `PIPE-151aq P0` Run-global planner rejection breaker. Rung 154 spent
-  8 planning provider turns and 0 coordinator derivations re-failing the
-  SAME interface validation. PIPE-149ab's three-identical-rejections
-  breaker exists but did not fire — its keying is too narrow or per-epoch.
-  Cache rejections keyed by (frontier digest, validator, normalized
-  failure) run-globally; a resubmission matching the cache is refused
-  without a provider call, and the third distinct hit degrades the cascade.
-- [x] `PIPE-151ar P0` Protected tasks cannot plan as trivial. The rung-154
-  task (RBAC, persistence, inheritance, privilege mutation, HTTP) was
-  classified `difficulty_score=0` / `trivial-surface`, driving
-  under-planning. risk=protected gets a minimum difficulty/planning-depth
-  floor, and scoring must read semantic features rather than prompt size.
 - [ ] `PIPE-151as P1` Routing must separate coordination failure (no tool
   call, malformed turn, token-limit narrate) from semantic capability
   failure; today both feed the same stall counter and buy escalations that
   reflect protocol trouble, not reasoning limits.
-- [x] `PIPE-151at P1/P2` planning_accepted must not equate a degraded
-  fallback with a reviewed adaptive plan: record adaptive_plan_accepted,
-  fallback_plan_accepted, and semantic_reviewed separately (sharpens
-  PIPE-151j).
 - [ ] `PIPE-151au P2` Benchmark axes must scale real workload: rung 154's
   BenchmarkStorePermissions re-granted the same (account, admin) pair, so
   sizes 1/8/64/512 measured the same database state; derive benchmark
@@ -967,37 +796,7 @@ measurement) are `PIPE-151ak`. New and distinct:
   usage, worker attempts, and closure are reported in fragments that
   mislead cross-rung comparisons; report total task cost by phase and rung
   plus first-correct, first-green, and post-green markers.
-- [x] `PIPE-151bb P2` Protected assurance coverage score. 24 missing
-  protected stages appear only as prose; the evidence bundle records
-  `protected_assurance_coverage = established_required / required_total`
-  plus critical-gate completeness, so protected runs compare
-  quantitatively.
-- [x] `PIPE-151bc P0` The cascade's wall clock must bound dispatches, not
-  iterations (operator: "get the cascading planner back in a healthy
-  state"). Rung 155's cascade was killed by launch config, not by a
-  validator: no rejection exists in its report — two sol answers landed
-  and the 2m wall the optimization rounds passed to run-rung.sh abandoned
-  the cascade, which cannot fit even two ~100s codex turns. Worse, the
-  deadline was consulted only at iteration top while one iteration
-  dispatches 2-3 provider turns, so the wall overran to 4m31s and a third
-  turn was dispatched 87s after expiry, paid for, and discarded. Fixed:
-  the wall is now a context deadline over every planning dispatch, a
-  wall-ended phase or review is attributed to the wall by name, and
-  run-rung.sh defaults WALL to 18m on the codex transport (8m on API) —
-  the measured cost of the six-phase cascade at ~100s per codex turn.
 
-- [x] `PIPE-151bd P0` The interface frontier accepts the raw oracle when
-  typing cannot (operator: "focus on the planner"). Planner-audit run 1 of
-  rung 157 reproduced 154's death cleanly: three plausible sol inventories
-  (two HTTP-shaped, one CLI-with-stdout) each rejected with the same
-  unactionable "matches 0 interface surfaces" sentence, breaker fired,
-  cascade traded for typing polish — while the graph validator itself
-  accepts a raw-oracle-only vector and the matcher's own comment calls the
-  raw stdout bytes the oracle. Fixed: strict typed pass unchanged; when it
-  selects nothing, a raw-oracle fallback selects over only the
-  oracle-guarding checks (input compatibility, stdout output, stdin
-  grammar); the rejection now names each surface's first excluding check
-  so a retry is a repair rather than a fresh guess.
 - [ ] `PIPE-151be P2` TestPIPE001_AFailingRunKeepsItsRealAdversarialAnd
   EvidenceVerdicts hangs >13m (http server goroutine) at HEAD 5034538 with
   a clean tree — pre-existing, in the PIPE-102 red family; diagnose the
@@ -1029,11 +828,6 @@ New and distinct:
   recall, and expire with the run. Rung 156 registered newStore and
   tenantFrom from an uncertified paused run and its resume then weighed
   them as reuse candidates.
-- [x] `PIPE-151bg P0` RegisteredUnits ⊆ VerifiedEligibleUnits as a hard
-  invariant, and registration consumes the verifier-owned unit records of
-  the frozen candidate. Rung 156 verified {count, create, get, handler,
-  list, seedTenant} and registered {newStore, tenantFrom} — a disjoint
-  set the consistency checker did not flag.
 - [ ] `PIPE-151bh P0/P1` One authoritative UnitKind flows through every
   stage. Source marks runDemo `//codeflux:atom`; classifier, registry,
   and molecule-verification treat it as a molecule; any disagreement is a
@@ -1055,16 +849,6 @@ New and distinct:
   an uncovered changed line on a required path, and effect/error-
   suppression anti-patterns — each blocks certification under
   risk=protected while staying advisory elsewhere (sharpens 151y/151a).
-- [x] `PIPE-151bp P0` Definitional linkage is host-filled. Planner run 4
-  of rung 157 cleared interface in 2 turns (151bd) and died in the
-  SEMANTICS repair loop: three identical rejections of
-  relation-acceptance-oracle, whose rule demands source_ids equal the
-  acceptance source's RelatedIDs byte-exactly — a list only the host
-  holds and the rejection never stated. Fixed: acceptance-oracle and
-  coupled-record source_ids are canonicalized to the subject's
-  RelatedIDs and output-binding to empty at BOTH semantics apply sites
-  (fresh + repair); the validator's rejection now prints the expected
-  list for the remaining paths.
 - [ ] `PIPE-151bq P2` Pre-existing reds found while proving changes at
   pristine HEAD, all failing with clean trees: TestLAD054_PreparedRecall
   UsesThePreAttemptSnapshot (binding returns empty); TestPIPE055_Build
@@ -1113,34 +897,6 @@ New and distinct:
   "N function(s) have inputs nothing tries; no test states a property
   over a set of inputs" without reaching awaiting-review, on a trivial
   correct program. Primary evidence for the Round 1 stage audit.
-- [x] `PIPE-151bs P0` The raw-oracle acceptance grounds in its surface's
-  outputs. Runs 4 and 6 both died wedged between a hostile review
-  demanding direct output sources on the acceptance oracle and the
-  validator forcing the oracle's sources to equal the acceptance
-  source's RelatedIDs — which were EMPTY for a 151bd raw-oracle vector,
-  since the catalog derived them only from typed OutputBindings. The
-  catalog now relates a raw stdout oracle to all of its surface's
-  declared stdout outputs, which is the raw oracle's own meaning.
-- [x] `PIPE-151br P1` Atomic-repair rejections name the valid inventory.
-  Run 5 of rung 157 paid TEN provider turns inventing repair-target ids
-  ("unresolved-grace-transport"/"-value", alternating so the identical-
-  streak breaker never fired) while the real ids sat in the frozen base
-  document. Both does-not-exist rejections now list the repairable
-  artifact ids, bounded and sorted. No fuzzy substitution — a silently
-  mis-targeted repair is the hurtful case. Note for 151bo/151aq: an
-  ALTERNATING rejection pair defeats the consecutive-streak breaker; the
-  windowed cache should count per-normalized-text, not per-streak.
-- [x] `PIPE-151bt P0` Essential mode carries a blocked verification
-  review. Rungs 156/157 measured the block's real cost: the repair rides
-  the canonical epochs, candidates stage and never promote (12 staged,
-  zero integrated in run full-6), the frontier freezes, and the cascade
-  is traded for a parser monolith. Under essential refinement the
-  blocked review's findings are demoted to carried advisories — a
-  coordinator-authored cleared review records the demotion, every
-  finding's resolution names it, the say() carries the original report;
-  strict mode still blocks. The acceptance oracle stays hard regardless.
-  The unpromotable canonical-epoch machinery remains the underlying
-  defect (Active Transactional Reviewer Repair Epochs).
 - [ ] `PIPE-151bo P1` The refuse-before-call half of the rejection cache:
   151aq's landed breaker stops the FOURTH identical payment; the audit
   demands the cache refuse a resubmission keyed by (run, phase, frontier
@@ -1263,17 +1019,6 @@ essential mode (151bn) — unblocking it is worth more than new rules):
   same shape as the planned-layout checks); (b) promote atom-fuzz
   derivation into required_tests the way PIPE-151bv host-fills
   raw-output tests ("write FuzzXxx for each named decoding boundary").
-- [x] `PIPE-151ch P0` Behavior repair corrupted the frontier: the
-  deterministic re-derivation invalidated the blocked-but-accepted
-  behavior node in the caller's shared node slice, so ValidateTransition
-  failed with "obligation 'behavior-obligation-program' has no active
-  source" and the cascade degraded to the requirement parser (rung 159
-  root 20260824T021655Z; the fallback's single-package transcript-gamer
-  was killed by minPackages). Fixed in the proposal instead: copy the
-  slices, invalidate + supersede toward revision-suffixed replacement
-  ids, consume the prior obligation with DispositionSuperseded for
-  phase conservation. Regression fixture = the real revision-6 frontier
-  (`pipe151ch_behavior_repair_test.go`). Commit c45712a.
 
 ### I-8f Rung-6 artifact audit (operator, 2026-08-25)
 
@@ -1296,53 +1041,6 @@ secret/password/token substring redaction path with exit code 5 that
 no requirement line asked for, the strongest verifier-invented-
 semantics evidence yet). New and distinct:
 
-- [x] `PIPE-151cl P0` The interface validator refuses a variadic argv
-  inventory. All 8 planning turns (187,374 input tokens exactly) died
-  on "acceptance argument N is not exactly bound" because the
-  acceptance checks demand one positionally-bound argv input per
-  example token with the literal token in constraints — while the
-  model's first reply already proposed the semantically correct
-  inventory: ONE variadic argv input at position 0 for "treats its
-  command-line arguments as an RPN expression". Fixed: variadicArgvTail
-  feeds the exactly-bound check, acceptanceInputCompatible (which also
-  guards the 151bd fallback and the diagnosis), and a shared
-  appendArgvBindings in both binding builders; the refusal now names
-  the variadic alternative. `pipe151cl_variadic_argv_test.go`;
-  CL-20260825-001.
-- [x] `PIPE-151cm P0` Registry sanitizer emits unparseable Go. Stage 40
-  skipped 2 of 3 atoms with "parse sanitized source: 77:6: expected
-  1 expression". Root cause reproduced against the rung-6 main.go: the
-  labelled-credential rules read Go's `:=` as label separator, so
-  `for index, token := range tokens` became `token: [REDACTED] range
-  tokens`. Fixed: after `:=` only a quoted literal redacts, and a bare
-  value never starts with `=` (also cures `token == expected`); all
-  config/env forms redact as before, full redact suite green.
-  `internal/redact/pipe151cm_go_source_test.go`; CL-20260825-002.
-- [x] `PIPE-151cn P1` The registration skip detail collapses every skip
-  reason into "0 of N carried schema-v1 documentation"
-  (recordRegistrationStageResult's default branch) — rung 6's atoms
-  DID carry valid schema-v1 docs. Fixed: registrationSkipDetail names
-  the actual reasons, sorted with counts, with an explicit reasonless
-  fallback. `pipe151cn_registration_detail_test.go`; CL-20260825-003.
-- [x] `PIPE-151co P1` Crash-recovery hard-codes `./cmd/produced`: rung
-  6's entrypoint is `cmd/generated`, so the stage skipped as
-  inapplicable on a run that had a runnable command. Fixed:
-  discoverCrashRecoveryEntrypoints walks the module for package-main
-  dirs, selects protocol-following ones (state-dir + effects.log
-  markers), runs trials per entry, and the skip distinguishes "no entry
-  point" from "entry points exist (named), none follows the protocol" —
-  a non-protocol program still skips rather than false-fails.
-  `pipe151co_crash_recovery_discovery_test.go`; CL-20260825-004.
-- [x] `PIPE-151cq P1` Molecule registration demands verification "in
-  the current attempt": the converging resume attempt re-verifies
-  nothing already green, so the molecule that verified in an earlier
-  attempt of the same run can never register at convergence. Fixed:
-  reVerificationHeldThisAttempt backfills atom-verification,
-  molecule-verification, and atom-mutation rows absent from the current
-  attempt from ListNewestPipelineStages; current-attempt rows are never
-  overridden and 151bg fail-closed behavior is unchanged. Digest-pinned
-  cross-attempt evidence stays with 151bj/151bf.
-  `pipe151cq_registration_newest_evidence_test.go`; CL-20260825-005.
 
 ### I-8 Reuse thesis (operator priority 10)
 
@@ -1636,10 +1334,6 @@ refinement), then full coverage of the remainder.
   selectAdversarialChecks), plus a NEW hop assertion at the wrapper's
   own source (the rename made single-file scanning prove one hop
   less); both assertions mutation-checked non-vacuous.
-- [ ] `PIPE-163b P0` Round 3 — coverage/control family: stages 22-25
-  (control obligations/tests/flow, path-coverage) plus the monotonicity
-  interaction (path-coverage on freshly added lines discarded work,
-  CL-20260824-025).
 - [x] `PIPE-163c P0` Round 4 — probe family: stages 60 (observability),
   59 (security-verification), 46 (threat-model), 31 (adversarial) — the
   secret-argument contradiction that shipped invented semantics into
@@ -3857,6 +3551,39 @@ remains.
     purpose: TODOS.md carries pre-existing duplicate declarations that REPO050
     owns, and failing on those would report somebody else's defect while saying
     nothing about whether this move was clean.
+- [x] `PIPE-160a P1` Reduce ledger rows + session events into the monitor
+  projection. Done: `runmonitor.Reduce` applies wholesale ledger reads
+  (keyed by stage name, stale rows removed) and stream events
+  (attempt-death, task-state-changed) with sequence-based dedup; rollups and
+  spine grouping file appended registration stages under their work phase
+  via `pipeline.PhaseOf`. Verification: package tests cover wholesale
+  replacement, redelivery absorption, no-alias discipline, and counts-vs-
+  rollups agreement (`go test ./web/frontend/runmonitor/`). Includes
+  `cmd/runmonitor-sanity`, a CLI that replays a fixed update sequence (or a
+  JSON ledger file) through the projection, logs every step to stderr,
+  checks the rendered HTML for required markers, and writes
+  `.artifacts/runmonitor/{monitor.html,summary.json}` for inspection. Also
+  `-db <path>`: read-only SQLite watch mode tailing `session_events` and
+  `pipeline_stage_records` from a live run's database — verified against the
+  real rung-155 database with counts matching its run report.
+  - CLOSED 2026-08-27 (lane L1). The CLI's own HTML check had never passed:
+    the `visible current-stage label` needle was written as `</span>current `
+    and no render has ever produced that byte sequence, so `runmonitor-sanity`
+    exited 1 before writing either artifact and the "writes
+    {monitor.html,summary.json}" clause above was false. The root cause was a
+    real defect, not merely a bad needle: PIPE-160j replaced the repeated
+    per-stage status words with a glyph and took the current-stage marker with
+    them, leaving the spine's frontier encoded in border colour, light colour
+    and a pulse -- and the pulse is removed for reduced-motion users, so at
+    that setting colour alone carried it, which the repository forbids. Fixed
+    by rendering a visible `current` marker on the one row that has it
+    (`run-monitor-stage-current`, aria-hidden because the status glyph's
+    accessible name already says it). Evidence: `go test
+    ./web/frontend/runmonitor/` (3 new tests: visible at both motion settings,
+    exactly one marker, none once the flow completes); `go run
+    ./cmd/runmonitor-sanity` now reports SANITY OK across 32 steps and writes
+    both artifacts; `-db` watch verified against the retained rung-6 and
+    rung-7 ladder databases with counts matching direct SQL.
 
 ### Archived from Active Transactional Reviewer Repair Epochs
 
@@ -4897,6 +4624,278 @@ remains.
     with no reply IS the hung-turn diagnosis. Duration, tokens, tool calls.
     Verify: `TestPIPE150l_*`; live from pass 31's first turn.
 
+### Archived from Active Protected Assurance and Semantic Spine
+
+- [x] `PIPE-151b P1` Split skip-audit scope: report `core_skip_audit` and
+  `protected_profile_skip_audit` separately (or one global audit), so "zero
+  unimplemented stages" can no longer sit beside 24 visibly unimplemented
+  protected stages.
+- [x] `PIPE-151g P0` Compile reviewed semantic IDs/contracts into
+  implementation declarations BEFORE source synthesis: today
+  `planning_semantic_binding="unbound"`, `declared_count=0`, and the
+  contract stage fails on 16 required functions after the fact.
+  LANDED AS THE HOST-COMPILED SLICE (operator: "fix the part that would
+  help, limit the scope"): planning.CompileUnitContracts projects each
+  BehaviorUnit's contract (inputs/outputs/transitions/invariants by
+  source role, DependsOn from the dependency graph, oracle attachments,
+  ContractSHA256) deterministically from the reviewed graph — the model
+  authors NOTHING new, no phase gains schema, no gate gains a rule. The
+  sealed CompiledPlan carries them; the synthesis binding instruction
+  renders them bounded; the contracts stage records
+  planning_unit_contracts. Registry/verification CONSUMPTION of these
+  contracts remains PIPE-151m/151s.
+- [x] `PIPE-151m P1` Split structural classification, semantic identity,
+  verification identity, and registry identity; `atom_identity_closed=true`
+  is currently claimed while nothing has a validated semantic identity.
+  LANDED 2026-08-27. computeAtomIdentitySplit
+  (internal/coordinator/pipe151m_identity_split.go) establishes the four
+  notions separately -- structural membership (computeAtomIdentityClosure,
+  unchanged, still proven by atom_identity_closure_test.go), semantic
+  documentation identity (producedFunction.SemanticIdentity, READ not
+  re-derived, because a second derivation would be a fifth notion),
+  verification, and registry admission -- and `atom_identity_closed` is now
+  their conjunction, so it cannot hold on membership agreement alone.
+  Reported from the recall stage row (agent_stage_recall.go) beside
+  atom_structural_identity_closed, atom_semantic_identity_closed,
+  atom_semantic_identities_missing/owed/established and
+  atom_registry_identities_admitted. Evidence: TestPIPE151m_* (5) in
+  internal/coordinator/pipe151_effect_analyzer_test.go, including a
+  discrimination control that the analyzer really does compute a semantic
+  identity from validated schema-v1 documentation (fixture lifted verbatim
+  from the rung-6 artifact's exitCode declaration) and a wiring test on the
+  real recall row. Mutation-checked three ways -- semantic notion forced
+  closed, semantic identity never established, recall row reverted to the
+  old closure.Closed() -- each caught.
+- [x] `PIPE-151n P1` Effect analyzer false negatives: `decodeJSON` (reads
+  r.Body), `writeResult` (mutates response), `Open` (opens a DB),
+  `newSessionToken` (crypto randomness) all marked pure.
+  LANDED 2026-08-27. Four independent causes, four narrow repairs
+  (internal/coordinator/pipe151_effect_analyzer.go plus three call sites in
+  agent_stage_structure.go): capabilityIsUsed now recognises a capability
+  reached through a FIELD of a declared parameter (r.Body), reusing
+  receiverRootedExpression; capabilityParameterEffects unwraps a pointer
+  parameter and resolves its type through capabilityParameterEffectByType,
+  whose io entries are the previous switch verbatim and whose net/http
+  entries are new (http.Request.consume, http.ResponseWriter.emit);
+  effectPackages gains database/sql and crypto/rand by init merge (the
+  PIPE-134 pattern, to avoid colliding in a shared map literal). Evidence:
+  TestPIPE151n_* (5) in pipe151_effect_analyzer_test.go, fixtures copied
+  from the run's own produced source in
+  .artifacts/ladder/20260822T215943Z-isolated-rung-15-2030956441. All four
+  failed first with effects = []. Discrimination control: a function that
+  only json.Marshals and hex-encodes is still pure, so the vocabulary was
+  not widened back to PIPE-139's blanket rule.
+- [x] `PIPE-151p P1` Effect analyzer false positives: read-only store
+  methods (`Account`, `SessionName`) labeled `receiver.Store.write`;
+  receiver mutability conflated with observed effects.
+  LANDED 2026-08-27 AS A RE-ATTRIBUTION, NOT AN AMNESTY. Cause:
+  observedReceiverAccess read every method call rooted at the receiver as a
+  DEFINITE mutation, so s.db.QueryRow(...) -- a database read through a
+  field -- became a claim that the Store changed. Fix: resolve the
+  receiver's own struct field types from the produced source itself
+  (collectDeclaredStructFields; `db *sql.DB` is declared three lines above
+  the method) and, where a field resolves to a known standard-library
+  capability, name the call as that capability -- Account and SessionName
+  now carry database/sql.DB.QueryRow, CreateAccount carries
+  database/sql.DB.Exec -- instead of receiver.Store.write. A field that does
+  NOT resolve keeps the old conservative reading, so PIPE-139's
+  container/list control (TestReceiverMutationIsAPrimitiveEffect...) still
+  holds unchanged, as does the stored-implementation path, which is passed
+  nil fields because it re-parses a declaration without its struct
+  declarations. Evidence: TestPIPE151p_* (3) in
+  pipe151_effect_analyzer_test.go, including a control that assignment
+  through the receiver (s.db = other) is still a definite write.
+- [x] `PIPE-151q P1` Separate production from test effects in global
+  capability analysis (main_test.go's subprocess build pollutes "the
+  program starts other processes").
+  LANDED 2026-08-27. checkGlobalInvariants (agent_stage_checks.go) now
+  routes each produced file by isProducedTestFile: `capabilities`,
+  `primitive_process_capabilities` and the propagation pass describe
+  PRODUCTION source only, and a declared restriction can no longer be
+  exceeded by test scaffolding. The suite's reach is SEPARATED, never
+  dropped: new evidence keys test_only_capabilities, test_capability_sources
+  and test_primitive_process_capabilities, plus a trailing `; its tests
+  additionally ...` clause on the detail sentence, so both halves stay
+  visible and distinguishable. Evidence: TestPIPE151q_* (4) in
+  pipe151_effect_analyzer_test.go, over the rung-6 artifact's real
+  subprocess idiom (.artifacts/ladder/20260824T155346Z-isolated-rung-6-
+  1005401659 -> worktrees/.../cmd/generated/main_test.go). Mutation-checked:
+  disabling the split makes an RPN calculator report that it starts other
+  processes, reads the filesystem AND reads its command-line arguments, and
+  all three assertions fail. Control: production os/exec still reports, and
+  still exceeds a declared processes restriction.
+- [x] `PIPE-151s P1` Registry eligibility: an `error` return can be a
+  deterministic VALUE (pure validators are wrongly rejected as effectful);
+  a receiver IS semantic input (`LoginAllowed` wrongly rejected as
+  "takes no arguments"); the registry must admit explicitly effectful
+  atoms/molecules, not only pure value functions. 30 registry gaps in R151.
+  LANDED 2026-08-27 in atomAdmissionRefusal (atom_identity.go), which is the
+  one place all three notions ask, so classifier/schema/registry move
+  together by construction. (1) INPUTS: the no-arguments rule now also asks
+  for a receiver, so `func (a Account) LoginAllowed() error` is admitted and
+  a package-level function with neither is still refused. (2) AN ERROR IS A
+  VALUE: the sole-error clause is gone -- it said nothing purity did not
+  already say -- so pure validators (ValidateName/ValidateAddress/
+  ValidatePassword) are admitted. (3) EFFECTFUL IS NOT INADMISSIBLE: an atom
+  is admitted when it is pure OR every effect it has is NAMED
+  (atomEffectsAreEstablished), which is the rule molecules have always had.
+  It FAILS CLOSED on an unestablished effect: unclassified_external_call and
+  a `.write-possible` receiver marker are the absence of a name, not a name,
+  and both still refuse. Evidence: TestPIPE151s_* (5) in
+  pipe151_effect_analyzer_test.go over the R151 domain/store/web fixtures;
+  the four defect cases failed first. Every prior admission test still
+  passes unchanged (TestATaskLocalProcedureIsNotWorthRegistering,
+  TestRegistrationJudgesTheSameAtomsTheAskAsksFor,
+  TestAnInScopeRefusalAlwaysCarriesItsReason,
+  TestTheClassifierAndTheRegistryCannotDisagree).
+- [x] `PIPE-151aq P0` Run-global planner rejection breaker. Rung 154 spent
+  8 planning provider turns and 0 coordinator derivations re-failing the
+  SAME interface validation. PIPE-149ab's three-identical-rejections
+  breaker exists but did not fire — its keying is too narrow or per-epoch.
+  Cache rejections keyed by (frontier digest, validator, normalized
+  failure) run-globally; a resubmission matching the cache is refused
+  without a provider call, and the third distinct hit degrades the cascade.
+- [x] `PIPE-151ar P0` Protected tasks cannot plan as trivial. The rung-154
+  task (RBAC, persistence, inheritance, privilege mutation, HTTP) was
+  classified `difficulty_score=0` / `trivial-surface`, driving
+  under-planning. risk=protected gets a minimum difficulty/planning-depth
+  floor, and scoring must read semantic features rather than prompt size.
+- [x] `PIPE-151at P1/P2` planning_accepted must not equate a degraded
+  fallback with a reviewed adaptive plan: record adaptive_plan_accepted,
+  fallback_plan_accepted, and semantic_reviewed separately (sharpens
+  PIPE-151j).
+- [x] `PIPE-151bb P2` Protected assurance coverage score. 24 missing
+  protected stages appear only as prose; the evidence bundle records
+  `protected_assurance_coverage = established_required / required_total`
+  plus critical-gate completeness, so protected runs compare
+  quantitatively.
+- [x] `PIPE-151bc P0` The cascade's wall clock must bound dispatches, not
+  iterations (operator: "get the cascading planner back in a healthy
+  state"). Rung 155's cascade was killed by launch config, not by a
+  validator: no rejection exists in its report — two sol answers landed
+  and the 2m wall the optimization rounds passed to run-rung.sh abandoned
+  the cascade, which cannot fit even two ~100s codex turns. Worse, the
+  deadline was consulted only at iteration top while one iteration
+  dispatches 2-3 provider turns, so the wall overran to 4m31s and a third
+  turn was dispatched 87s after expiry, paid for, and discarded. Fixed:
+  the wall is now a context deadline over every planning dispatch, a
+  wall-ended phase or review is attributed to the wall by name, and
+  run-rung.sh defaults WALL to 18m on the codex transport (8m on API) —
+  the measured cost of the six-phase cascade at ~100s per codex turn.
+- [x] `PIPE-151bd P0` The interface frontier accepts the raw oracle when
+  typing cannot (operator: "focus on the planner"). Planner-audit run 1 of
+  rung 157 reproduced 154's death cleanly: three plausible sol inventories
+  (two HTTP-shaped, one CLI-with-stdout) each rejected with the same
+  unactionable "matches 0 interface surfaces" sentence, breaker fired,
+  cascade traded for typing polish — while the graph validator itself
+  accepts a raw-oracle-only vector and the matcher's own comment calls the
+  raw stdout bytes the oracle. Fixed: strict typed pass unchanged; when it
+  selects nothing, a raw-oracle fallback selects over only the
+  oracle-guarding checks (input compatibility, stdout output, stdin
+  grammar); the rejection now names each surface's first excluding check
+  so a retry is a repair rather than a fresh guess.
+- [x] `PIPE-151bg P0` RegisteredUnits ⊆ VerifiedEligibleUnits as a hard
+  invariant, and registration consumes the verifier-owned unit records of
+  the frozen candidate. Rung 156 verified {count, create, get, handler,
+  list, seedTenant} and registered {newStore, tenantFrom} — a disjoint
+  set the consistency checker did not flag.
+- [x] `PIPE-151bp P0` Definitional linkage is host-filled. Planner run 4
+  of rung 157 cleared interface in 2 turns (151bd) and died in the
+  SEMANTICS repair loop: three identical rejections of
+  relation-acceptance-oracle, whose rule demands source_ids equal the
+  acceptance source's RelatedIDs byte-exactly — a list only the host
+  holds and the rejection never stated. Fixed: acceptance-oracle and
+  coupled-record source_ids are canonicalized to the subject's
+  RelatedIDs and output-binding to empty at BOTH semantics apply sites
+  (fresh + repair); the validator's rejection now prints the expected
+  list for the remaining paths.
+- [x] `PIPE-151bs P0` The raw-oracle acceptance grounds in its surface's
+  outputs. Runs 4 and 6 both died wedged between a hostile review
+  demanding direct output sources on the acceptance oracle and the
+  validator forcing the oracle's sources to equal the acceptance
+  source's RelatedIDs — which were EMPTY for a 151bd raw-oracle vector,
+  since the catalog derived them only from typed OutputBindings. The
+  catalog now relates a raw stdout oracle to all of its surface's
+  declared stdout outputs, which is the raw oracle's own meaning.
+- [x] `PIPE-151br P1` Atomic-repair rejections name the valid inventory.
+  Run 5 of rung 157 paid TEN provider turns inventing repair-target ids
+  ("unresolved-grace-transport"/"-value", alternating so the identical-
+  streak breaker never fired) while the real ids sat in the frozen base
+  document. Both does-not-exist rejections now list the repairable
+  artifact ids, bounded and sorted. No fuzzy substitution — a silently
+  mis-targeted repair is the hurtful case. Note for 151bo/151aq: an
+  ALTERNATING rejection pair defeats the consecutive-streak breaker; the
+  windowed cache should count per-normalized-text, not per-streak.
+- [x] `PIPE-151bt P0` Essential mode carries a blocked verification
+  review. Rungs 156/157 measured the block's real cost: the repair rides
+  the canonical epochs, candidates stage and never promote (12 staged,
+  zero integrated in run full-6), the frontier freezes, and the cascade
+  is traded for a parser monolith. Under essential refinement the
+  blocked review's findings are demoted to carried advisories — a
+  coordinator-authored cleared review records the demotion, every
+  finding's resolution names it, the say() carries the original report;
+  strict mode still blocks. The acceptance oracle stays hard regardless.
+  The unpromotable canonical-epoch machinery remains the underlying
+  defect (Active Transactional Reviewer Repair Epochs).
+- [x] `PIPE-151ch P0` Behavior repair corrupted the frontier: the
+  deterministic re-derivation invalidated the blocked-but-accepted
+  behavior node in the caller's shared node slice, so ValidateTransition
+  failed with "obligation 'behavior-obligation-program' has no active
+  source" and the cascade degraded to the requirement parser (rung 159
+  root 20260824T021655Z; the fallback's single-package transcript-gamer
+  was killed by minPackages). Fixed in the proposal instead: copy the
+  slices, invalidate + supersede toward revision-suffixed replacement
+  ids, consume the prior obligation with DispositionSuperseded for
+  phase conservation. Regression fixture = the real revision-6 frontier
+  (`pipe151ch_behavior_repair_test.go`). Commit c45712a.
+- [x] `PIPE-151cl P0` The interface validator refuses a variadic argv
+  inventory. All 8 planning turns (187,374 input tokens exactly) died
+  on "acceptance argument N is not exactly bound" because the
+  acceptance checks demand one positionally-bound argv input per
+  example token with the literal token in constraints — while the
+  model's first reply already proposed the semantically correct
+  inventory: ONE variadic argv input at position 0 for "treats its
+  command-line arguments as an RPN expression". Fixed: variadicArgvTail
+  feeds the exactly-bound check, acceptanceInputCompatible (which also
+  guards the 151bd fallback and the diagnosis), and a shared
+  appendArgvBindings in both binding builders; the refusal now names
+  the variadic alternative. `pipe151cl_variadic_argv_test.go`;
+  CL-20260825-001.
+- [x] `PIPE-151cm P0` Registry sanitizer emits unparseable Go. Stage 40
+  skipped 2 of 3 atoms with "parse sanitized source: 77:6: expected
+  1 expression". Root cause reproduced against the rung-6 main.go: the
+  labelled-credential rules read Go's `:=` as label separator, so
+  `for index, token := range tokens` became `token: [REDACTED] range
+  tokens`. Fixed: after `:=` only a quoted literal redacts, and a bare
+  value never starts with `=` (also cures `token == expected`); all
+  config/env forms redact as before, full redact suite green.
+  `internal/redact/pipe151cm_go_source_test.go`; CL-20260825-002.
+- [x] `PIPE-151cn P1` The registration skip detail collapses every skip
+  reason into "0 of N carried schema-v1 documentation"
+  (recordRegistrationStageResult's default branch) — rung 6's atoms
+  DID carry valid schema-v1 docs. Fixed: registrationSkipDetail names
+  the actual reasons, sorted with counts, with an explicit reasonless
+  fallback. `pipe151cn_registration_detail_test.go`; CL-20260825-003.
+- [x] `PIPE-151co P1` Crash-recovery hard-codes `./cmd/produced`: rung
+  6's entrypoint is `cmd/generated`, so the stage skipped as
+  inapplicable on a run that had a runnable command. Fixed:
+  discoverCrashRecoveryEntrypoints walks the module for package-main
+  dirs, selects protocol-following ones (state-dir + effects.log
+  markers), runs trials per entry, and the skip distinguishes "no entry
+  point" from "entry points exist (named), none follows the protocol" —
+  a non-protocol program still skips rather than false-fails.
+  `pipe151co_crash_recovery_discovery_test.go`; CL-20260825-004.
+- [x] `PIPE-151cq P1` Molecule registration demands verification "in
+  the current attempt": the converging resume attempt re-verifies
+  nothing already green, so the molecule that verified in an earlier
+  attempt of the same run can never register at convergence. Fixed:
+  reVerificationHeldThisAttempt backfills atom-verification,
+  molecule-verification, and atom-mutation rows absent from the current
+  attempt from ListNewestPipelineStages; current-attempt rows are never
+  overridden and 151bg fail-closed behavior is unchanged. Digest-pinned
+  cross-attempt evidence stays with 151bj/151bf.
+  `pipe151cq_registration_newest_evidence_test.go`; CL-20260825-005.
+
 ## Required Task Shape
 
 Every implementation task is intended to be atomic: one developer should be able to finish it in one focused work session without making an unrecorded architecture decision. A task is not complete until its output exists and its verification succeeds.
@@ -4970,6 +4969,7 @@ The archive locations are:
 | EXT | [§31 Evidence-Driven Reuse and Learning](docs/plan.md#31-evidence-driven-reuse-and-learning), [§19 Review and Source Mapping](docs/plan.md#19-review-and-source-mapping), [§5 Workspace Intelligence](docs/plan.md#workspace-intelligence), [§0 Linear Concept and Build Order](docs/plan.md#0-linear-concept-and-build-order). Not a milestone: decisions and rejections only, no gate. |
 | Memory Engine (`MEM-031`+) | [`docs/memory-subsystem.md`](docs/memory-subsystem.md) — the design, its verified defects, and the file:line evidence for each; plus [§31 Evidence-Driven Reuse and Learning](docs/plan.md#31-evidence-driven-reuse-and-learning) |
 
+- Completed work from "Active Protected Assurance and Semantic Spine" is archived under Completed Chains -> Archived from Active Protected Assurance and Semantic Spine.
 ## Dependency Spine
 
 ```text
