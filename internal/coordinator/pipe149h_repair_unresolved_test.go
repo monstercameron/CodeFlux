@@ -9,16 +9,16 @@ import (
 // PIPE-149h. On an atomic repair the host normalizes only the unresolved
 // entries that repair ADDED, and leaves inherited ones strictly alone.
 
-func repairBaseGraph(entryIDs ...string) planning.Graph {
-	unresolved := make([]planning.InterfaceUnresolved, 0, len(entryIDs))
-	for _, id := range entryIDs {
-		unresolved = append(unresolved, planning.InterfaceUnresolved{ID: id})
-	}
+// repairBaseGraph carries FULL entry content, the way a real accepted base
+// does: inherited-ness is decided by identity AND content since the live
+// rung-6 mutation incident (2026-08-27), so a base of bare IDs would make
+// every answer copy read as repair-mutated and void these pins.
+func repairBaseGraph(entries ...planning.InterfaceUnresolved) planning.Graph {
 	return planning.Graph{Nodes: []planning.Node{{
 		ID: "if-inventory-r4", Phase: planning.PhaseInterface, State: planning.NodeAccepted,
 		Interface: &planning.InterfaceSpecification{
 			ID: "if-inventory", Surfaces: []planning.InterfaceSurface{{
-				ID: "if-stderr", Unresolved: unresolved,
+				ID: "if-stderr", Unresolved: entries,
 			}},
 		},
 	}}}
@@ -36,7 +36,10 @@ func repairAnswer(entries ...interfaceUnresolvedAnswer) interfacePhaseAnswer {
 // The rung-151 pass-4 case: the REPAIR introduced a duplicate, and three
 // attempts plus an escalation to high effort went to it.
 func TestPIPE149h_ADuplicateTheRepairAddedIsCorrected(t *testing.T) {
-	base := repairBaseGraph("unresolved-stderr-existing")
+	base := repairBaseGraph(planning.InterfaceUnresolved{
+		ID: "unresolved-stderr-existing", ScopeID: "if-stderr",
+		PolicyKind: "error-channel", Field: "stderr", Class: "implementation-choice",
+		Constraint: "nothing may contradict the requested behavior"})
 	answer := repairAnswer(
 		interfaceUnresolvedAnswer{ID: "unresolved-stderr-existing", ScopeID: "if-stderr",
 			PolicyKind: "error-channel", Field: "stderr", Class: "implementation-choice",
@@ -59,7 +62,11 @@ func TestPIPE149h_ADuplicateTheRepairAddedIsCorrected(t *testing.T) {
 // clean up: nobody scheduled it, and touching it is the collateral mutation
 // PIPE-146e removed.
 func TestPIPE149h_InheritedEntriesAreNeverTouched(t *testing.T) {
-	base := repairBaseGraph("unresolved-a", "unresolved-b")
+	base := repairBaseGraph(
+		planning.InterfaceUnresolved{ID: "unresolved-a", ScopeID: "nowhere",
+			PolicyKind: "other", Field: "f", Class: "implementation-choice", Constraint: "c"},
+		planning.InterfaceUnresolved{ID: "unresolved-b", ScopeID: "nowhere",
+			PolicyKind: "other", Field: "f", Class: "implementation-choice", Constraint: "c"})
 	answer := repairAnswer(
 		// Both inherited, both defective: a dangling scope and a duplicate pair.
 		interfaceUnresolvedAnswer{ID: "unresolved-a", ScopeID: "nowhere",
@@ -98,7 +105,9 @@ func TestPIPE149h_AnAddedDanglingScopeIsDropped(t *testing.T) {
 // in either emission order, because the inherited entry is the one the host
 // has no authority over.
 func TestPIPE149h_TheInheritedEntryWinsRegardlessOfOrder(t *testing.T) {
-	base := repairBaseGraph("unresolved-inherited")
+	base := repairBaseGraph(planning.InterfaceUnresolved{
+		ID: "unresolved-inherited", ScopeID: "if-stderr",
+		PolicyKind: "other", Field: "f", Class: "implementation-choice", Constraint: "c"})
 	added := interfaceUnresolvedAnswer{ID: "unresolved-added", ScopeID: "if-stderr",
 		PolicyKind: "other", Field: "f", Class: "implementation-choice", Constraint: "c"}
 	inherited := interfaceUnresolvedAnswer{ID: "unresolved-inherited", ScopeID: "if-stderr",
@@ -117,7 +126,9 @@ func TestPIPE149h_TheInheritedEntryWinsRegardlessOfOrder(t *testing.T) {
 
 // A sound repair must be left completely alone.
 func TestPIPE149h_ASoundRepairIsUnchanged(t *testing.T) {
-	base := repairBaseGraph("unresolved-inherited")
+	base := repairBaseGraph(planning.InterfaceUnresolved{
+		ID: "unresolved-inherited", ScopeID: "if-stderr",
+		PolicyKind: "other", Field: "f", Class: "implementation-choice", Constraint: "c"})
 	answer := repairAnswer(
 		interfaceUnresolvedAnswer{ID: "unresolved-inherited", ScopeID: "if-stderr",
 			PolicyKind: "other", Field: "f", Class: "implementation-choice", Constraint: "c"},
@@ -128,5 +139,30 @@ func TestPIPE149h_ASoundRepairIsUnchanged(t *testing.T) {
 	if len(normalized.Interfaces[0].Unresolved) != 2 || len(annotations) != 0 {
 		t.Fatalf("a sound repair must pass through untouched, got %+v / %+v",
 			normalized.Interfaces[0].Unresolved, annotations)
+	}
+}
+
+// The live rung-6 incident (2026-08-27): the repair MUTATED an inherited
+// entry's scope to an invented concept ("semantic-rpn-evaluation:+"), and
+// identity-only inheritance filed the mutation under "not this repair's to
+// touch", handing the invented scope to the validator three paid turns
+// running. A mutated inherited entry is repair-authored in substance and is
+// normalized exactly like an added one.
+func TestPIPE149h_AMutatedInheritedEntryIsTheRepairsOwnOutput(t *testing.T) {
+	base := repairBaseGraph(planning.InterfaceUnresolved{
+		ID: "unresolved-arithmetic-overflow", ScopeID: "if-stderr",
+		PolicyKind: "range", Field: "operand", Class: "implementation-choice",
+		Constraint: "bounded signed arithmetic"})
+	answer := repairAnswer(interfaceUnresolvedAnswer{
+		ID: "unresolved-arithmetic-overflow", ScopeID: "semantic-rpn-evaluation:+",
+		PolicyKind: "range", Field: "operand", Class: "implementation-choice",
+		Constraint: "bounded signed arithmetic"})
+	normalized, annotations := normalizeRepairAddedUnresolved(base, answer)
+	if len(normalized.Interfaces[0].Unresolved) != 0 {
+		t.Fatalf("a mutation onto an invented scope survived: %+v",
+			normalized.Interfaces[0].Unresolved)
+	}
+	if len(annotations) != 1 || annotations[0].Gate != "unresolved-unknown-scope" {
+		t.Fatalf("the drop must be recorded as the repair's own output, got %+v", annotations)
 	}
 }

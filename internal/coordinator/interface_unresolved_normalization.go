@@ -252,16 +252,22 @@ func normalizeRepairAddedUnresolved(
 		// added entry that happened to be serialized earlier take a pair the
 		// host has no authority to move, so which entry survived would depend
 		// on the order the model wrote them in.
+		untouched := func(entry interfaceUnresolvedAnswer) bool {
+			content, present := inherited[surface.ID+"\x00"+strings.TrimSpace(entry.ID)]
+			return present && content == answerUnresolvedContentKey(entry)
+		}
 		for _, entry := range surface.Unresolved {
-			if !inherited[surface.ID+"\x00"+strings.TrimSpace(entry.ID)] {
+			if !untouched(entry) {
 				continue
 			}
 			seenID[strings.TrimSpace(entry.ID)] = true
 			seenPolicy[strings.TrimSpace(entry.ScopeID)+"\x00"+strings.TrimSpace(entry.PolicyKind)] = true
 		}
 		for _, entry := range surface.Unresolved {
-			if inherited[surface.ID+"\x00"+strings.TrimSpace(entry.ID)] {
-				// Not this repair's to touch.
+			if untouched(entry) {
+				// Not this repair's to touch: inherited by identity AND
+				// byte-identical to the base. A mutated inherited entry falls
+				// through to the same normalization an added one gets.
 				kept = append(kept, entry)
 				continue
 			}
@@ -282,17 +288,40 @@ func normalizeRepairAddedUnresolved(
 
 // baseUnresolvedIdentities is every (surface, unresolved) identity the repair
 // inherited rather than authored.
-func baseUnresolvedIdentities(base planning.Graph) map[string]bool {
-	identities := map[string]bool{}
+// baseUnresolvedIdentities keys each inherited entry by its identity AND its
+// content. Identity alone let a repair MUTATE an inherited entry -- the live
+// rung-6 cascade (2026-08-27) replace-field'ed an inherited entry's scope to
+// the invented "semantic-rpn-evaluation:+" three turns running, and the
+// identity-only check filed each mutation under "not this repair's to touch",
+// handing the invented scope straight to the validator. An inherited entry
+// whose content the repair changed is repair-authored in substance and gets
+// the same normalization every added entry gets.
+func baseUnresolvedIdentities(base planning.Graph) map[string]string {
+	identities := map[string]string{}
 	for _, node := range base.Nodes {
 		if node.Interface == nil {
 			continue
 		}
 		for _, surface := range node.Interface.Surfaces {
 			for _, entry := range surface.Unresolved {
-				identities[surface.ID+"\x00"+strings.TrimSpace(entry.ID)] = true
+				identities[surface.ID+"\x00"+strings.TrimSpace(entry.ID)] =
+					unresolvedContentKey(entry.ScopeID, entry.PolicyKind,
+						entry.Field, string(entry.Class), entry.Constraint)
 			}
 		}
 	}
 	return identities
+}
+
+func unresolvedContentKey(scopeID, policyKind, field, class, constraint string) string {
+	return strings.Join([]string{
+		strings.TrimSpace(scopeID), strings.TrimSpace(policyKind),
+		strings.TrimSpace(field), strings.TrimSpace(class),
+		strings.TrimSpace(constraint),
+	}, "\x00")
+}
+
+func answerUnresolvedContentKey(entry interfaceUnresolvedAnswer) string {
+	return unresolvedContentKey(entry.ScopeID, entry.PolicyKind,
+		entry.Field, entry.Class, entry.Constraint)
 }

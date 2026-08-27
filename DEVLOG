@@ -19670,7 +19670,7 @@ Dev-Log: DL-20260827-024
 Date: 2026-08-27
 Status: Complete -- the tail the gate never reached is paid
 Change-ID: CL-20260827-024
-Commit: pending
+Commit: 0e55593
 Request-or-TODO: complete-gate long tail
 Goal: The full suite is green because every pin states a contract that
   is currently true, with the superseding decision cited in place.
@@ -19690,3 +19690,32 @@ Failures-or-discarded-approaches: reading PIPE-001 at attempt 1 --
   with a persistent-root diagnostic before the repin.
 Known-limitations: none new.
 Next-safe-step: full gate, then push.
+
+Dev-Log: DL-20260827-025
+Date: 2026-08-27
+Status: Complete -- each live rejection class now costs an annotation,
+  not a turn
+Change-ID: CL-20260827-025
+Commit: pending
+Request-or-TODO: rung-6 live cascade forensics
+Goal: The interface repair loop converges instead of paying ~100s codex
+  turns for defects the host can resolve with zero semantic choice.
+Assumptions: The live run's turn ledger is authoritative: the three
+  classes cost at least seven turns in one epoch (one evidence-field
+  decode kill, three mutated-scope rejections, plus their retries).
+Decisions: The advisory strip covers exactly the "evidence" key -- a
+  general unknown-field launderer is the failure mode PIPE-149a warned
+  against and the negative pin holds it shut. Content-keyed
+  inheritance preserves PIPE-146e's lease: byte-identical inherited
+  entries remain untouchable, defective or not.
+Files-or-schemas: as in CL-20260827-025.
+Validation: family runs; the running rung-6 process predates these
+  fixes and was killed mid-epoch (by PID) for a relaunch on the fixed
+  binary rather than left to spend its wall on known-fixed waste.
+Failures-or-discarded-approaches: none.
+Known-limitations: the model's underlying impulse -- recording its
+  overflow concern under a semantics-flavored scope -- suggests the
+  interface schema wants a legal home for cross-phase concerns; noted,
+  not built.
+Next-safe-step: relaunch rung 6 on the fixed binary; rerun the gate
+  (the prior gate ran against a mixed tree and was killed).

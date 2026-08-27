@@ -367,7 +367,12 @@ func (execution *AgentExecution) recoverCanonicalPlanningRepairResponse(
 		if err == nil {
 			// The frozen base was normalized before it was accepted. Re-normalizing
 			// the complete document here would turn a bounded atomic operation into
-			// unrelated host-authored mutations outside the group's lease.
+			// unrelated host-authored mutations outside the group's lease. The one
+			// lease-safe normalization DOES run: entries this repair ADDED to the
+			// unresolved list (PIPE-149h touches nothing inherited), because the
+			// live dispatch arm runs it and a durable RESUME of the same turn must
+			// not reject what the live arm would have dropped.
+			answer, _ = normalizeRepairAddedUnresolved(base, answer)
 			err = validateInterfaceEvidence(scope.requirement, answer)
 		}
 		if err == nil {

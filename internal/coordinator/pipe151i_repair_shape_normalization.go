@@ -39,6 +39,14 @@ type repairShapeExpectations struct {
 	// jsonCarryingString fields declare a string whose CONTENT is JSON; a
 	// structured value is re-encoded into that string.
 	jsonCarryingString map[string]bool
+	// droppableAdvisory fields are undeclared by the schema and carry no
+	// operation semantics -- an "evidence" note the model attaches out of
+	// habit because every OTHER planning schema demands one. Stripping it is
+	// zero-choice: the repair schemas deliberately carry no evidence field
+	// and the base document's evidence is host-preserved, so a paid turn
+	// must not die for annotating itself (live rung-6 turn, 2026-08-27:
+	// `json: unknown field "evidence"` discarded a correct operation set).
+	droppableAdvisory map[string]bool
 }
 
 func semanticsRepairShapeExpectations() repairShapeExpectations {
@@ -48,6 +56,7 @@ func semanticsRepairShapeExpectations() repairShapeExpectations {
 			"op": true, "relation_id": true, "kind": true,
 			"subject_source_id": true, "member_id": true,
 		},
+		droppableAdvisory: map[string]bool{"evidence": true},
 	}
 }
 
@@ -55,6 +64,7 @@ func interfaceRepairShapeExpectations() repairShapeExpectations {
 	return repairShapeExpectations{
 		scalarString:       map[string]bool{"op": true, "artifact_id": true, "field": true},
 		jsonCarryingString: map[string]bool{"value_json": true},
+		droppableAdvisory:  map[string]bool{"evidence": true},
 	}
 }
 
@@ -86,6 +96,13 @@ func normalizeRepairAnswerShapes(
 		sort.Strings(fields)
 		for _, field := range fields {
 			value := operation[field]
+			if expectations.droppableAdvisory[field] {
+				delete(operation, field)
+				corrections = append(corrections, fmt.Sprintf(
+					"operations[%d].%s: an advisory field the schema does not declare was dropped",
+					index, field))
+				continue
+			}
 			switch {
 			case expectations.arrayOfString[field]:
 				if text, isString := value.(string); isString {

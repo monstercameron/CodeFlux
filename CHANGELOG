@@ -50,8 +50,43 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-024
+Change-ID: CL-20260827-025
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- three more repair-turn waste classes, measured live on the
+  rung-6 cascade: the advisory evidence field, the mutated-inherited
+  unresolved entry, and the un-normalized durable resume
+Request-or-TODO: Operator ("run rung 6 through planning and show me the
+  plan"); live rung-6 forensics, 2026-08-27.
+Outcome: (1) PIPE-151i extension: an "evidence" field on a repair
+  operation -- attached out of habit because every OTHER planning
+  schema demands one -- is stripped as droppable advisory rather than
+  killing the paid turn on DisallowUnknownFields (`json: unknown field
+  "evidence"` discarded a correct operation set live). The strip names
+  itself; every other unknown field stays fatal. (2) PIPE-149h
+  hardening: inherited-ness of an unresolved entry is decided by
+  identity AND content. Identity alone let the repair MUTATE an
+  inherited entry's scope to the invented "semantic-rpn-evaluation:+"
+  and file each mutation under "not this repair's to touch" -- three
+  paid turns running; a mutated inherited entry is repair-authored in
+  substance and now gets the same lease-safe normalization an added
+  one gets. The 149h fixtures carry full base content, as a real
+  accepted base does. (3) recoverCanonicalPlanningRepairResponse runs
+  the same lease-safe added-entry normalization the live arm runs, so
+  a durable resume cannot reject what the live dispatch would have
+  dropped.
+Affected-behavior: internal/coordinator/
+  {pipe151i_repair_shape_normalization.go,
+  interface_unresolved_normalization.go,
+  transactional_planning_runner.go} + pins.
+Compatibility-or-migration: none.
+Verification: pipe151i/pipe149h/pipe149a/pipe174k/transactional
+  families green, including the new advisory-strip and
+  mutated-inherited pins reproducing both live shapes byte-for-byte.
+Dev-Log: DL-20260827-025
+
+Change-ID: CL-20260827-024
+Commit: 0e55593
 Date: 2026-08-27
 Type: FIX -- the complete gate's long tail: thirteen tests repinned to
   contracts that deliberately superseded theirs, and four fixtures
