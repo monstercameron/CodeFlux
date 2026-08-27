@@ -50,6 +50,41 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-007
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- semantic failure rationale and loop-pattern detection
+  (PIPE-170a/b)
+Request-or-TODO: Operator: "i also want a semantic explanation layer for
+  errors... why patches were rejected, failed, etc with evidence, and stored
+  in slogs as rationale for later review, I also want a way for this layer
+  to detect loops or failure patterns for later analysis."
+Outcome: internal/failurerationale derives typed rationale records from the
+  durable rows the run already wrote -- planning rejections, repair
+  findings, gate obligations, stage verdicts -- with an evidence-backed
+  failure-class taxonomy (every class carries Source + Instance, enforced
+  by test; two ticket classes were DROPPED as unbacked rather than kept as
+  speculation). Records emit as pipeline.rationale slog lines through the
+  same attribute-vocabulary gate as stage decisions; redaction is inherited
+  because every column read is already *_redacted. The detector (analysis
+  only, never intervention) finds identical recurrence, alternation cycles,
+  category churn, and silence-after-cap, bounded at window 64 / period 8
+  (registry-exempt by the measurement-window precedent, documented in the
+  out-of-scope ruling list). codeflux-dev patterns <db> [--json] renders
+  both layers.
+Affected-behavior: Read-only derivation; no instrumentation added anywhere
+  except none was needed -- the inventory found every judgment site already
+  durable.
+Compatibility-or-migration: None.
+Verification: Validated against the REAL rung-6 database: 399 rationale
+  records; finds the required 8 identical planning rejections
+  (planning_phase_turns#1..#8, validator-refused-shape) and category churn
+  across attempts 14->213; headline finding 211/399 provider-unanswered --
+  rung 6's dominant failure was a provider outage, not harness logic.
+  Silence-after-cap absent from rung 6, proven via fixture instead. 9 tests
+  incl. the rung-6 acceptance; integration lane re-verified (0.3s).
+Dev-Log: DL-20260827-007
+
 Change-ID: CL-20260827-006
 Commit: pending
 Date: 2026-08-27

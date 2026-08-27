@@ -19118,3 +19118,44 @@ Known-limitations: Dead seams stand: validation.Service (148z1) and risk
   report zero changed files undisclosed (reported, exact patch on file).
 Next-safe-step: Wire the two dead seams; then AUDIT009f1/f2 acceptance
   re-run.
+
+Dev-Log: DL-20260827-007
+Date: 2026-08-27
+Status: Complete -- derivation-first; the sensor network already existed
+Change-ID: CL-20260827-007
+Commit: pending
+Request-or-TODO: PIPE-170a (rationale record), PIPE-170b (pattern detector)
+Goal: Failures explain themselves with evidence, and recurring failure
+  shapes are detectable from the durable record for later analysis and
+  fine-tuning over the harness.
+Assumptions: Most judgment sites already write their real reason to a
+  *_redacted column -- confirmed by inventory, so the layer projects
+  instead of instrumenting, and redaction is inherited rather than
+  re-argued.
+Decisions: Separate pipeline.rationale emitter rather than widening the
+  stage ledger (Emit hardcodes pipeline.stage.decided and sendback has no
+  pipeline.State at all -- half of what 170a emits has no existing choke
+  point); NormalizeFailureSignature generalizes digitFreePlanningRejection
+  byte-for-byte plus a path axis (rung 6: 825 messages -> 320 texts -> 91
+  signatures); detector bounds ruled exempt from the retry registry per
+  the maximumRetrievalMeasurementWindow precedent.
+Files-or-schemas: internal/failurerationale/{taxonomy,record,derive,detect,
+  emit,gaps}.go + tests; pipeline half (pipe170a_failure_signature.go)
+  landed with CL-20260827-002; the patterns command rides with the
+  cmd/codeflux-dev group.
+Validation: rung-6 acceptance test (the detector MUST find the loops the
+  campaign found by archaeology, and does); fixture proof for the
+  silence-after-cap shape rung 6 lacks; bounded-window test caught a bug in
+  its own fixture (digit-unique signatures, which the normalizer strips) --
+  evidence the normalizer works.
+Failures-or-discarded-approaches: Two ticket classes (population-mismatch,
+  mechanism-not-attached) dropped -- no real instance backs them; keeping
+  them would be taxonomy-by-speculation.
+Known-limitations: PIPE-170c carries the defects the derivation exposed:
+  brokeWithCause has zero production callers (all 48 rung-6 obligation
+  causes are the coarse stage-N-gate form), the repair layer discards its
+  refusal vocabulary entirely (zero DB writes on refusal branches), and
+  the abandon-at-3 threshold is a bare duplicated literal. VirtualOutput
+  integration deferred until the producer seam exists (169b/c).
+Next-safe-step: PIPE-170c; then wire detector output into the run report's
+  ledger section.
