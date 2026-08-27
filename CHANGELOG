@@ -50,6 +50,33 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-012
+Commit: pending
+Date: 2026-08-27
+Type: FIX+FEATURE -- attempt death reaches the wire and every registry
+  consumer (completes the CL-011 chain; first step of PIPE-160b)
+Request-or-TODO: Push-gate refusals 2026-08-27; PIPE-160b step 1.
+Outcome: SESSION_EVENT_KIND_ATTEMPT_DEATH = 26 joins the session proto
+  (additive; buf generate), closing the exact gap PIPE-160b named: the
+  durable kind existed since 2026-08-22 with no wire representation.
+  Every registry-exhaustiveness consumer now covers it: taskprojection
+  classifies it EventNoop with the reason stated (timeline material;
+  task state arrives as its own transitions), sessionprojection's
+  name-to-kind map and replay fault-injection fixture carry it, and
+  sessionclient's chaos categories pass. The CL-011 timelinecard
+  descriptor is what surfaced this chain: each consumer derives its
+  covered set from the presentation registry, so adding the missing
+  presentation propagated the requirement outward -- the gate did its
+  job three packages deep.
+Affected-behavior: api/proto + regenerated api/gen (one enum value);
+  web/frontend/{taskprojection,sessionprojection} + tests.
+Compatibility-or-migration: Proto change is additive; no consumer of the
+  existing 25 values changes meaning.
+Verification: timelinecard, sessionclient, sessionprojection,
+  taskprojection all green; go build ./... clean; buf generate produced
+  a 9-line diff confined to the enum tables.
+Dev-Log: DL-20260827-012
+
 Change-ID: CL-20260827-011
 Commit: pending
 Date: 2026-08-27

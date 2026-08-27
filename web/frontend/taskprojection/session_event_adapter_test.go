@@ -50,6 +50,7 @@ func TestSessionEventAdapterExhaustivelyClassifiesEveryDurableKind(t *testing.T)
 		{events.KindForecastUpdated, events.Payload{Forecast: &events.Forecast{Range: domain.ForecastRange{}}}, 0, taskprojection.EventNoop, false},
 		{events.KindUsageUpdated, events.Payload{Usage: &events.Usage{Tokens: domain.TokenUsage{}}}, 0, taskprojection.EventNoop, false},
 		{events.KindCostUpdated, events.Payload{Cost: &events.Cost{}}, 0, taskprojection.EventNoop, false},
+		{events.KindAttemptDeath, events.Payload{AttemptDeath: &events.AttemptDeath{Attempt: 3, Phase: "planning-interface", Cause: "interface response rejected"}}, 0, taskprojection.EventNoop, false},
 		{events.KindBudgetUpdated, events.Payload{Budget: &events.Budget{HardLimit: fixture.money, Reserved: zeroAdapterMoney(fixture.money), Actual: zeroAdapterMoney(fixture.money)}}, 1, taskprojection.EventBudgetUpdate, false},
 		{events.KindValidationUpdated, events.Payload{Validation: &events.Validation{ValidationID: fixture.validation, State: domain.ValidationStateRunning, Required: true, DiffRevision: 1}}, 1, taskprojection.EventValidationUpdate, false},
 		{events.KindGraphSnapshot, events.Payload{Graph: &events.Graph{RevisionID: fixture.graphRevision, EncodedChange: []byte{1}}}, 1, taskprojection.EventGraphSnapshot, false},
@@ -70,8 +71,8 @@ func TestSessionEventAdapterExhaustivelyClassifiesEveryDurableKind(t *testing.T)
 		}}, 2, "", true},
 		{events.KindError, events.Payload{Error: &events.UserError{Code: events.ErrorCodeProvider, RedactedMessage: "provider failed", Retryable: true}}, 0, taskprojection.EventNoop, false},
 	}
-	if len(tests) != 25 {
-		t.Fatalf("adapter cases = %d, want all 25 durable kinds", len(tests))
+	if len(tests) != 26 {
+		t.Fatalf("adapter cases = %d, want all 26 durable kinds", len(tests))
 	}
 	seen := make(map[events.Kind]struct{}, len(tests))
 	for _, test := range tests {

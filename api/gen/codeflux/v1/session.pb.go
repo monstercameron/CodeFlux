@@ -50,6 +50,10 @@ const (
 	SessionEventKind_SESSION_EVENT_KIND_THREAD_ARCHIVED             SessionEventKind = 23
 	SessionEventKind_SESSION_EVENT_KIND_CHANGE_ACCEPTANCE_UPDATED   SessionEventKind = 24
 	SessionEventKind_SESSION_EVENT_KIND_TASK_PROJECTION_INVALIDATED SessionEventKind = 25
+	// Where one attempt stopped (PIPE-147i). Additive: the durable kind has
+	// existed since the 2026-08-22 checkpoint, and the wire could not carry it
+	// (PIPE-160b's blocker); the standalone monitor polled SQLite instead.
+	SessionEventKind_SESSION_EVENT_KIND_ATTEMPT_DEATH SessionEventKind = 26
 )
 
 // Enum value maps for SessionEventKind.
@@ -81,6 +85,7 @@ var (
 		23: "SESSION_EVENT_KIND_THREAD_ARCHIVED",
 		24: "SESSION_EVENT_KIND_CHANGE_ACCEPTANCE_UPDATED",
 		25: "SESSION_EVENT_KIND_TASK_PROJECTION_INVALIDATED",
+		26: "SESSION_EVENT_KIND_ATTEMPT_DEATH",
 	}
 	SessionEventKind_value = map[string]int32{
 		"SESSION_EVENT_KIND_UNSPECIFIED":                 0,
@@ -109,6 +114,7 @@ var (
 		"SESSION_EVENT_KIND_THREAD_ARCHIVED":             23,
 		"SESSION_EVENT_KIND_CHANGE_ACCEPTANCE_UPDATED":   24,
 		"SESSION_EVENT_KIND_TASK_PROJECTION_INVALIDATED": 25,
+		"SESSION_EVENT_KIND_ATTEMPT_DEATH":               26,
 	}
 )
 
@@ -2129,7 +2135,7 @@ const file_codeflux_v1_session_proto_rawDesc = "" +
 	"\x0eUserErrorEvent\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12)\n" +
 	"\x10redacted_message\x18\x02 \x01(\tR\x0fredactedMessage\x12\x1c\n" +
-	"\tretryable\x18\x03 \x01(\bR\tretryable*\x9e\b\n" +
+	"\tretryable\x18\x03 \x01(\bR\tretryable*\xc4\b\n" +
 	"\x10SessionEventKind\x12\"\n" +
 	"\x1eSESSION_EVENT_KIND_UNSPECIFIED\x10\x00\x12$\n" +
 	" SESSION_EVENT_KIND_MESSAGE_DELTA\x10\x01\x12$\n" +
@@ -2157,7 +2163,8 @@ const file_codeflux_v1_session_proto_rawDesc = "" +
 	"!SESSION_EVENT_KIND_THREAD_RENAMED\x10\x16\x12&\n" +
 	"\"SESSION_EVENT_KIND_THREAD_ARCHIVED\x10\x17\x120\n" +
 	",SESSION_EVENT_KIND_CHANGE_ACCEPTANCE_UPDATED\x10\x18\x122\n" +
-	".SESSION_EVENT_KIND_TASK_PROJECTION_INVALIDATED\x10\x19B6Z4codeflux.dev/codeflux/api/gen/codeflux/v1;codefluxv1b\x06proto3"
+	".SESSION_EVENT_KIND_TASK_PROJECTION_INVALIDATED\x10\x19\x12$\n" +
+	" SESSION_EVENT_KIND_ATTEMPT_DEATH\x10\x1aB6Z4codeflux.dev/codeflux/api/gen/codeflux/v1;codefluxv1b\x06proto3"
 
 var (
 	file_codeflux_v1_session_proto_rawDescOnce sync.Once

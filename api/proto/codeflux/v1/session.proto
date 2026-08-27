@@ -33,6 +33,10 @@ enum SessionEventKind {
   SESSION_EVENT_KIND_THREAD_ARCHIVED = 23;
   SESSION_EVENT_KIND_CHANGE_ACCEPTANCE_UPDATED = 24;
   SESSION_EVENT_KIND_TASK_PROJECTION_INVALIDATED = 25;
+  // Where one attempt stopped (PIPE-147i). Additive: the durable kind has
+  // existed since the 2026-08-22 checkpoint, and the wire could not carry it
+  // (PIPE-160b's blocker); the standalone monitor polled SQLite instead.
+  SESSION_EVENT_KIND_ATTEMPT_DEATH = 26;
 }
 
 message SessionEvent {

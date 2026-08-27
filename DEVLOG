@@ -19295,3 +19295,33 @@ Failures-or-discarded-approaches: A full AttemptDeath card struct --
   blocked.
 Known-limitations: Summary-only until 160b lands the wire and the card.
 Next-safe-step: Re-push; pause per operator instruction.
+
+Dev-Log: DL-20260827-012
+Date: 2026-08-27
+Status: Complete -- the gate pulled one thread and the whole gap came out
+Change-ID: CL-20260827-012
+Commit: pending
+Request-or-TODO: push-gate refusals; PIPE-160b (wire kind half)
+Goal: An unbypassed push, achieved by paying the attempt-death debt at
+  every layer the gate demanded rather than one package at a time.
+Assumptions: The consumers derive coverage from the presentation
+  registry, so CL-011's descriptor was always going to propagate; the
+  sweep found all four consumers in one pass (grep for events.Registry)
+  instead of one 25-minute gate run each.
+Decisions: EventNoop in taskprojection (attempt death is timeline
+  material; the task's own transitions arrive separately); the
+  name-to-kind map entry in sessionprojection rather than widening the
+  fallback (the fallback synthesizes a kind no fixture can carry, which
+  is exactly how the miss stayed invisible).
+Files-or-schemas: api/proto/codeflux/v1/session.proto, api/gen
+  regenerated, taskprojection/session_event_adapter{,_test}.go,
+  sessionprojection/{model.go,projection_test.go}.
+Validation: all four consumer packages green; full build clean.
+Failures-or-discarded-approaches: none discarded; the hand-typed
+  name-to-kind map is itself the defect shape (a second place a kind is
+  spelled) -- noted for 160b's remaining wiring to eliminate.
+Known-limitations: The decoder/emitter path for the new wire kind (the
+  rest of 160b's five steps) remains open; nothing EMITS attempt-death
+  on the wire yet -- this commit makes it representable and covered,
+  not yet flowing.
+Next-safe-step: Re-push; pause per operator instruction.

@@ -649,6 +649,10 @@ func validEventForKind(
 			Entity: "budget", Revision: revision,
 		}},
 		events.KindError: {Error: &events.UserError{Code: events.ErrorCodeProvider, RedactedMessage: "provider failed", Retryable: true}},
+		events.KindAttemptDeath: {AttemptDeath: &events.AttemptDeath{
+			Attempt: 3, Phase: "planning-interface", Gate: "stage-40-gate",
+			Cause: "interface response rejected",
+		}},
 	}
 	payload, ok := payloads[kind]
 	if !ok {

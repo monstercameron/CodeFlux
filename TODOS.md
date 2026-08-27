@@ -353,6 +353,9 @@ no color-only status.
     both artifacts; `-db` watch verified against the retained rung-6 and
     rung-7 ladder databases with counts matching direct SQL.
 - [ ] `PIPE-160b P1` Wire the monitor into the shell as a secondary route or
+  STEP 1 DONE 2026-08-27 (CL-20260827-012): SESSION_EVENT_KIND_
+  ATTEMPT_DEATH = 26 on the wire, all four registry consumers cover
+  it; emit/decode flow and the shell route remain open.
   region fed by `sessionclient`: subscribe to the existing session stream,
   refresh `ListPipelineStages` on attempt-death/task-state changes, render
   `RunMonitorCard`. Must pass mounted browser checks (real clicks, keyboard

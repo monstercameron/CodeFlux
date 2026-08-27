@@ -204,9 +204,12 @@ func ProjectionEventFromSessionEvent(
 	case events.KindMessageDelta, events.KindMessageFinal,
 		events.KindThreadCreated, events.KindThreadRenamed, events.KindThreadArchived,
 		events.KindForecastUpdated, events.KindUsageUpdated, events.KindCostUpdated,
-		events.KindError:
+		events.KindError, events.KindAttemptDeath:
 		// These events are valid session-cursor facts, but TaskProjection does
 		// not own their state. EventNoop advances the durable sequence only.
+		// Attempt death is timeline material (its presentation lives in
+		// timelinecard); the task's own state transitions arrive separately as
+		// KindTaskStateChanged.
 	default:
 		return ProjectionEvent{}, inconsistency(
 			"unsupported-session-kind", "session", 0, 0, "", string(event.Kind),

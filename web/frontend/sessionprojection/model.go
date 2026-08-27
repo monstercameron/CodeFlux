@@ -257,6 +257,7 @@ func eventKindForRegistryName(name string) (events.Kind, bool) {
 		"session.change.acceptance.updated":   events.KindChangeAcceptanceUpdated,
 		"session.task.projection.invalidated": events.KindTaskProjectionInvalidated,
 		"session.error":                       events.KindError,
+		"session.attempt.death":               events.KindAttemptDeath,
 	}
 	kind, ok := kinds[name]
 	return kind, ok
