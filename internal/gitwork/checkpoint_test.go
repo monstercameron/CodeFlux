@@ -102,8 +102,19 @@ func TestCheckpointRollbackAfterSeveralEditBatchesPreservesLineage(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restoredBinding.HeadRevision != first.RepositoryRevision {
-		t.Fatalf("restored HEAD = %q, want %q", restoredBinding.HeadRevision, first.RepositoryRevision)
+	// The restore returns the branch to the CAPTURE-TIME head -- the
+	// preserved commit's parent -- while keeping the preserved bytes: the
+	// state that existed was dirty content on that head, and leaving HEAD on
+	// the freshly-minted preservation commit changed the binding head and
+	// made the restored diff identity unable to ever match the checkpoint's
+	// own recorded hash (AUDIT-009f4).
+	captureParent, err := service.gitText(
+		t.Context(), binding.WorktreePath, "rev-parse", first.RepositoryRevision+"^")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoredBinding.HeadRevision != captureParent {
+		t.Fatalf("restored HEAD = %q, want the capture-time head %q", restoredBinding.HeadRevision, captureParent)
 	}
 	content, err := os.ReadFile(filepath.Join(binding.WorktreePath, "main.go"))
 	if err != nil {

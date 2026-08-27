@@ -19512,7 +19512,7 @@ Dev-Log: DL-20260827-019
 Date: 2026-08-27
 Status: Complete
 Change-ID: CL-20260827-019
-Commit: pending
+Commit: 786e1b4
 Request-or-TODO: TestPOST_001 gate failure
 Goal: The deferral ledger stays honest in both directions: creep is
   still refused, and a capability that genuinely arrived through its
@@ -19533,3 +19533,30 @@ Known-limitations: POST-010's clean-room EVALUATION half remains
   outstanding work even though the admission lineage is in place; the
   authorization sentence names the governance that exists, not results.
 Next-safe-step: none for this ticket.
+
+Dev-Log: DL-20260827-020
+Date: 2026-08-27
+Status: Complete -- rollback restores the state that existed
+Change-ID: CL-20260827-020
+Commit: pending
+Request-or-TODO: AUDIT-009f4
+Goal: A rejected or rolled-back repair leaves the exact pre-repair
+  state, provably -- the trigger that verifies it can actually pass.
+Assumptions: The identity binding the head revision is deliberate and
+  stays; restore had to reproduce the head, not the identity relax.
+Decisions: soft reset to the preservation commit's parent rather than
+  recording capture-time head in the row -- the parent IS that head by
+  construction, so no schema change and no second source of truth.
+  Patch preservation's fallback reads the pin from the plain row and
+  the repository from the worktree binding rather than widening
+  LoadCheckpoint, which stays the versioned reader it claims to be.
+Files-or-schemas: as in CL-20260827-020.
+Validation: instrumented the live rollback to capture observed vs
+  expected hashes, read the identity composition, verified the head
+  divergence mechanically; then both f4 tests and the gitwork suite.
+Failures-or-discarded-approaches: relaxing the outcome trigger to
+  content-only comparison -- rejected: the identity IS the contract,
+  and weakening the verifier to fit a broken restore inverts the fix.
+Known-limitations: a preservation commit with no parent (unborn
+  branch) would fail the soft reset loudly; no fixture reaches that.
+Next-safe-step: rerun the full AUDIT-009 family, then the whole gate.

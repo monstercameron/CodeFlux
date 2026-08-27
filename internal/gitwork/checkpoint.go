@@ -85,6 +85,12 @@ func (service *Service) CreateCheckpoint(
 			RepositoryRevision: snapshot.PreservedRevision,
 			WorktreeDiffHash:   snapshot.DiffSHA256,
 			EventSequence:      input.EventSequence, IdempotencyKey: input.IdempotencyKey,
+			// The preserved pin travels to the row, so patch preservation
+			// can export from a plain checkpoint too -- the acceptance flow
+			// creates exactly these, and PreserveCheckpointPatch demanding a
+			// loop-versioned row refused every one of them (AUDIT-009f4).
+			PreservedRevision: snapshot.PreservedRevision,
+			PreservedRef:      snapshot.PreservedRef,
 		},
 	)
 	if err != nil {
@@ -145,6 +151,28 @@ func (service *Service) RestoreCheckpoint(
 	); err != nil {
 		return storage.WorktreeBinding{}, fmt.Errorf("restore checkpoint revision: %w", err)
 	}
+	// THE STATE THAT EXISTED WAS DIRTY CONTENT ON THE CAPTURE-TIME HEAD, and
+	// the restore must reproduce that state, not a committed cousin of it.
+	// The preserved commit is a fresh object capture minted from an isolated
+	// index; leaving HEAD on it changes the binding's head revision, and the
+	// diff identity deliberately binds the head -- so a "restored" worktree
+	// could never reproduce the checkpoint's own recorded diff hash, and the
+	// acceptance-rollback outcome trigger refused every successful restore
+	// (AUDIT-009f4: observed != pre-repair checkpoint, byte-different head).
+	// A soft reset to the preserved commit's parent -- exactly the head the
+	// capture ran under -- keeps the restored bytes and returns the branch,
+	// so the restored worktree IS the captured state: same head, same
+	// content, same identity.
+	if _, err := service.runner.Run(
+		ctx,
+		binding.WorktreePath,
+		"git",
+		"reset",
+		"--soft",
+		checkpoint.RepositoryRevision+"^",
+	); err != nil {
+		return storage.WorktreeBinding{}, fmt.Errorf("return the restored branch to the capture-time head: %w", err)
+	}
 	// PIPE-148m. THE SET IS CAPTURED AFTER THE RESET, NOT BEFORE IT.
 	//
 	// It used to be listed before `git reset --hard` and consumed afterwards,
@@ -172,7 +200,12 @@ func (service *Service) RestoreCheckpoint(
 		}
 		removeEmptyParents(binding.WorktreePath, filepath.Dir(resolved.Absolute))
 	}
-	if checkpoint.RepositoryRevision == binding.HeadRevision {
+	restoredHead, err := service.gitText(
+		ctx, binding.WorktreePath, "rev-parse", "HEAD")
+	if err != nil {
+		return storage.WorktreeBinding{}, fmt.Errorf("read the restored head: %w", err)
+	}
+	if restoredHead == binding.HeadRevision {
 		return binding, nil
 	}
 	return service.bindings.AdvanceWorktreeBinding(
@@ -180,7 +213,7 @@ func (service *Service) RestoreCheckpoint(
 		storage.AdvanceWorktreeBinding{
 			TaskID: input.TaskID, ExpectedRevision: binding.Revision,
 			ExpectedHead: binding.HeadRevision,
-			HeadRevision: checkpoint.RepositoryRevision,
+			HeadRevision: restoredHead,
 		},
 	)
 }

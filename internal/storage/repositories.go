@@ -745,9 +745,15 @@ type Checkpoint struct {
 	WorktreeDiffHash   string
 	EventSequence      uint64
 	IdempotencyKey     string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	Revision           uint64
+	// PreservedRevision and PreservedRef pin the immutable recovery commit
+	// gitwork captured for this checkpoint (migration 000015's columns).
+	// They are what patch preservation exports from; a checkpoint written
+	// before 2026-08-27 carries them empty.
+	PreservedRevision string
+	PreservedRef      string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	Revision          uint64
 }
 
 // CreateCheckpoint declares one idempotent recovery point.
@@ -760,6 +766,8 @@ type CreateCheckpoint struct {
 	WorktreeDiffHash   string
 	EventSequence      uint64
 	IdempotencyKey     string
+	PreservedRevision  string
+	PreservedRef       string
 }
 
 // Validation is one durable validation aggregate.

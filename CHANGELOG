@@ -50,8 +50,48 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-019
+Change-ID: CL-20260827-020
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- a restored checkpoint IS the captured state: patch
+  preservation works from plain acceptance checkpoints, and restore
+  returns the branch to the capture-time head so the restored diff
+  identity can actually match the checkpoint's own record
+Request-or-TODO: AUDIT-009f4 push-gate failures; operator goal
+  2026-08-27.
+Outcome: Two defects in the acceptance-repair recovery chain.
+  (1) PreserveCheckpointPatch demanded a loop-VERSIONED checkpoint row
+  (canonical state + alias), but the acceptance flow's checkpoints are
+  plain gitwork rows -- so every rejection's patch preservation failed
+  with "read versioned checkpoint: not found". The plain row now
+  carries the preserved ref/revision pin (migration 000015's columns,
+  finally written), and preservation falls back to it, resolving the
+  repository through the task's worktree binding; a pre-2026-08-27 row
+  with no pin reports "nothing preserved" honestly.
+  (2) RestoreCheckpoint left HEAD on the freshly-minted preservation
+  commit. The diff identity deliberately binds the head revision, so a
+  restored worktree could NEVER reproduce the checkpoint's recorded
+  hash, and the rollback-outcome trigger refused every successful
+  restore as "restored rollback diff does not match the pre-repair
+  checkpoint". The restore now soft-resets the branch to the preserved
+  commit's parent -- exactly the head the capture ran under -- so the
+  restored state is the captured state: same head, same content, same
+  identity. The binding advances to the real restored head.
+Affected-behavior: internal/gitwork/{checkpoint.go,
+  checkpoint_snapshot.go}; internal/storage/{repositories.go,
+  evidence_repository.go} (Checkpoint carries PreservedRevision/
+  PreservedRef; writers and all three readers).
+Compatibility-or-migration: none -- the columns have existed since
+  migration 000015; they are simply written and read now.
+Verification: AUDIT-009f4 both tests green end to end (rejection
+  preserves the patch bytes; rollback journals intent, survives the
+  simulated crash, and the restored diff matches the pre-repair
+  checkpoint exactly); full gitwork suite green with the restore pin
+  updated to the capture-time-head contract.
+Dev-Log: DL-20260827-020
+
+Change-ID: CL-20260827-019
+Commit: 786e1b4
 Date: 2026-08-27
 Type: GOVERNANCE -- the deferral registry learns to record an
   authorization, POST-010 is authorized on MEM-018's evidence, and

@@ -38,6 +38,8 @@ func (repositories *Repositories) CreateCheckpoint(
 		WorktreeDiffHash:   input.WorktreeDiffHash,
 		EventSequence:      input.EventSequence,
 		IdempotencyKey:     input.IdempotencyKey,
+		PreservedRevision:  input.PreservedRevision,
+		PreservedRef:       input.PreservedRef,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -83,8 +85,9 @@ func (repositories *Repositories) CreateCheckpoint(
 			`INSERT INTO checkpoints (
 				id, task_id, run_id, state, repository_revision,
 				worktree_diff_hash, event_sequence, idempotency_key,
+				preserved_revision, preserved_ref,
 				created_at_unix_micros, updated_at_unix_micros, revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
 			input.ID,
 			input.TaskID,
 			nullableRunID(input.RunID),
@@ -93,6 +96,8 @@ func (repositories *Repositories) CreateCheckpoint(
 			input.WorktreeDiffHash,
 			input.EventSequence,
 			input.IdempotencyKey,
+			nullableEmptyString(input.PreservedRevision),
+			nullableEmptyString(input.PreservedRef),
 			micros,
 			micros,
 		)
@@ -112,6 +117,7 @@ func (repositories *Repositories) GetCheckpoint(
 		ctx,
 		`SELECT id, task_id, run_id, state, repository_revision,
 		        worktree_diff_hash, event_sequence, idempotency_key,
+		        preserved_revision, preserved_ref,
 		        created_at_unix_micros, updated_at_unix_micros, revision
 		 FROM checkpoints
 		 WHERE id = ?`,
@@ -265,6 +271,8 @@ func findCheckpointByIdempotency(
 	var (
 		checkpoint    Checkpoint
 		runRaw        sql.NullString
+		preservedRev  sql.NullString
+		preservedRef  sql.NullString
 		createdMicros int64
 		updatedMicros int64
 	)
@@ -272,6 +280,7 @@ func findCheckpointByIdempotency(
 		ctx,
 		`SELECT id, task_id, run_id, state, repository_revision,
 		        worktree_diff_hash, event_sequence, idempotency_key,
+		        preserved_revision, preserved_ref,
 		        created_at_unix_micros, updated_at_unix_micros, revision
 		 FROM checkpoints WHERE task_id = ? AND idempotency_key = ?`,
 		taskID,
@@ -285,6 +294,8 @@ func findCheckpointByIdempotency(
 		&checkpoint.WorktreeDiffHash,
 		&checkpoint.EventSequence,
 		&checkpoint.IdempotencyKey,
+		&preservedRev,
+		&preservedRef,
 		&createdMicros,
 		&updatedMicros,
 		&checkpoint.Revision,
@@ -302,6 +313,8 @@ func findCheckpointByIdempotency(
 		}
 		checkpoint.RunID = &id
 	}
+	checkpoint.PreservedRevision = preservedRev.String
+	checkpoint.PreservedRef = preservedRef.String
 	checkpoint.CreatedAt = repositoryTime(createdMicros)
 	checkpoint.UpdatedAt = repositoryTime(updatedMicros)
 	return checkpoint, true, nil
@@ -314,6 +327,8 @@ func scanCheckpoint(
 	var (
 		checkpoint    Checkpoint
 		runRaw        sql.NullString
+		preservedRev  sql.NullString
+		preservedRef  sql.NullString
 		createdMicros int64
 		updatedMicros int64
 	)
@@ -326,6 +341,8 @@ func scanCheckpoint(
 		&checkpoint.WorktreeDiffHash,
 		&checkpoint.EventSequence,
 		&checkpoint.IdempotencyKey,
+		&preservedRev,
+		&preservedRef,
 		&createdMicros,
 		&updatedMicros,
 		&checkpoint.Revision,
@@ -343,9 +360,18 @@ func scanCheckpoint(
 		}
 		checkpoint.RunID = &id
 	}
+	checkpoint.PreservedRevision = preservedRev.String
+	checkpoint.PreservedRef = preservedRef.String
 	checkpoint.CreatedAt = repositoryTime(createdMicros)
 	checkpoint.UpdatedAt = repositoryTime(updatedMicros)
 	return checkpoint, nil
+}
+
+func nullableEmptyString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 func nullableArtifactID(id *domain.ArtifactID) any {

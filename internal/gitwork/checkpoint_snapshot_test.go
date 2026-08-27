@@ -562,6 +562,16 @@ type checkpointSnapshotStore struct {
 	repository storage.Repository
 }
 
+// The widened snapshot interface's plain-row fallback: this stub only ever
+// serves versioned checkpoints, so the fallback binding read answers
+// not-found and is never reached in these tests (GetCheckpoint already
+// exists below).
+func (store *checkpointSnapshotStore) GetWorktreeBinding(
+	context.Context, domain.TaskID,
+) (storage.WorktreeBinding, error) {
+	return storage.WorktreeBinding{}, storage.ErrNotFound
+}
+
 type checkpointRuntimeStub struct {
 	state checkpoint.RuntimeState
 }

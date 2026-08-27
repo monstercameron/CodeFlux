@@ -26,6 +26,12 @@ type checkpointSnapshotRepository interface {
 		context.Context,
 		domain.CheckpointID,
 	) (checkpoint.PersistedCheckpoint, error)
+	// GetCheckpoint and GetWorktreeBinding are the plain-row fallback: the
+	// acceptance flow's checkpoints carry no canonical loop state, only the
+	// preserved pin, and patch preservation must work from those too
+	// (AUDIT-009f4).
+	GetCheckpoint(context.Context, domain.CheckpointID) (storage.Checkpoint, error)
+	GetWorktreeBinding(context.Context, domain.TaskID) (storage.WorktreeBinding, error)
 	GetRepository(context.Context, domain.RepositoryID) (storage.Repository, error)
 }
 
@@ -457,21 +463,50 @@ func (service *Service) PreserveCheckpointPatch(
 			"durable checkpoint snapshot repository is required",
 		)
 	}
+	preservedRef, preservedRevision, baseRevision := "", "", ""
+	var repositoryID domain.RepositoryID
 	persisted, err := repository.LoadCheckpoint(ctx, checkpointID)
-	if err != nil {
+	switch {
+	case err == nil:
+		state, decodeErr := checkpoint.DecodeCanonicalState(
+			persisted.StateJSON,
+			persisted.StateSHA256,
+		)
+		if decodeErr != nil {
+			return "", false, decodeErr
+		}
+		if state.Snapshot.PreservedRevision != persisted.PreservedRevision {
+			return "", false, nil
+		}
+		preservedRef = persisted.PreservedRef
+		preservedRevision = persisted.PreservedRevision
+		baseRevision = state.Snapshot.BaseRevision
+		repositoryID = state.Snapshot.RepositoryID
+	case errors.Is(err, storage.ErrNotFound):
+		// The plain acceptance-flow checkpoint: no canonical loop state,
+		// but since 2026-08-27 the row itself carries the preserved pin and
+		// the task's worktree binding names the repository. Rows from
+		// before that date carry no pin and preservation honestly reports
+		// "nothing preserved" rather than failing the caller.
+		plain, plainErr := repository.GetCheckpoint(ctx, checkpointID)
+		if plainErr != nil {
+			return "", false, plainErr
+		}
+		if plain.PreservedRef == "" || plain.PreservedRevision == "" {
+			return "", false, nil
+		}
+		binding, bindErr := repository.GetWorktreeBinding(ctx, plain.TaskID)
+		if bindErr != nil {
+			return "", false, bindErr
+		}
+		preservedRef = plain.PreservedRef
+		preservedRevision = plain.PreservedRevision
+		baseRevision = binding.BaseRevision
+		repositoryID = binding.RepositoryID
+	default:
 		return "", false, err
 	}
-	state, err := checkpoint.DecodeCanonicalState(
-		persisted.StateJSON,
-		persisted.StateSHA256,
-	)
-	if err != nil {
-		return "", false, err
-	}
-	source, err := repository.GetRepository(
-		ctx,
-		state.Snapshot.RepositoryID,
-	)
+	source, err := repository.GetRepository(ctx, repositoryID)
 	if err != nil {
 		return "", false, err
 	}
@@ -480,10 +515,9 @@ func (service *Service) PreserveCheckpointPatch(
 		source.CanonicalPath,
 		"rev-parse",
 		"--verify",
-		persisted.PreservedRef+"^{commit}",
+		preservedRef+"^{commit}",
 	)
-	if err != nil || pinned != persisted.PreservedRevision ||
-		pinned != state.Snapshot.PreservedRevision {
+	if err != nil || pinned != preservedRevision {
 		return "", false, nil
 	}
 	runner, ok := service.runner.(outputCommandRunner)
@@ -525,8 +559,8 @@ func (service *Service) PreserveCheckpointPatch(
 		"--binary",
 		"--no-color",
 		"--no-ext-diff",
-		state.Snapshot.BaseRevision,
-		persisted.PreservedRevision,
+		baseRevision,
+		preservedRevision,
 		"--",
 	); err != nil {
 		return "", false, err
