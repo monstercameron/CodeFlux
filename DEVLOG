@@ -18882,7 +18882,7 @@ Dev-Log: DL-20260827-001
 Date: 2026-08-27
 Status: Complete -- three tickets and one operator ruling landed as one layer
 Change-ID: CL-20260827-001
-Commit: pending
+Commit: ac5ebe0
 Request-or-TODO: PIPE-165b (adapter), PIPE-165d (default flip), PIPE-165e
   (retirement), PIPE-172a (shadow pricing ruling)
 Goal: One transport. The direct codex-exec dispatch and the SchemaFlux layer
@@ -18927,7 +18927,7 @@ Dev-Log: DL-20260827-002
 Date: 2026-08-27
 Status: Complete -- five tickets and one verification lane, one package
 Change-ID: CL-20260827-002
-Commit: pending
+Commit: e70b17f
 Request-or-TODO: PIPE-164a, PIPE-166a (vocabulary half), PIPE-167a (registry
   half), PIPE-170a (signature), PIPE-171v1, PIPE-171 (registry extension)
 Goal: One typed vocabulary for everything a stage says about itself --
@@ -18964,3 +18964,32 @@ Known-limitations: EvidenceDigest's "unhashable" sentinel collides all
   complete answer once size limits became representable) is open follow-up.
 Next-safe-step: Coordinator-side envelope migration commits next (they
   consume this vocabulary); 171v2f for the reported redaction/breaker items.
+
+Dev-Log: DL-20260827-003
+Date: 2026-08-27
+Status: Complete -- fresh-eyes lane on a settled fix found the fix half-done
+Change-ID: CL-20260827-003
+Commit: pending
+Request-or-TODO: PIPE-171v2 (redact half)
+Goal: The redaction layer must never corrupt the valid Go it exists to
+  protect, and must be a fixed point on its own output -- SEC-002 text
+  crosses more than one redaction boundary.
+Assumptions: The := carve-out (CL-20260825 series) closed the corruption
+  class. FALSE: it closed one spelling of it.
+Decisions: Replace functions may decline by returning the match;
+  Redact stops counting a declined match as a redaction; delimiter re-emission
+  is balanced-scan based (a closer with its own opener in the value stops the
+  scan) so no secret byte can ride back out; idempotence is a property test
+  plus a fuzz invariant, not an example.
+Files-or-schemas: internal/redact/redact.go; pipe171v2_{labelled_delimiter,
+  go_keyword_value,go_corpus_fuzz}_test.go; testdata/fuzz seed.
+Validation: full redact package green; both fuzz targets 60s clean after
+  fixes; V2 mutation-checked its own tests before trusting them.
+Failures-or-discarded-approaches: A broader keyword carve-out that also
+  declined bare identifiers was rejected -- password: hunter2 must still
+  redact; only Go reserved words and predeclared identifiers decline.
+Known-limitations: Selector-prefix = corruption stands (documented trade
+  against TOML/properties fixtures); comments are still rewritten, defensible
+  since pasted secrets land there.
+Next-safe-step: PIPE-171v2f items (unicode digits, unbounded read, backfill
+  mixing).

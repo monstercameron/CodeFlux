@@ -50,8 +50,40 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-002
+Change-ID: CL-20260827-003
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- redaction stops corrupting Go and becomes idempotent (PIPE-171v2)
+Request-or-TODO: PIPE-171v2 (operator's adversarial verification wave); the
+  remainder of the class PIPE-151cm's := carve-out opened.
+Outcome: Three redaction defects fixed failing-test-first. (1) The labelled
+  rules' unquoted value class swallowed the delimiter closing the construct
+  the label sat inside -- log.Printf("token=%s", tok) became unparseable Go;
+  unmatchedTrailingDelimiters re-emits only the trailing run of closers with
+  no opener inside the matched value, so no secret byte can return. (2) Plain
+  = still corrupted Go the := fix missed (type Secret = string, for token =
+  range, secret = nil); an exact-match goReservedValues carve-out declines
+  keywords and predeclared identifiers only -- password: nilhunter2 is still
+  redacted in full, and a declined match no longer counts as a redaction.
+  (3) Fuzzer-found at 0.4s: redaction was not idempotent -- a second pass over
+  "[REDACTED]#" ate the trailing punctuation, and redaction runs at more than
+  one boundary over the same text; alreadyRedactedValue makes marker-plus-
+  punctuation a fixed point while marker-plus-letters is still fully redacted,
+  so untrusted output cannot use the marker as an evasion.
+Affected-behavior: internal/redact only. Valid Go in, byte-identical out
+  unless a genuine labelled secret is present; labelled secrets never survive
+  across 14 labels x 9 separators x 3 quotings x 4 boundaries.
+Compatibility-or-migration: None. Known remainder recorded, not fixed:
+  selector-prefixed = (opts.Token = os.Getenv(...)) still corrupts -- fixing
+  it breaks either TOML/properties or the pinned env/CLI fixtures; unicode
+  digits in digitFreePlanningRejection are PIPE-171v2f.
+Verification: go test ./internal/redact full package; grammar-driven Go
+  corpus fuzz ~66k execs (identity + parse-preservation on separate corpora);
+  labelled-secret fuzz ~267k execs; regression seed committed.
+Dev-Log: DL-20260827-003
+
+Change-ID: CL-20260827-002
+Commit: e70b17f
 Date: 2026-08-27
 Type: FEATURE -- typed evidence envelope, stage telemetry vocabulary, and the
   bound registries (PIPE-164a, 166a, 167a, 170a, 171, 171v1)
@@ -87,7 +119,7 @@ Verification: go test ./internal/pipeline full package; FuzzParseStage-
 Dev-Log: DL-20260827-002
 
 Change-ID: CL-20260827-001
-Commit: pending
+Commit: ac5ebe0
 Date: 2026-08-27
 Type: FEATURE -- SchemaFlux becomes the codex transport (PIPE-165b/d/e), with
   operator-ruled shadow pricing (PIPE-172a)

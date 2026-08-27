@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"codeflux.dev/codeflux/internal/credentials"
@@ -123,8 +124,13 @@ func (pipeline *Pipeline) Redact(boundary Boundary, input string) (Result, error
 	for _, pattern := range patterns {
 		var replacements int
 		text = pattern.expression.ReplaceAllStringFunc(text, func(match string) string {
-			replacements++
-			return pattern.replace(match)
+			// A replace function declines by returning the match unchanged;
+			// a declined match is not a redaction and must not be counted.
+			replaced := pattern.replace(match)
+			if replaced != match {
+				replacements++
+			}
+			return replaced
 		})
 		count += uint64(replacements)
 	}
@@ -323,13 +329,7 @@ var patterns = []secretPattern{
 	// Rung 6 lost 2 of 3 atom registrations to exactly that corruption.
 	{
 		expression: regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[-_ ]?key)\s*(?::=\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}')|[:=]\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s,;=][^\s,;]{7,}))`),
-		replace: func(match string) string {
-			index := strings.IndexAny(match, ":=")
-			if index < 0 {
-				return Marker
-			}
-			return strings.TrimSpace(match[:index]) + ": " + Marker
-		},
+		replace:    labelledSecretReplacement,
 	},
 	{
 		expression: regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b`),
@@ -412,7 +412,115 @@ func labelledSecretReplacement(match string) string {
 	if index < 0 {
 		return Marker
 	}
-	return strings.TrimSpace(match[:index]) + ": " + Marker
+	trailing := unmatchedTrailingDelimiters(match[index:])
+	value := labelledValueOf(match[index:], trailing)
+	if goReservedValues[value] || alreadyRedactedValue(value) {
+		return match
+	}
+	return strings.TrimSpace(match[:index]) + ": " + Marker + trailing
+}
+
+// goReservedValues are Go keywords and predeclared identifiers that can stand
+// alone as the whole right-hand side of an assignment.
+//
+// PIPE-171-V2: PIPE-151cm carved `:=` out of the labelled rules, but plain `=`
+// still read as a key-value separator, so `for token = range tokens`,
+// `type Secret = string`, and `secret = nil` were rewritten into text that no
+// longer parsed — the identical rung-6 corruption reached through `=`. A value
+// that is exactly one of these is Go syntax, never credential material, so
+// declining the redaction cannot hide a secret. The carve-out is deliberately
+// exact-match: `password: nilhunter2` is still redacted in full.
+var goReservedValues = map[string]bool{
+	"break": true, "case": true, "chan": true, "const": true, "continue": true,
+	"default": true, "defer": true, "else": true, "fallthrough": true,
+	"for": true, "func": true, "go": true, "goto": true, "if": true,
+	"import": true, "interface": true, "map": true, "package": true,
+	"range": true, "return": true, "select": true, "struct": true,
+	"switch": true, "type": true, "var": true,
+	"nil": true, "true": true, "false": true, "iota": true,
+	"any": true, "bool": true, "byte": true, "comparable": true,
+	"complex64": true, "complex128": true, "error": true, "float32": true,
+	"float64": true, "int": true, "int8": true, "int16": true, "int32": true,
+	"int64": true, "rune": true, "string": true, "uint": true, "uint8": true,
+	"uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+}
+
+// alreadyRedactedValue reports whether a labelled value has already been
+// through this pipeline and carries nothing further to remove.
+//
+// PIPE-171-V2: found by FuzzPIPE171V2LabelledSecretNeverSurvives. The quoted
+// branch stops at the closing quote, so `token="…"#` redacts to
+// `token: [REDACTED]#`; the unquoted branch stops only at whitespace, so a
+// second pass over that same text matched `[REDACTED]#` and dropped the `#`.
+// Redaction runs at more than one boundary over the same text, so a value that
+// keeps losing a character per pass is a defect.
+//
+// The remainder must carry no letter or digit. Refusing to re-redact anything
+// after a marker would hand untrusted model output an evasion — emitting
+// `password: [REDACTED]realsecret` would preserve the secret — so only
+// punctuation, which is surrounding structure rather than credential material,
+// makes the value a fixed point.
+func alreadyRedactedValue(value string) bool {
+	remainder, found := strings.CutPrefix(value, Marker)
+	if !found {
+		return false
+	}
+	for _, character := range remainder {
+		if unicode.IsLetter(character) || unicode.IsDigit(character) {
+			return false
+		}
+	}
+	return true
+}
+
+// labelledValueOf returns the matched value with its separator, surrounding
+// whitespace, and unmatched trailing delimiters removed.
+func labelledValueOf(separatorAndValue string, trailing string) string {
+	value := strings.TrimSuffix(separatorAndValue, trailing)
+	value = strings.TrimSpace(value)
+	value = strings.TrimLeft(value, ":=")
+	return strings.TrimSpace(value)
+}
+
+// closingDelimiters and openingDelimiters are index-aligned: the opener that
+// balances closingDelimiters[i] is openingDelimiters[i].
+const (
+	closingDelimiters = ")]}\"'`"
+	openingDelimiters = "([{\"'`"
+)
+
+// unmatchedTrailingDelimiters returns the trailing run of closing delimiters in
+// the matched separator-and-value text that has no opener inside that text.
+//
+// PIPE-171-V2: the unquoted-value class stops only at whitespace, a comma, or a
+// semicolon, so it absorbs whatever delimiter closes the construct the label
+// sits inside — the quote ending a "token=%s" format string, the brace ending a
+// Config{Token: userToken} literal, the paren ending a shell invocation. The
+// sanitized text was then unbalanced, and produced Go carrying such a format
+// string no longer parsed. Re-emitting those delimiters cannot re-emit secret
+// material: a delimiter whose own opener lies inside the value belongs to the
+// value and stops the scan, so only punctuation closing something opened before
+// the label is restored.
+func unmatchedTrailingDelimiters(value string) string {
+	end := len(value)
+	for end > 0 {
+		last := value[end-1]
+		position := strings.IndexByte(closingDelimiters, last)
+		if position < 0 {
+			return value[end:]
+		}
+		opener := openingDelimiters[position]
+		body := value[:end-1]
+		if opener == last {
+			if strings.Count(body, string(last))%2 == 1 {
+				return value[end:]
+			}
+		} else if strings.Count(body, string(opener)) > strings.Count(body, string(last)) {
+			return value[end:]
+		}
+		end--
+	}
+	return value
 }
 
 func sensitiveFieldName(name string) bool {
