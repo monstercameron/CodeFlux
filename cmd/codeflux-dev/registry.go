@@ -37,7 +37,17 @@ type commandInvocation struct {
 	CredentialRef string
 	Database      string
 	MinCoverage   string
-	Positional    []string
+	// Transcript and Full select run-report altitudes (PIPE-168a). Neither
+	// changes what is derived, only how much of it is rendered.
+	Transcript bool
+	Full       bool
+	// FullBodies un-elides prompt and reply bodies in run-transcript
+	// (PIPE-168b). It is distinct from Full, which selects a run-report
+	// altitude rather than how much of one body is shown.
+	FullBodies bool
+	// Out names the directory finetune-export writes its corpora into.
+	Out        string
+	Positional []string
 }
 
 type commandRegistryDocument struct {
@@ -70,7 +80,10 @@ func developmentCommandRegistry() []commandSpec {
 		{Name: "package", Purpose: "Build release packages beneath the artifact root.", Prerequisites: []string{"implemented packaging subsystem"}, Arguments: []string{"[--root PATH]", "[--json]"}, ExitCodes: commonExitCodes, MachineReadable: true, Availability: "skeleton"},
 		{Name: "replay", Purpose: "Replay a redacted event fixture or development session.", Prerequisites: []string{"implemented event subsystem"}, Arguments: []string{"[fixture]", "[--root PATH]", "[--json]"}, ExitCodes: commonExitCodes, MachineReadable: true, Availability: "implemented"},
 		{Name: "run", Purpose: "Start the isolated deterministic development profile.", Prerequisites: []string{"Go", "loopback TCP listener"}, Arguments: []string{"[--root PATH]", "[--once]", "[--json]"}, ExitCodes: commonExitCodes, MachineReadable: true, Availability: "implemented"},
-		{Name: "run-report", Purpose: "Materialize a deterministic ASCII workflow report from one retained run database.", Prerequisites: []string{"migrated application database", "retained run worktree for source excerpts"}, Arguments: []string{"<database>", "[task-id]", "[source-root]", "[output]"}, ExitCodes: commonExitCodes, MachineReadable: false, Availability: "implemented"},
+		{Name: "run-report", Purpose: "Materialize one retained run's decision tree, with the full per-stage dump one flag away.", Prerequisites: []string{"migrated application database", "retained run worktree for source excerpts"}, Arguments: []string{"<database>", "[task-id]", "[source-root]", "[output]", "[--transcript]", "[--full]"}, ExitCodes: commonExitCodes, MachineReadable: false, Availability: "implemented"},
+		{Name: "patterns", Purpose: "Report failure rationale and detected loop patterns for one retained run.", Prerequisites: []string{"migrated application database"}, Arguments: []string{"<database>", "[--json]"}, ExitCodes: commonExitCodes, MachineReadable: true, Availability: "implemented"},
+		{Name: "run-transcript", Purpose: "Render one retained run as ordered model turns: prompt, reply, and the verdict that judged each.", Prerequisites: []string{"migrated application database"}, Arguments: []string{"<database>", "[task-id]", "[--full-bodies]"}, ExitCodes: commonExitCodes, MachineReadable: false, Availability: "implemented"},
+		{Name: "finetune-export", Purpose: "Export redacted supervised and preference fine-tuning corpora from one retained run database.", Prerequisites: []string{"migrated application database"}, Arguments: []string{"<database>", "[task-id]", "--out DIRECTORY"}, ExitCodes: commonExitCodes, MachineReadable: false, Availability: "implemented"},
 		{Name: "run-live", Purpose: "Run one attributable opt-in live-provider smoke request.", Prerequisites: []string{"provider and credential adapters at M04/M12"}, Arguments: []string{"--provider NAME", "--model MODEL", "--model-revision REVISION", "--credential-ref os://REF", "--database ABSOLUTE_PATH", "[--root PATH]", "[--json]"}, ExitCodes: commonExitCodes, MachineReadable: true, Availability: "implemented"},
 		{Name: "run-spike", Purpose: "Build and serve the M06 GWC transport spike on a random loopback port.", Prerequisites: []string{"Go", "GoWebComponents v5.0.1", "loopback TCP listener"}, Arguments: []string{"[--root PATH]"}, ExitCodes: commonExitCodes, MachineReadable: false, Availability: "implemented"},
 		{Name: "release", Purpose: "Build self-contained executables with the browser assets compiled in.", Prerequisites: []string{"Go", "GoWebComponents v5.0.1", "network for uncached pinned tools"}, Arguments: []string{"[--root PATH]"}, ExitCodes: commonExitCodes, MachineReadable: false, Availability: "implemented"},
@@ -110,6 +123,23 @@ func parseCommandInvocation(args []string) (commandInvocation, error) {
 			invocation.JSON = true
 		case argument == "--once":
 			invocation.Once = true
+		case argument == "--transcript":
+			invocation.Transcript = true
+		case argument == "--full":
+			invocation.Full = true
+		case argument == "--full-bodies":
+			invocation.FullBodies = true
+		case argument == "--out":
+			index++
+			if index >= len(args) || args[index] == "" {
+				return commandInvocation{}, fmt.Errorf("--out requires a directory")
+			}
+			invocation.Out = args[index]
+		case strings.HasPrefix(argument, "--out="):
+			invocation.Out = strings.TrimPrefix(argument, "--out=")
+			if invocation.Out == "" {
+				return commandInvocation{}, fmt.Errorf("--out requires a directory")
+			}
 		case argument == "--root":
 			index++
 			if index >= len(args) || args[index] == "" {

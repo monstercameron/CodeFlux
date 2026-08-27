@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestPIPE139ds_RejectedTurnWithNoDecodeOrAcceptedRevisionRendersSafely(t *te
 		}},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rendered := report.String()
@@ -124,7 +125,7 @@ func TestPIPE139ds_TurnSourceRendersExactlyThreeDistinctClaimsNeverAFabricatedDe
 				PlanningTurns: []runReportPlanningTurn{turn},
 			}
 			var report bytes.Buffer
-			if err := writeRunReport(&report, data); err != nil {
+			if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 				t.Fatal(err)
 			}
 			rendered := report.String()

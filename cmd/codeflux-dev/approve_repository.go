@@ -41,6 +41,13 @@ func runApproveRepository(
 		fmt.Fprint(stdout, approveRepositoryHelp)
 		return exitSuccess
 	}
+	// Root safety precedes usage refusals: a repository-local --root outside
+	// .artifacts is rejected before any argument is read, the property the
+	// shared gate test drives (this command returned its usage error first
+	// and failed that gate from the day the gate landed).
+	if code := validateCommandRoot("approve-repository", invocation, stderr); code != exitSuccess {
+		return code
+	}
 	if len(invocation.Positional) < 2 {
 		fmt.Fprintln(stderr,
 			"a database path and a directory are required: "+

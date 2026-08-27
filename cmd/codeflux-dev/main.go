@@ -84,6 +84,22 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 		fmt.Fprintf(stderr, "codeflux-dev %s: live-provider options are only valid for run-live\n", spec.Name)
 		return exitUsage
 	}
+	if spec.Name != "run-report" && (invocation.Transcript || invocation.Full) {
+		fmt.Fprintf(stderr,
+			"codeflux-dev %s: --transcript and --full are only valid for run-report\n",
+			spec.Name)
+		return exitUsage
+	}
+	if spec.Name != "run-transcript" && invocation.FullBodies {
+		fmt.Fprintf(stderr,
+			"codeflux-dev %s: --full-bodies is only valid for run-transcript\n", spec.Name)
+		return exitUsage
+	}
+	if spec.Name != "finetune-export" && invocation.Out != "" {
+		fmt.Fprintf(stderr,
+			"codeflux-dev %s: --out is only valid for finetune-export\n", spec.Name)
+		return exitUsage
+	}
 	if spec.Name != "test-coverage" && invocation.MinCoverage != "" {
 		fmt.Fprintf(stderr, "codeflux-dev %s: --min-coverage is only valid for test-coverage\n", spec.Name)
 		return exitUsage
@@ -142,6 +158,18 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 			return code
 		}
 		return runReport(ctx, stdout, stderr, invocation)
+	case "patterns":
+		return runPatterns(ctx, stdout, stderr, invocation)
+	case "run-transcript":
+		if code := validateCommandRoot(spec.Name, invocation, stderr); code != exitSuccess {
+			return code
+		}
+		return runTranscript(ctx, stdout, stderr, invocation)
+	case "finetune-export":
+		if code := validateCommandRoot(spec.Name, invocation, stderr); code != exitSuccess {
+			return code
+		}
+		return runFinetuneExport(ctx, stdout, stderr, invocation)
 	case "run-spike":
 		return runSpike(ctx, stdout, stderr, invocation)
 	case "run-live":
@@ -181,8 +209,12 @@ func maximumPositionals(command string) int {
 	switch command {
 	case "run-report":
 		return 4
+	case "run-transcript", "finetune-export":
+		return 2
 	case "inspect-db":
 		return 2
+	case "patterns":
+		return 1
 	case "benchmark", "replay", "seed":
 		return 1
 	default:

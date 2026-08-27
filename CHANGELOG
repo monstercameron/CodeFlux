@@ -50,6 +50,48 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-008
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- the observable process: decision trees, turn transcripts,
+  fine-tuning export, pattern reports (PIPE-168a/b, 170 command, 171v4
+  fixes, root-gate closures)
+Request-or-TODO: Operator: "the run report is too verbose in a not helpful
+  way I wanna see the decision trees and the prompts used and the model
+  responses so we can observe the process and run finetuning over the
+  harness."
+Outcome: run-report is layered: DEFAULT renders the run's decision tree --
+  one line per decision, indentation is causality, every line ref=table#id
+  -- with --transcript adding the turn view and --full preserving the old
+  dump verbatim as a byte-superset. Rung 6 drops from 24,095 lines / 7.6MB
+  to 683 lines / 113KB and the tree surfaces what the wall hid: 18
+  obligations never discharged, 18 NULL-run_id stage rows the run-scoped
+  reader silently dropped (derivation scopes by task and marks them),
+  eight identical planning rejections under effort escalation.
+  run-transcript renders 388 ordered turns with verdicts, elision both
+  line- and width-capped, reply linking INJECTIVE (197 real links, 183
+  honestly never-recorded, no nearest-preceding lies); finetune-export
+  emits SFT + DPO preference JSONL from redacted content only (rung 6:
+  zero pairs with notes saying why; a rung-15 run: 6+6).
+  codeflux-dev patterns <db> renders the rationale/pattern layer. The
+  171v4 pass fixed terminal-escape injection from content-unbounded stored
+  text, invalid UTF-8 truncation live on rung 6, byte-based padding,
+  undocumented silent row clipping, and a header promising ref resolution
+  that fails for 4 of 5 tables. Root-safety gate: patterns and the
+  long-red approve-repository now validate --root BEFORE usage refusals,
+  turning the shared gate test fully green for the first time since it
+  landed. The TurnReplies journal wiring is restored after a working-tree
+  edit disabled capture (operator: finish persistent turn replies);
+  TestPIPE168c green in coordinator, agent, and storage.
+Affected-behavior: cmd/codeflux-dev, internal/runtranscript, the
+  turn-transcript storage reads, one line of agent_execution.go.
+Compatibility-or-migration: None. --full is a superset; nothing deleted.
+Verification: cmd/codeflux-dev gate+168+171v4 battery 55.4s green;
+  internal/runtranscript 11.1s green; TestPIPE168c green x3 packages;
+  rung-6 oracle byte-deterministic across 8 renders, linear scaling on a
+  synthetic 500-attempt DB.
+Dev-Log: DL-20260827-008
+
 Change-ID: CL-20260827-007
 Commit: pending
 Date: 2026-08-27

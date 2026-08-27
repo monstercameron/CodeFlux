@@ -17,6 +17,7 @@ import (
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
+	"codeflux.dev/codeflux/internal/runtranscript"
 	"codeflux.dev/codeflux/internal/storage"
 	"codeflux.dev/codeflux/internal/workspace"
 )
@@ -151,6 +152,10 @@ type runReportData struct {
 	Sources             []runReportSource
 	SourceNotes         []string
 	VerifiedCandidate   *runReportVerifiedCandidate
+	// Decisions is the run's decision tree (PIPE-168a): the ordered stream
+	// of what this run decided, derived from the same durable rows the rest
+	// of this struct renders at full depth.
+	Decisions decisionStream
 }
 
 type runReportVerifiedCandidate struct {
@@ -221,6 +226,16 @@ func runReport(
 		fmt.Fprintf(stderr, "%s: bind generated source: %v\n", label, err)
 		return exitFailure
 	}
+	// The decision stream is the default report's spine, so a run whose
+	// decisions cannot be derived is a failure to report, not a report with a
+	// missing section.
+	decisions, err := loadDecisionStream(
+		ctx, databasePath, data.Task.ID.String(), data.Run.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: derive decisions: %v\n", label, err)
+		return exitFailure
+	}
+	data.Decisions = decisions
 
 	outputPath := filepath.Join(filepath.Dir(databasePath), "run-report.txt")
 	if len(invocation.Positional) >= 4 {
@@ -249,7 +264,29 @@ func runReport(
 		return exitFailure
 	}
 	writer := bufio.NewWriter(file)
-	renderErr := writeRunReport(writer, data)
+	// PIPE-168b's view is composed in here rather than reached for inside the
+	// renderer: the report is a caller of the transcript, not its owner, and
+	// the repositories handle it needs is already open on this path.
+	transcript := func(ctx context.Context) ([]reportSection, error) {
+		sections, err := runtranscript.TranscriptSections(
+			ctx, repositories, runtranscript.Request{
+				TaskID: data.Task.ID, RunID: data.Run.ID,
+			})
+		if err != nil {
+			return nil, err
+		}
+		rendered := make([]reportSection, 0, len(sections))
+		for _, section := range sections {
+			rendered = append(rendered, reportSection{
+				Title: section.Title,
+				Body:  strings.Join(section.Lines, "\n"),
+			})
+		}
+		return rendered, nil
+	}
+	renderErr := writeRunReport(ctx, writer, data,
+		reportLayers{Transcript: invocation.Transcript, Full: invocation.Full},
+		transcript)
 	flushErr := writer.Flush()
 	closeErr := file.Close()
 	if renderErr != nil || flushErr != nil || closeErr != nil {
@@ -755,7 +792,41 @@ func collectRunReportSources(root string) ([]runReportSource, []string, error) {
 	return sources, notes, nil
 }
 
-func writeRunReport(output io.Writer, data runReportData) error {
+// writeRunReport renders one run at the requested altitudes.
+//
+// PIPE-168a moved the layer boundary, not the content. The default is now the
+// header, the decision tree, and the final ledger -- a converged rung reads in
+// a few hundred lines. Everything the report used to print unconditionally is
+// still printed, verbatim, under --full; the operator directive was that the
+// 7.6MB wall stop being the front page, not that it stop existing.
+func writeRunReport(
+	ctx context.Context,
+	output io.Writer,
+	data runReportData,
+	layers reportLayers,
+	transcript transcriptResolver,
+) error {
+	if err := writeRunReportHeader(output, data); err != nil {
+		return err
+	}
+	if err := writeDecisionTree(output, data); err != nil {
+		return err
+	}
+	if err := writeFinalLedgerSummary(output, data); err != nil {
+		return err
+	}
+	if layers.Transcript {
+		if err := writeTranscriptLayer(ctx, output, transcript); err != nil {
+			return err
+		}
+	}
+	if layers.Full {
+		return writeFullRunReportBody(output, data)
+	}
+	return nil
+}
+
+func writeRunReportHeader(output io.Writer, data runReportData) error {
 	write := func(format string, args ...any) error {
 		_, err := fmt.Fprintf(output, format, args...)
 		return err
@@ -801,8 +872,20 @@ func writeRunReport(output io.Writer, data runReportData) error {
 			return err
 		}
 	}
+	return nil
+}
 
-	if err := write("ASCII WORKFLOW\n--------------\n[task %s]\n", data.Task.ID); err != nil {
+// writeFullRunReportBody is the pre-168a report body, unchanged. It is kept
+// byte-for-byte so that archaeology written against the old default -- and the
+// tests that pin it -- keep reading the same text; only the layer it lives at
+// moved.
+func writeFullRunReportBody(output io.Writer, data runReportData) error {
+	write := func(format string, args ...any) error {
+		_, err := fmt.Fprintf(output, format, args...)
+		return err
+	}
+
+	if err := write("\nASCII WORKFLOW\n--------------\n[task %s]\n", data.Task.ID); err != nil {
 		return err
 	}
 	transitionsByAttempt := make(map[uint64][]runReportTransition)

@@ -57,7 +57,7 @@ func TestRunReportRendersRoutingStageEvidenceAndGeneratedSource(t *testing.T) {
 	}
 
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
@@ -91,7 +91,7 @@ func TestRunReportRendersAdaptivePlanningAsSeparateAuthorityJournal(t *testing.T
 		PlanningResolutions: []runReportPlanningResolution{{ReviewID: "finding-row-1", GraphID: "graph-33", ResolverTurnID: "turn-interface-3", ResolvedFrontierRevision: 4, Evidence: "policy downgraded to implementation choice", CreatedAt: at.Add(4 * time.Second)}},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
@@ -133,7 +133,7 @@ func TestPIPE139cn_RunReportRendersUnstagedAttemptTransitionsInsteadOfDroppingTh
 		}},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
@@ -164,7 +164,7 @@ func TestPIPE139cn_RunReportOmitsUnstagedSectionWhenEveryTransitionIsStaged(t *t
 		Transitions: []runReportTransition{{Attempt: 1, Gate: "staged-gate", Outcome: "sent-back", Rung: "gpt-5.6-luna/standard"}},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(report.String(), "UNSTAGED ATTEMPT-TRANSITIONS") {
@@ -179,7 +179,7 @@ func TestRunReportRejectsCrossGraphPlanningAuthorityLinks(t *testing.T) {
 		PlanningReviews: []runReportPlanningReview{{ID: "review-a", GraphID: "graph-b", TurnID: "turn-a"}},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err == nil || !strings.Contains(err.Error(), "inconsistent turn/graph linkage") {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err == nil || !strings.Contains(err.Error(), "inconsistent turn/graph linkage") {
 		t.Fatalf("cross-graph review error = %v", err)
 	}
 }
@@ -190,7 +190,9 @@ func TestRunReportLabelsLegacyRunWithoutAdaptiveRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, runReportData{Task: runReportTask{ID: taskID}, Run: runReportRun{ID: "legacy-run"}}); err != nil {
+	if err := writeRunReport(context.Background(), &report,
+		runReportData{Task: runReportTask{ID: taskID}, Run: runReportRun{ID: "legacy-run"}},
+		reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(report.String(), "(no adaptive planning records retained for selected run)") {
@@ -276,7 +278,7 @@ func TestRunReportWithoutCandidateDoesNotClaimRenderedSource(t *testing.T) {
 		"generated source omitted: this run has no verified completion candidate",
 	}}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(report.String(), "verified candidate: none") ||
@@ -308,7 +310,7 @@ func TestPIPE147b_RunReportRendersGateAnnotationsUnderTheirTurn(t *testing.T) {
 		},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
@@ -344,7 +346,7 @@ func TestPIPE147b_AnAcceptedTurnWithNoAnnotationsSaysSo(t *testing.T) {
 		},
 	}
 	var report bytes.Buffer
-	if err := writeRunReport(&report, data); err != nil {
+	if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(report.String(), "host gate annotations: 0") {
@@ -365,7 +367,7 @@ func TestPIPE147b_RunReportRefusesAMisattributedAnnotation(t *testing.T) {
 		},
 	}
 	var report bytes.Buffer
-	err := writeRunReport(&report, data)
+	err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil)
 	if err == nil || !strings.Contains(err.Error(), "inconsistent turn/graph/revision linkage") {
 		t.Fatalf("mis-linked annotation error = %v", err)
 	}
@@ -377,7 +379,7 @@ func TestPIPE147b_RunReportRefusesAMisattributedAnnotation(t *testing.T) {
 		},
 	}
 	report.Reset()
-	if err := writeRunReport(&report, orphan); err == nil {
+	if err := writeRunReport(context.Background(), &report, orphan, reportLayers{Full: true}, nil); err == nil {
 		t.Fatal("an annotation naming no turn was rendered")
 	}
 }

@@ -19159,3 +19159,44 @@ Known-limitations: PIPE-170c carries the defects the derivation exposed:
   integration deferred until the producer seam exists (169b/c).
 Next-safe-step: PIPE-170c; then wire detector output into the run report's
   ledger section.
+
+Dev-Log: DL-20260827-008
+Date: 2026-08-27
+Status: Complete -- the 7.6MB wall is an opt-in archaeology layer now
+Change-ID: CL-20260827-008
+Commit: pending
+Request-or-TODO: PIPE-168a, PIPE-168b, PIPE-170 (patterns command),
+  PIPE-171v4 (report fixes), root-gate closures, TurnReplies restoration
+Goal: Observe the process: decisions as a tree, prompts and replies as a
+  transcript, preference pairs as a corpus, failure patterns as a report.
+Assumptions: Reader-side placement (cmd/codeflux-dev, fixed SELECTs on
+  mode=ro) is correct because the ref=table#rowid convention exposes
+  rowids no storage API returns and three of five read tables have no
+  inspection entity -- the runmonitor-sanity precedent.
+Decisions: Verdict labels are a closed vocabulary and
+  produced-work-judged-by NEVER collapses to accepted (gates passing on
+  the containing attempt is not the claim this round's output was taken --
+  unearned examples would poison the corpus); reply linking is injective
+  with a 5-second window, each evidence row claimed at most once;
+  terminal-escape sanitization is one control rune -> one U+FFFD, lossy
+  but width-preserving, applied to the composed line.
+Files-or-schemas: cmd/codeflux-dev/{run_report,run_report_decisions,
+  run_report_tree,run_transcript,patterns,approve_repository,registry,
+  main}.go + tests; internal/runtranscript/{transcript,render,finetune}.go
+  + 6 test files; internal/storage/turn_transcript_reads.go;
+  agent_execution.go (TurnReplies line restored).
+Validation: rung-6 oracle re-verified independently by a second lane (18
+  undischarged, 8 identical rejections, zero drift); default report is a
+  byte-exact prefix of --full; deliberate-red reproduction for the
+  overlong-detail row loss went green when the storage fix landed.
+Failures-or-discarded-approaches: A naive nearest-preceding reply search
+  "matched" 379 of 380 coding rounds with gaps up to 4 hours -- rejected
+  for the injective rule; an empty transcript section for an uninstalled
+  seam would read as "this run had no model turns", so the seam prints
+  its absence instead.
+Known-limitations: Coding replies before migration 000106 render as
+  summary+sha with "not captured" (by design, never invented); PIPE-172d
+  (per-tier spend) still surfaces in no report; TODOS structure tests
+  (PIPE148o/REPO050) remain red with PRE-EXISTING ledger debt predating
+  this session -- verified by running them against the pre-session file.
+Next-safe-step: Monitor group commits next; then governance and the push.

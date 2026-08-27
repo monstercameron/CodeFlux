@@ -230,10 +230,10 @@ func TestPIPE139cn_RunReportAssemblyIsolatesTwoRealRuns(t *testing.T) {
 	// struct: a renderer bug could still leak one run's text into the other's
 	// report even with correctly isolated data.
 	var reportA, reportB bytes.Buffer
-	if err := writeRunReport(&reportA, dataA); err != nil {
+	if err := writeRunReport(context.Background(), &reportA, dataA, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeRunReport(&reportB, dataB); err != nil {
+	if err := writeRunReport(context.Background(), &reportB, dataB, reportLayers{Full: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(reportA.String(), "gate-B-") {
@@ -327,7 +327,7 @@ func TestPIPE139cn_RunReportAssemblyOrdersTiedTransitionsDeterministically(t *te
 			t.Fatalf("pass %d: transitions = %d, want %d", pass, len(data.Transitions), transitionCount)
 		}
 		var report bytes.Buffer
-		if err := writeRunReport(&report, data); err != nil {
+		if err := writeRunReport(context.Background(), &report, data, reportLayers{Full: true}, nil); err != nil {
 			t.Fatal(err)
 		}
 		rendered = append(rendered, report.String())
