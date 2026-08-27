@@ -19565,7 +19565,7 @@ Dev-Log: DL-20260827-021
 Date: 2026-08-27
 Status: Complete
 Change-ID: CL-20260827-021
-Commit: pending
+Commit: a62817e
 Request-or-TODO: the four remaining named push-gate families
 Goal: The structural gates pass because the document and the pins are
   true, not because anything was bypassed.
@@ -19585,3 +19585,53 @@ Failures-or-discarded-approaches: a first scripted grammar edit leaked
 Known-limitations: TestPIPE036's kill-timing flake remains the one
   known intermittent in the full gate.
 Next-safe-step: full gate, then push.
+
+Dev-Log: DL-20260827-022
+Date: 2026-08-27
+Status: Tracking record -- the planner-perfection sweep as one effort
+Change-ID: CL-20260827-022
+Commit: pending
+Request-or-TODO: operator goal 2026-08-27 ("cascaded planner +
+  schemaflux + otel + revised logging perfected and bug free ... codex
+  auth ... high quality plans, low cost, shortest viable wall clock")
+  and the follow-up "backfill the todos and add to devlog to track
+  this effort".
+Goal: One record a later session can read to know what this sweep
+  changed, what proved it, and what remains -- instead of stitching it
+  from nine commit-level entries.
+Assumptions: The commit-level entries (CL-20260827-013..021) remain
+  the authoritative detail; this record is the map, not the territory.
+Decisions: The sweep landed in three arcs. ARC 1, cascade convergence
+  (CL-013/014): the three verified convergence killers -- the
+  settling-window pause flake (PIPE-173b, bounded retry), paid repair
+  turns discarded over zero-choice JSON shapes (PIPE-151i, host
+  normalization with narration), and the finalize rule that re-read a
+  legal sequential repair chain as one illegal step (PIPE-149x,
+  tip-vs-staged-parent validation gated on chain reachability) -- plus
+  the measurement tests bound to their measured window. ARC 2, the
+  evidence chain behind plan quality (CL-015..018, 020): a real
+  engine-driven run now seals its final evidence report (routine
+  plans without approvals, intake-recorded risk, fixture .gitignore,
+  honest unknown versions), records run provenance, captures real
+  loop checkpoints, and can provably roll a repair back to the exact
+  pre-repair state; confirmed hostile-review findings survive cascade
+  fallback as typed constraints (PIPE-151f). ARC 3, gate truth
+  (CL-019/021): the deferral registry learned dated authorizations,
+  and the TODOS structure gates pass on a true document.
+Files-or-schemas: see CL-20260827-013..021; this entry adds TODOS.md's
+  PIPE-174 section only.
+Validation: every previously-failing push-gate family green
+  individually (full AUDIT-009 chain for the first time ever; REPO041;
+  deferred; TODOS structure; PIPE052/R36; gitwork; cmd/codeflux-dev);
+  the full pre-push gate is running at this entry's writing with zero
+  failures through its first ~40 packages, push to follow on green.
+Failures-or-discarded-approaches: recorded per entry; the pattern
+  across the sweep is one lesson -- every "flaky" or "impossible"
+  symptom traced to a wiring gap or a stale pin, never to the gates
+  themselves, and no gate was weakened to get green.
+Known-limitations: cost enforcement (PIPE-173a) is designed, not
+  implemented -- a run can still overspend its hard ceiling; the
+  fast-path wall-clock flip waits on one live validated delivery
+  (PIPE-147k, operator-gated ladder credits); PIPE-174h/i/j as opened.
+Next-safe-step: push on gate green; implement PIPE-173a from the
+  settled design; then PIPE-147k when the operator authorizes a run.

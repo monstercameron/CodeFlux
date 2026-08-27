@@ -50,8 +50,33 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-021
+Change-ID: CL-20260827-022
 Commit: pending
+Date: 2026-08-27
+Type: GOVERNANCE -- backfill the planner-perfection sweep into TODOS
+  (PIPE-174 section) and track the effort as one DEVLOG record
+Request-or-TODO: Operator, 2026-08-27: "backfill the todos and add to
+  devlog to track this effort."
+Outcome: TODOS.md gains the PIPE-174 section: seven completed tickets
+  (174a-g) mapping the goal-session work that had no ticket of its own
+  to its ledger entries (CL-20260827-014..016, 018..021), and three
+  open remainders (174h classifier honesty before any 147u re-measure,
+  174i POST-010's clean-room evaluation half, 174j live proof that
+  sealed reports now bind known version values). Work that already had
+  tickets keeps its in-place notes (173b/151i/149x/151f) and is not
+  double-declared. PIPE-173a additionally carries the settled
+  enforcement design (reserve/settle at agentModelAccounting) so the
+  next session implements rather than re-derives. DL-20260827-022 is
+  the effort-level record tying the whole sweep together.
+Affected-behavior: TODOS.md, CHANGELOG, DEVLOG only; no code.
+Compatibility-or-migration: none.
+Verification: TestPIPE148o + TestREPO050 green over the edited
+  document (all PIPE-174x identifiers unique; the section heading is
+  deliberately not "## Active" so its completed tickets are legal).
+Dev-Log: DL-20260827-022
+
+Change-ID: CL-20260827-021
+Commit: a62817e
 Date: 2026-08-27
 Type: FIX+GOVERNANCE -- the TODOS structure gates pass on truth: the
   archive sweep, the identifier grammar that stopped inventing

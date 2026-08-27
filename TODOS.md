@@ -1661,6 +1661,94 @@ refinement), then full coverage of the remainder.
   and refuses to let the record outlive the defect.
 
 
+## Planner Perfection Sweep (PIPE-174, opened 2026-08-27)
+
+Operator goal (2026-08-27): "get the cascaded planner + schemaflux +
+otel + revised logging perfected and bug free, make sure we are using
+codex auth, we need to generate high quality plans, for a low cost and
+the shortest viable wall clock." This section backfills the work that
+goal produced beyond the tickets that already existed (PIPE-173b,
+PIPE-151i, PIPE-149x, and PIPE-151f carry their own FIXED/LANDED notes
+in place; PIPE-173a and PIPE-147k remain the open cost and wall-clock
+halves). Commits CL-20260827-013..021; full ledger detail per entry.
+
+- [x] `PIPE-174a` Bind the PIPE-147u/147v validator-cost measurement
+  tests to their measured window. They failed every push once ladder
+  retention rotated past the runs the hand-read was taken on; they now
+  skip with the rotation named, still failing hard on genuine drift
+  while the measured window exists. Re-measurement is blocked on
+  `PIPE-174h`. (CL-20260827-014)
+- [x] `PIPE-174b` REPO-041's mounted drive reaches awaiting-review for
+  real reasons: the shared seed fixture satisfies the failure-handling
+  gate and carries the ACCEPTANCE example its program reproduces;
+  StartMountedThread wires a model factory so stage 65 has a reviewer
+  and answers structured machinery calls off-script; stage 63's
+  base-revision git reads carry core.longpaths (bisected: an
+  89-character root passed, 99 failed); codeflux-dev test-coverage
+  carries -timeout=45m instead of dying mid-suite at go test's 10m
+  default. (CL-20260827-015)
+- [x] `PIPE-174c` An engine-driven run seals its final evidence report
+  at last — the PIPE-148z seal path had never once produced a sealed
+  report on a real run. Four causes, each fixed at its own layer:
+  routine-risk plans need no approval (evidence.Report gains
+  PlanApprovalRequired; migration 000107 rebuilds
+  final_evidence_reports with a nullable approval id and an agreement
+  trigger against the accepted plan revision); the intake records the
+  decided risk level as the durable initial classification
+  (ValidationReviewWorkflow's recorder has no production caller); the
+  repository fixtures ignore built binaries so a 2.3MB report.exe
+  cannot overflow the bounded diff capture; an absent run
+  configuration yields honestly-unknown version bindings instead of
+  refusing every seal. (CL-20260827-016)
+- [x] `PIPE-174d` Durable run provenance and real loop checkpoints:
+  recordRunProvenance persists the effective settings snapshot and
+  tool schema at run start (RecordRunConfiguration and
+  RecordRunToolSchema finally have production callers); the coding
+  loop's Checkpoints/PlanApprovalCheckpoints ports carry the real
+  LaneACheckpointAdapter instead of the always-no-op journal; the
+  checkpoint schema admits settings revision 0, which is storage's own
+  seeded default row. (CL-20260827-018)
+- [x] `PIPE-174e` The deferral ledger records an authorization instead
+  of flagging forever: Item.Authorized carries a dated evidence
+  sentence, POST-010 (advisory patterns) is authorized on MEM-018's
+  indexed-gate lineage independence, and POST-009's "AdaptiveRouting"
+  creep marker is retired under the registry's own falsely-firing
+  rule — the deferral itself stands and LearnedRouter still marks
+  routing that acts. Open remainder in `PIPE-174i`. (CL-20260827-019)
+- [x] `PIPE-174f` A restored checkpoint IS the captured state:
+  RestoreCheckpoint soft-resets the branch to the preserved commit's
+  parent (the diff identity binds the head revision, so a restore that
+  left HEAD on the freshly-minted preservation commit could never
+  reproduce the checkpoint's recorded hash, and the rollback-outcome
+  trigger refused every successful restore); PreserveCheckpointPatch
+  falls back to plain acceptance-flow checkpoint rows through the
+  preserved ref/revision pin (migration 000015's columns, finally
+  written). AUDIT-009f4 green end to end. (CL-20260827-020)
+- [x] `PIPE-174g` The TODOS structure gates pass on truth: 25 completed
+  items archived out of two Active sections; REPO050's identifier
+  grammar admits the suffix shapes the file actually uses instead of
+  truncating PIPE-139aa to PIPE-139a and inventing 27 phantom
+  duplicates per family; the one genuine duplicate (PIPE-163b) lost
+  its stale open stub; TestPIPE052 repinned to PIPE-151bg's
+  fail-closed contract; TestR36 seeds verification like every other
+  registration fixture. (CL-20260827-021)
+- [ ] `PIPE-174h P2` The retained-rejection classifier must refuse what
+  it cannot classify before any PIPE-147u re-measurement:
+  classifyRetainedRejection (validator_cost_decision.go) defaults
+  every unmatched cause to interface/structural-validity, so a
+  re-measurement over newer report formats tallies one class for
+  everything and the decision table built on it would lie. (Also noted
+  under PIPE-151j.)
+- [ ] `PIPE-174i P2` POST-010's clean-room EVALUATION half: the
+  admission lineage (MEM-018) is in place and authorized the deferral,
+  but nothing yet evaluates admitted advisories against their
+  clean/exposed arm pairs (MEM-021/MEM-021a rows exist to be read).
+- [ ] `PIPE-174j P2` Prove the sealed report's version bindings bind
+  KNOWN values on a live run now that run provenance is recorded:
+  read one retained run's final_evidence_report_versions and confirm
+  model/provider/tool/policy arrive known rather than
+  unknown-with-reason. Closes the CL-016/CL-018 chain with evidence.
+
 ## Enforcement & Consistency Defects (PIPE-173, opened 2026-08-27)
 
 - [ ] `PIPE-173a P0` BUDGET ENFORCEMENT NEVER SAW RUNG 6. The run consumed
@@ -1673,6 +1761,14 @@ refinement), then full coverage of the remainder.
   be written on the provider-attempt path, wire them, and add a ladder
   acceptance criterion: a run exceeding its hard token ceiling must stop.
   Evidence: lane A exit report 2026-08-27, real rung-6 DB counts.
+  DESIGN SETTLED 2026-08-27 (not yet implemented): enforce at the one
+  boundary every real provider turn crosses, agentModelAccounting —
+  ReserveProviderBudget at BeginLogicalRequest with the remaining hard
+  headroom as the bound (admission failure = ErrBudgetExhausted = the
+  refusal 173a demands), SettleProviderBudget with actuals at
+  CompleteLogicalRequest, Release on the no-attempt arms — reusing the
+  storage arms BudgetedProviderExecutionService already proved rather
+  than duplicating its 500 lines in the agent path.
 - [ ] `PIPE-173b P1` Planning review pause fails permanently on an
   FIXED 2026-08-27 (CL-20260827-013): bounded retry through the
   settling window, final refusal names the observed states;
