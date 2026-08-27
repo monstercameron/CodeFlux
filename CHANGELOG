@@ -50,6 +50,35 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-006
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- the final evidence report is written in production and
+  sealed before completion (PIPE-148z, 171v3 fix)
+Request-or-TODO: PIPE-148z; AUDIT009f1/f2 residuals.
+Outcome: The production completion path now assembles and durably seals a
+  final evidence report BEFORE PrepareCompletion, log-and-continue on
+  failure so a report that cannot be written never stops the work it
+  describes. Assembly is pure and separately testable; every refusal is
+  typed and reachable by removing one field. Citability is proven, not
+  assumed: a validation run is cited only when its intent AND result rows
+  resolve in the database -- today that is always none, because
+  validation.Service has no production caller (named dead seam 148z1), and
+  the missing risk classification is a NAMED refusal rather than a silent
+  gap (148z2). The 171v3 wave fixed the composite-claim lie: one failed
+  required check plus one passed citable check produced Guarantee:
+  contract-checked; it now fails closed to runtime-only while keeping the
+  citations.
+Affected-behavior: agent_execution_completion.go seals at the completion
+  boundary; the report's identity is idempotent per (diff, plan revision).
+Compatibility-or-migration: None; writes through the existing
+  final-evidence repository contract.
+Verification: TestPIPE148z + TestPIPE171v3 coordinator families green
+  (7.2s, integration lane; x2 by the verification lane); citability proven
+  per-execution against a real DB; the dead overflow check flagged SA4003
+  removed with the refusal semantics preserved.
+Dev-Log: DL-20260827-006
+
 Change-ID: CL-20260827-005
 Commit: pending
 Date: 2026-08-27

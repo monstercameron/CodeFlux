@@ -256,6 +256,17 @@ func (execution *AgentExecution) completeRunIfPossible(
 				"stays validating rather than awaiting review: "+err.Error())
 		return finalization{Reason: "completion could not be recorded"}
 	}
+	// PIPE-148z: seal the final evidence report BEFORE the transition it
+	// documents. Order matters and is not stylistic -- a reader that observes
+	// awaiting-review immediately asks for the report (the review harness does
+	// exactly this), so sealing afterwards would leave a window where the task
+	// is reviewable and its evidence is not there yet.
+	//
+	// Every failure below is said and then dropped. A report that could not be
+	// assembled is a gap in what a reviewer can read, not a reason to withhold
+	// finished work from review, and refusing to complete here would convert a
+	// missing record into a stuck task (the PIPE-166 stability rule).
+	execution.sealFinalEvidenceReport(ctx, scope, runID, report)
 	result, err := execution.completion.PrepareCompletion(ctx, CompletionInput{
 		TaskID: taskID, RunID: runID, PlanRevision: plan.Revision,
 		ExpectedTaskRevision: transitioned.TaskRevision,

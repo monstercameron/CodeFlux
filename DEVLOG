@@ -19086,3 +19086,35 @@ Known-limitations: PIPE-172d (per-tier spend surfaced in no report) and the
   LAD054 -- PIPE-151bg uncommitted work).
 Next-safe-step: 148z cluster commits next; then 170, the read layers, and
   the monitor.
+
+Dev-Log: DL-20260827-006
+Date: 2026-08-27
+Status: Complete -- the acceptance residual is now a named refusal
+Change-ID: CL-20260827-006
+Commit: pending
+Request-or-TODO: PIPE-148z, PIPE-171v3 (assembly fix)
+Goal: A run's completion claim must be founded on a durable, citable
+  evidence report, sealed before the transition that consumes it.
+Assumptions: The assembly must be pure so "would this run be reported on"
+  is answerable without a database; I/O lives in the wiring file with one
+  judgement -- name the field, refuse, continue.
+Decisions: Seal-before-PrepareCompletion at agent_execution_completion.go
+  (11-line insertion), log-and-continue; guarantee level fails closed to
+  runtime-only when any required check failed, keeping citations
+  (Validate permits runtime-only claims to cite runs, so no provenance is
+  lost).
+Files-or-schemas: final_evidence_report{,_assembly,_wiring}.go + three test
+  files + pipe171v3_final_evidence_report_test.go +
+  agent_execution_completion.go.
+Validation: 148z/171v3 families green; roundtrip and assembly refusal
+  tables; SA4000 vacuous self-comparison in the idempotency test rewritten
+  as two-variable determinism check.
+Failures-or-discarded-approaches: Reporting the guarantee from the citable
+  set alone -- every sentence true, the composite claim false (the typed
+  field a gate reads said contract-checked beside a failed required check).
+Known-limitations: Dead seams stand: validation.Service (148z1) and risk
+  classification persistence (148z2) have no production writers, so the
+  report's ceiling is runtime-only until they are wired; >4096-file diffs
+  report zero changed files undisclosed (reported, exact patch on file).
+Next-safe-step: Wire the two dead seams; then AUDIT009f1/f2 acceptance
+  re-run.
