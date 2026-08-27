@@ -19422,7 +19422,7 @@ Dev-Log: DL-20260827-016
 Date: 2026-08-27
 Status: Complete -- the seal chain works on a real run for the first time
 Change-ID: CL-20260827-016
-Commit: pending
+Commit: 885f1fa
 Request-or-TODO: AUDIT-009f2/f3 gate failures; PIPE-148z follow-through
 Goal: A task that reaches awaiting-review carries a sealed final
   evidence report, produced by the engine itself, on the trivial-risk
@@ -19454,3 +19454,28 @@ Known-limitations: RecordRunConfiguration and the risk ESCALATION path
   /auditreview2 the named commands).
 Next-safe-step: wire RecordRunConfiguration at run start so versions
   bind known; then PIPE-151f.
+
+Dev-Log: DL-20260827-017
+Date: 2026-08-27
+Status: Complete
+Change-ID: CL-20260827-017
+Commit: pending
+Request-or-TODO: PIPE-151f
+Goal: The fallback plan inherits what the hostile review proved, so an
+  abandoned cascade costs its machinery but not its knowledge.
+Assumptions: The typed finding rows (PIPE-151by) are the durable source;
+  the resolutions table marks discharge.
+Decisions: Constraints ride as a context item beside the unreviewed
+  digest rather than mutating the fallback plan's steps: the findings
+  carry review authority, the digest carries none, and the two are
+  labelled as exactly that. Bounded at 16 with the omission counted --
+  no silent caps.
+Files-or-schemas: as in CL-20260827-017.
+Validation: both layers green; full coordinator/storage builds and lint.
+Failures-or-discarded-approaches: none.
+Known-limitations: The inherited constraints inform the coding loop's
+  context; no gate yet FAILS a fallback run that contradicts one -- that
+  enforcement is a natural follow-up once a finding-to-check compiler
+  exists.
+Next-safe-step: wire RecordRunConfiguration (see CL-016 note), then the
+  verification-phase derivation (PIPE-151k).

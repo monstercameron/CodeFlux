@@ -449,6 +449,54 @@ func insertPlanningPhaseReviewTx(ctx context.Context, transaction *Transaction, 
 	return nil
 }
 
+// ListConfirmedUnresolvedPlanningFindings returns the graph's confirmed,
+// blocking hostile-review findings that no repair ever resolved, oldest
+// first. This is what an abandoned cascade owes the run that continues
+// without it (PIPE-151f): a finding the hostile review CONFIRMED is
+// knowledge about the requirement, not about the cascade, and it must not
+// die with the machinery that found it.
+func (repositories *Repositories) ListConfirmedUnresolvedPlanningFindings(
+	ctx context.Context,
+	graphID string,
+) ([]RecordPlanningHostileReview, error) {
+	if cleanStorageID(graphID) == "" {
+		return nil, errors.New("list confirmed planning findings: graph is required")
+	}
+	rows, err := repositories.database.sql.QueryContext(ctx, `
+		SELECT id, graph_id, frontier_revision, phase_turn_id, phase_review_id,
+		       finding_id, severity, artifact_span_redacted, invariant_redacted,
+		       counterexample_redacted, regression_redacted, disposition,
+		       blocks_successors
+		FROM planning_hostile_reviews AS finding
+		WHERE graph_id = ? AND disposition = 'confirmed' AND blocks_successors = 1
+		  AND NOT EXISTS (
+		    SELECT 1 FROM planning_hostile_review_resolutions AS resolution
+		    WHERE resolution.review_id = finding.id
+		  )
+		ORDER BY created_at_unix_micros, id`, graphID)
+	if err != nil {
+		return nil, classify("list confirmed planning findings", err)
+	}
+	defer rows.Close()
+	var findings []RecordPlanningHostileReview
+	for rows.Next() {
+		var finding RecordPlanningHostileReview
+		var blocks int
+		if err := rows.Scan(
+			&finding.ID, &finding.GraphID, &finding.FrontierRevision,
+			&finding.PhaseTurnID, &finding.PhaseReviewID, &finding.FindingID,
+			&finding.Severity, &finding.ArtifactSpanRedacted,
+			&finding.InvariantRedacted, &finding.CounterexampleRedacted,
+			&finding.RegressionRedacted, &finding.Disposition, &blocks,
+		); err != nil {
+			return nil, classify("list confirmed planning findings", err)
+		}
+		finding.BlocksSuccessors = blocks != 0
+		findings = append(findings, finding)
+	}
+	return findings, rows.Err()
+}
+
 func insertPlanningHostileReviewTx(ctx context.Context, transaction *Transaction, input RecordPlanningHostileReview, micros int64) error {
 	blocks := 0
 	if input.BlocksSuccessors {

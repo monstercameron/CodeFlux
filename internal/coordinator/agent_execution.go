@@ -834,6 +834,18 @@ func (execution *AgentExecution) Run(
 			// thing the coding loop can carry without any planning authority
 			// attached. Everything else about the degradation is unchanged.
 			layout, digest := execution.recoverAbandonedCascade(ctx, scope, runID)
+			// PIPE-151f: the findings survive independently of whether a
+			// digest or layout does -- they were confirmed by the hostile
+			// review, which is more authority than anything else the
+			// abandoned cascade holds.
+			if findings, findingsErr := execution.repositories.ListConfirmedUnresolvedPlanningFindings(
+				ctx, "planning-"+scope.taskID.String()+"-"+runID.String(),
+			); findingsErr == nil && len(findings) > 0 {
+				scope.confirmedFindings = findings
+				execution.say(ctx, scope, events.KindMessageFinal, fmt.Sprintf(
+					"%d confirmed hostile-review finding(s) survive the abandoned cascade and constrain this run.",
+					len(findings)))
+			}
 			if digest != "" {
 				// PIPE-149ae: the planner stays useful without the gate. The
 				// accepted phases' knowledge rides to coding as unreviewed
@@ -1720,6 +1732,11 @@ func (execution *AgentExecution) Run(
 					"context: "+selection.Reason)
 		}
 		context := selection.Items
+		if len(scope.confirmedFindings) > 0 {
+			context = append(context, agentContextItem(
+				"adaptive-planning/confirmed-findings.json",
+				renderConfirmedPlanningFindings(scope.confirmedFindings)))
+		}
 		if scope.planningDigest != "" {
 			context = append(context, agentContextItem(
 				"adaptive-planning/unreviewed-plan-digest", scope.planningDigest))
@@ -3229,6 +3246,13 @@ type agentScope struct {
 	// as unreviewed guidance for the coding loop (PIPE-149ae). Empty when the
 	// cascade promoted (the compiled plan supersedes it) or produced nothing.
 	planningDigest string
+	// confirmedFindings are the abandoned cascade's confirmed, blocking,
+	// never-resolved hostile-review findings (PIPE-151f). A confirmed finding
+	// is knowledge about the requirement, not about the cascade -- Sol's two
+	// high-severity authority findings died with rung 151's cascade and the
+	// fallback plan repeated exactly what they named -- so they ride to the
+	// coding loop as constraints the fallback inherits.
+	confirmedFindings []storage.RecordPlanningHostileReview
 	// compiledPlan is the independently reviewed semantic handoff, when this
 	// run was compiled from adaptive planning. It lets post-synthesis contract
 	// enrichment retain exact execution/obligation/verification identities

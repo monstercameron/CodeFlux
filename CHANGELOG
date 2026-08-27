@@ -50,8 +50,37 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-016
+Change-ID: CL-20260827-017
 Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- confirmed hostile-review findings survive cascade
+  fallback (PIPE-151f)
+Request-or-TODO: PIPE-151f P0; operator goal 2026-08-27.
+Outcome: A finding the independent hostile review CONFIRMED is knowledge
+  about the requirement, not about the cascade, and it no longer dies
+  with the machinery that found it: when the cascade is abandoned and
+  the requirement planner supplies the plan, the graph's confirmed,
+  blocking, never-resolved findings are loaded
+  (storage.ListConfirmedUnresolvedPlanningFindings -- exactly that
+  population: a demoted or repaired finding is spent authority), said
+  out loud, and ride to the coding loop as
+  adaptive-planning/confirmed-findings.json -- typed constraints under
+  explicit review authority, worst first, bounded at 16 with any
+  omission counted, distinct from the unreviewed plan digest that rides
+  beside them as guidance only.
+Affected-behavior: internal/storage/planning_graph_repository.go
+  (loader); internal/coordinator/{agent_execution.go (scope field,
+  degradation-site load, context item),
+  pipe151f_findings_survive_fallback.go (render)}.
+Compatibility-or-migration: none; reads existing rows only.
+Verification: storage test drives a real sealed blocked review with one
+  finding resolved and one live, and the loader hands forward exactly
+  the live one; render tests pin ordering, substance, authority text,
+  and the counted bound.
+Dev-Log: DL-20260827-017
+
+Change-ID: CL-20260827-016
+Commit: 885f1fa
 Date: 2026-08-27
 Type: FIX+SCHEMA -- an engine-driven run can seal its final evidence
   report at last: routine plans need no approval, intake records the

@@ -616,6 +616,10 @@ the operator's own; tickets keep that order.
   verification with a 118KB loaded prompt instead of replanning from
   zero. Launcher wiring + in-run delta transactionality remain open.
 - [ ] `PIPE-151f P0` Confirmed hostile-review findings survive fallback:
+  LANDED 2026-08-27 (CL-20260827-017): confirmed+blocking+unresolved
+  findings load at the degradation site and ride to the coding loop as
+  typed constraints under review authority. OPEN REMAINDER: no gate
+  yet fails a fallback run that contradicts an inherited finding.
   Sol's two high-severity authority findings (including HTTP-body
   requirements invented from CLI output) died with the cascade. Convert
   confirmed findings into durable constraints every fallback plan inherits.
