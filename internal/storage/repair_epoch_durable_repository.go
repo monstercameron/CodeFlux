@@ -1824,8 +1824,17 @@ func (repositories *Repositories) RebasePendingRepairGroup(ctx context.Context, 
 		if active != 0 {
 			return fmt.Errorf("rebase repair group active attempt: %w", ErrConflict)
 		}
+		// PIPE-174o. Hard dependencies only: the rebase scheduler collects
+		// hard predecessors and records exactly their patches as integration
+		// inputs (PIPE-149t), so demanding evidence for SOFT rows here asks
+		// for inputs the scheduler is specified not to record. Rung 6's
+		// fourth repair epoch had a successor with one hard and one soft
+		// predecessor; the completed soft predecessor's patch was correctly
+		// absent from the hard predecessor's integration, this guard counted
+		// it unmet, and the cascade died on "predecessor evidence: database
+		// write conflict" three promoted epochs from the finish (2026-08-27).
 		var hard, unmet int
-		_ = tx.sql.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(CASE WHEN p.state<>'complete' OR NOT EXISTS(SELECT 1 FROM repair_stage_integrations i JOIN repair_stage_integration_inputs ii ON ii.integration_id=i.id JOIN repair_staged_revisions source ON source.id=ii.input_revision_id WHERE i.output_revision_id=? AND source.origin_group_id=p.id) THEN 1 ELSE 0 END),0) FROM repair_group_dependencies d JOIN repair_groups p ON p.id=d.predecessor_group_id WHERE d.successor_group_id=?`, newRevisionID, groupID).Scan(&hard, &unmet)
+		_ = tx.sql.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(CASE WHEN p.state<>'complete' OR NOT EXISTS(SELECT 1 FROM repair_stage_integrations i JOIN repair_stage_integration_inputs ii ON ii.integration_id=i.id JOIN repair_staged_revisions source ON source.id=ii.input_revision_id WHERE i.output_revision_id=? AND source.origin_group_id=p.id) THEN 1 ELSE 0 END),0) FROM repair_group_dependencies d JOIN repair_groups p ON p.id=d.predecessor_group_id WHERE d.successor_group_id=? AND d.strength='hard'`, newRevisionID, groupID).Scan(&hard, &unmet)
 		if hard == 0 || unmet != 0 {
 			return fmt.Errorf("rebase repair group predecessor evidence: %w", ErrConflict)
 		}

@@ -50,8 +50,34 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-030
+Change-ID: CL-20260827-031
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- PIPE-174o: the rebase evidence guard counts hard
+  dependencies only, matching the scheduler it guards
+Request-or-TODO: Operator ("run rung 6 again..."); live rung-6 attempt
+  7 forensics, 2026-08-27.
+Outcome: Attempt 7 promoted THREE post-seal repair epochs in a row
+  (the CL-030 lease closure working live), then died in the fourth on
+  "rebase repair group predecessor evidence: database write conflict":
+  the successor had one hard and one soft predecessor, the scheduler
+  correctly records only HARD predecessors' patches as integration
+  inputs (PIPE-149t), and RebasePendingRepairGroup's guard counted the
+  completed soft predecessor's absent patch as unmet evidence. The
+  guard's dependency scan now filters strength='hard', which is
+  exactly the promise the scheduler makes.
+Affected-behavior: internal/storage/repair_epoch_durable_repository.go
+  (RebasePendingRepairGroup); pin extends
+  TestCanonicalFindingRestartConvergesAndAuthenticatesHostSurfaces
+  with a completed soft predecessor whose presence must not block the
+  rebase.
+Compatibility-or-migration: none.
+Verification: the extended storage pin + PIPE-149t coordinator family
+  green.
+Dev-Log: DL-20260827-031
+
+Change-ID: CL-20260827-030
+Commit: 0311cab
 Date: 2026-08-27
 Type: FIX -- PIPE-174n: the cascade's control plane stops undoing its
   own front end (lease closure, refusal breaker, canned-decision

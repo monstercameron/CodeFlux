@@ -636,6 +636,16 @@ func TestCanonicalFindingRestartConvergesAndAuthenticatesHostSurfaces(t *testing
 	if !sawPatch || !sawIntegration {
 		t.Fatalf("restart revision lineage patch=%t integration=%t revisions=%#v", sawPatch, sawIntegration, listedRevisions)
 	}
+	// PIPE-174o. A SOFT predecessor must not block the rebase: the scheduler
+	// records only hard predecessors' patches as integration inputs
+	// (PIPE-149t), so a completed soft predecessor's patch is correctly
+	// absent from the integration. The guard counting soft rows as unmet
+	// evidence killed rung 6's fourth repair epoch with "predecessor
+	// evidence: database write conflict" (2026-08-27). The rebase below must
+	// succeed WITH this soft edge present.
+	softPredecessor := repairDomainID(t, domain.ParseRepairGroupID, "rpg_", 84139)
+	mustGraphSQL(t, fixture.repositories.database, `INSERT INTO repair_groups(id,epoch_id,stable_key_sha256,base_candidate_sha256,scheduled_read_sha256,scheduled_write_sha256,forbidden_write_sha256,patch_budget_sha256,provenance_sha256,state,revision,created_at_unix_micros,updated_at_unix_micros) VALUES(?,?,?,?,?,?,?,?,?,'complete',1,1,1)`, softPredecessor, fixture.epoch.ID, repairContentHash("c"), fixture.epoch.ExpectedFrontierHash, repairContentHash("5"), repairContentHash("6"), repairContentHash("7"), repairContentHash("8"), repairContentHash("9"))
+	mustGraphSQL(t, fixture.repositories.database, `INSERT INTO repair_group_dependencies(predecessor_group_id,successor_group_id,strength,relation,evidence_sha256,created_at_unix_micros) VALUES(?,?,'soft','directional',?,1)`, softPredecessor, sequential, repairContentHash("d"))
 	if err := fixture.repositories.RebasePendingRepairGroup(t.Context(), fixture.projectID, sequential, fixture.epoch.ExpectedFrontierHash, integrationRevision, repairContentHash("2")); err != nil {
 		t.Fatal(err)
 	}

@@ -19842,7 +19842,7 @@ Date: 2026-08-27
 Status: Complete -- every mechanism in the sealed plan's death now has
   either a fix or a numbered ticket
 Change-ID: CL-20260827-030
-Commit: pending
+Commit: 0311cab
 Request-or-TODO: operator critique + subagent adversarial plan review
 Goal: The planner's semantic front end keeps its wins: nothing the
   reviewers settle can be silently unsettled by the host, a repair, or
@@ -19874,3 +19874,33 @@ Known-limitations: PIPE-175a-h, especially: the seal still happens
 Next-safe-step: rebuild ladder binary, rung 6 attempt 7, render the
   plan and compare its decision ledger against the subagent's refined
   plan.
+
+Dev-Log: DL-20260827-031
+Date: 2026-08-27
+Status: Complete -- guard and scheduler now speak the same dependency
+  dialect
+Change-ID: CL-20260827-031
+Commit: pending
+Request-or-TODO: rung-6 attempt 7 forensics
+Goal: A repair epoch whose successors carry soft ordering edges can
+  rebase and promote instead of ending the cascade.
+Assumptions: Attempt 7's DB is authoritative: epochs 1-3 promoted;
+  epoch 4's pending group rpg_...f09ca had dependencies {hard:
+  rpg_...e987, soft: rpg_...0ea0da}; each integration carried exactly
+  its hard predecessor's patch; the soft predecessor was complete.
+Decisions: Fix the guard, not the scheduler: PIPE-149t already settled
+  that integrations carry hard-predecessor patches, and demanding
+  evidence the scheduler is specified not to record makes the guard
+  wrong by construction. The hard==0 arm remains as a backstop; the
+  coordinator only rebases successors with at least one hard edge.
+Files-or-schemas: as in CL-20260827-031.
+Validation: extended pin green; the live counterexample is attempt 7
+  itself (three promotions, then this exact conflict).
+Failures-or-discarded-approaches: none.
+Known-limitations: attempt 7 also showed negative knowledge does not
+  cross runs (each attempt re-litigates the LF ruling) -- lesson-system
+  work, folded into the PIPE-175 series scope; and the sol:high final
+  reviewer blocking three successive narrowing repairs is the
+  PIPE-175g authority-lattice cost made visible.
+Next-safe-step: rebuild ladder binary; rung 6 attempt 8 for a
+  review-cleared seal.
