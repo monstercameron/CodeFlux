@@ -644,6 +644,11 @@ the operator's own; tickets keep that order.
   string-vs-[]string; host-correct trivial shape mismatches (the PIPE-149a
   pattern applied to repair payloads).
 - [ ] `PIPE-151j P1` Planning provenance and telemetry honesty: revision
+  ALSO (2026-08-27, CL-20260827-014): classifyRetainedRejection
+  (validator_cost_decision.go:240) defaults every unmatched cause to
+  interface/structural-validity, so a re-measurement over newer report
+  formats tallies one class for everything; the classifier must refuse
+  what it cannot classify before any future PIPE-147u re-run.
   origins unrecorded by schema, "pipeline attempt: unrecorded",
   `planning_accepted=true` on a degraded fallback, and double-counted
   provider-turn metadata.

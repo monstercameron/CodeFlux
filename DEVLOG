@@ -19330,7 +19330,7 @@ Dev-Log: DL-20260827-013
 Date: 2026-08-27
 Status: Complete -- the planner stops paying for its own bookkeeping
 Change-ID: CL-20260827-013
-Commit: pending
+Commit: d8a985d
 Request-or-TODO: operator goal (cascaded planner perfected); PIPE-173b/151i/149x
 Goal: Remove the three verified convergence killers inside the cascade:
   a timing flake that failed pauses, a decoder that discarded paid
@@ -19362,3 +19362,28 @@ Known-limitations: 151e (delta transactionality) and 151f (findings
   surviving fallback) remain open; the verification phase still spends a
   model turn where behavior/execution are coordinator-derived.
 Next-safe-step: PIPE-151f, then verification-phase derivation (151k).
+
+Dev-Log: DL-20260827-014
+Date: 2026-08-27
+Status: Complete
+Change-ID: CL-20260827-014
+Commit: pending
+Request-or-TODO: push-gate failures; PIPE-147u/147v/149aa test debt
+Goal: The measurement audit keeps its teeth where its window exists and
+  stops biting machines where it provably does not.
+Assumptions: The recorded decisions are history; only the CROSS-CHECK
+  against raw run reports becomes unavailable when retention rotates.
+Decisions: Anchor on the pathological run the measurement itself names
+  (20260820T202623Z-isolated-rung-15-1939434639): its absence proves the
+  window is not the measured one, which is the same fact as an empty
+  window arriving one run at a time.
+Files-or-schemas: three coordinator test files.
+Validation: family green; skips carry the rotation reason.
+Failures-or-discarded-approaches: re-measuring the current window was
+  started and abandoned: the tally came back 38 rejections all in one
+  class because the classifier's default arm absorbs newer report
+  formats -- an updated decision table built on that would lie.
+Known-limitations: classifyRetainedRejection's catch-all (noted on
+  PIPE-151j) means any future re-measurement must first make the
+  classifier refuse what it cannot classify.
+Next-safe-step: fold the classifier honesty fix into PIPE-151j.

@@ -32,9 +32,14 @@ func TestPIPE149aa_TheEarlyReturnCoversTheWholeInventory(t *testing.T) {
 	if early < 0 {
 		t.Fatal("the essential-mode early return is gone")
 	}
-	region := source[early:min(early+120, len(source))]
-	if !strings.Contains(region, "return outstanding{}") {
-		t.Fatal("essential mode must return no outstanding work, not a partial ask")
+	// The early return carries exactly one carve-out: the bounded
+	// doc-comment ask (rung 1, 2026-08-24: a byte-exact program failed the
+	// rung on main's absent comment because this return swallowed the ask
+	// along with the fourteen expensive categories). Anything else here
+	// would be a partial ask leaking past the mode.
+	region := source[early:min(early+900, len(source))]
+	if !strings.Contains(region, "return essentialDocumentationDebt(") {
+		t.Fatal("essential mode must return only the bounded documentation debt, not a partial ask")
 	}
 	first := strings.Index(source, `categoryNames = append(categoryNames,`)
 	if first >= 0 && first < early {

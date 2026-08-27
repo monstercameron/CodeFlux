@@ -50,8 +50,37 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-013
+Change-ID: CL-20260827-014
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- the planner's measurement tests bind to their measured
+  window instead of failing on retention rotation
+Request-or-TODO: Operator goal 2026-08-27; push-gate failures in the
+  PIPE-147u/147v family and PIPE-149aa.
+Outcome: The validator-cost measurement tests (147u family) and the
+  semantics-demotion proof (147v) skip -- with the reason said -- when
+  the retained ladder window has rotated past the runs the measurement
+  was taken on, anchored on the measurement's own pathological run;
+  they still fail hard on genuine drift while that window is present.
+  147v's own sentence decided it: a window that proves nothing is a
+  skip, not a failure. The 149aa pin is updated to the current
+  essential-mode contract (the bounded doc-comment carve-out landed in
+  53c6c99 with rung-1 evidence; the test still refused the old bare
+  early return).
+Affected-behavior: internal/coordinator/{validator_cost_decision_test.go,
+  validator_decision_application_test.go,
+  pipe149aa_refinement_mode_test.go} -- tests only.
+Compatibility-or-migration: none.
+Verification: the families run green on this machine's current
+  (rotated) window: two skips with named reasons, everything else
+  passing; a tally of the rotated window also surfaced that
+  classifyRetainedRejection's catch-all bucket lumps every unmatched
+  newer-format cause into interface/structural-validity, recorded on
+  PIPE-151j.
+Dev-Log: DL-20260827-014
+
+Change-ID: CL-20260827-013
+Commit: d8a985d
 Date: 2026-08-27
 Type: FIX -- three cascaded-planner defects: the settling-read pause failure
   (PIPE-173b), repair payloads killed by trivial shape mismatches

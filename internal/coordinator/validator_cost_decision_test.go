@@ -90,9 +90,21 @@ func TestPIPE147u_TheRecordedMeasurementStillMatchesTheRetainedReports(t *testin
 	}
 
 	counts := map[string]int{}
+	measuredWindow := false
 	for _, rejection := range rejections {
 		phase, class := classifyRetainedRejection(rejection.phase, rejection.cause)
 		counts[phase+"/"+class]++
+		if rejection.report == "20260820T202623Z-isolated-rung-15-1939434639" {
+			measuredWindow = true
+		}
+	}
+	if !measuredWindow {
+		// The measurement is defined over the exact window it was taken on,
+		// anchored by its own pathological run. Once that run rotates out of
+		// retention the window on this machine is provably a different one,
+		// and re-tallying it checks nothing about the recorded decision --
+		// the same fact as reports == 0, arriving one run at a time.
+		t.Skip("the measured window's anchor run is no longer retained, so the recorded measurement cannot be re-tallied")
 	}
 
 	if len(rejections) != retainedRejectionsMeasured {
@@ -173,7 +185,11 @@ func TestPIPE147u_ThreeReportsReconcileWithAHandRead(t *testing.T) {
 	} {
 		found, present := byReport[handRead.report]
 		if !present && handRead.count != 0 {
-			t.Fatalf("%s is no longer retained, so the hand read cannot be checked", handRead.report)
+			// The same fact as reports == 0, arriving one run at a time: the
+			// retention window rotates, and a hand read over a run that has
+			// left it proves nothing either way. The recorded decision
+			// stands as history; only the cross-check is unavailable.
+			t.Skipf("%s is no longer retained, so the hand read cannot be checked", handRead.report)
 		}
 		if len(found) != handRead.count {
 			t.Fatalf("%s holds %d rejection(s), the hand read recorded %d (%s)",
@@ -208,6 +224,11 @@ func TestPIPE147u_TheConcentrationInOneRunIsRecorded(t *testing.T) {
 		if _, class := classifyRetainedRejection(rejection.phase, rejection.cause); class == "prose-shape" {
 			outsideProseShape++
 		}
+	}
+	if insidePathological == 0 {
+		// The pathological run has rotated out of retention, so the window
+		// this tally is defined over no longer exists on this machine.
+		t.Skipf("%s is no longer retained, so the concentration cannot be re-tallied", pathological)
 	}
 	if insidePathological != 18 {
 		t.Fatalf("the pathological run holds %d rejection(s), the measurement recorded 18", insidePathological)
