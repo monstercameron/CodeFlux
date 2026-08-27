@@ -593,7 +593,10 @@ func TestReached(t *testing.T) {
 		if outcome.Held {
 			t.Fatal("a branching function no test reaches satisfied the gate")
 		}
-		untested, _ := outcome.Evidence["untested"].([]string)
+		// PIPE-164b renamed this writer-local key: "untested" was written by
+		// four stages over three populations, and this one means branching
+		// functions no test reaches.
+		untested, _ := outcome.Evidence["unreached_branching_functions"].([]string)
 		if len(untested) != 1 || untested[0] != "Unreached" {
 			t.Errorf("the unexamined function is not named: %+v", outcome.Evidence)
 		}

@@ -112,6 +112,46 @@ var observabilityScenarios = []observabilityScenario{
 	},
 }
 
+// observabilityScenariosFor selects the scenarios a run's own threat model
+// entitles this stage to probe.
+//
+// The secret scenario is the one that needs a declaration behind it. It was
+// unconditional: every produced command was handed --token=sk-... and then
+// required to acknowledge a redaction, on the authority of nothing. Stage 46
+// derives the threat model and its derivation has no secret path at all, so
+// secret_count is structurally zero for every run; stage 59 skips on exactly
+// that fact. Three stages, and the two that read a declaration agreed there
+// was none while the third asserted one in the text of its own findings ("the
+// declared secret input").
+//
+// What it cost is not hypothetical. Rung 6's requirement asked for a
+// calculator, and the artifact it delivered carried a secret/password/token
+// substring redaction path, its own exit code 5, and a TestCredentialToken --
+// invented semantics, shipped, because a probe demanded behaviour the
+// requirement never asked for and the run had no way to argue.
+//
+// A run whose model genuinely declares a secret still owes the named-not-
+// printed check, which is PIPE-024/PIPE-037's rule and is not weakened here.
+// A run whose model could not be derived at all gets no secret scenario
+// either: an underived model has not declared anything, and probing on the
+// strength of not knowing is how this defect started. That leaves a real gap
+// -- nothing derives secrets from a requirement yet -- and it is the
+// authoritative-interface work (151ax), not something this stage may paper
+// over by inventing one.
+func observabilityScenariosFor(
+	threat threatModelDeclaration, derived bool,
+) []observabilityScenario {
+	declaresSecret := derived && len(threat.Secrets) > 0
+	selected := make([]observabilityScenario, 0, len(observabilityScenarios))
+	for _, scenario := range observabilityScenarios {
+		if scenario.secret && !declaresSecret {
+			continue
+		}
+		selected = append(selected, scenario)
+	}
+	return selected
+}
+
 // observabilityGenericTokens is the stoplist namesAnOperation filters
 // against. It is deliberately small and literal rather than an attempt at
 // real natural-language filtering: the point is to catch "operation
@@ -447,6 +487,10 @@ func (execution *AgentExecution) probeObservability(
 	}
 	readsStdin := producedSourceReadsStdin(worktree)
 	readsArguments := producedSourceReadsArguments(worktree)
+	// One source for "does this run have a secret", shared with stages 46 and
+	// 59 rather than assumed here (PIPE-163c).
+	threat, threatDerived := deriveProcessBoundaryThreatModel(worktree)
+	scenarios := observabilityScenariosFor(threat, threatDerived)
 	binaries := filepath.Join(worktree, ".codeflux-observability-probe")
 	if err := os.MkdirAll(binaries, 0o755); err != nil {
 		return nil, 0, false, err
@@ -471,7 +515,7 @@ func (execution *AgentExecution) probeObservability(
 		}
 		probed++
 		var outcomes []observabilityOutcome
-		for _, scenario := range observabilityScenarios {
+		for _, scenario := range scenarios {
 			arguments := append([]string{binary}, scenario.arguments...)
 			result, runErr := execution.runMediatedVerificationCommand(
 				ctx, worktree, worktree, "observability-probe", arguments,
@@ -521,6 +565,23 @@ func (execution *AgentExecution) probeObservability(
 // PIPE-011 established for atom-optimization and atom-complexity, applied
 // here to "no failure paths exist to examine" rather than "no rewrite was
 // performed".
+// Interface (PIPE-163l).
+//
+// Population: the produced commands, each run against the scenarios
+// observabilityScenariosFor selects -- the three that need no declaration
+// behind them always, and the declared-secret scenario only when stage 46
+// derived a secret. Upstream facts: producedCommands, the threat model, and
+// whether the source reads arguments or standard input, which clears a
+// channel the program never consumes before any echo is required of it.
+// Outputs: held when every probed failure named its operation and its input,
+// broke listing each finding, or a skip when no command was produced or no
+// failure path was ever observed. Evidence: findings, probed counts.
+//
+// Shared invariants: the secret scenario is applicable only where stages 46
+// and 59 agree a secret is declared, and a channel the program does not read
+// supplies nothing this stage may demand be echoed -- the same rule stage 31
+// applies before blaming a channel for an output record. Both pinned in
+// pipe163c_interface_test.go.
 func (execution *AgentExecution) checkObservability(
 	ctx context.Context, worktree string,
 ) stageOutcome {

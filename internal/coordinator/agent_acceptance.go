@@ -47,6 +47,20 @@ const (
 // beside it, so the model is shown exactly what it will be judged against.
 // Hiding the criterion and then failing a run for missing it would be a worse
 // product than not checking at all.
+// Interface (PIPE-163l).
+//
+// This is stage 1's population, and therefore the flow's: the acceptance
+// oracle, end-to-end-tests, the acceptance instruction, and every repair that
+// quotes an expected output all read what this admits and nothing else.
+// Admission is deliberately strict -- a block must be closed and must carry a
+// non-empty expected output -- and what a strict admission owes in return is
+// visibility, which acceptanceBlocksPresent supplies: the count of blocks
+// opened, admitted or not, so a declined block can never be reported as a
+// requirement that carried none.
+//
+// Shared invariant: examples admitted never exceed blocks present, and a
+// verdict may not claim absence while a block was counted. Pinned in
+// pipe163d_interface_test.go.
 func parseAcceptanceExamples(requirement string) []acceptanceExample {
 	var examples []acceptanceExample
 	rest := requirement
@@ -66,6 +80,21 @@ func parseAcceptanceExamples(requirement string) []acceptanceExample {
 			examples = append(examples, example)
 		}
 	}
+}
+
+// acceptanceBlocksPresent counts the acceptance blocks a requirement opens,
+// admitted or not.
+//
+// parseAcceptanceExamples returns only what it admitted, and two ordinary
+// authoring mistakes leave nothing behind: a block whose expected output is
+// empty is declined by parseOneExample, and a block nobody closed is
+// abandoned mid-scan. Both are defensible readings of a malformed block. What
+// they cannot support is the verdict stage 1 then reported -- that the
+// request carries no acceptance example -- which tells an author who wrote
+// one that they wrote none, at the flow's first gate, about the population
+// every downstream acceptance stage consumes.
+func acceptanceBlocksPresent(requirement string) int {
+	return strings.Count(requirement, acceptanceOpen)
 }
 
 // parseOneExample reads a single block's fields.

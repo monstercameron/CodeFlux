@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // caseClass is what kind of question one input asks of an atom.
@@ -318,9 +320,12 @@ func synthesiseCases(functions []producedFunction) map[string][]atomCase {
 			continue
 		}
 		var cases []atomCase
-		for _, parameter := range function.Parameters {
-			cases = append(cases, withoutExplosiveCases(function,
-				casesForParameter(function, parameter))...)
+		if !deliversWithoutDecidingAnything(function) {
+			for _, parameter := range function.Parameters {
+				cases = append(cases, withoutElementRelationshipCases(
+					function, parameter, withoutExplosiveCases(function,
+						casesForParameter(function, parameter)))...)
+			}
 		}
 		// A function that can fail owes a case that makes it fail. Without one
 		// the failure path is written and never walked, which is where the
@@ -394,6 +399,40 @@ func boundedCasesPerFunction(cases []atomCase) []atomCase {
 // path. A shallow check that names a missing empty-slice case is worth more
 // than a deep one nobody can implement, and the deeper question is what the
 // mutation stage exists to answer.
+// Interface (PIPE-163l).
+//
+// Population: produced declarations that owe a direct test (needsOwnTest),
+// narrowed again per parameter — a collection nothing traverses owes no case
+// about how its elements relate, and a function that decides nothing and
+// returns only an error owes no ladder over its input at all. Upstream facts:
+// readProducedFunctions, the NAMING PROJECTION of the one test-entry-point
+// parse (testsExercisingProducedFunctions, PIPE-163l — every entry point
+// `go test` dispatches on, so a function checked only by a fuzz target is not
+// refused before its shapes are matched), and the concatenated produced test
+// source. Outputs: held (every synthesised case is tried, or the corpus was
+// examined and empty — a decided vacuous verdict, never a skip), or broke
+// naming each untried case against the function that owes it. Evidence:
+// cases_synthesised, cases_tried, tried_by_class and per_function on a
+// measured verdict; functions_examined on the vacuous pass.
+//
+// WHOLE-SOURCE MATCHING IS SHALLOW, BY POLICY. caseIsTried searches the
+// concatenated test source of the whole run for a shape, with no attribution
+// of a literal to the test that wrote it. A ladder written for one function
+// therefore clears a shape owed by another of the same signature. That is
+// deliberate: resolving argument positions through the call graph is what the
+// mutation stage is for, and being shallow counts a case as covered rather
+// than demanding a test that already exists — the safe direction for an ask
+// that never escalates. It is only defensible while it is stated, so it is
+// stated here and pinned in pipe163l_three_parses_test.go. The naming
+// projection above still gates it: a function no entry point reaches tries
+// nothing at all.
+//
+// Shared invariants: outstandingWork asks on this stage's behalf through
+// untriedCases, which must stay one corpus with this verdict or a run can
+// satisfy the ask and fail the gate; and every function owed a parameter
+// ladder here must be one stage 9 counts as carrying variable data. Both are
+// pinned in pipe163k_interface_test.go. The ask's shape alphabet is finer than
+// caseIsTried's, which is recorded there as a known divergence.
 func checkCaseCoverage(worktree string) stageOutcome {
 	functions, err := readProducedFunctions(worktree)
 	if err != nil {
@@ -407,14 +446,32 @@ func checkCaseCoverage(worktree string) stageOutcome {
 		// blocked or not implemented") on rung 145, whose program genuinely
 		// has no case-varied atom — an examined-and-empty obligation set is
 		// satisfied vacuously, and the evidence says how it was established.
-		return held("every case obligation is discharged: the produced "+
-			"functions were read and none has inputs case synthesis can vary",
-			map[string]any{
-				"functions_examined": len(functions),
-				"cases_synthesised":  0,
-			})
+		// PIPE-164b: empty-case-only, structurally. Every produced function
+		// was read and none has inputs case synthesis can vary, so this holds
+		// vacuously -- a fact previously carried only by the detail line and
+		// by a reader remembering rung 145. functions_examined keeps its
+		// spelling; the Population's subject flattens to it.
+		return heldEnvelope("every case obligation is discharged: the "+
+			"produced functions were read and none has inputs case synthesis "+
+			"can vary", pipeline.StageEvidence{
+			Population: &pipeline.StagePopulation{
+				Subject:  "functions",
+				Examined: len(functions),
+				Derivation: pipeline.EmptyCaseOnly(
+					"no produced function has inputs case synthesis can " +
+						"vary, so the case corpus is empty and every " +
+						"obligation over it is discharged vacuously"),
+				EstablishedBy: "synthesiseCases over the parsed produced source",
+			},
+			Extra: map[string]any{"cases_synthesised": 0},
+		})
 	}
-	naming, err := testsNaming(worktree)
+	// The NAMING projection of the one test-entry-point parse (PIPE-163l).
+	// caseIsTried refuses every candidate outright for a function no entry
+	// point reaches, so reading the executable projection here made a fuzz
+	// target's seed corpus unable to try any shape at all: the ask and the
+	// gate agreed with each other while both were wrong about one source.
+	naming, err := testsExercisingProducedFunctions(worktree)
 	if err != nil {
 		return broke("the produced tests could not be read: "+err.Error(), nil)
 	}
@@ -431,7 +488,7 @@ func checkCaseCoverage(worktree string) stageOutcome {
 		var missing []string
 		for _, candidate := range cases {
 			total++
-			if caseIsTried(testSource, naming[name], candidate) {
+			if caseIsTried(testSource, dischargingEntryPointNames(naming[name]), candidate) {
 				tried++
 				byClass[string(candidate.Class)]++
 				continue
@@ -452,14 +509,26 @@ func checkCaseCoverage(worktree string) stageOutcome {
 		"cases_synthesised": total, "cases_tried": tried,
 		"tried_by_class": byClass, "per_function": recorded,
 	}
-	if len(untried) > 0 {
-		return broke(fmt.Sprintf(
-			"%d of %d synthesised case(s) are never tried: %s",
-			total-tried, total, strings.Join(untried, " | ")), evidence)
+	// The measured population IS derived: synthesiseCases read every parsed
+	// declaration and reported the corpus it found, so no *_derivation key is
+	// written and its absence is the signal.
+	measured := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject:       "functions",
+			Examined:      len(functions),
+			Derivation:    pipeline.DerivationDerived,
+			EstablishedBy: "synthesiseCases over the parsed produced source",
+		},
+		Extra: evidence,
 	}
-	return held(fmt.Sprintf(
+	if len(untried) > 0 {
+		return brokeEnvelope(fmt.Sprintf(
+			"%d of %d synthesised case(s) are never tried: %s",
+			total-tried, total, strings.Join(untried, " | ")), measured)
+	}
+	return heldEnvelope(fmt.Sprintf(
 		"all %d synthesised case(s) are tried, across every class from "+
-			"straightforward to pathological", total), evidence)
+			"straightforward to pathological", total), measured)
 }
 
 // caseIsTried reports whether any test of this function mentions the shape.
@@ -567,7 +636,10 @@ func untriedCases(worktree string) (map[string][]atomCase, error) {
 	if err != nil {
 		return nil, err
 	}
-	naming, err := testsNaming(worktree)
+	// The naming projection, for the same reason checkCaseCoverage reads it:
+	// the ask and the gate are one corpus (pipe163k_interface_test.go), so
+	// they must resolve a function's entry points identically.
+	naming, err := testsExercisingProducedFunctions(worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +651,7 @@ func untriedCases(worktree string) (map[string][]atomCase, error) {
 	for name, cases := range synthesiseCases(functions) {
 		var missing []atomCase
 		for _, candidate := range cases {
-			if !caseIsTried(testSource, naming[name], candidate) {
+			if !caseIsTried(testSource, dischargingEntryPointNames(naming[name]), candidate) {
 				missing = append(missing, candidate)
 			}
 		}
@@ -1326,6 +1398,71 @@ func withoutDuplicateShapes(cases []atomCase) []atomCase {
 			continue
 		}
 		seen[shape] = true
+		kept = append(kept, candidate)
+	}
+	return kept
+}
+
+// deliversWithoutDecidingAnything reports whether a function hands its input
+// to something else and reports only whether that worked.
+//
+// No branch, no loop, nothing parsed, and no result but an error: there is no
+// path through such a function for an input shape to select, and no value
+// derived from the input for a case to check. writeReviewLine(w io.Writer,
+// line string) error is the shape -- fmt.Fprintln and return -- and the ladder
+// owed it text with mixed separators and a hundred-thousand-character string,
+// two tests that cannot distinguish anything it does. Half of the sendback
+// TestAUDIT009f2 repeats from its fourth attempt on, against content its
+// scripted model has stopped changing, is that demand.
+//
+// This is stage 9's rung-1 lesson in this stage's own terms, and the
+// difference the two stages keep is preserved: a failure arriving through an
+// injected dependency is still a case worth trying, so the error obligation is
+// untouched and a failing-writer test is what discharges it.
+//
+// A function returning a value keeps its ladder however simple it is, because
+// the value is computed from the input and the ladder is asking what it comes
+// out as. So does a function returning nothing at all, whose effects are not
+// visible here.
+func deliversWithoutDecidingAnything(function producedFunction) bool {
+	if function.Branches > 0 || function.LoopDepth > 0 ||
+		parsesItsInput(function) || len(function.Results) == 0 {
+		return false
+	}
+	for _, result := range function.Results {
+		if result != "error" {
+			return false
+		}
+	}
+	return true
+}
+
+// withoutElementRelationshipCases drops the rungs that ask how a collection's
+// elements relate to one another when the function never traverses them.
+//
+// reviewLine(args []string) reads len(args) and args[0]. Nothing it does can
+// depend on how many elements follow the first, on their order, or on whether
+// any repeat, and it was owed a case for each. The cardinality boundary is a
+// different question and stays: empty against non-empty is exactly the
+// decision such a function does take, and it is where the missing-argument
+// failure path lives.
+//
+// Traversal is read as a loop anywhere in the body, which is conservative in
+// the safe direction: a function that loops over something else keeps the full
+// ladder rather than losing a case it might have owed.
+func withoutElementRelationshipCases(
+	function producedFunction, parameter string, cases []atomCase,
+) []atomCase {
+	if function.LoopDepth > 0 ||
+		!(strings.HasPrefix(parameter, "[]") || strings.HasPrefix(parameter, "map[")) {
+		return cases
+	}
+	kept := make([]atomCase, 0, len(cases))
+	for _, candidate := range cases {
+		if signature, isComposite := compositeShapeSignature(
+			candidate.Shape); isComposite && signature.cardinality == "many" {
+			continue
+		}
 		kept = append(kept, candidate)
 	}
 	return kept

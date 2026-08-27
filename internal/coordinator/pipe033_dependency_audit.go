@@ -136,6 +136,79 @@ type DependencyAuditReport struct {
 	BudgetMembership DependencyCheckResult
 }
 
+// dependencyCheckNames are the five evidence identities, in the order a
+// verdict should read them, so two callers cannot report the same report in
+// two orders.
+var dependencyCheckNames = []string{
+	"pinning", "unused-dependencies", "licence-compatibility",
+	"known-vulnerabilities", "budget-membership",
+}
+
+// results pairs each evidence identity with its own result, so a caller
+// iterating them cannot silently drop one by forgetting a field.
+func (report DependencyAuditReport) results() map[string]DependencyCheckResult {
+	return map[string]DependencyCheckResult{
+		"pinning":               report.Pinning,
+		"unused-dependencies":   report.UnusedDependencies,
+		"licence-compatibility": report.LicenceCompatibility,
+		"known-vulnerabilities": report.KnownVulnerabilities,
+		"budget-membership":     report.BudgetMembership,
+	}
+}
+
+// Claims splits the five checks into what this audit measured and what it did
+// not (PIPE-164e).
+//
+// THIS IS THE AGGREGATE-GREEN KILLER FOR STAGE 55, and the reason it lives
+// here rather than in the caller: known-vulnerabilities reports unmeasured on
+// every run by construction -- no pinned scanner and no offline database exist
+// in this repository -- so every green stage-55 row is green over a dimension
+// nothing looked at. The caller (auditDependencyStage, agent_stage_appended.go)
+// carries that fact in its detail prose and its per-check evidence keys and
+// then records SATISFIED anyway, which PIPE-163i pinned as today's honest
+// claim. Handing it a StageClaims makes the disclosure structural and the
+// eventual verdict fix a one-line read of Unmeasured rather than a re-derivation.
+//
+// A not-required check appears in NEITHER list: it does not apply to this
+// program, which is a third thing and must not be counted as either.
+func (report DependencyAuditReport) Claims() pipeline.StageClaims {
+	var claims pipeline.StageClaims
+	results := report.results()
+	for _, name := range dependencyCheckNames {
+		result := results[name]
+		switch result.Status {
+		case DependencyMeasured:
+			claims.Measured = append(claims.Measured, name)
+		case DependencyUnmeasured:
+			claims.Unmeasured = append(claims.Unmeasured, name+": "+result.Reason)
+		}
+	}
+	// The scope split PIPE-163i found and this ticket asked to carry as data:
+	// two of the five checks apply the introduced/touched scoping and three do
+	// not, so a reader of a green row cannot otherwise tell that the licence
+	// and pinning verdicts covered modules the work never chose.
+	claims.Unmeasured = append(claims.Unmeasured,
+		"the introduced/touched scope for pinning, licence-compatibility and "+
+			"known-vulnerabilities: those three are asked of the whole go.mod, "+
+			"while unused-dependencies and budget-membership exclude "+
+			"scaffold-inherited indirect modules the produced source never imports")
+	return claims
+}
+
+// Population is the dependency set this audit quantified over (PIPE-164e).
+//
+// Derived, and unscoped on purpose: it is go.mod's own require list, which is
+// exactly what three of the five checks examine. The scope caveat rides in
+// Claims rather than here, because the list really was derived -- what is
+// partial is which checks narrow it, and that is a claim about the checks.
+func (report DependencyAuditReport) Population() pipeline.StagePopulation {
+	return pipeline.StagePopulation{
+		Subject: "dependencies", Examined: len(report.Examined),
+		Derivation:    pipeline.DerivationDerived,
+		EstablishedBy: "go.mod's require list, direct and indirect",
+	}
+}
+
 // goModuleRequirement is one dependency requirement as parsed from go.mod,
 // resolved against any replace directive naming it.
 type goModuleRequirement struct {
@@ -172,6 +245,37 @@ type dependencyLicence struct {
 // ambiguous between the two (a genuinely dependency-free program has an
 // honest empty budget too), so the caller states which it means rather than
 // this function guessing from an empty Entries() slice.
+// Interface (PIPE-163l).
+//
+// Population: every module go.mod requires, direct and indirect (Examined).
+// Upstream facts: go.mod, go.sum, every produced .go file's own imports, the
+// local module cache's licence files, and stage 48's DependencyBudget with
+// its explicit budgetComputed flag -- never an empty Entries() slice guessed
+// at. Outputs: five independently statused DependencyCheckResults, never one
+// combined boolean, so a weak check cannot borrow a strong one's credibility.
+//
+// SCOPE IS APPLIED TO TWO CHECKS AND NOT THE OTHER THREE.
+// Unused-dependencies judges direct requirements only, and budget-membership
+// excludes indirect requirements the produced source never imports as
+// scaffold-inherited -- the introduced/touched separation the audit demanded.
+// Pinning, licence compatibility, and known vulnerabilities are still asked
+// of the whole go.mod, so a scaffold-inherited module with no cached licence
+// renders licence-compatibility unmeasured for a dependency the work never
+// chose, and the Examined count the stage detail quotes is the unscoped one.
+// Recorded in pipe163i_interface_test.go rather than papered over.
+//
+// PIPE-164e: Claims() and Population() below render this report into the
+// typed envelope's shapes, so the caller's migration is a read rather than a
+// re-derivation, and the unmeasured dimension becomes data.
+//
+// THE AGGREGATE VERDICT IS THIS FUNCTION'S CALLER, NOT THIS FUNCTION.
+// auditDependencyStage (agent_stage_appended.go) records each check's status
+// under its own evidence key and then reports the stage SATISFIED whenever no
+// measured check failed, carrying the unmeasured dimensions in the detail
+// prose. known-vulnerabilities is unmeasured on every run by construction, so
+// every green stage-55 row is green over a dimension nothing looked at. The
+// dimensional honesty reaches the evidence and the prose and stops before the
+// state; the fix belongs in that caller.
 func AuditDependencies(
 	worktree string, budget pipeline.DependencyBudget, budgetComputed bool,
 ) (DependencyAuditReport, error) {

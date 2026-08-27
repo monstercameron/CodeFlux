@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"codeflux.dev/codeflux/internal/domain"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -88,12 +89,62 @@ type FailurePathInjectionReport struct {
 // skipped, not satisfied -- the same "nothing to fuzz is not a failed fuzz"
 // vacuity guard PIPE-010 and PIPE-011 established, applied here to "nothing
 // was declared" rather than "nothing was rewritten".
+// Interface (PIPE-163l).
+//
+// Population: the recoverable and unrecoverable atomdoc.FailureCase entries
+// on this project's REGISTERED atom semantic contracts, each joined to an
+// implementation row so it names a produced declaration
+// (declaredFailurePaths). Upstream facts: ListAtomSemanticContractsByProject
+// and ListAtomImplementationsByProject -- a store read, never a scan of the
+// produced source. Outputs: held (every obligation forced and matching its
+// declared representation), a typed failure carrying one of three causes
+// (failure-path-cannot-be-forced, failure-path-never-forced,
+// failure-path-obligation-violated), or a typed empty-population skip.
+// Evidence (PIPE-164e envelope): population failure_paths_examined with
+// established_by naming the store read; claims_measured carrying every path
+// that was actually forced (whatever its verdict) and claims_unmeasured
+// carrying the paths that COULD NOT be forced -- the bucket most easily
+// misread as a pass; Extra keeps declared, forced, cannot_be_forced,
+// never_forced and obligation_violated.
+//
+// WHAT FORCED MEANS HERE, EXACTLY. Nothing is injected and nothing is
+// executed. buildFailurePathInjectionReport searches the produced test source
+// for the one shape that cannot pass unless the call returned a non-nil error
+// -- a call assigned to an identifier, compared to nil, whose branch fails the
+// test -- so this stage's claim is conditional on those tests actually
+// passing, which is a different stage's verdict. The obligation half is
+// textual too: a declared sentinel counts as established when its name
+// appears anywhere in the forcing test's source.
+//
+// TWO POPULATIONS, ONE NAME. Stage 5 reads Failure semantics out of
+// //codeflux:atom doc comments in source and records declared_failure_cases;
+// this stage reads the registry. Rung 6 recorded "declares no failure path"
+// here beside a stage-5 evidence map holding declared writer failures, and
+// both were accurate about what they read. The skip names the source it read
+// and says the comment-declared set is not it; reconciling the two is the
+// authoritative-interface work (151ax), pinned from this side in
+// pipe163i_interface_test.go.
 func EvaluateFailurePathInjection(report FailurePathInjectionReport) stageOutcome {
 	if len(report.Outcomes) == 0 {
+		// SAID ABOUT THE STORE THIS READ, NOT ABOUT THE PROJECT. The
+		// population is built from ListAtomSemanticContractsByProject, each
+		// entry needing a matching implementation row to be attributable at
+		// all. Source-declared failure semantics -- the "Failure semantics"
+		// field stage 5 reads out of //codeflux:atom comments -- are a
+		// different set entirely, and an empty registry says nothing about
+		// them. Rung 6 recorded this as "declares no failure path" beside a
+		// stage-5 evidence map holding declared writer failures; the two
+		// stages were reading two sources and only one of them said so.
+		// Reconciling the sources is the authoritative-interface work
+		// (151ax); naming the one that was read is not.
 		return skippedEmptyPopulation(
-			"this project declares no failure path; there is nothing to force",
-			"declared failure paths",
-			"read of the project's recorded atom semantic contracts")
+			"no registered atom semantic contract carries a recoverable "+
+				"failure attributable to a produced declaration, so there is "+
+				"nothing here to force; failure semantics declared in source "+
+				"comments are a separate set this stage does not read",
+			"recoverable failures in registered atom semantic contracts",
+			"read of the project's registered atom semantic contracts joined "+
+				"to their implementation rows")
 	}
 
 	var (
@@ -121,6 +172,39 @@ func EvaluateFailurePathInjection(report FailurePathInjectionReport) stageOutcom
 	sort.Strings(violated)
 	sort.Strings(forced)
 
+	// PIPE-164e. The three failure buckets are not the same kind of fact, and
+	// the claims ledger is where that stops being a matter of reading four
+	// list keys in the right order. A path that was FORCED was measured,
+	// whatever the verdict; a path that CANNOT be forced -- its declaring
+	// function is gone, or nothing calls it -- was not measured at all, which
+	// is the bucket a reader most easily mistakes for a pass. never_forced and
+	// obligation_violated are measured negatives, so they belong with the
+	// measured.
+	measuredClaims := make([]string, 0, len(forced)+len(neverForced)+len(violated))
+	measuredClaims = append(measuredClaims, forced...)
+	measuredClaims = append(measuredClaims, neverForced...)
+	measuredClaims = append(measuredClaims, violated...)
+	sort.Strings(measuredClaims)
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject: "failure_paths", Examined: len(report.Outcomes),
+			Derivation: pipeline.DerivationDerived,
+			EstablishedBy: "read of the project's registered atom semantic " +
+				"contracts joined to their implementation rows",
+		},
+		Claims: &pipeline.StageClaims{
+			Measured:   measuredClaims,
+			Unmeasured: cannotBeForced,
+		},
+		Extra: map[string]any{
+			"declared":            len(report.Outcomes),
+			"forced":              forced,
+			"cannot_be_forced":    cannotBeForced,
+			"never_forced":        neverForced,
+			"obligation_violated": violated,
+		},
+	}
+
 	if len(cannotBeForced) > 0 || len(neverForced) > 0 || len(violated) > 0 {
 		var detail strings.Builder
 		fmt.Fprintf(&detail, "%d of %d declared failure path(s) were forced and matched their obligation.",
@@ -141,22 +225,18 @@ func EvaluateFailurePathInjection(report FailurePathInjectionReport) stageOutcom
 		case len(cannotBeForced) > 0 && len(neverForced) == 0:
 			cause = "failure-path-cannot-be-forced"
 		}
-		return stageOutcome{
-			Detail: detail.String(), Cause: cause,
-			Evidence: map[string]any{
-				"declared":            len(report.Outcomes),
-				"forced":              forced,
-				"cannot_be_forced":    cannotBeForced,
-				"never_forced":        neverForced,
-				"obligation_violated": violated,
-			},
-		}
+		// Cause is this stage's own typed field on stageOutcome, so the
+		// failure is built from the envelope's flattening rather than through
+		// brokeEnvelope, which carries no cause.
+		failure := brokeEnvelope(detail.String(), envelope)
+		failure.Cause = cause
+		return failure
 	}
 
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d of %d declared failure path(s) were forced and matched their obligation: %s",
 		len(forced), len(report.Outcomes), strings.Join(forced, "; ")),
-		map[string]any{"declared": len(report.Outcomes), "forced": forced})
+		envelope)
 }
 
 // declaredFailurePaths reads every atomdoc.FailureCase this project's atom

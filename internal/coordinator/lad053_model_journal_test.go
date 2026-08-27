@@ -49,8 +49,8 @@ func TestLAD053EachSelectedModelGetsItsOwnRegistrationAndJournalIdentity(t *test
 	if lunaRegistration.PricingRevisionID == terraRegistration.PricingRevisionID {
 		t.Fatal("two selected models share one pricing attribution")
 	}
-	lunaJournal := newAgentToolJournal(repositories, domain.TaskID{}, domain.RunID{}, lunaRegistration, luna.Identity())
-	terraJournal := newAgentToolJournal(repositories, domain.TaskID{}, domain.RunID{}, terraRegistration, terra.Identity())
+	lunaJournal := newAgentToolJournal(repositories, nil, domain.TaskID{}, domain.RunID{}, lunaRegistration, luna.Identity())
+	terraJournal := newAgentToolJournal(repositories, nil, domain.TaskID{}, domain.RunID{}, terraRegistration, terra.Identity())
 	if lunaJournal.model.Model != "luna" || terraJournal.model.Model != "terra" {
 		t.Fatalf("journal identities = %q, %q", lunaJournal.model.Model, terraJournal.model.Model)
 	}

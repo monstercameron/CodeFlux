@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // checkPropertyTests looks for tests that examine more than one case.
@@ -39,21 +41,57 @@ import (
 // the inputs of a program that prints a constant, and the attempt spent
 // thirteen consecutive patches to one test file without once running the
 // suite, trying to write a table for an input space that does not exist.
+// Interface (PIPE-163l).
+//
+// Population: every produced non-test, non-main declaration, through
+// functionsTakingVariableData — deliberately not needsOwnTest, which answers
+// who owes a direct unit test and excluded the private helpers this stage
+// exists to notice. Upstream facts: readProducedFunctions over
+// producedGoFiles, and fuzzTargetsInFiles, the same enumeration stage 12
+// fuzzes. Outputs: held (a tabular test or a fuzz target exists, or the
+// obligation set was examined and found empty), or broke (no test at all, or
+// every test a single example); never a runtime skip, because the evidence
+// bundle fails a hard gate closed on one. Evidence: tests,
+// over_a_set_of_cases, single_example, functions_with_variable_data,
+// property_bearing_fuzz_targets, functions_examined on the vacuous pass.
+//
+// Shared invariants: a function stage 8 owes an input ladder must appear in
+// this stage's varying-data population, or the two contradict each other over
+// one source (rung 156); and the fuzz targets counted here are the ones stage
+// 12 runs. Both are pinned in pipe163a_interface_test.go and
+// pipe163k_interface_test.go.
 func checkPropertyTests(worktree string) stageOutcome {
 	produced, err := readProducedFunctions(worktree)
 	if err != nil {
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
 	}
-	if !anyAtomTakesVariableData(produced) {
+	varying := functionsTakingVariableData(produced)
+	if len(varying) == 0 {
 		// The same vacuous verdict as the empty case corpus: every produced
 		// function was read and none takes variable data, so the property
 		// obligation set is examined and empty. A skip here failed the
 		// evidence bundle closed on rung 145 (hard gates fail closed on
 		// runtime skips), exactly as atom-example-tests did.
-		return held("every property obligation is discharged: the produced "+
-			"functions were read and none takes variable data over which a "+
-			"property could be stated",
-			map[string]any{"functions_examined": len(produced)})
+		// PIPE-164b: empty-case-only, structurally. The obligation set was
+		// examined and found empty; nothing about any property was checked.
+		// functions_examined keeps its exact spelling -- the Population's
+		// subject flattens to it -- so this is a typing of the key rather
+		// than a rename of it.
+		return heldEnvelope("every property obligation is discharged: the "+
+			"produced functions were read and none takes variable data over "+
+			"which a property could be stated",
+			pipeline.StageEvidence{
+				Population: &pipeline.StagePopulation{
+					Subject:  "functions",
+					Examined: len(produced),
+					Derivation: pipeline.EmptyCaseOnly(
+						"no produced function takes variable data, so the " +
+							"property obligation set is empty and the gate " +
+							"holds vacuously"),
+					EstablishedBy: "functionsTakingVariableData over the " +
+						"parsed produced source",
+				},
+			})
 	}
 	files, err := producedGoFiles(worktree)
 	if err != nil {
@@ -85,23 +123,73 @@ func checkPropertyTests(worktree string) stageOutcome {
 			singleExample = append(singleExample, function.Name.Name)
 		}
 	}
+	// A fuzz target is a property over a set of inputs, and a stronger one
+	// than the table this stage was written to look for: f.Fuzz asserts a
+	// relationship that must hold as the input varies over a generated set,
+	// which is the definition propertyTestInstruction itself gives when it
+	// asks for one.
+	//
+	// Counting only Test-prefixed declarations made the demand unsatisfiable
+	// for a run that had already written the strongest available answer. The
+	// AUDIT009f2 flow is that program: two functions, FuzzReviewLine asserting
+	// the "review: " prefix survives every generated argument, and a sendback
+	// saying no test states a property over a set of inputs. Nothing the
+	// instruction asks for was missing, so no revision could change the
+	// verdict, and the run spent nine attempts discovering that.
+	//
+	// Enumerated through fuzzTargetsInFiles rather than by name, so a helper
+	// called FuzzInput() with no *testing.F cannot discharge the obligation
+	// by being named suggestively.
+	fuzzTargets := fuzzTargetsInFiles(worktree, files)
+	fuzzTargetNames := make([]string, 0, len(fuzzTargets))
+	for _, target := range fuzzTargets {
+		fuzzTargetNames = append(fuzzTargetNames, target.Name)
+	}
+	sort.Strings(fuzzTargetNames)
+	tests += len(fuzzTargets)
+	tabular += len(fuzzTargets)
+
 	sort.Strings(singleExample)
-	evidence := map[string]any{
-		"tests": tests, "over_a_set_of_cases": tabular,
-		"single_example": singleExample,
+	// PIPE-164b: this population IS derived -- functionsTakingVariableData
+	// scans the parsed source and reports what it found, which is the
+	// campaign's "derived" marking. A derived population writes no
+	// *_derivation key, so the key's absence here and its presence on the
+	// vacuous path above is itself the signal.
+	measured := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject:       "functions",
+			Examined:      len(produced),
+			Derivation:    pipeline.DerivationDerived,
+			EstablishedBy: "functionsTakingVariableData over the parsed produced source",
+		},
+		Extra: map[string]any{
+			"tests": tests, "over_a_set_of_cases": tabular,
+			"single_example":                singleExample,
+			"functions_with_variable_data":  varying,
+			"property_bearing_fuzz_targets": fuzzTargetNames,
+		},
 	}
 	if tests == 0 {
-		return broke("the run wrote no test, so nothing examines any property "+
-			"of what it built", evidence)
+		return brokeEnvelope("the run wrote no test, so nothing examines any "+
+			"property of what it built", measured)
 	}
 	if tabular == 0 {
-		return broke(fmt.Sprintf(
+		// The functions are named, because the instruction built from this
+		// detail asks for a property and the run has to decide what it would
+		// be a property of. Told only that every test checks one example, a
+		// run with seventeen functions revises a test file, gets the
+		// identical sentence back, and has nothing to distinguish the attempt
+		// that was closer -- which is the shape the property demand looped in
+		// for nine attempts on the rung 6/7 ascent.
+		return brokeEnvelope(fmt.Sprintf(
 			"all %d test(s) check a single example, so the suite passes for "+
-				"exactly the inputs somebody thought of", tests), evidence)
+				"exactly the inputs somebody thought of; a property could be "+
+				"stated over the inputs of %s",
+			tests, strings.Join(varying, ", ")), measured)
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d of %d test(s) examine a set of cases rather than one example",
-		tabular, tests), evidence)
+		tabular, tests), measured)
 }
 
 // typesThatAreNotAnInputDomain names parameter types a test cannot vary as
@@ -123,11 +211,22 @@ var typesThatAreNotAnInputDomain = map[string]bool{
 	"context.Context": true, "*testing.T": true, "*testing.B": true,
 }
 
-// anyAtomTakesVariableData reports whether the run produced an atom with at
-// least one parameter a test could vary as data.
-func anyAtomTakesVariableData(functions []producedFunction) bool {
+// functionsTakingVariableData names every produced function with at least one
+// parameter a test could vary as data.
+//
+// Every produced function, not only the ones that owe a direct test of their
+// own. needsOwnTest answers who is accountable for a focused unit test, which
+// is a different question: a private helper is allowed to be proven through
+// its boundary, and it still has an input space a property can range over.
+// Filtering the population through it made the stage report that a program
+// whose only boundary takes no arguments carried no variable data anywhere —
+// rung 156's "none of 17 functions", said about source that held a []int
+// parameter. Widening it manufactures no per-function obligation, because one
+// tabular test anywhere in the suite discharges this gate.
+func functionsTakingVariableData(functions []producedFunction) []string {
+	var varying []string
 	for _, function := range functions {
-		if isTestScaffolding(function) || !needsOwnTest(function) {
+		if isTestScaffolding(function) || function.Name == "main" {
 			continue
 		}
 		for _, parameter := range function.Parameters {
@@ -136,10 +235,12 @@ func anyAtomTakesVariableData(functions []producedFunction) bool {
 				strings.HasPrefix(base, "func(") {
 				continue
 			}
-			return true
+			varying = append(varying, function.Name)
+			break
 		}
 	}
-	return false
+	sort.Strings(varying)
+	return varying
 }
 
 // iteratesOverCases reports whether a test loops over a collection.
@@ -185,6 +286,20 @@ func checkSimplification(worktree string, attribution changeAttribution) stageOu
 // A suite that only walks the intended path has checked the case least likely
 // to be wrong. The program's branches are counted from the source and compared
 // against whether any test provokes one.
+// Interface (PIPE-163l).
+//
+// Population: produced declarations that owe a direct test and take at least
+// one decision, which is composeControlObligations' population exactly.
+// Upstream facts: readProducedFunctions, testedNames. Outputs: held (every
+// branching function is reached by a test), broke naming each one that is
+// not, or a typed empty-population skip when the program declares no path.
+// Evidence: branching_functions, examined, untested, program_branches, and
+// the unit rule -- one branching function, not one path, because a function a
+// test reaches may still have a path nothing provokes, and this stage says so
+// rather than implying otherwise.
+//
+// Shared invariant: the branching_functions list has the same length as
+// stage 22's raised count. Pinned in pipe163b_interface_test.go.
 func checkControlTests(worktree string) stageOutcome {
 	functions, err := readProducedFunctions(worktree)
 	if err != nil {
@@ -239,30 +354,46 @@ func checkControlTests(worktree string) stageOutcome {
 	sort.Strings(examined)
 	sort.Strings(untested)
 
+	// PIPE-164b vocabulary. Two renames, both writer-local (neither appears
+	// in adoptedKeys; verified by
+	// TestPIPE164b_NoRenamedKeyHadADurableReader):
+	//
+	//	examined -> reached_branching_functions
+	//	untested -> unreached_branching_functions
+	//
+	// "examined" was a bare noun two stages wrote meaning different things,
+	// and "untested" was written by four stages over three populations. The
+	// pair now names its subject and reads as the complement it is: every
+	// branching function is reached or unreached, and the two lists partition
+	// branching_functions -- which KEEPS its spelling, because
+	// evidence_consistency joins stage 22 and stage 23 on it.
 	evidence := map[string]any{
-		"branching_functions": declaring,
-		"examined":            examined,
-		"untested":            untested,
-		"program_branches":    branches,
+		"branching_functions":           declaring,
+		"reached_branching_functions":   examined,
+		"unreached_branching_functions": untested,
+		"program_branches":              branches,
 		"unit": "one branching function, not one individual path: a function " +
 			"reached by a test may still have a path no test provokes",
 	}
 	if len(declaring) == 0 {
-		evidence["skip_authority"] = "mechanically-established-empty-population"
-		evidence["population"] = "path-declaring functions in the produced source"
-		evidence["established_by"] = "go/ast control-flow scan of every produced function"
-		return skippedWith(
+		skip := pipeline.NewEmptyPopulationSkip(
+			"path-declaring functions in the produced source",
+			"go/ast control-flow scan of every produced function")
+		skip.Extra = evidence
+		return skippedEnvelope(
 			"the program takes no decision, so it declares no path to test",
-			evidence)
+			skip)
 	}
 	if len(untested) > 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d function(s) take a decision that no test reaches: %s",
-			len(untested), strings.Join(untested, ", ")), evidence)
+			len(untested), strings.Join(untested, ", ")),
+			pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"every one of the %d branching function(s) is reached by a test, "+
-			"covering %d decision point(s)", len(declaring), branches), evidence)
+			"covering %d decision point(s)", len(declaring), branches),
+		pipeline.StageEvidence{Extra: evidence})
 }
 
 // checkMoleculeTests requires each composition to be named by a test.
@@ -295,20 +426,26 @@ func checkMoleculeTests(worktree string) stageOutcome {
 		untested = append(untested, molecule.Name)
 	}
 	if len(boundaryMolecules) == 0 {
-		return skippedEmptyPopulation(
+		return skippedEnvelope(
 			"the run produced no boundary composition that owes a direct test",
-			"boundary compositions among the produced functions",
-			"atom/molecule classification of the parsed produced source")
+			pipeline.NewEmptyPopulationSkip(
+				"boundary compositions among the produced functions",
+				"atom/molecule classification of the parsed produced source"))
 	}
 	sort.Strings(untested)
+	// PIPE-164b vocabulary: the fourth writer of "untested", and the same
+	// population checkMolecules means by it -- a boundary composition no test
+	// names. Both stages now use the one name, which is the point of the
+	// split: two stages that mean one thing say one thing.
 	evidence := map[string]any{
 		"molecules": len(molecules), "boundary_molecules": len(boundaryMolecules),
-		"untested": untested,
+		"undischarged_compositions": untested,
 	}
 	if len(untested) > 0 {
-		return broke("no test names "+strings.Join(untested, ", ")+
-			", so the composition it performs is unexamined", evidence)
+		return brokeEnvelope("no test names "+strings.Join(untested, ", ")+
+			", so the composition it performs is unexamined",
+			pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf("all %d composition(s) are named by a test",
-		len(boundaryMolecules)), evidence)
+	return heldEnvelope(fmt.Sprintf("all %d composition(s) are named by a test",
+		len(boundaryMolecules)), pipeline.StageEvidence{Extra: evidence})
 }

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"time"
 
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/planning"
 )
 
@@ -58,6 +59,26 @@ import (
 // (internal/planning/mutation_classification.go), which is what keeps a
 // surviving mutant from ever being quietly reclassified as equivalent to
 // rescue a score.
+// Interface (PIPE-163l).
+//
+// Population: composition mutants over the wiring of the attributed
+// molecules. Two different questions produce two different candidate scopes,
+// and conflating them is what emptied this stage on rung 6. Call-drop and
+// call-reorder ask whether the ORDER and PRESENCE of effects matter, so they
+// range over bare expression statements -- the only thing that can be dropped
+// or moved. Argument-swap asks whether a test would notice two same-typed
+// arguments exchanged, which has nothing to do with whether the caller keeps
+// the result, so it ranges over every call in the body: assigned, returned,
+// or nested. Call-substitute stays with the sequence.
+// Outputs: broke naming survivors, held when every viable composition mutant
+// was killed, or a typed empty-population skip -- which now means what it
+// says. It previously reported that none of a molecule wiring was worth
+// mutating whenever the composition used its callees results, which is how
+// Go compositions are normally written.
+//
+// Equivalence: a mutant inside a branch the language makes unreachable is
+// carried as mechanically equivalent rather than as an obligation nothing
+// could satisfy, the same rule atom-mutation and path-coverage apply.
 func (execution *AgentExecution) checkMoleculeMutation(
 	ctx context.Context,
 	worktree string,
@@ -122,23 +143,47 @@ func (execution *AgentExecution) checkMoleculeMutation(
 	}
 	if len(candidates) == 0 {
 		if len(equivalent) > 0 {
-			return skippedWith(fmt.Sprintf(
+			// LEFT BARE DELIBERATELY, and flagged. This skip is structurally
+			// the same shape as the one just below -- a population the run
+			// scanned and found empty (the viable, non-equivalent mutants) --
+			// but only the one below carries an authority. Adding one here
+			// would change whether the evidence bundle fails this row closed,
+			// which is a governance decision the pending 163o ruling owns,
+			// not a side effect of a mechanical migration (PIPE-164c).
+			return skippedEnvelope(fmt.Sprintf(
 				"all %d discovered composition mutation(s) were mechanically "+
-					"proven equivalent", len(equivalent)), map[string]any{
-				"molecules_examined":                          len(molecules),
-				"composition_mutations_candidates":            len(discovered),
-				"composition_mutations_equivalent_structural": len(equivalent),
-				"equivalent_composition_mutants":              equivalent,
-				"mutation_policy":                             "composition-wiring-sample-v1",
-			})
+					"proven equivalent", len(equivalent)),
+				pipeline.StageEvidence{
+					Population: &pipeline.StagePopulation{
+						Subject:    "molecules",
+						Examined:   len(molecules),
+						Derivation: pipeline.DerivationDerived,
+					},
+					Extra: map[string]any{
+						"composition_mutations_candidates":            len(discovered),
+						"composition_mutations_equivalent_structural": len(equivalent),
+						"equivalent_composition_mutants":              equivalent,
+						"mutation_policy":                             "composition-wiring-sample-v1",
+					},
+				})
 		}
-		return skippedWith("the run produced molecules but none of their "+
-			"wiring was worth mutating", map[string]any{
-			"molecules_examined": len(molecules),
-			"skip_authority":     "mechanically-established-empty-population",
-			"population":         "composition mutants over the produced molecules' wiring",
-			"established_by":     "composition-mutation candidate discovery over the parsed produced source",
-		})
+		// Population AND Skip together -- the case evidence.go's own doc
+		// comment names this stage for: the count of molecules it examined,
+		// beside the authority under which it then declined.
+		return skippedEnvelope("the run produced molecules but none of their "+
+			"wiring was worth mutating",
+			pipeline.StageEvidence{
+				Population: &pipeline.StagePopulation{
+					Subject:    "molecules",
+					Examined:   len(molecules),
+					Derivation: pipeline.DerivationDerived,
+				},
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "composition mutants over the produced molecules' wiring",
+					EstablishedBy: "composition-mutation candidate discovery over the parsed produced source",
+				},
+			})
 	}
 
 	const maximumMutations = 12
@@ -218,8 +263,19 @@ func (execution *AgentExecution) checkMoleculeMutation(
 		}
 	}
 
+	// molecules_examined is now written by the envelope's own population
+	// rather than by hand; the spelling is unchanged, which is the point of
+	// flattening (PIPE-164c).
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject:    "molecules",
+			Examined:   len(molecules),
+			Derivation: pipeline.DerivationDerived,
+			EstablishedBy: "atom/molecule classification of the attributed " +
+				"produced source",
+		},
+	}
 	evidenceBase := map[string]any{
-		"molecules_examined":                           len(molecules),
 		"composition_mutations_candidates":             len(discovered),
 		"composition_mutations_sampled":                len(sample),
 		"composition_mutations_evaluated":              evaluated,
@@ -235,6 +291,9 @@ func (execution *AgentExecution) checkMoleculeMutation(
 		"suite_adaptive_timeout_milliseconds":          suiteBudget.Milliseconds(),
 		"mutation_policy":                              "composition-wiring-sample-v1",
 		"attribution_established":                      attribution.Established,
+	}
+	for key, value := range envelope.Flatten() {
+		evidenceBase[key] = value
 	}
 	if applied == 0 {
 		if discardedUncompilable > 0 {
@@ -398,6 +457,27 @@ func discoverCompositionMutationCandidates(
 	return candidates
 }
 
+// allDeclaredCalls returns every call in a body whose callee resolves to a
+// function this run declared, wherever it appears -- assigned, returned,
+// nested in an expression, or standing alone. moleculeCallStatement above is
+// the narrower sequence view the ordering mutants need.
+func allDeclaredCalls(
+	body *ast.BlockStmt, imports map[string]string, declared map[string]bool,
+) []moleculeCallStatement {
+	var found []moleculeCallStatement
+	ast.Inspect(body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if callee, resolved := resolveDeclaredCallee(call, imports, declared); resolved {
+			found = append(found, moleculeCallStatement{call: call, callee: callee})
+		}
+		return true
+	})
+	return found
+}
+
 // moleculeCallStatement is one bare-statement call this molecule makes to
 // another declared function, in source order.
 type moleculeCallStatement struct {
@@ -435,7 +515,24 @@ func discoverWithinMolecule(
 		}
 		calls = append(calls, moleculeCallStatement{exprStatement, call, callee})
 	}
-	if len(calls) == 0 {
+	// EVERY CALL, NOT ONLY THE ONES WHOSE RESULT IS THROWN AWAY.
+	//
+	// The sequence above is bare expression statements, which is what
+	// call-drop and call-reorder are about: those mutants ask whether the
+	// ORDER and PRESENCE of effects matter, and only a statement can be
+	// dropped or moved. Argument swap asks something else entirely -- whether
+	// a test would notice two same-typed arguments exchanged -- and that
+	// question has nothing to do with whether the caller keeps the result.
+	//
+	// Restricting the whole discovery to bare statements meant an idiomatic
+	// Go composition produced no candidates at all: width := Span(low, high)
+	// is an assignment, return format(parse(x)) is a return, and a call in an
+	// if-statement initialiser is neither. Rung 6 reported "the run produced
+	// molecules but none of their wiring was worth mutating" about exactly
+	// that shape -- a sentence that reads as a judgment and was a syntactic
+	// accident.
+	swappable := allDeclaredCalls(function.Body, imports, declared)
+	if len(calls) == 0 && len(swappable) == 0 {
 		return nil
 	}
 
@@ -448,6 +545,60 @@ func discoverWithinMolecule(
 	}
 
 	var candidates []compositionMutationCandidate
+	bare := make(map[*ast.CallExpr]bool, len(calls))
+	for _, entry := range calls {
+		bare[entry.call] = true
+	}
+	for _, entry := range swappable {
+		if bare[entry.call] {
+			// Covered by the sequence loop below, which emits the same
+			// argument-swap candidate alongside this call's own drop,
+			// substitute and reorder mutants.
+			continue
+		}
+		line := position(entry.call.Pos()).Line
+		if !attribution.TouchesLine(file, line) {
+			continue
+		}
+		callee, known := byName[entry.callee]
+		if !known || len(entry.call.Args) != len(callee.Parameters) {
+			continue
+		}
+		first, second, found := compatibleArgumentPair(callee.Parameters)
+		if !found {
+			continue
+		}
+		argFirst, argSecond := entry.call.Args[first], entry.call.Args[second]
+		startFirst := position(argFirst.Pos()).Offset
+		endFirst := position(argFirst.End()).Offset
+		startSecond := position(argSecond.Pos()).Offset
+		endSecond := position(argSecond.End()).Offset
+		textFirst := spanText(startFirst, endFirst)
+		textSecond := spanText(startSecond, endSecond)
+		if textFirst == "" || textSecond == "" || textFirst == textSecond {
+			continue
+		}
+		candidate := compositionMutationCandidate{
+			File: file, Function: function.Name.Name, Line: line,
+			Kind: compositionMutationArgumentSwap,
+			Why: fmt.Sprintf(
+				"arguments %d and %d of the call to %s, both declared %s, "+
+					"were swapped",
+				first, second, entry.callee, callee.Parameters[first]),
+			Edits: []compositionMutationEdit{
+				{startFirst, endFirst, textFirst, textSecond},
+				{startSecond, endSecond, textSecond, textFirst},
+			},
+			Original: fmt.Sprintf("%s(%s, %s)", entry.callee, textFirst, textSecond),
+			Mutated:  fmt.Sprintf("%s(%s, %s)", entry.callee, textSecond, textFirst),
+		}
+		if exemptedLines[line] {
+			candidate.EquivalentReason = "the call sits inside a branch the " +
+				"language itself makes unreachable, so no test can drive the " +
+				"state that would distinguish the mutant"
+		}
+		candidates = append(candidates, candidate)
+	}
 	for index, entry := range calls {
 		line := position(entry.stmt.Pos()).Line
 		if !attribution.TouchesLine(file, line) {

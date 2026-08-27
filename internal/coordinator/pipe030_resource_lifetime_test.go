@@ -79,7 +79,7 @@ func readAll(name string) ([]byte, error) {
 	if outcome.Skipped {
 		t.Fatal("a real declared resource was reported skipped")
 	}
-	declared, _ := outcome.Evidence["resources_declared"].(int)
+	declared, _ := outcome.Evidence["resources_examined"].(int)
 	if declared != 1 {
 		t.Fatalf("evidence names %d declared resource(s), want 1: %#v",
 			declared, outcome.Evidence)
@@ -144,7 +144,7 @@ func readAll(name string) ([]byte, error) {
 	if !strings.Contains(outcome.Detail, "unreleased") {
 		t.Fatalf("detail does not name the missing release: %q", outcome.Detail)
 	}
-	violations, _ := outcome.Evidence["violations"].([]string)
+	violations, _ := outcome.Evidence["resource_violations"].([]string)
 	if len(violations) != 1 {
 		t.Fatalf("evidence names %d violation(s), want 1: %#v", len(violations), outcome.Evidence)
 	}
@@ -203,7 +203,7 @@ func run(parent context.Context) error {
 	if !outcome.Held {
 		t.Fatalf("expected held, got: %s", outcome.Detail)
 	}
-	declared, _ := outcome.Evidence["resources_declared"].(int)
+	declared, _ := outcome.Evidence["resources_examined"].(int)
 	if declared != 1 {
 		t.Fatalf("evidence names %d declared resource(s), want 1: %#v",
 			declared, outcome.Evidence)

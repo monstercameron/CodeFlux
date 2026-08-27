@@ -495,7 +495,7 @@ func newAUDIT009dFixtureWithSettings(
 	return audit009dFixture{
 		repositories: repositories, taskID: created.TaskID, runID: runID, plan: plan,
 		worktree: repositoryPath, preflight: approved.PreflightRevision, router: router,
-		journal: newAgentToolJournal(repositories, created.TaskID, runID, registered, model),
+		journal: newAgentToolJournal(repositories, nil, created.TaskID, runID, registered, model),
 		effects: &audit009dEffectPort{repositories: repositories, inner: toolExecutor},
 	}
 }

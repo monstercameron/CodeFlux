@@ -44,6 +44,32 @@ func contractJSONKey(label string) string {
 // contractAuthoringSchema is the strict JSON schema one structured contract
 // turn must satisfy, built from atomdoc's own canonical field template so the
 // two cannot drift.
+//
+// SchemaFlux adoption (PIPE-165c): RECORD, not adopt.
+//
+// Three blockers, the first two categorical across every consumer site:
+//
+//  1. THERE IS NO IMPORTABLE SURFACE. SchemaFlux's schema construction is
+//     internal/ops/jsonschema.go's jsonSchemaFor -- unexported, and inside
+//     internal/, so Go's own rule keeps it out of this module. Of the 191
+//     exported functions in the root package, none builds a schema and none
+//     decodes a reply; they are provider-CALLING operations (Extract,
+//     Generate, Classify) plus error classification and control-flow sugar.
+//  2. THE SCHEMA BYTES MAY NOT MOVE (non-negotiable (b)). Every planning
+//     dispatch stores SchemaSHA256 over exactly these bytes, and two sites
+//     revalidate a stored turn against freshly rendered ones, so a generator
+//     emitting equivalent-but-reordered JSON would invalidate stored turns
+//     and break resume. pipe165c_schema_bytes_test.go pins this.
+//  3. REJECTION AUTHORITY STAYS HERE (their 19.2.5). SchemaFlux cannot yet
+//     observe contract-level degradation, so decode-rejection semantics
+//     remain CodeFlux's -- adopting their decode would weaken the rejection
+//     machinery rung 6 was fixed with.
+//
+// Site-specific: this schema IS static, so blocker 1 is the only structural
+// one -- but blocker 2 still binds. Its decode (decodeAuthoredContract) also
+// unmarshals field-by-field into atomdoc.Document with per-field refusals,
+// which is domain adjudication rather than schema conformance; no
+// general-purpose decoder expresses it.
 func contractAuthoringSchema() *providers.StructuredOutputRequirement {
 	fieldShape := `{"type":"object","properties":{` +
 		`"none_reason":{"type":"string","maxLength":300},` +

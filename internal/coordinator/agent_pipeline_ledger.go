@@ -2,7 +2,9 @@ package coordinator
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,6 +80,15 @@ type pipelineLedger struct {
 	// candidateModel is the exact model/effort whose candidate the mechanical
 	// stage checks are evaluating. Empty means no model candidate exists yet.
 	candidateModel string
+	// stageLog emits one structured record per stage decision (PIPE-166a).
+	//
+	// Nil is the normal state for a ledger with no run root to write into --
+	// every test ledger, and any production ledger whose storage cannot say
+	// where it lives (see resolveStageLogRoot). A nil logger emits nothing and
+	// costs nothing, which is the correct behaviour rather than a degraded
+	// one: the log is a record OF the work, and a run that cannot write the
+	// record still does the work.
+	stageLog *pipeline.StageLogger
 }
 
 // duplicateStageWrite is one refused second write.
@@ -117,7 +128,94 @@ func newPipelineLedger(
 		now:      time.Now,
 	}
 	ledger.stageStarted = ledger.clock()
+	ledger.openStageLog()
 	return ledger
+}
+
+// databasePathSource is the single fact the stage log needs from storage: the
+// run root is the directory holding codeflux.sqlite3, which is the convention
+// run_launcher_wiring.go already derives its worktree root from.
+//
+// Declared as an interface HERE, and satisfied by nothing today. storage
+// .Repositories keeps its *Database private and exposes no path accessor, so
+// there is no way for this package to learn the run root without a three-line
+// addition to a file this lane does not own. That patch is REPORTED-ONLY; this
+// assertion is what makes it the ONLY change needed -- the moment
+// Repositories grows DatabasePath(), every run starts writing its stage log
+// with no edit here and none at the ledger's caller.
+//
+// The alternative was inventing an environment variable or threading a new
+// parameter through agent_execution.go, and both are worse: one adds
+// configuration the design never asked for, the other edits a file this lane
+// may not touch to carry a value storage already holds.
+type databasePathSource interface {
+	DatabasePath() string
+}
+
+// openStageLog attaches the run's stage log when the run root is discoverable.
+//
+// Never fails and never reports: a ledger that cannot open its log is a
+// ledger with no log, which is exactly the nil case the field documents. The
+// open error is the one failure a caller could act on, and there is no caller
+// here that could -- newPipelineLedger already swallows a failed attempt
+// lookup for the same reason.
+func (ledger *pipelineLedger) openStageLog() {
+	root := ledger.stageLogRoot()
+	if root == "" {
+		return
+	}
+	stageLog, err := pipeline.NewStageLogger(root)
+	if err != nil {
+		return
+	}
+	ledger.stageLog = stageLog
+}
+
+// stageLogRoot is the directory holding this run's database, or empty when
+// storage cannot say.
+func (ledger *pipelineLedger) stageLogRoot() string {
+	if ledger == nil || ledger.repositories == nil {
+		return ""
+	}
+	source, exposes := any(ledger.repositories).(databasePathSource)
+	if !exposes {
+		return ""
+	}
+	path := strings.TrimSpace(source.DatabasePath())
+	if path == "" {
+		return ""
+	}
+	return filepath.Dir(path)
+}
+
+// attachStageLog replaces the ledger's sink, CLOSING the one it replaces.
+//
+// It exists so a test can drive real emission against a writer it can read
+// back, and so a caller that knows the run root when this package does not can
+// supply one.
+//
+// The close is not tidiness. newPipelineLedger opens the run's log eagerly, so
+// every attach after construction is replacing a real file handle, and
+// dropping the reference without closing leaks it for the life of the process.
+// On Windows that is not merely a leak: an open handle makes the containing
+// directory undeletable, so the leak turns into a failure somewhere else
+// entirely -- which is exactly how it surfaced, as six unrelated-looking
+// TempDir cleanup errors the moment the run root became resolvable and this
+// path started opening real files.
+//
+// Guarded against self-replacement, so attaching the same logger twice does
+// not close the sink the caller just asked to keep.
+func (ledger *pipelineLedger) attachStageLog(stageLog *pipeline.StageLogger) {
+	if ledger == nil {
+		return
+	}
+	ledger.mutex.Lock()
+	previous := ledger.stageLog
+	ledger.stageLog = stageLog
+	ledger.mutex.Unlock()
+	if previous != nil && previous != stageLog {
+		_ = previous.Close()
+	}
 }
 
 // decidedStage is one stage outcome, kept so a later attempt can carry
@@ -322,6 +420,13 @@ func (ledger *pipelineLedger) recordMeasured(
 	ledger.recorded[stage] = true
 	candidateModel := ledger.candidateModel
 	ledger.mutex.Unlock()
+	// Truncate ONCE, here, so the durable row, the stage-log record, and the
+	// in-memory history all carry the identical string. The repository bounds
+	// its columns anyway as a backstop, but relying on that alone lets the
+	// emitted detail and the stored detail drift apart -- the two-sources
+	// defect stage_log.go's contract forbids (PIPE-171v4: an overlong
+	// rationale used to reject the WHOLE write, silently losing the row).
+	detail = storage.TruncateRedactedText(detail, storage.PipelineStageDetailLimit)
 	// A stage belongs to a task; the run is how it is attributed. A ledger
 	// holding no run identity records against the task alone rather than
 	// failing the whole write on a foreign key, which matches this type's
@@ -360,6 +465,23 @@ func (ledger *pipelineLedger) recordMeasured(
 		return
 	}
 	traceStage(stage, state, detail, started)
+	// PIPE-166a: one structured record per stage decision, emitted HERE and
+	// nowhere else in this file.
+	//
+	// After the durable write, deliberately. Every early return above -- a
+	// duplicate write, a ledger with no storage, a write that failed -- is a
+	// decision that did not become a row, and a log line for one would
+	// describe a stage the database never recorded. "Exactly one record per
+	// stage decision" is true because this line is reached exactly once per
+	// row, by the same first-write-wins claim that guarantees the row.
+	//
+	// detail and cleanedEvidence are the values that just went to storage, not
+	// re-derived ones: detail is what was written to DetailRedacted, so it has
+	// already passed the redaction boundary, and cleanedEvidence is the map
+	// that was persisted, with PIPE-143/144's reserved bookkeeping keys
+	// already stripped. Re-reading either from anywhere else would be a second
+	// source that could disagree.
+	ledger.emitStageLog(stage, state, detail, cleanedEvidence, started)
 	ledger.mutex.Lock()
 	ledger.history[stage] = decidedStage{
 		state: state, detail: detail, evidence: cleanedEvidence, started: started,
@@ -438,6 +560,9 @@ func (ledger *pipelineLedger) close(ctx context.Context) {
 		ledger.record(ctx, stage.Number, pipeline.StateNotImplemented,
 			"no part of this build performs this stage", nil)
 	}
+	// The sweep above is itself a set of stage decisions, so the sink closes
+	// only after it has emitted them (PIPE-166a).
+	ledger.closeStageLog()
 }
 
 // require records a stage and reports whether the run may go on.
@@ -510,6 +635,67 @@ func (ledger *pipelineLedger) decide(
 		ledger.record(ctx, stage, pipeline.StateFailed, outcome.Detail,
 			evidence)
 	}
+}
+
+// emitStageLog writes one structured record for a stage decision that reached
+// storage (PIPE-166a).
+//
+// EMISSION NEVER FAILS THE RUN. This function returns nothing, and everything
+// it calls is built not to fail: StageLogger.Emit recovers its own panics and
+// counts sink errors as dropped lines. The guarantee is worth stating twice
+// because the temptation to surface a telemetry error grows every time
+// somebody debugs a missing log, and the moment a stage can fail because its
+// log could not be written, the record has become more important than the work.
+func (ledger *pipelineLedger) emitStageLog(
+	stage pipeline.Number,
+	state pipeline.State,
+	detailRedacted string,
+	evidence map[string]any,
+	started time.Time,
+) {
+	ledger.mutex.Lock()
+	stageLog := ledger.stageLog
+	attempt := ledger.attempt
+	ledger.mutex.Unlock()
+	if stageLog == nil {
+		return
+	}
+	// An unmeasured span is reported as unmeasured rather than as zero, the
+	// same distinction storage.RecordPipelineStage.StartedAt already makes.
+	duration, measured := time.Duration(0), false
+	if !started.IsZero() {
+		duration, measured = ledger.clock().Sub(started), true
+	}
+	runID := ""
+	if !ledger.runID.IsZero() {
+		runID = ledger.runID.String()
+	}
+	record, _ := pipeline.NewStageLogRecord(
+		runID, ledger.taskID.String(), attempt, stage, state,
+		detailRedacted, evidence, duration, measured)
+	stageLog.Emit(record)
+}
+
+// closeStageLog releases the sink.
+//
+// IDEMPOTENT, and load-bearing that it is: a real run closes its ledger twice.
+// agent_execution.go calls close explicitly on the completion path, so the
+// record is whole before the run announces it is finished, and the deferred
+// close registered beside the ledger's construction then runs again on the way
+// out. The field is cleared under the lock before the handle is released, so
+// the second call sees nil and does nothing.
+//
+// Clearing rather than merely closing also means a stage decided after the
+// ledger closed emits nothing, instead of writing to a released handle.
+func (ledger *pipelineLedger) closeStageLog() {
+	if ledger == nil {
+		return
+	}
+	ledger.mutex.Lock()
+	stageLog := ledger.stageLog
+	ledger.stageLog = nil
+	ledger.mutex.Unlock()
+	_ = stageLog.Close()
 }
 
 // duplicateWrites reports every second write this attempt refused.

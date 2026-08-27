@@ -285,13 +285,17 @@ func (execution *AgentExecution) Run(
 	examples := parseAcceptanceExamples(scope.requirement)
 	namedExamples := parseNamedTestExamples(scope.requirement)
 	totalExamples := len(examples) + len(namedExamples)
+	acceptanceBlocks := acceptanceBlocksPresent(scope.requirement)
 	ledger.require(ctx, pipeline.StageInstructions, totalExamples > 0,
-		acceptanceDetail(totalExamples),
+		acceptanceDetail(totalExamples, acceptanceBlocks),
 		map[string]any{
 			"requirement_bytes":   len(scope.requirement),
 			"acceptance_examples": len(examples),
 			"named_test_examples": len(namedExamples),
 			"total_examples":      totalExamples,
+			// Blocks opened, admitted or not: the difference between these
+			// two numbers is a malformed block nobody would otherwise see.
+			"acceptance_blocks_present": acceptanceBlocks,
 		})
 
 	// The acceptance-oracle control (PIPE-020): requiring an example is not
@@ -1133,13 +1137,14 @@ func (execution *AgentExecution) Run(
 			return nil, fmt.Errorf("register the run provider before model I/O: %w",
 				registrationErr)
 		}
-		journal := newAgentToolJournal(execution.repositories, taskID, runID,
-			registration, model.Identity())
+		journal := newAgentToolJournal(execution.repositories, execution.redactor,
+			taskID, runID, registration, model.Identity())
 		journals = append(journals, journal)
 		narrator.journal = journal
 		return agentloop.NewExecutionLoop(agentloop.LoopDependencies{
 			Model: model, Authority: authority, Tools: narrator,
-			Journal: journal, PromptProjections: journal, PlanSteps: planSteps,
+			Journal: journal, PromptProjections: journal,
+			TurnReplies: journal, PlanSteps: planSteps,
 			Checkpoints:             agentNoDurableJournal{},
 			PlanApprovalCheckpoints: agentNoDurableJournal{},
 			Control:                 agentActiveControl{},
@@ -3541,13 +3546,21 @@ func newDefaultAgentModelWithTimeoutAndAudit(
 	if err != nil {
 		return nil, err
 	}
-	if usesCodexExecTransport() {
-		return codexmodel.New(codexmodel.Options{
-			Model: rung.Model, Effort: rung.Effort,
-			StyleDirective: styleDirectiveFor(style), Timeout: timeout,
-			PromptAudit: audit,
-		})
-	}
+	// ONE RATE TABLE, BOTH TRANSPORTS.
+	//
+	// The table is built before the transport is chosen, so codex-exec and the
+	// metered API price from the same numbers. That matters twice over: a
+	// ladder that priced the two transports differently could not compare a
+	// codex run against an API run, and -- because the unmatched arm below
+	// refuses -- an unpriced tier now cannot dispatch on EITHER transport. A
+	// tier nobody priced must not be shadow-priced any more than it may be
+	// billed.
+	//
+	// For codex-exec these are SHADOW rates by operator ruling (2026-08-27):
+	// the subscription is unmetered and was charged nothing per request, so
+	// this is what the same turns would have cost at market/API rates, carried
+	// so an invisible cost layer is still visible. It is not a claim that the
+	// subscription billed per request.
 	perMillionCents := func(cents int64) providers.ExactAmount {
 		amount, err := providers.NewExactAmount("USD", cents, 100_000_000)
 		if err != nil {
@@ -3565,10 +3578,40 @@ func newDefaultAgentModelWithTimeoutAndAudit(
 	// all three models at low effort before raising Sol to high.
 	input, cached, cacheWrite, output := int64(100), int64(10), int64(125), int64(600)
 	switch rung.Model {
+	case pipeline.ModelLuna:
+		// Explicit, so the initializer is not also the unmatched arm. Without
+		// this case Luna's rates are what every unrecognised model silently
+		// gets, which is the defect below refusing to happen quietly.
 	case pipeline.ModelTerra:
 		input, cached, cacheWrite, output = 200, 20, 250, 1200
 	case pipeline.ModelSol:
 		input, cached, cacheWrite, output = 500, 50, 625, 3000
+	default:
+		// A known-but-unpriced model is a tier somebody added to
+		// KnownModels() without rates. Pricing it at the cheapest tier is a
+		// confident wrong number; refusing is the honest failure.
+		return nil, fmt.Errorf(
+			"model %q has no rate table entry, so its spend cannot be "+
+				"priced; add its rates beside the other tiers", rung.Model)
+	}
+	price := providers.TokenPrice{
+		Input: perMillionCents(input), CachedInput: perMillionCents(cached),
+		CacheWrite: perMillionCents(cacheWrite), Output: perMillionCents(output),
+		Reasoning: perMillionCents(output),
+	}
+	if usesCodexExecTransport() {
+		model, err := codexmodel.New(codexmodel.Options{
+			Model: rung.Model, Effort: rung.Effort,
+			StyleDirective: styleDirectiveFor(style), Timeout: timeout,
+			PromptAudit: audit, Price: price,
+		})
+		if err != nil {
+			return nil, err
+		}
+		// PIPE-165e: there is no layer to select. codexmodel.New installs the
+		// SchemaFlux transport itself, so this seam is a constructor call and
+		// nothing else.
+		return model, nil
 	}
 	return openaimodel.New(openaimodel.Options{
 		APIKey:         key,
@@ -3576,11 +3619,7 @@ func newDefaultAgentModelWithTimeoutAndAudit(
 		Effort:         rung.Effort,
 		StyleDirective: styleDirectiveFor(style),
 		Timeout:        timeout,
-		Price: providers.TokenPrice{
-			Input: perMillionCents(input), CachedInput: perMillionCents(cached),
-			CacheWrite: perMillionCents(cacheWrite), Output: perMillionCents(output),
-			Reasoning: perMillionCents(output),
-		},
+		Price:          price,
 	})
 }
 
@@ -4111,7 +4150,18 @@ func decompositionDetail(uncovered, unasked []string) string {
 }
 
 // acceptanceDetail states what the request is judged against (PIPE-019).
-func acceptanceDetail(count int) string {
+func acceptanceDetail(count int, blocksPresent int) string {
+	if count == 0 && blocksPresent > 0 {
+		// Seen and declined, not absent. An author who wrote a block and was
+		// told they wrote none has no way to tell a typo from an omission,
+		// and the two have completely different repairs: close the marker, or
+		// supply an expected output, versus write an example at all.
+		return fmt.Sprintf(
+			"the request opens %d acceptance block(s) and none of them "+
+				"yields an executable example: a block must be closed with "+
+				"%s and must carry a non-empty expected: output",
+			blocksPresent, acceptanceClose)
+	}
 	if count == 0 {
 		return "the request carries no executable acceptance example, so " +
 			"nothing external would check whether the finished work does " +

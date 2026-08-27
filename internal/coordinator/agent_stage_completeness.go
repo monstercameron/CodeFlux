@@ -85,6 +85,34 @@ func (gaps completenessGaps) Instruction(testsPassed bool) string {
 // revision is unknown is held to the old, whole-worktree standard rather than
 // a silently narrowed one.
 //
+// Interface (PIPE-163l).
+//
+// Population: attributed produced declarations, filtered by needsOwnTest,
+// needsDocComment and the tangle threshold. Upstream facts:
+// attributionOrProducedFiles, parseProducedFunctions, documentedNamesInFiles,
+// and the NAMING PROJECTION of the one test-entry-point parse
+// (testsExercisingInFiles, PIPE-163l) — every entry point `go test` dispatches
+// on, not only Test-prefixed declarations. Outputs: the three owed-work lists
+// and the Instruction built from them; this is a sendback rather than a
+// ledger row, so it records no evidence map of its own.
+//
+// WHICH BAR THIS APPLIES to "tested": entryPointsDischargeATestObligation,
+// the shared predicate — an ordinary test or a fuzz target discharges,
+// because `go test` dispatches both and both fail on a panic; a benchmark
+// never does, because -run cannot select it and it asserts nothing about the
+// result. Reading the executable projection here instead reported a function
+// whose only caller was a fuzz target as untested while stage 9 counted that
+// same target as its strongest property evidence, and this gate never
+// escalates, so it asked for the already-written test on every remaining
+// attempt. The whole-source shallowness of the case matcher
+// (agent_stage_cases.go) does not apply here: this gate resolves call sites
+// and never searches raw source.
+//
+// Shared invariant: the untested population is the one
+// entryPointsDischargeATestObligation defines, so this gate and stage 7
+// cannot answer "does it have a test" differently. Pinned in
+// pipe163l_three_parses_test.go.
+//
 // Files are enumerated from attribution's own changed-file set — the
 // mechanism PIPE-111 replaces producedGoFiles' git-status view with — rather
 // than from producedGoFiles directly, because producedGoFiles only sees
@@ -131,7 +159,20 @@ func findCompletenessGaps(
 	if err != nil {
 		return completenessGaps{}, err
 	}
-	naming, err := testsNamingInFiles(worktree, evidenceFiles)
+	// The NAMING projection of the one test-entry-point parse (PIPE-163l),
+	// not the executable one: the question here is whether anything checked
+	// the declaration, and a fuzz target checks it. The executable projection
+	// sees only Test-prefixed declarations, so a function whose only caller
+	// was a fuzz target was reported untested here while stage 9 counted that
+	// same target as its strongest property evidence — and Instruction then
+	// told the run to write a test that already existed. This gate never
+	// escalates, so it said it again on every remaining attempt.
+	//
+	// entryPointsDischargeATestObligation is what decides, so this gate and
+	// every other gate asking "does it have a test" cannot answer differently:
+	// a benchmark is enumerated by the same walk and never discharges,
+	// because it asserts nothing.
+	naming, err := testsExercisingInFiles(worktree, evidenceFiles)
 	if err != nil {
 		return completenessGaps{}, err
 	}
@@ -157,7 +198,7 @@ func findCompletenessGaps(
 		// target.
 		where := qualifiedFunctionName(function)
 		if settings.RequireTests && needsOwnTest(function) &&
-			len(naming[function.Name]) == 0 {
+			!entryPointsDischargeATestObligation(naming[function.Name]) {
 			gaps.UntestedAtoms = append(gaps.UntestedAtoms, where)
 		}
 		if settings.RequireDocComments && needsDocComment(function) &&
@@ -278,6 +319,26 @@ func undocumentedProducedFunctions(
 // structure, into the run's evidence. That is a true description in a place
 // nobody reading the code will ever look. This checks the comment is on the
 // declaration, where the next person to open the file will find it.
+// Interface (PIPE-163l).
+//
+// Population: produced declarations that owe a doc comment, through the
+// shared needsDocComment predicate -- which includes main, because a command
+// entry point is where a maintainer starts reading.
+//
+// WHICH BAR THIS APPLIES: a doc comment on the declaration itself, in plain
+// prose. It is NOT the schema-v1 structured atom documentation the registry
+// admits: atomsWithoutRegistrableDocumentation asks that strictly harder
+// question, and stage 5 counts only the structured form as a declared
+// contract. A run can hold this stage with every function documented and
+// still be unregistrable, which is correct on both sides and was reported
+// misleadingly until 151cn. Outputs: held naming the bar applied, broke
+// listing the undocumented declarations, or a typed empty-population skip.
+// Evidence: functions, the whole population it examined, and undocumented,
+// the sorted names carrying no doc comment -- both recorded on every verdict,
+// including the skip.
+//
+// Shared invariant: the two documentation bars stay distinct and each stage
+// names the one it applied. Pinned in pipe163e_interface_test.go.
 func checkAtomDocumentation(worktree string, cache *producedFunctionCache) stageOutcome {
 	undocumented, total, err := undocumentedProducedFunctions(cache)
 	if err != nil {
@@ -292,16 +353,29 @@ func checkAtomDocumentation(worktree string, cache *producedFunctionCache) stage
 		"functions": total, "undocumented": missing,
 	}
 	if total == 0 {
-		return skipped("the run produced no function to document")
+		// Typed, though this stage is advisory (advisoryStages,
+		// agent_stage_delivery.go) so a bare skip here would not have failed
+		// the evidence bundle the way stage 5's and stage 10's do. The reason
+		// to record it anyway is the one mechanicallyEmptyPopulationSkip
+		// exists for: a reader can re-run the same scan and get the same
+		// empty set, and one shape across every stage beats a shape that
+		// depends on remembering which gates are advisory.
+		skip := pipeline.NewEmptyPopulationSkip(
+			"produced declarations that owe a doc comment",
+			"go/ast parse of every file this run wrote, filtered by the "+
+				"shared doc-comment predicate")
+		skip.Extra = evidence
+		return skippedEnvelope("the run produced no function to document", skip)
 	}
 	if len(missing) > 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d of %d function(s) carry no doc comment: %s",
-			len(missing), total, strings.Join(missing, ", ")), evidence)
+			len(missing), total, strings.Join(missing, ", ")),
+			pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"all %d function(s) carry a doc comment on the declaration itself",
-		total), evidence)
+		total), pipeline.StageEvidence{Extra: evidence})
 }
 
 // qualifiedFunctionName names a function with the file it lives in, so an

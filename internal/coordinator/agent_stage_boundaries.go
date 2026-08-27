@@ -70,7 +70,17 @@ func isDecodingBoundary(function *ast.FuncDecl, imports map[string]string) bool 
 			return true
 		}
 	}
-	if takesRawInput(function) && returnsError(function) {
+	// "Turn this input into a value, or say why not" needs the value. The rule
+	// asked only for raw input and an error, so every func(string) error in a
+	// program matched it: writing a file, printing a line, validating a flag.
+	// Rung 159 was handed seven of those and told to write a fuzz target for
+	// each, with nothing in any of them to decode — a demand no target anybody
+	// could write would satisfy, which is a loop rather than the nuisance the
+	// over-reporting was accepted as (PIPE-151x). A decoder that genuinely
+	// returns error alone is still reached by the two remaining signals: its
+	// name, or the decoder call in its body.
+	if takesRawInput(function) && returnsError(function) &&
+		producesValueBesidesError(function) {
 		return true
 	}
 	// Names and raw byte/string signatures are useful signals, but decoding
@@ -131,6 +141,22 @@ func takesRawInput(function *ast.FuncDecl) bool {
 			if element, ok := typed.Elt.(*ast.Ident); ok && element.Name == "byte" {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// producesValueBesidesError reports whether the function hands its caller
+// something other than a failure, which is what makes it a decoder of its
+// input rather than an action taken on it.
+func producesValueBesidesError(function *ast.FuncDecl) bool {
+	if function.Type == nil || function.Type.Results == nil {
+		return false
+	}
+	for _, result := range function.Type.Results.List {
+		identifier, isIdentifier := result.Type.(*ast.Ident)
+		if !isIdentifier || identifier.Name != "error" {
+			return true
 		}
 	}
 	return false

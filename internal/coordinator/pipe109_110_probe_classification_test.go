@@ -37,9 +37,12 @@ func classifyResult(err error, succeeded, timedOut bool, exitCode int, combined 
 func classifyResultAgainst(
 	hostile hostileRun, err error, succeeded, timedOut bool, exitCode int, combined string,
 ) []string {
+	// true: these cases exercise the classification rules themselves against a
+	// program that did read the channel its hostile run supplied, which is the
+	// case the grammar findings are written about (PIPE-163c).
 	return classifyProbeResult("./cmd/probed", hostile, verificationCommandResult{
 		Combined: combined, Succeeded: succeeded, TimedOut: timedOut, ExitCode: exitCode,
-	}, err)
+	}, err, true)
 }
 
 // TestPIPE109110_ClassifyProbeResult is the full cross-product table.

@@ -54,6 +54,35 @@ func describeContracts(worktree string) stageOutcome {
 	return describeContractsWithPlan(worktree, nil)
 }
 
+// Interface (PIPE-163l).
+//
+// Population: every produced non-test declaration, scoped by
+// registration-identity-v3 for which of them OWE a //codeflux:atom contract.
+// Upstream facts: readProducedFunctions, declaredContracts (the atom comments
+// in the produced source), and the compiled plan when one is bound.
+// Outputs: broke on a planning-binding problem, on a declared effect its body
+// contradicts, or on a required contract nobody declared; a typed
+// empty-population skip when no function owes one; otherwise held.
+// Evidence: contracts (per function: signature, inputs, outputs, errors,
+// calls, branches, complexity, observed effects and purity, and for declared
+// entries the declared effects, purity, preconditions and postconditions),
+// declared_count, undeclared, required_undeclared, planning_semantic_binding,
+// contract_scope_policy.
+//
+// WHAT THE HELD VERDICT CLAIMS, exactly: every contract declared in source
+// agrees with the body this check just read. It does NOT claim the contract
+// matches the task's intent, and it does NOT claim the declared set is
+// complete -- task_intent_consistency and semantic_completeness are recorded
+// not-checked, the detail says so in words, and agent_decision_telemetry
+// demotes this stage's evidence strength to closure on those two keys. That
+// is the baseline 151bi's verdict split has to start from, pinned in
+// pipe163d_planning_gates_test.go.
+//
+// Known divergence (151ax): the failure semantics declared here live in
+// source comments, while stage 53 builds its failure-path obligations from
+// the registered semantic contracts in SQLite. Two sources, one question, and
+// rung 6 recorded both answers at once. Each stage now names the source it
+// read; reconciling them is the authoritative-interface work.
 func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) stageOutcome {
 	functions, err := readProducedFunctions(worktree)
 	if err != nil {
@@ -155,7 +184,19 @@ func describeContractsWithPlan(worktree string, plan *planning.CompiledPlan) sta
 		return broke("reviewed behavior-unit identities are not bound exactly once to produced declarations: "+strings.Join(bindingProblems, "; "), evidence)
 	}
 	if len(contracts) == 0 {
-		return skipped("the run produced no function to describe")
+		// Typed: this stage is a hard gate, and hardGateUnavailable (below in
+		// this file) fails a bundle closed on a bare prose skip. A run that
+		// produced no function has an examined-and-empty population, which is
+		// exactly the shape mechanicallyEmptyPopulationSkip accepts.
+		return skippedEnvelope("the run produced no function to describe",
+			pipeline.StageEvidence{
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "produced non-test function declarations",
+					EstablishedBy: "go/ast parse of every file this run wrote",
+				},
+				Extra: evidence,
+			})
 	}
 	if len(disagreements) > 0 {
 		evidence["disagreements"] = disagreements
@@ -372,6 +413,11 @@ func (execution *AgentExecution) assembleEvidence(
 	contradictions := pipelineEvidenceContradictions(recorded)
 	evidence["cross_stage_consistency"] = map[string]any{
 		"checked": true, "contradictions": contradictions,
+		// Scope, so an empty list cannot be read as a clean ledger: what was
+		// compared is these stages on these counts, not every claim every
+		// stage made (PIPE-163g).
+		"compared_stages": pipelineEvidenceComparedStages(),
+		"comparison_kind": "arithmetic reconciliation of decision-point and branching-function counts; semantic agreement between stages is not searched",
 	}
 	// The bundle is complete whether or not the news is good. Refusing to
 	// assemble it on a failing run would remove the evidence exactly when
@@ -418,8 +464,9 @@ func hardGateUnavailable(record storage.PipelineStageRecord) bool {
 	case pipeline.StateBlocked, pipeline.StateNotImplemented:
 		return true
 	case pipeline.StateSkipped:
-		return !authorizedProfileSkip(record) &&
-			!mechanicallyEmptyPopulationSkip(record)
+		// PIPE-163l: one predicate for "an acceptable skip", shared with the
+		// skip audit so the two adjudicators of a skipped row cannot drift.
+		return !skipCarriesAcceptedAuthority(record)
 	default:
 		return false
 	}

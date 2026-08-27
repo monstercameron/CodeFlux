@@ -50,6 +50,55 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-005
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE+FIX -- the 65-stage convergence campaign lands: stage audit,
+  envelope migration, ledger telemetry, effect analyzer, reply capture, and
+  tier-priced dispatch (PIPE-163, 164, 165c/e coordinator half, 166a, 168c,
+  151n/p/q/s/m, 151bo fix, 171v2/v4 coordinator halves, 172b)
+Request-or-TODO: Operator: "THE ISSUE IS THAT THIS SYSTEM IS TOO BUGGY AND IT
+  PREVENTS CONVERGENCE... review and unit test all 65 stages"; "make sure the
+  interfaces between the stages are perfect and well documented"; PIPE-172
+  pricing directive; PIPE-168c.
+Outcome: All 65 pipeline stages audited test-first (~83 defects, ~50 fixed,
+  ~130 tests across the pipe163* families) with the defect taxonomy applied
+  everywhere: population-by-syntactic-accident, bare skips with closed
+  evidence bundles, false pass from tool exit codes, computed-evidence-never-
+  read, aggregate-green over unmeasured dimensions. The typed envelope
+  (PIPE-164) is consumed by 29+ performers under a conformance harness with
+  seven invariants and a migrated-file registry. Stage decisions emit one
+  structured record each at the ledger chokepoint AFTER the durable write
+  (PIPE-166a), attributes parsed from the persisted row, detail truncated
+  ONCE so row, log, and history agree (171v4). The effect analyzer stops
+  lying in both directions (151n false negatives: http/sql/rand effects now
+  named; 151p false positives: receiver reads re-attributed to the
+  capability actually reached; 151q: test scaffolding split from production
+  capability claims; 151s: admission fails closed on unnamed effects; 151m:
+  the four atom-identity notions computed separately, closed = conjunction).
+  Coding-turn replies are captured redacted at the journal boundary
+  (PIPE-168c) closing the 183-of-380 never-recorded gap for new runs. The
+  tier rate table is hoisted above the transport branch, both constructors
+  price from it, and an unpriced-known tier REFUSES dispatch rather than
+  billing at the cheapest rates (172b). PIPE-165c ruled RECORD at all 10
+  structured-output sites with schema-byte golden pins finally enforcing
+  SchemaSHA256 immutability. 171v2 fixed the identical-rejection counter
+  containment false positive (a different shorter refusal no longer counts
+  toward the destructive abandon-at-3) and the NaN that dropped a whole
+  mutation evidence bundle on empty samples.
+Affected-behavior: internal/coordinator + internal/agent. The scripted
+  engine fixture answers machinery calls off-script without swallowing
+  planning-phase turns (scriptedPlanningRequest guard).
+Compatibility-or-migration: Consumes migrations 000105/000106 (already
+  landed). Evidence keys byte-compatible by the envelope's flattening
+  contract.
+Verification: staged-tree isolated go build ./... exit 0; coordinator
+  targeted families green across every lane report (163*/164*/165c/166a/
+  167a/168c/171v2/LAD050/ModelTierPricing/TestSemanticsStage...); the
+  AUDIT009f2 churn loop eradicated (250s infinite -> 72s full pass) earlier
+  in the campaign.
+Dev-Log: DL-20260827-005
+
 Change-ID: CL-20260827-004
 Commit: pending
 Date: 2026-08-27

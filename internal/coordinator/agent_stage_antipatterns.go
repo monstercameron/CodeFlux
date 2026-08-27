@@ -802,6 +802,24 @@ func nestingDepth(node ast.Node, depth int) int {
 // run's problem and fails the gate; a finding on an untouched line, in a file
 // the run otherwise changed, is recorded as context so it is not lost, but it
 // no longer blocks a run for code it did not write.
+// Interface (PIPE-163l).
+//
+// Population: the lines this run changed, per attribution, across its own
+// files. Upstream facts: eleven go/ast detectors, each source-backed rather
+// than taxonomic -- swallowed errors, mutable package globals, unchecked type
+// assertions, panics outside main, shadowed loop variables, untyped and
+// boolean-flag parameters, deep nesting, contradictory conditions, and two
+// that apply only to test files (recursive test-binary launches, repeated
+// go run). Nothing here is generated from a fixed vocabulary of names the way
+// stage 31 hostile classes are: every finding cites a node the parser found.
+// Outputs: held when no anti-pattern falls on a changed line, with any
+// pre-existing finding elsewhere in the same file recorded as CONTEXT rather
+// than as a gate failure (PIPE-113); broke naming each attributed finding
+// together with the repair its own detector authored.
+//
+// Shared invariant: a finding is attributed only when attribution says this
+// run touched its line, so this stage can never fail a run for code it did
+// not write.
 func checkAntiPatterns(worktree string, attribution changeAttribution) stageOutcome {
 	// Scanned from attribution's own file set when established, rather than
 	// from producedGoFiles directly: producedGoFiles reads `git status`,

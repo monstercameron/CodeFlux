@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"codeflux.dev/codeflux/internal/atomdoc"
+	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/retrieval/recallkey"
 )
 
@@ -175,6 +176,12 @@ func parseProducedFunctions(
 	// renamed import or a shadowing local name would make wrong in either
 	// direction.
 	fileImports := map[string]map[string]string{}
+	// packageStructFields resolves "package.TypeName" to that struct's declared
+	// field types (PIPE-151p); filePackage says which package a file is in, so
+	// a method's receiver type can be looked up in its own package rather than
+	// colliding with a same-named type in another one.
+	packageStructFields := map[string]declaredStructFields{}
+	filePackage := map[string]string{}
 
 	type pending struct {
 		function producedFunction
@@ -195,6 +202,20 @@ func parseProducedFunctions(
 			return nil, fmt.Errorf("%s: %w", file, parseErr)
 		}
 		fileImports[file] = importMap(tree)
+		// PIPE-151p: the struct declarations the run wrote are the evidence
+		// that says what a receiver field holds, and they sit in the same
+		// source being parsed. Collected per file and merged package-wide, so
+		// a method in one file can resolve a type declared in another.
+		filePackage[file] = tree.Name.Name
+		for qualified, fields := range collectDeclaredStructFields(tree, fileImports[file]) {
+			if existing, already := packageStructFields[qualified]; already {
+				for name, resolved := range fields {
+					existing[name] = resolved
+				}
+				continue
+			}
+			packageStructFields[qualified] = fields
+		}
 		documentationIdentities := documentedDeclarationIdentities(fileSet, tree)
 		// Purity is decided per function, from what its own body calls. It
 		// used to be decided per file, from what the file imported: in a
@@ -230,8 +251,10 @@ func parseProducedFunctions(
 	for _, item := range parsed {
 		function := item.function
 		function.ReceiverType, function.ReceiverPointer, _ = receiverDescription(item.body)
+		receiverFields := packageStructFields[filePackage[function.File]+"."+
+			function.ReceiverType]
 		function.ReceiverReads, function.ReceiverWrites,
-			function.ReceiverWriteUnknown = observedReceiverAccess(item.body)
+			function.ReceiverWriteUnknown = observedReceiverAccess(item.body, receiverFields)
 		function.Calls, function.Branches, function.LoopDepth =
 			describeBody(item.body, declared, fileImports[item.function.File])
 		function.EncodedUnicodeSyntax = directlyHandlesEncodedUnicode(item.body,
@@ -266,6 +289,12 @@ func parseProducedFunctions(
 		// callers (agent_stage_recall.go, code_collection_application.go);
 		// this is a new, additional function, not a signature change to it.
 		function.Effects = observedEffects(item.body, fileImports[item.function.File])
+		// PIPE-151p: what a method reaches through its own receiver's declared
+		// capability fields, named as that capability rather than folded into
+		// an undifferentiated receiver-write claim.
+		function.Effects = append(function.Effects,
+			receiverFieldCapabilityEffects(item.body, receiverFields)...)
+		sort.Strings(function.Effects)
 		if function.ReceiverWrites || function.ReceiverWriteUnknown {
 			kind := "write"
 			if !function.ReceiverWrites {
@@ -470,7 +499,15 @@ func receiverFieldName(field *ast.Field) string {
 // method receiver. Calls on receiver-owned values are writes because syntax
 // alone cannot prove the method read-only; passing a receiver into an unknown
 // call records possible mutation rather than granting purity.
-func observedReceiverAccess(function *ast.FuncDecl) (reads, writes, writeUnknown bool) {
+// fields resolves the receiver's own declared struct fields to standard-library
+// capability types (PIPE-151p). A call through a field whose type resolves that
+// way is an external effect attributed to that capability, not a mutation of
+// the receiver; a field this analysis cannot resolve keeps the conservative
+// reading and is still counted as a receiver write. Pass nil to get exactly the
+// pre-PIPE-151p behaviour.
+func observedReceiverAccess(
+	function *ast.FuncDecl, fields declaredStructFields,
+) (reads, writes, writeUnknown bool) {
 	_, _, receiver := receiverDescription(function)
 	if receiver == "" || function.Body == nil {
 		return false, false, false
@@ -506,7 +543,16 @@ func observedReceiverAccess(function *ast.FuncDecl) (reads, writes, writeUnknown
 			}
 			if selector, ok := typed.Fun.(*ast.SelectorExpr); ok &&
 				receiverRootedExpression(selector.X, receiver) {
-				writes = true
+				// PIPE-151p: `s.db.QueryRow(...)` is a database read reached
+				// through a field the produced source itself declares as
+				// *sql.DB. Reading it as a definite mutation of s is the
+				// conflation of receiver mutability with observed effect that
+				// labelled every read-only store method receiver.Store.write.
+				// receiverFieldCapabilityEffects names it as the database call
+				// it is; only an unresolvable field keeps the old reading.
+				if capabilityFieldCall(typed, receiver, fields) == "" {
+					writes = true
+				}
 			}
 			for _, argument := range typed.Args {
 				if receiverRootedExpression(argument, receiver) {
@@ -963,21 +1009,26 @@ func capabilityParameterEffects(
 		return result
 	}
 	for _, field := range function.Type.Params.List {
-		selector, ok := field.Type.(*ast.SelectorExpr)
+		// PIPE-151n: a pointer parameter carries the same capability its
+		// pointee does, which is how *http.Request escaped -- it is a
+		// StarExpr, not the bare SelectorExpr this loop used to require.
+		declared := field.Type
+		if pointer, isPointer := declared.(*ast.StarExpr); isPointer {
+			declared = pointer.X
+		}
+		selector, ok := declared.(*ast.SelectorExpr)
 		if !ok {
 			continue
 		}
 		base, ok := selector.X.(*ast.Ident)
-		if !ok || imports[base.Name] != "io" {
+		if !ok {
 			continue
 		}
-		var effect string
-		switch selector.Sel.Name {
-		case "Reader", "ByteReader", "RuneReader", "ReaderAt", "ReadSeeker", "ReadCloser", "ReadWriteCloser", "ReadWriter":
-			effect = "io.Reader.consume"
-		case "Writer", "WriterAt", "WriteCloser", "WriteSeeker":
-			effect = "io.Writer.emit"
-		default:
+		// PIPE-151n: the io-only switch this replaces is preserved verbatim as
+		// capabilityParameterEffectByType's "io" entry; net/http is what the
+		// rung-151 audit added. See pipe151_effect_analyzer.go.
+		effect := capabilityParameterEffect(imports[base.Name], selector.Sel.Name)
+		if effect == "" {
 			continue
 		}
 		for _, name := range field.Names {
@@ -1001,7 +1052,13 @@ func capabilityIsUsed(function *ast.FuncDecl, parameter string) bool {
 			}
 		}
 		for _, argument := range call.Args {
-			if identifier, ok := argument.(*ast.Ident); ok && identifier.Name == parameter {
+			// PIPE-151n: a capability reached through a field of the parameter
+			// is still the parameter's capability. decodeJSON passes r.Body,
+			// not r, so requiring a bare identifier here reported the one
+			// function in the rung-151 program that reads external input as
+			// pure. receiverRootedExpression is reused because "rooted at this
+			// name" is the same question it already answers for receivers.
+			if receiverRootedExpression(argument, parameter) {
 				used = true
 				return false
 			}
@@ -1548,6 +1605,23 @@ func producedFunctionCacheKey(files []string) string {
 // records skipped with the honest reason rather than a false failure; the
 // entangled-work failure is reserved for when molecules exist and no atom
 // does, which is the only case that claim actually describes.
+// Interface (PIPE-163l).
+//
+// Population: every produced declaration, partitioned by atomsAndMolecules
+// into atoms (calling no other produced function) and molecules. This is the
+// partition stages 8 and 11 both narrow, which is why all three record how
+// many they read. Outputs: held with the partition counts, broke when work
+// exists but no piece of it is atomic, or a typed empty-population skip when
+// the run produced no new or changed function at all -- a refactor, a
+// configuration change, and a dependency bump each legitimately produce none
+// (PIPE-124).
+//
+// Evidence: atoms, molecules, pure_atoms and declared_pure_atoms on every
+// verdict; purity_violations when a declaration contradicts its own declared
+// purity.
+//
+// Shared invariant: this count and stage 11 examined population describe one
+// classification of one source. Pinned in pipe163a_interface_test.go.
 func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 	functions, err := cache.readProducedFunctions()
 	if err != nil {
@@ -1559,15 +1633,23 @@ func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 		"pure_atoms": countPure(atoms),
 	}
 	if len(atoms) == 0 && len(molecules) == 0 {
-		return skippedWith("the run produced no new or changed function: a "+
+		// PIPE-164b: the typed skip, built by the constructor rather than by
+		// three hand-written keys. Byte-identical to what it replaced; the
+		// counts ride along in Extra so the empty case still reports what it
+		// examined rather than only that it declined.
+		skip := pipeline.NewEmptyPopulationSkip(
+			"new or changed function declarations in the produced source",
+			"atom/molecule classification of the parsed produced source")
+		skip.Extra = evidence
+		return skippedEnvelope("the run produced no new or changed function: a "+
 			"refactor, a configuration change, and a dependency bump each "+
 			"legitimately produce none, so there is nothing for this stage to "+
-			"judge (PIPE-124)", evidence)
+			"judge (PIPE-124)", skip)
 	}
 	if len(atoms) == 0 {
-		return broke("the run produced no atomic function: every piece of work "+
-			"is entangled with another, so none can be tested or reused alone",
-			evidence)
+		return brokeEnvelope("the run produced no atomic function: every piece "+
+			"of work is entangled with another, so none can be tested or "+
+			"reused alone", pipeline.StageEvidence{Extra: evidence})
 	}
 
 	files, err := cache.producedFilesList()
@@ -1597,14 +1679,16 @@ func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 	evidence["declared_pure_atoms"] = declaredPureCount
 	if len(violations) > 0 {
 		evidence["purity_violations"] = violations
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d atom(s) declare purity their own body contradicts: %s",
-			len(violations), strings.Join(violations, "; ")), evidence)
+			len(violations), strings.Join(violations, "; ")),
+			pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d atomic function(s), %d of them pure, and %d composing function(s); "+
 			"%d atom(s) declare purity and none of them contradicts it",
-		len(atoms), countPure(atoms), len(molecules), declaredPureCount), evidence)
+		len(atoms), countPure(atoms), len(molecules), declaredPureCount),
+		pipeline.StageEvidence{Extra: evidence})
 }
 
 // checkAtomTests requires each boundary atom to be reachable from a test.
@@ -1614,6 +1698,24 @@ func checkAtoms(worktree string, cache *producedFunctionCache) stageOutcome {
 // though, and shares needsOwnTest's boundary rule: coverage, mutation, fuzzing,
 // and its caller's test may prove it without a recursively manufactured direct
 // test obligation.
+// Interface (PIPE-163l).
+//
+// Population: the atoms among the produced declarations that owe a direct
+// test -- atomsAndMolecules filtered by needsOwnTest, a subset of the
+// population stage 7 synthesises cases for and of the declarations stage 9
+// scans for variable data. Upstream facts: readProducedFunctions and
+// testedNames, which is a MENTION check: this stage asks whether a test names
+// the atom, not whether it calls it (that is stage 11, through testsNaming
+// call sites) and not whether it tries any particular input (stage 7).
+// Outputs: held when every boundary atom is named, broke naming those that
+// are not, or a vacuous held when the partition was computed and no atom owes
+// a direct test. Evidence: atoms and boundary_atoms on every verdict --
+// boundary_atoms is zero on the vacuous held -- and untested naming the
+// boundary atoms no test mentions on a measured verdict.
+//
+// Shared invariant: every atom held to a direct test here is a declaration
+// stage 7 also considers, so a run can never be failed for an untested atom
+// stage 7 never examined. Pinned in pipe163e_interface_test.go.
 func checkAtomTests(worktree string, cache *producedFunctionCache) stageOutcome {
 	functions, err := cache.readProducedFunctions()
 	if err != nil {
@@ -1641,21 +1743,43 @@ func checkAtomTests(worktree string, cache *producedFunctionCache) stageOutcome 
 		// vacuously satisfied obligation — not a gate nobody ran. A skip here
 		// failed rung 145's evidence bundle closed for having a program whose
 		// atoms are all exempt from direct-test ownership.
-		return held("every direct-test obligation is discharged: the atom "+
-			"partition was computed and no boundary atom owes its own test",
-			map[string]any{"atoms": len(atoms), "boundary_atoms": 0})
+		// PIPE-164b: the vacuous pass now SAYS it is vacuous, structurally.
+		// This verdict holds because the obligation set was empty, not
+		// because anything was checked -- exactly the distinction the
+		// Derivation axis exists to keep visible, and previously carried only
+		// by the wording of the detail line.
+		return heldEnvelope("every direct-test obligation is discharged: the "+
+			"atom partition was computed and no boundary atom owes its own test",
+			pipeline.StageEvidence{
+				Population: &pipeline.StagePopulation{
+					Subject:  "boundary_atoms",
+					Examined: 0,
+					Derivation: pipeline.EmptyCaseOnly(
+						"the atom partition was computed and no atom owes a " +
+							"direct test, so the obligation holds vacuously"),
+					EstablishedBy: "the shared direct-test predicate applied " +
+						"to each parsed atom",
+				},
+				Extra: map[string]any{"atoms": len(atoms)},
+			})
 	}
 	sort.Strings(untested)
+	// PIPE-164b vocabulary: "untested" was written by four stages over three
+	// different populations, so a reader joining two ledgers joined nothing.
+	// Here it means boundary atoms no test mentions. Writer-local -- no entry
+	// in adoptedKeys, no cross-run reader -- so it renames.
 	evidence := map[string]any{
 		"atoms": len(atoms), "boundary_atoms": len(boundaryAtoms),
-		"untested": untested,
+		"untested_atoms": untested,
 	}
 	if len(untested) > 0 {
-		return broke("no test mentions "+strings.Join(untested, ", ")+
-			", so nothing checks them on their own terms", evidence)
+		return brokeEnvelope("no test mentions "+strings.Join(untested, ", ")+
+			", so nothing checks them on their own terms",
+			pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf("every one of the %d atom(s) is named by a test",
-		len(boundaryAtoms)), evidence)
+	return heldEnvelope(fmt.Sprintf(
+		"every one of the %d atom(s) is named by a test", len(boundaryAtoms)),
+		pipeline.StageEvidence{Extra: evidence})
 }
 
 // checkMolecules requires every composing function to be tested as a whole.
@@ -1663,6 +1787,22 @@ func checkAtomTests(worktree string, cache *producedFunctionCache) stageOutcome 
 // Testing the parts is not testing the composition. The obligation a molecule
 // carries is that its atoms add up, and only a test of the molecule itself can
 // discharge it.
+// Interface (PIPE-163l).
+//
+// Population: boundary compositions -- molecules filtered by needsOwnTest,
+// which is stage 18 obligation population exactly and a subset of what stage
+// 21 examines. Upstream facts: the shared atomsAndMolecules partition and
+// testedNames. Outputs: held when every boundary composition is discharged,
+// broke naming those that are not, or a typed empty-population skip.
+//
+// Evidence: molecules, boundary_molecules and untested on a measured
+// verdict -- untested naming the boundary compositions no test mentions, which
+// is empty on a held one.
+//
+// Shared invariant: a composition this stage holds to account is always one
+// stage 21 examined; stage 21 population is deliberately wider, keeping a
+// private molecule that carries a direct test because that test is real
+// per-composition evidence. Pinned in pipe163f_interface_test.go.
 func checkMolecules(worktree string, cache *producedFunctionCache) stageOutcome {
 	functions, err := cache.readProducedFunctions()
 	if err != nil {
@@ -1685,23 +1825,29 @@ func checkMolecules(worktree string, cache *producedFunctionCache) stageOutcome 
 		}
 	}
 	if len(boundaryMolecules) == 0 {
-		return skippedEmptyPopulation(
+		return skippedEnvelope(
 			"the run produced no boundary composition that owes a direct test",
-			"boundary compositions among the produced functions",
-			"atom/molecule classification of the parsed produced source")
+			pipeline.NewEmptyPopulationSkip(
+				"boundary compositions among the produced functions",
+				"atom/molecule classification of the parsed produced source"))
 	}
 	sort.Strings(undischarged)
+	// PIPE-164b vocabulary: the same "untested" key, a different population.
+	// A composition nothing tests is UNDISCHARGED rather than untested: the
+	// obligation is that its parts add up, and only a test of the whole can
+	// discharge it.
 	evidence := map[string]any{
 		"molecules": len(molecules), "boundary_molecules": len(boundaryMolecules),
-		"untested": undischarged,
+		"undischarged_compositions": undischarged,
 	}
 	if len(undischarged) > 0 {
-		return broke("no test mentions "+strings.Join(undischarged, ", ")+
-			", so nothing checks that the parts they join add up", evidence)
+		return brokeEnvelope("no test mentions "+strings.Join(undischarged, ", ")+
+			", so nothing checks that the parts they join add up",
+			pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"every one of the %d composing function(s) is exercised as a whole",
-		len(boundaryMolecules)), evidence)
+		len(boundaryMolecules)), pipeline.StageEvidence{Extra: evidence})
 }
 
 // checkControlFlow requires the program's branches to be reachable from tests.
@@ -1727,17 +1873,27 @@ func checkControlFlow(worktree string) stageOutcome {
 	evidence := map[string]any{"branches": branches, "tests": tests}
 	evidence["branch_completeness"] = "unmeasured"
 	if branches == 0 {
-		return skipped("the program takes no decisions, so it has no paths to check")
+		// Typed, because path-declaring functions being absent is a fact this
+		// scan established rather than a gate declining to run, and the
+		// evidence bundle fails a hard gate closed on a bare runtime skip
+		// (rung 145). checkControlTests already records the same population
+		// this way.
+		skip := pipeline.NewEmptyPopulationSkip(
+			"decision points in the produced source",
+			"go/ast control-flow scan of every produced function")
+		skip.Extra = evidence
+		return skippedEnvelope(
+			"the program takes no decisions, so it has no paths to check", skip)
 	}
 	if tests == 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"the program takes %d decision(s) and no test examines any of them",
-			branches), evidence)
+			branches), pipeline.StageEvidence{Extra: evidence})
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"the program takes %d decision(s) and %d test declaration(s) exist; "+
 			"this aggregate check does not establish branch completeness",
-		branches, tests), evidence)
+		branches, tests), pipeline.StageEvidence{Extra: evidence})
 }
 
 // checkComplexity labels the shipped atoms with a structural bound.

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"codeflux.dev/codeflux/internal/discovery"
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // PIPE-034 (stage 56, reproducible-build). checkReproducibleBuild proves
@@ -52,6 +53,13 @@ import (
 // always knows where to look regardless of what packages a module happens
 // to declare.
 const reproducibleBuildOutputDirName = "reproducible-build-out"
+
+// noMainPackagesRefusal is the toolchain's own message for a build pattern
+// that reaches no main package. It is matched as a substring rather than by
+// exit code because the exit code is the same one a genuine compile error
+// carries, and the two must not be confused: one says this module has
+// nothing executable to compare, the other says the module is broken.
+const noMainPackagesRefusal = "no main packages to build"
 
 // maximumReproducibleBuildArtifacts bounds how many produced executables one
 // run compares, the same defensive cap this package applies to any
@@ -133,6 +141,38 @@ func checkReproducibleBuild(ctx context.Context, worktree string) stageOutcome {
 	return checkReproducibleBuildWithRunner(ctx, worktree, directReproducibleBuildRunner)
 }
 
+// Interface (PIPE-163l).
+//
+// Population: the main-package executables the discovered module's own build
+// produces, hashed from two isolated copies at two distinct absolute paths.
+// Upstream facts: discovery.DiscoverGoCommands for the module and its build
+// tags, go list for whether any reached package uses cgo, and go env for the
+// toolchain identity, all asked of the toolchain rather than reimplemented.
+// Outputs: held (every artifact hashed identically), broke (a mismatch, named
+// with both prefixes, or any step that could not run), or one of three skips.
+// Evidence: artifacts, artifact_sha256, both build roots, the controls list,
+// toolchain, toolchain_sha256 (one spelling on every path since the
+// PIPE-164e closeout), platform_scope naming only the platform -- and,
+// from the PIPE-164e
+// envelope, artifacts_examined with established_by, artifacts_derivation on
+// the vacuous library-only skip, and claims_measured / claims_unmeasured
+// carrying the single-platform scope as data rather than as the
+// platform_scope sentence alone.
+//
+// THREE SKIPS, TWO AUTHORITIES. No module beneath the worktree, and a module
+// that built cleanly and emitted no executable, are both populations this run
+// mechanically established empty, and both carry the typed authority the
+// evidence bundle accepts -- stage 56 is a hard gate, so a bare prose skip
+// failed a library-only program's run closed. The cgo skip deliberately does
+// not: declining to claim reproducibility for a build whose C toolchain this
+// check does not control is a judgement about applicability, not an empty
+// population, and giving it empty-population authority would be exactly the
+// false authority this campaign is closing.
+//
+// THE CLAIM IS SCOPED TO ONE PLATFORM. platform_scope names which platform;
+// claims_unmeasured says a second one is unmeasured. Two keys, two facts,
+// neither repeating the other: both builds pin GOOS/GOARCH to the host's
+// own, so nothing here is evidence about any other.
 func checkReproducibleBuildWithRunner(
 	ctx context.Context, worktree string, run reproducibleBuildRunner,
 ) stageOutcome {
@@ -142,10 +182,24 @@ func checkReproducibleBuildWithRunner(
 			discoverErr.Error(), map[string]any{"discover_error": discoverErr.Error()})
 	}
 	if !discovered.Found {
-		return skippedWith(
+		// PIPE-163i: typed, because stage 56 is a hard gate (it is not in
+		// advisoryStages) and hardGateUnavailable fails a bundle closed on a
+		// bare prose skip. A tree the discovery walk examined and found no
+		// module in is exactly the shape mechanicallyEmptyPopulationSkip
+		// accepts -- an emptiness a reader can re-establish by re-running the
+		// same scan -- so a module-free tree stopped failing the run closed
+		// for having nothing to build.
+		return skippedEnvelope(
 			"no Go module was found beneath the worktree root, so there is "+
 				"no build artifact to prove reproducible: "+discovered.FallbackReason,
-			map[string]any{"fallback_reason": discovered.FallbackReason})
+			pipeline.StageEvidence{
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "Go modules beneath the worktree root",
+					EstablishedBy: "discovery.DiscoverGoCommands' walk of the worktree",
+				},
+				Extra: map[string]any{"fallback_reason": discovered.FallbackReason},
+			})
 	}
 	moduleDir, dirErr := discovered.Build.Dir(worktree)
 	if dirErr != nil {
@@ -227,13 +281,36 @@ func checkReproducibleBuildWithRunner(
 	}
 
 	if len(firstArtifacts) == 0 {
-		return skippedWith(
+		// PIPE-163i: typed for the same reason the no-module skip above is.
+		// This is the stronger of the two emptiness claims -- the module was
+		// not merely scanned, it was BUILT, with no error, and produced no
+		// executable -- and a library-only program was failing the run closed
+		// for it.
+		return skippedEnvelope(
 			"the module built with no error but produced no main-package "+
 				"executable to compare (a library-only module, from this "+
 				"module directory); there is nothing this check can hash",
-			map[string]any{
-				"toolchain":     toolchain.GoVersion,
-				"toolchain_sha": toolchain.ToolchainSHA256,
+			pipeline.StageEvidence{
+				Skip: &pipeline.StageSkip{
+					Authority:  pipeline.SkipAuthorityEmptyPopulation,
+					Population: "main-package executables the module's own build produces",
+					EstablishedBy: "a controlled go build of the discovered module, " +
+						"which succeeded and emitted none",
+				},
+				Population: &pipeline.StagePopulation{
+					Subject: "artifacts", Examined: 0,
+					Derivation: pipeline.EmptyCaseOnly(
+						"a library-only module: the build succeeded and produced " +
+							"no executable, so the hash comparison held vacuously"),
+				},
+				Extra: map[string]any{
+					"toolchain": toolchain.GoVersion,
+					// PIPE-164e closeout: this path wrote toolchain_sha and the
+					// verdict path wrote toolchain_sha256 for the identical value.
+					// One digest, one spelling, and the longer one wins because it
+					// says which digest.
+					"toolchain_sha256": toolchain.ToolchainSHA256,
+				},
 			})
 	}
 
@@ -262,33 +339,60 @@ func checkReproducibleBuildWithRunner(
 	}
 	sort.Strings(mismatched)
 
-	evidence := map[string]any{
-		"artifacts":         names,
-		"artifact_sha256":   firstArtifacts,
-		"first_build_root":  firstRoot,
-		"second_build_root": secondRoot,
-		"controls": []string{
-			"-trimpath", "-buildvcs=false", "-ldflags=-s -w",
-			"GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH,
-			"two distinct absolute build directories",
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject: "artifacts", Examined: len(names),
+			Derivation: pipeline.DerivationDerived,
+			EstablishedBy: "two controlled builds of the discovered module from " +
+				"two distinct absolute paths",
 		},
-		"toolchain":        toolchain.GoVersion,
-		"toolchain_sha256": toolchain.ToolchainSHA256,
-		"platform_scope":   runtime.GOOS + "/" + runtime.GOARCH + " only; cross-platform reproducibility is not claimed",
+		// PIPE-164e: platform_scope was a sentence a reader had to find and
+		// believe. As a named unmeasured claim it is the same fact, joinable
+		// with every other stage's disclosure.
+		Claims: &pipeline.StageClaims{
+			Measured: []string{fmt.Sprintf(
+				"byte-identical rebuild of %d artifact(s) on %s/%s under %s",
+				len(names), runtime.GOOS, runtime.GOARCH, toolchain.GoVersion)},
+			Unmeasured: []string{
+				"cross-platform reproducibility: both builds pin GOOS/GOARCH to " +
+					"this host's own, so nothing here is evidence about a second " +
+					"one",
+			},
+		},
+		Extra: map[string]any{
+			"artifacts":         names,
+			"artifact_sha256":   firstArtifacts,
+			"first_build_root":  firstRoot,
+			"second_build_root": secondRoot,
+			"controls": []string{
+				"-trimpath", "-buildvcs=false", "-ldflags=-s -w",
+				"GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH,
+				"two distinct absolute build directories",
+			},
+			"toolchain":        toolchain.GoVersion,
+			"toolchain_sha256": toolchain.ToolchainSHA256,
+			// The platform this comparison ran on. The "and nothing is claimed
+			// about a second one" half of this sentence moved to
+			// claims_unmeasured in the PIPE-164e migration; leaving it here too
+			// left one disclosure in two places, which is how the two drift.
+			// The key stays: it names the platform identity, which no other key
+			// carries and audit030 reads to pick a binary suffix.
+			"platform_scope": runtime.GOOS + "/" + runtime.GOARCH,
+		},
 	}
 	if len(mismatched) > 0 {
-		evidence["mismatched"] = mismatched
-		return broke(fmt.Sprintf(
+		envelope.Extra["mismatched"] = mismatched
+		return brokeEnvelope(fmt.Sprintf(
 			"%d of %d artifact(s) built twice from byte-identical input, "+
 				"under %s, did not hash identically across two builds from "+
 				"distinct absolute paths: %s",
 			len(mismatched), len(names), toolchain.GoVersion,
-			strings.Join(mismatched, "; ")), evidence)
+			strings.Join(mismatched, "; ")), envelope)
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d artifact(s) built twice from byte-identical input, from two "+
 			"distinct absolute paths, under %s, hashed identically",
-		len(names), toolchain.GoVersion), evidence)
+		len(names), toolchain.GoVersion), envelope)
 }
 
 // reproducibleBuildUsesCgo reports whether any package the module's own
@@ -320,6 +424,16 @@ func reproducibleBuildUsesCgo(
 // reaches, which is exactly "build everything the module declares, keep
 // only what is executable" without a second round trip through the
 // toolchain to enumerate main packages by hand.
+//
+// PIPE-163i: with ONE exception the original form of this comment missed.
+// When the pattern reaches no main package at all, the toolchain does not
+// write nothing and succeed -- it refuses outright with "no main packages to
+// build" and a nonzero exit. Reading that refusal as a build failure made
+// checkReproducibleBuildWithRunner report a library-only module BROKE on a
+// hard gate ("the first controlled build failed: exit status 1"), and left
+// its own honest library-only skip, a few lines further down, unreachable.
+// The refusal is the toolchain answering the applicability question, not
+// failing the build, so it is returned as an empty artifact set.
 func reproducibleBuildArtifacts(
 	ctx context.Context, run reproducibleBuildRunner, root string, env []string, tagsArguments []string,
 ) (map[string]string, error) {
@@ -334,6 +448,9 @@ func reproducibleBuildArtifacts(
 	arguments = append(arguments, "-o", outputDir+string(filepath.Separator), "./...")
 	output, err := run(ctx, root, env, arguments...)
 	if err != nil {
+		if strings.Contains(output, noMainPackagesRefusal) {
+			return map[string]string{}, nil
+		}
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(output))
 	}
 

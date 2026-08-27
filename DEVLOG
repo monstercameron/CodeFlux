@@ -19040,3 +19040,49 @@ Known-limitations: the batch stays all-or-nothing across unrelated callers
   producers; the monitor materialize control ships disabled until then.
 Next-safe-step: 169b (stage log through the queue), 169c (DB-first report
   export via VirtualOutput).
+
+Dev-Log: DL-20260827-005
+Date: 2026-08-27
+Status: Complete -- three days, eleven lanes, one spine commit
+Change-ID: CL-20260827-005
+Commit: pending
+Request-or-TODO: PIPE-163 (all 65 stages), PIPE-164 (envelope migration),
+  PIPE-165c/e (coordinator half), PIPE-166a (emission), PIPE-168c (capture),
+  PIPE-151n/p/q/s/m, PIPE-151bo containment fix, PIPE-171v2/v4 coordinator
+  halves, PIPE-172b refusal arm + shadow-price hoist
+Goal: Convergence. The system was too buggy to converge; every stage gets
+  audited, typed, instrumented, and priced honestly.
+Assumptions: Interleaved lane work on shared files makes package-atomic
+  commits impossible without breaking builds (acceptanceDetail spans
+  agent_execution.go and stage files); one spine commit with named riders
+  beats a broken intermediate tree.
+Decisions: agent_execution.go rides here carrying five features (165e
+  constructor seam, 172b exhaustive-switch refusal arm + hoisted tier table
+  passed to BOTH constructors as operator-ruled shadow pricing, 151bo
+  breaker, acceptance-block detail, 168c journal wiring); the engine
+  fixture's {} machinery arm gained scriptedPlanningRequest after it
+  swallowed scripted planning turns (three identical rejections, cascade
+  abandoned -- found by lane A, fixed by integration).
+Files-or-schemas: ~120 files in internal/coordinator + internal/agent; see
+  the commit diff. Notable new: pipe163l conformance harness,
+  pipe151_effect_analyzer.go, pipe151m_identity_split.go,
+  agent_turn_reply_capture.go, pipe165c_schema_bytes_test.go,
+  model_tier_pricing_audit_test.go.
+Validation: staged-tree isolated build exit 0; every family battery named
+  in the CHANGELOG entry green in its lane report plus integration re-runs;
+  V2 mutation-checked its tests; LAD050 pin rewritten from
+  subscription-zero to shadow-priced-at-tier-rates (rename noted for
+  battery greps).
+Failures-or-discarded-approaches: TestLAD050AnUnpricedTierCannotDispatch...
+  was written and DELETED as vacuous (ParseRung guards the property at
+  runtime; the replacement pins the hoist order instead). A vacuous
+  identity check in the idempotency test (x != x on a pure function)
+  rewritten under SA4000.
+Known-limitations: PIPE-172d (per-tier spend surfaced in no report) and the
+  BUDGET ENFORCEMENT GAP (rung 6 consumed 10.8x its hard 1M-token ceiling;
+  budget_reservations and budget_usage_postings are EMPTY -- the ledger
+  never saw the run) are open tickets; three neighbourhood tests fail
+  pre-existing (PIPE052 self-contradicting [operator ruling pending], R36,
+  LAD054 -- PIPE-151bg uncommitted work).
+Next-safe-step: 148z cluster commits next; then 170, the read layers, and
+  the monitor.

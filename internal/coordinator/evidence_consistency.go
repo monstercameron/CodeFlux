@@ -17,6 +17,28 @@ var decisionCountPattern = regexp.MustCompile(`takes ([0-9]+) decision`)
 // before the existing evidence-bundle stage can certify them as one coherent
 // account. It does not add a model stage: contradictions fail the bundle that
 // already aggregates the ledger.
+// pipelineEvidenceComparedStages names the stages
+// pipelineEvidenceContradictions actually reconciles.
+//
+// The bundle recorded {"checked": true, "contradictions": null}, which reads
+// as "the ledger was searched for contradictions and had none". What runs
+// below is narrower and worth stating exactly: an arithmetic reconciliation
+// of decision-point and branching-function counts across three stages. Rung 6
+// is why it matters -- threat-model, security-verification and observability
+// disagreed with each other about whether that run had a secret, and the
+// bundle reported no contradictions, truthfully, because that trio was never
+// in the comparison set. A reader has to be able to tell "we compared these
+// and they agree" from "nothing here contradicts anything".
+// Interface (PIPE-163l), the cross-stage checker half of 151ax.
+//
+// Population: three stages, compared on two arithmetic facts. This is not a
+// contradiction search over the ledger and must never be read as one; see
+// pipelineEvidenceComparedStages below for why the bundle now records its
+// own comparison scope beside the result.
+func pipelineEvidenceComparedStages() []string {
+	return []string{"control-obligations", "control-flow", "path-coverage"}
+}
+
 func pipelineEvidenceContradictions(
 	records []storage.PipelineStageRecord,
 ) []string {

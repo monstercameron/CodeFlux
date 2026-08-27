@@ -65,6 +65,40 @@ type authoredDataModel struct {
 // dataModelAuthoringSchema is the strict schema one data-model turn must
 // satisfy. The name enum pins every entry to a type the source really
 // declares.
+//
+// SchemaFlux adoption (PIPE-165c): RECORD, not adopt.
+//
+// Three blockers, the first two categorical across every consumer site:
+//
+//  1. THERE IS NO IMPORTABLE SURFACE. SchemaFlux's schema construction is
+//     internal/ops/jsonschema.go's jsonSchemaFor -- unexported, and inside
+//     internal/, so Go's own rule keeps it out of this module. Of the 191
+//     exported functions in the root package, none builds a schema and none
+//     decodes a reply; they are provider-CALLING operations (Extract,
+//     Generate, Classify) plus error classification and control-flow sugar.
+//  2. THE SCHEMA BYTES MAY NOT MOVE (non-negotiable (b)). Every planning
+//     dispatch stores SchemaSHA256 over exactly these bytes, and two sites
+//     revalidate a stored turn against freshly rendered ones, so a generator
+//     emitting equivalent-but-reordered JSON would invalidate stored turns
+//     and break resume. pipe165c_schema_bytes_test.go pins this.
+//  3. REJECTION AUTHORITY STAYS HERE (their 19.2.5). SchemaFlux cannot yet
+//     observe contract-level degradation, so decode-rejection semantics
+//     remain CodeFlux's -- adopting their decode would weaken the rejection
+//     machinery rung 6 was fixed with.
+//
+// Site-specific: this schema is not derivable from a Go type at all. Its
+// name enum is the list of types THIS run scanned, and minItems/maxItems are
+// bound to that list's length, so the shape is a function of the worktree
+// rather than of a struct. A reflection-based generator has nowhere to put
+// either.
+//
+// Interacts with the H5 forced-invention defect (ticketed separately, NOT
+// fixed here): this schema sets no minItems on unrepresentable_states, so it
+// permits an empty array, while pipeline.ValidateDataModel rejects a
+// declaration whose list is empty. The model is invited to return none and
+// then punished for doing so. Generating this schema would not close that
+// gap -- our validator still judges -- and would make it harder to see, since
+// the absent minItems is currently readable right here.
 func dataModelAuthoringSchema(typeNames []string) *providers.StructuredOutputRequirement {
 	quoted := make([]string, 0, len(typeNames))
 	for _, name := range typeNames {

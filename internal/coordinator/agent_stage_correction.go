@@ -86,10 +86,13 @@ func (execution *AgentExecution) evaluateStructureStage(
 	switch stage {
 	case pipeline.StageInstructions:
 		count := len(parseAcceptanceExamples(scope.requirement)) + len(parseNamedTestExamples(scope.requirement))
+		blocks := acceptanceBlocksPresent(scope.requirement)
 		if count == 0 {
-			return broke(acceptanceDetail(count), nil), true
+			return broke(acceptanceDetail(count, blocks), nil), true
 		}
-		return held(acceptanceDetail(count), map[string]any{"total_examples": count}), true
+		return held(acceptanceDetail(count, blocks), map[string]any{
+			"total_examples": count, "acceptance_blocks_present": blocks,
+		}), true
 	case pipeline.StageClarification:
 		if _, err := storage.AnalyzeTaskRequirement(scope.requirement); err != nil {
 			return broke(err.Error(), nil), true

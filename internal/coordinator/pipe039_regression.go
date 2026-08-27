@@ -56,6 +56,46 @@ import (
 // skips that re-check rather than refusing outright, because not every
 // caller keeps such a clone around; it is a strengthening this stage takes
 // when it is offered, not a requirement it imposes.
+//
+// Interface (PIPE-163l/PIPE-163j).
+//
+// Population: the whole pre-existing suite, observed at two revisions and
+// reduced to a set of failing test identifiers. Named helpers:
+// CaptureBaseRevisionSuiteResult on both sides (never a second capture),
+// failingTestsFromGoTestJSON for the identity -- "package.Test" from every
+// `go test -json` event whose Action is fail and whose Test field is
+// non-empty, so a subtest is its own identity and a package rollup is not an
+// identity at all -- and pipeline.JudgePreChangeSuiteUnchanged, the only
+// place "unchanged" is stated.
+//
+// Consumed upstream facts: the pre-synthesis baseline
+// (GetPreSynthesisAcceptanceOracleBaseline, read by regressionStageOutcome),
+// gitHeadRevision, gitWorktreeDirty, and BaseRevisionResultStillBoundTo when
+// a base worktree is offered -- which the live flow never does, passing "".
+//
+// Produced states: held when the two failing sets are equal; broke with
+// Cause "regression" carrying newly_failing and newly_passing; broke for an
+// untrustworthy base, an unresolvable or dirty produced revision, or a
+// failed capture; skipped when no base was captured, or when the worktree
+// has not advanced past it. Evidence (PIPE-164 envelope):
+// pre_existing_failing_tests_examined and established_by from the population,
+// claims_measured/claims_unmeasured on the held path, and the Extra keys
+// base_revision, base_build_failed, candidate_revision,
+// candidate_build_failed, newly_failing, newly_passing, base_available,
+// base_still_bound, produced_revision, dirty.
+//
+// Skip-authority shape: deliberately BARE, and it must stay that way. Both
+// skips mean the comparison was not performed, not that a population was
+// mechanically empty, so the evidence bundle fails closed on them --
+// stamping an authority would launder an unperformed comparison into a
+// vacuous pass (pinned in pipe163j_interface_test.go).
+//
+// Adjacent-stage invariants, pinned in pipe163j_audit_tail_test.go: the
+// comparison is over SETS, so repairing one pre-existing failure while
+// introducing another does not cancel out and is refused by name; and it is
+// over the FAILING set only, so the test POPULATION is never observed -- a
+// pre-existing test that passed at the base revision and does not exist at
+// the produced one leaves no trace on either side.
 func checkRegression(
 	ctx context.Context, worktree, baseWorktree string, base pipeline.PreChangeSuiteResult,
 ) stageOutcome {
@@ -67,19 +107,29 @@ func checkRegressionWithRunner(
 	runner verificationStageRunner,
 ) stageOutcome {
 	if strings.TrimSpace(base.Revision) == "" {
-		return skippedWith(
+		// STAYS BARE (PIPE-164c). No StageSkip: "nothing captured a base"
+		// means nothing looked, which is not one of the two authorities the
+		// evidence bundle accepts, and the envelope is not a way to dress it
+		// as one. The 163o decision owns whether a third authority should
+		// exist; until it lands, this skip fails the bundle closed, as it
+		// must.
+		return skippedEnvelope(
 			"no base-revision suite result was captured for this run "+
 				"(PIPE-136); the regression stage has nothing to compare "+
 				"the produced revision's suite against",
-			map[string]any{"base_available": false})
+			pipeline.StageEvidence{
+				Extra: map[string]any{"base_available": false},
+			})
 	}
 
 	if strings.TrimSpace(baseWorktree) != "" {
 		if err := BaseRevisionResultStillBoundTo(ctx, baseWorktree, base); err != nil {
-			return broke(fmt.Sprintf(
+			return brokeEnvelope(fmt.Sprintf(
 				"the captured base-revision result is no longer trustworthy "+
 					"as this run's base-side oracle: %v", err),
-				map[string]any{"base_still_bound": false})
+				pipeline.StageEvidence{
+					Extra: map[string]any{"base_still_bound": false},
+				})
 		}
 	}
 
@@ -89,11 +139,15 @@ func checkRegressionWithRunner(
 			"resolving the produced revision to capture its suite: %v", err), nil)
 	}
 	if candidateRevision == base.Revision {
-		return skippedWith(fmt.Sprintf(
+		// Bare for the same reason as above: the comparison was not
+		// performed, which is not an empty population.
+		return skippedEnvelope(fmt.Sprintf(
 			"the worktree has not advanced past the base revision %s; "+
 				"there is no produced revision yet to regress-test",
 			base.Revision),
-			map[string]any{"base_revision": base.Revision})
+			pipeline.StageEvidence{
+				Extra: map[string]any{"base_revision": base.Revision},
+			})
 	}
 	dirty, err := gitWorktreeDirty(ctx, worktree)
 	if err != nil {
@@ -101,11 +155,15 @@ func checkRegressionWithRunner(
 			"checking whether the produced revision is clean: %v", err), nil)
 	}
 	if dirty {
-		return broke(
+		return brokeEnvelope(
 			"the worktree carries uncommitted change on top of its own "+
 				"produced revision; the regression stage compares committed "+
 				"revisions only, so this run's own work must be committed first",
-			map[string]any{"produced_revision": candidateRevision, "dirty": true})
+			pipeline.StageEvidence{
+				Extra: map[string]any{
+					"produced_revision": candidateRevision, "dirty": true,
+				},
+			})
 	}
 
 	candidate, err := CaptureBaseRevisionSuiteResult(ctx, worktree, candidateRevision, runner)
@@ -115,31 +173,63 @@ func checkRegressionWithRunner(
 			candidateRevision, err), nil)
 	}
 
-	evidence := map[string]any{
-		"base_revision":          base.Revision,
-		"base_build_failed":      base.BuildFailed,
-		"candidate_revision":     candidate.Revision,
-		"candidate_build_failed": candidate.BuildFailed,
+	// The population is the base revision's failing set: that is the thing
+	// this stage counts and compares. Its EstablishedBy names the capture,
+	// so a reader can re-run it.
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject:    "pre_existing_failing_tests",
+			Examined:   len(base.Failing),
+			Derivation: pipeline.DerivationDerived,
+			EstablishedBy: "go test -json over the whole suite at the base " +
+				"revision, captured before this run's own work began",
+		},
+		Extra: map[string]any{
+			"base_revision":          base.Revision,
+			"base_build_failed":      base.BuildFailed,
+			"candidate_revision":     candidate.Revision,
+			"candidate_build_failed": candidate.BuildFailed,
+		},
 	}
 
 	judgeErr := pipeline.JudgePreChangeSuiteUnchanged(base, candidate)
 	if judgeErr == nil {
-		return held(fmt.Sprintf(
+		// WHAT THIS VERDICT DOES NOT MEASURE, as data rather than as a
+		// sentence in a test's doc comment (PIPE-163j found it; PIPE-164
+		// gives it a shape). The oracle compares FAILING SETS. A test that
+		// passed at the base revision and no longer exists at the produced
+		// one is absent from both sets, so deleting passing tests is
+		// invisible to this gate -- and "the pre-existing suite passes
+		// unchanged" is exactly the sentence a reader would take to exclude
+		// that.
+		envelope.Claims = &pipeline.StageClaims{
+			Measured: []string{
+				"the set of failing tests at the base and produced revisions",
+				"the build status at both revisions",
+			},
+			Unmeasured: []string{
+				"the pre-existing test population: a test that passed at the " +
+					"base revision and does not exist at the produced one is " +
+					"absent from both failing sets and leaves them equal",
+			},
+		}
+		return heldEnvelope(fmt.Sprintf(
 			"the pre-existing suite's failing set at the produced revision "+
 				"(%s) equals its failing set at the base revision (%s)",
-			candidate.Revision, base.Revision), evidence)
+			candidate.Revision, base.Revision), envelope)
 	}
 
 	var changed *pipeline.SuiteBehaviourChangedError
 	if errors.As(judgeErr, &changed) {
-		evidence["newly_failing"] = changed.NewlyFailing
-		evidence["newly_passing"] = changed.NewlyPassing
+		envelope.Extra["newly_failing"] = changed.NewlyFailing
+		envelope.Extra["newly_passing"] = changed.NewlyPassing
 		return stageOutcome{
 			Held:     false,
 			Detail:   changed.Error(),
 			Cause:    "regression",
-			Evidence: evidence,
+			Evidence: envelope.Flatten(),
 		}
 	}
-	return broke(fmt.Sprintf("regression oracle could not compare: %v", judgeErr), evidence)
+	return brokeEnvelope(fmt.Sprintf(
+		"regression oracle could not compare: %v", judgeErr), envelope)
 }

@@ -235,10 +235,28 @@ func TestPIPE095_SelectAdversarialChecksFromSignals_FailsClosedOnSignalReadFailu
 
 // TestPIPE095_ScopeRiskLevelReachesTheReviewCallSite is a source-level scan
 // (the ticket's own words: "a source-level scan that it is no longer
-// dropped") proving three facts hold together in the real source, not only
-// in a test double: agentScope actually stores task.RiskLevel, the live
-// review call site actually reads scope.riskLevel, and the risk-blind call
-// this ticket names as the defect no longer appears anywhere in that file.
+// dropped") proving that the risk the run resolved actually arrives at the
+// checks the review selects, in the real source rather than in a test double.
+//
+// Four facts, and it takes four because the call site is no longer one hop.
+// agentScope must store task.RiskLevel; agent_execution.go must pass
+// scope.riskLevel to the review; the wrapper that call now names must forward
+// the risk to the selector; and the risk-blind call this ticket names as the
+// defect must not have come back.
+//
+// PINNED TO THE NAME THE CALL SITE USES TODAY, and it has moved once already.
+// PIPE-094 renamed the call from reviewAdversariallyForRisk to
+// reviewAdversariallyForRiskJudged, which passes the finders' evidence through
+// the critic's judgement instead of returning it as the verdict. This scan did
+// not follow the rename and failed on every run afterwards, reporting a
+// dropped risk level that was never dropped -- the risk still travelled, one
+// wrapper further down. That is why the third assertion exists: a scan of
+// agent_execution.go alone now proves one hop less than it used to, so the
+// hop the rename introduced is checked at its own source.
+//
+// A future rename of this call is expected to update the pin here. Confirm the
+// whole chain before doing so: agent_execution.go -> the wrapper named at the
+// call site -> reviewAdversariallyForRisk -> selectAdversarialChecks(risk).
 func TestPIPE095_ScopeRiskLevelReachesTheReviewCallSite(t *testing.T) {
 	source, err := os.ReadFile("agent_execution.go")
 	if err != nil {
@@ -253,11 +271,30 @@ func TestPIPE095_ScopeRiskLevelReachesTheReviewCallSite(t *testing.T) {
 	}
 
 	callSite := regexp.MustCompile(
-		`reviewAdversariallyForRisk\(\s*ctx,\s*scope\.worktree,\s*scope\.riskLevel\s*\)`)
+		`reviewAdversariallyForRiskJudged\(\s*ctx,\s*scope\.worktree,\s*scope\.riskLevel\s*\)`)
 	if !callSite.MatchString(text) {
-		t.Error("agent_execution.go does not call reviewAdversariallyForRisk with " +
-			"scope.riskLevel: the risk level the run already resolved is being dropped " +
-			"before it reaches the review, which is exactly what PIPE-095 names as the defect")
+		t.Error("agent_execution.go does not call reviewAdversariallyForRiskJudged " +
+			"with scope.riskLevel: the risk level the run already resolved is being " +
+			"dropped before it reaches the review, which is exactly what PIPE-095 " +
+			"names as the defect. If the call was renamed rather than deprived of " +
+			"its risk, update the pin in this test and re-check the chain down to " +
+			"selectAdversarialChecks")
+	}
+
+	// The hop the PIPE-094 rename introduced. Without this, the call site could
+	// name a wrapper that accepts a risk level and quietly discards it, and the
+	// scan above would still be satisfied.
+	wrapper, err := os.ReadFile("pipe094_critic_evidence.go")
+	if err != nil {
+		t.Fatalf("could not read pipe094_critic_evidence.go for the source scan: %v", err)
+	}
+	forwarded := regexp.MustCompile(
+		`reviewAdversariallyForRisk\(\s*ctx,\s*worktree,\s*risk\s*\)`)
+	if !forwarded.MatchString(string(wrapper)) {
+		t.Error("reviewAdversariallyForRiskJudged does not forward its risk argument " +
+			"to reviewAdversariallyForRisk; the call site passes scope.riskLevel into " +
+			"a wrapper that then selects checks without it, so the risk reaches the " +
+			"review in name only")
 	}
 
 	riskBlindCallSite := regexp.MustCompile(

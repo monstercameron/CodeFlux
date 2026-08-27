@@ -8,11 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	gopath "path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // crashRecoveryModeIdempotent and crashRecoveryModeDuplicating are the two
@@ -96,12 +99,50 @@ const crashRecoveryLaunchTimeout = 8 * time.Second
 // upstream in the flow yet obliges a produced program to expose this
 // convention. See this stage's Checks entry (checks.go) for that gap,
 // named rather than hidden.
+// Interface (PIPE-163l).
+//
+// Population: package-main directories THIS RUN wrote a Go file in whose
+// source carries every crashRecoveryProtocolMarkers fragment. Upstream facts:
+// producedGoFiles' git-status scoping -- the same fact stage 54's
+// producedCommands reads -- and a package-clause parse of each candidate.
+// Outputs: held (every entry point killed at all six sampled points with no
+// torn state and no repeated effect), broke (a trial that never completed
+// within crashRecoveryMaxRestarts, a restart that repeated an effect, or a
+// command that does not build), or a typed empty-population skip that names
+// the package-main directories it did find. Evidence (PIPE-164e envelope):
+// population entry_points_examined carrying entry_points_derivation -- the
+// typed not-derived form of the substring convention below -- with
+// established_by naming the produced-scoped scan; claims_measured naming each
+// entry point driven and claims_unmeasured naming each produced package-main
+// the fixed protocol cannot drive; Extra keeps kill_points_examined,
+// entry_points and package_mains.
+//
+// kill_points_examined was kill_points_sampled until the PIPE-164e
+// closeout: one spelling for a population a stage examined, which is the
+// rule the whole vocabulary turns on. It is NOT a duplicate of
+// entry_points_examined -- six kill points per entry point is a different
+// number from the entry-point count, and both are load-bearing -- so both
+// keys stay.
+//
+// APPLICABILITY IS A SUBSTRING CONVENTION, DECLARED NOWHERE. A produced main
+// qualifies by containing the literals state-dir and effects.log, so a
+// program that genuinely recovers under different names is skipped and one
+// that merely mentions them is driven. Nothing upstream in the flow obliges a
+// produced program to expose this protocol, which is this stage's own Checks
+// entry -- unlike PIPE-023's resource declarations there is no declaration to
+// read, and the skip says what was found rather than what the program is.
+//
+// Shared invariant: stages 54 and 58 answer the same question -- which
+// runnable programs did this run produce -- and must apply one scoping. Stage
+// 58 walked the whole module until PIPE-163i, so a scaffold main could be
+// killed, restarted and reported satisfied as this run's work. Pinned in
+// pipe163i_interface_test.go.
 func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 	moduleRoot, err := moduleRootIn(worktree)
 	if err != nil {
 		return broke(fmt.Sprintf("crash-recovery: locate module root: %v", err), nil)
 	}
-	entries, mains, err := discoverCrashRecoveryEntrypoints(moduleRoot)
+	entries, mains, err := discoverCrashRecoveryEntrypoints(worktree, moduleRoot)
 	if err != nil {
 		return broke(fmt.Sprintf("crash-recovery: discover entry points: %v", err), nil)
 	}
@@ -116,9 +157,16 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 					"logs); nothing this stage's fixed protocol can drive",
 				len(mains), strings.Join(mains, ", "))
 		}
-		return skippedEmptyPopulation(detail,
-			"produced entry points following the durable-effect-log convention",
-			"package-main scan of the produced tree")
+		return skippedEnvelope(detail, pipeline.StageEvidence{
+			Skip: &pipeline.StageSkip{
+				Authority:     pipeline.SkipAuthorityEmptyPopulation,
+				Population:    "produced entry points following the durable-effect-log convention",
+				EstablishedBy: "package-main scan of the produced tree",
+			},
+			Population: crashRecoveryPopulation(0),
+			Claims:     crashRecoveryClaims(nil, mains),
+			Extra:      map[string]any{"package_mains": mains},
+		})
 	}
 
 	scratch, err := os.MkdirTemp("", "codeflux-crash-recovery-")
@@ -144,14 +192,11 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 			result, trialErr := runCrashRecoveryTrial(ctx, binary, stateDir,
 				killDelay, crashRecoveryStepCount, crashRecoveryStepDelay,
 				crashRecoveryModeIdempotent, false)
-			evidence := map[string]any{
-				"kill_points_sampled": len(crashRecoveryKillPoints),
-				"entry_points":        entries,
-			}
 			if trialErr != nil {
-				return broke(fmt.Sprintf(
+				return brokeEnvelope(fmt.Sprintf(
 					"crash-recovery: %s trial at kill point %s errored: %v",
-					entry, killDelay, trialErr), evidence)
+					entry, killDelay, trialErr),
+					crashRecoveryEnvelope(entries, mains))
 			}
 			if !result.Completed {
 				incomplete = append(incomplete, fmt.Sprintf("%s at %s", entry, killDelay))
@@ -164,26 +209,83 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 		}
 	}
 
-	evidence := map[string]any{
-		"kill_points_sampled": len(crashRecoveryKillPoints),
-		"entry_points":        entries,
-	}
+	envelope := crashRecoveryEnvelope(entries, mains)
 	if len(incomplete) > 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"crash-recovery: %d sampled kill(s) never reached completion "+
 				"within %d restarts: %s", len(incomplete),
-			crashRecoveryMaxRestarts, strings.Join(incomplete, ", ")), evidence)
+			crashRecoveryMaxRestarts, strings.Join(incomplete, ", ")), envelope)
 	}
 	if len(duplicated) > 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"crash-recovery: restart repeated a correctness-bearing effect: %s",
-			strings.Join(duplicated, "; ")), evidence)
+			strings.Join(duplicated, "; ")), envelope)
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d produced entry point(s) (%s) killed and restarted at %d sampled "+
 			"points each with no torn state and no repeated effect",
 		len(entries), strings.Join(entries, ", "),
-		len(crashRecoveryKillPoints)), evidence)
+		len(crashRecoveryKillPoints)), envelope)
+}
+
+// crashRecoveryPopulation is stage 58's population, with the applicability
+// gap on the Derivation axis (PIPE-164e).
+//
+// NOT-DERIVED is the honest form here and the reason this stage gets one at
+// all: which produced mains this stage may drive is decided by a SUBSTRING
+// CONVENTION -- a source file containing the literals "state-dir" and
+// "effects.log" -- that nothing upstream in the flow obliges a produced
+// program to expose. A program that genuinely recovers under different names
+// is invisible to this population, and one that merely mentions them is
+// driven. Before the axis existed that fact lived in a doc comment; now a
+// reader of the row sees it.
+func crashRecoveryPopulation(examined int) *pipeline.StagePopulation {
+	return &pipeline.StagePopulation{
+		Subject: "entry_points", Examined: examined,
+		Derivation: pipeline.NotDerived(
+			"applicability is the substring convention " +
+				strings.Join(crashRecoveryProtocolMarkers, " + ") +
+				", which nothing upstream obliges a produced program to " +
+				"declare or expose"),
+	}
+}
+
+// crashRecoveryClaims names what this stage drove and what it found and could
+// not drive, so a produced main this run wrote and this stage skipped is data
+// rather than an absence.
+func crashRecoveryClaims(driven, mains []string) *pipeline.StageClaims {
+	claims := &pipeline.StageClaims{}
+	following := make(map[string]bool, len(driven))
+	for _, entry := range driven {
+		following[entry] = true
+		claims.Measured = append(claims.Measured, fmt.Sprintf(
+			"%s: killed and restarted at %d sampled point(s)",
+			entry, len(crashRecoveryKillPoints)))
+	}
+	for _, main := range mains {
+		if following[main] {
+			continue
+		}
+		claims.Unmeasured = append(claims.Unmeasured, main+
+			": a produced package-main this stage's fixed protocol cannot drive")
+	}
+	return claims
+}
+
+// crashRecoveryEnvelope is the shape both verdict paths report.
+func crashRecoveryEnvelope(entries, mains []string) pipeline.StageEvidence {
+	population := crashRecoveryPopulation(len(entries))
+	population.EstablishedBy = "package-main scan of the produced tree, " +
+		"scoped to directories this run wrote a Go file in"
+	return pipeline.StageEvidence{
+		Population: population,
+		Claims:     crashRecoveryClaims(entries, mains),
+		Extra: map[string]any{
+			"kill_points_examined": len(crashRecoveryKillPoints),
+			"entry_points":         entries,
+			"package_mains":        mains,
+		},
+	}
 }
 
 // discoverCrashRecoveryEntrypoints walks the module for package-main
@@ -196,7 +298,27 @@ func checkCrashRecovery(ctx context.Context, worktree string) stageOutcome {
 // PIPE-151co: discovery replaces the literal ./cmd/produced convention that
 // made rung 6 — whose command lives under cmd/generated — read as "no entry
 // point in this run's produced tree".
-func discoverCrashRecoveryEntrypoints(moduleRoot string) (protocol, mains []string, err error) {
+//
+// PIPE-163i: and it is scoped to the directories this run actually wrote a
+// Go file in, which is what "this run's produced tree" meant in the skip and
+// the verdict all along. Widening discovery past one directory name widened
+// it past the produced-file scoping too, so a scaffold main that happened to
+// carry the protocol markers was killed, restarted and reported satisfied as
+// this run's work. producedCommands (agent_adversarial.go) settled the same
+// question for stage 54 in the same words: the produced-file scoping that
+// makes every other gate fair has to apply here too, or the stage reports the
+// state of the repository instead of the state of the work.
+func discoverCrashRecoveryEntrypoints(worktree, moduleRoot string) (protocol, mains []string, err error) {
+	written, err := producedGoFiles(worktree)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Keyed worktree-relative, because that is what producedGoFiles reports
+	// regardless of where the module sits inside the worktree.
+	produced := map[string]bool{}
+	for _, file := range written {
+		produced[gopath.Dir(file)] = true
+	}
 	walkErr := filepath.WalkDir(moduleRoot, func(path string, entry fs.DirEntry, visitErr error) error {
 		if visitErr != nil {
 			return visitErr
@@ -241,6 +363,18 @@ func discoverCrashRecoveryEntrypoints(moduleRoot string) (protocol, mains []stri
 			}
 		}
 		if !isMain {
+			return nil
+		}
+		worktreeRelative, worktreeErr := filepath.Rel(worktree, path)
+		if worktreeErr != nil {
+			return nil
+		}
+		if !produced[filepath.ToSlash(worktreeRelative)] {
+			// A package-main directory this run wrote no Go file in. It may
+			// honor the protocol perfectly or not at all; either way it is
+			// not this run's work, and killing it would report the
+			// repository's crash behaviour under a sentence claiming this
+			// run produced it.
 			return nil
 		}
 		relative, relErr := filepath.Rel(moduleRoot, path)

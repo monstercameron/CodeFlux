@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // checkMoleculePropertyTests requires at least one property per composition
@@ -52,6 +54,20 @@ import (
 // applied here, per test function, so a molecule-level property can be
 // matched against the specific test that calls it rather than against
 // whether the suite contains a table somewhere.
+// Interface (PIPE-163l).
+//
+// Population: boundary compositions owing a molecule property -- the same
+// needsOwnTest-filtered molecules stages 18, 19 and 20 read. Outputs: a typed
+// empty-population skip when the run composed nothing, otherwise a verdict
+// over whether a property is stated across the composition rather than over
+// one part. Distinct from stage 9, which asks the same question of atoms and
+// is discharged suite-wide. Evidence (PIPE-164 envelope):
+// composition_obligations_examined and established_by from the population;
+// molecules_examined plus the skip triple on the empty-population path; and
+// the Extra keys satisfied_molecules, open_molecules, qualifying_test,
+// discriminator -- satisfied_molecules and open_molecules being the renamed
+// halves of the "satisfied"/"open" collision with the evidence bundle's own
+// integer stage counts.
 func checkMoleculePropertyTests(worktree string) stageOutcome {
 	functions, err := readProducedFunctions(worktree)
 	if err != nil {
@@ -65,14 +81,26 @@ func checkMoleculePropertyTests(worktree string) stageOutcome {
 		}
 	}
 	if len(boundary) == 0 {
-		return skippedWith(
+		// A genuine empty population, so this one DOES carry an authority --
+		// the run scanned the produced source and found no boundary
+		// composition. The hand-written triple becomes the typed StageSkip
+		// and serializes byte-identically to it; "molecules" becomes the
+		// canonical molecules_examined, a writer-local rename with no
+		// cross-run reader (PIPE-164c).
+		return skippedEnvelope(
 			"the run produced no composition obligation, so there is no "+
 				"molecule property to state",
-			map[string]any{
-				"molecules":      len(molecules),
-				"skip_authority": "mechanically-established-empty-population",
-				"population":     "boundary compositions owing a molecule property",
-				"established_by": "atom/molecule classification of the parsed produced source",
+			pipeline.StageEvidence{
+				Population: &pipeline.StagePopulation{
+					Subject:    "molecules",
+					Examined:   len(molecules),
+					Derivation: pipeline.DerivationDerived,
+				},
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "boundary compositions owing a molecule property",
+					EstablishedBy: "atom/molecule classification of the parsed produced source",
+				},
 			})
 	}
 
@@ -118,25 +146,42 @@ func checkMoleculePropertyTests(worktree string) stageOutcome {
 	sort.Strings(satisfied)
 	sort.Strings(open)
 
-	evidence := map[string]any{
-		"composition_obligations": len(boundary),
-		"satisfied":               satisfied,
-		"open":                    open,
-		"qualifying_test":         qualifying,
-		"discriminator": "a table-driven test that calls the molecule's own " +
-			"name directly; a table over one composed part alone does not " +
-			"satisfy the obligation",
+	// THE satisfied COLLISION, FIXED (PIPE-164c). This stage wrote
+	// "satisfied" as a per-molecule LIST while the evidence bundle writes
+	// "satisfied" as an integer stage count, so a reader joining the two
+	// joined a set of names to a number and could not tell. The vocabulary
+	// gate names it as a collision key and pipeline.AdoptedKeyReader returns
+	// empty for it -- no cross-run durable reader pins the spelling -- so the
+	// writer-local side renames. "open" is renamed alongside it for the same
+	// subject, since a bare "open" beside satisfied_molecules would leave the
+	// pair half-named.
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject:    "composition_obligations",
+			Examined:   len(boundary),
+			Derivation: pipeline.DerivationDerived,
+			EstablishedBy: "needsOwnTest over the molecules of the parsed " +
+				"produced source",
+		},
+		Extra: map[string]any{
+			"satisfied_molecules": satisfied,
+			"open_molecules":      open,
+			"qualifying_test":     qualifying,
+			"discriminator": "a table-driven test that calls the molecule's own " +
+				"name directly; a table over one composed part alone does not " +
+				"satisfy the obligation",
+		},
 	}
 	if len(open) > 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d composition obligation(s) have no property stated over the "+
 				"composition itself, only over its parts or nothing at all: %s",
-			len(open), strings.Join(open, ", ")), evidence)
+			len(open), strings.Join(open, ", ")), envelope)
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d of %d composition obligation(s) carry at least one property "+
 			"stated over the composition", len(satisfied), len(boundary)),
-		evidence)
+		envelope)
 }
 
 // tabularTestNames reports, for every Test function among the produced

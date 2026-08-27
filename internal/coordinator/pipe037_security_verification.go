@@ -40,6 +40,22 @@ type securityVerificationInput struct {
 // channels, and produced source remains Unestablished (PIPE-037's own
 // checks.go entry): agent_execution.go is reserved for the single wiring
 // packet and is not touched here.
+// Interface (PIPE-163l).
+//
+// Population: the secrets and never-emit values stage 46 declared, checked
+// against captured output channels and produced source. Upstream facts: that
+// same threatModelDeclaration, never a second reading of the source.
+// Outputs: held when nothing declared leaked and every boundary validated,
+// broke naming the unvalidated boundaries, or -- through
+// securityVerificationStageOutcome -- a typed skip when the declaration
+// carries nothing that could leak. That skip names the deriver as its basis,
+// because no secret derivation exists and crediting a scan for the emptiness
+// would report a fact about this program that nothing established
+// (PIPE-163c).
+//
+// Shared invariant: this stage skips exactly when stage 46 declares no secret
+// and no never-emit value, and stage 60 probes for a secret exactly when it
+// does. Pinned in pipe163c_interface_test.go.
 func checkSecurityVerification(input securityVerificationInput, declared bool) stageOutcome {
 	if !declared {
 		return skippedWith(

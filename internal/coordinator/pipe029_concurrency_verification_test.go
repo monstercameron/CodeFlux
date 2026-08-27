@@ -20,7 +20,7 @@ import (
 func TestPIPE029_ProgramDeclaringNoConcurrencyReportsNotRequired(t *testing.T) {
 	execution := &AgentExecution{}
 	outcome := execution.checkConcurrencyVerification(
-		context.Background(), t.TempDir(), pipeline.ConcurrencyModel{}, nil, 0, 0, nil)
+		context.Background(), t.TempDir(), pipeline.ConcurrencyModel{}, nil, 0, 0, true, nil)
 
 	if !outcome.Skipped {
 		t.Fatalf("outcome = %+v, want Skipped for a model with no units and no shared state", outcome)
@@ -136,7 +136,7 @@ func TestPIPE029_HeldAtomicityClaimPassesUnderInterleaving(t *testing.T) {
 
 	execution := &AgentExecution{}
 	outcome := execution.checkConcurrencyVerification(
-		context.Background(), t.TempDir(), model, probes, 32, 1, nil)
+		context.Background(), t.TempDir(), model, probes, 32, 1, true, nil)
 
 	if !outcome.Held {
 		t.Fatalf("outcome = %+v, want Held for a genuinely atomic fixture", outcome)
@@ -144,9 +144,9 @@ func TestPIPE029_HeldAtomicityClaimPassesUnderInterleaving(t *testing.T) {
 	if outcome.Skipped {
 		t.Fatalf("outcome = %+v, want Skipped false for a fully measured, passing claim", outcome)
 	}
-	claims, ok := outcome.Evidence["claims"].([]ClaimOutcome)
+	claims, ok := outcome.Evidence["concurrency_claims"].([]ClaimOutcome)
 	if !ok || len(claims) != 1 {
-		t.Fatalf("evidence claims = %#v, want exactly one ClaimOutcome", outcome.Evidence["claims"])
+		t.Fatalf("evidence claims = %#v, want exactly one ClaimOutcome", outcome.Evidence["concurrency_claims"])
 	}
 	if claims[0].Evidence.Status != ResourceMeasured || !claims[0].Held {
 		t.Fatalf("claim = %+v, want Status measured and Held true", claims[0])
@@ -189,7 +189,7 @@ func TestPIPE029_ViolatedAtomicityClaimFailsAndNamesTheClaim(t *testing.T) {
 
 	execution := &AgentExecution{}
 	outcome := execution.checkConcurrencyVerification(
-		context.Background(), t.TempDir(), model, probes, 8, 1, nil)
+		context.Background(), t.TempDir(), model, probes, 8, 1, true, nil)
 
 	if outcome.Held {
 		t.Fatalf("outcome = %+v, want Held false for a genuinely broken fixture", outcome)
@@ -200,9 +200,9 @@ func TestPIPE029_ViolatedAtomicityClaimFailsAndNamesTheClaim(t *testing.T) {
 	if !strings.Contains(outcome.Detail, `atomicity claim on "counter"`) {
 		t.Fatalf("detail = %q, does not name the violated claim", outcome.Detail)
 	}
-	claims, ok := outcome.Evidence["claims"].([]ClaimOutcome)
+	claims, ok := outcome.Evidence["concurrency_claims"].([]ClaimOutcome)
 	if !ok || len(claims) != 1 {
-		t.Fatalf("evidence claims = %#v, want exactly one ClaimOutcome", outcome.Evidence["claims"])
+		t.Fatalf("evidence claims = %#v, want exactly one ClaimOutcome", outcome.Evidence["concurrency_claims"])
 	}
 	// The claim was measured and found violated -- never "unmeasured" and
 	// never silently marked Held, the exact distinction the TESTS bar draws
@@ -234,7 +234,7 @@ func TestPIPE029_ClaimWithNoRegisteredProbeReportsUnmeasuredNeverHeld(t *testing
 
 	execution := &AgentExecution{}
 	outcome := execution.checkConcurrencyVerification(
-		context.Background(), t.TempDir(), model, nil, 8, 1, nil)
+		context.Background(), t.TempDir(), model, nil, 8, 1, true, nil)
 
 	if outcome.Held {
 		t.Fatalf("outcome = %+v, want Held false for a claim nothing exercised", outcome)
@@ -245,9 +245,9 @@ func TestPIPE029_ClaimWithNoRegisteredProbeReportsUnmeasuredNeverHeld(t *testing
 	if !strings.Contains(outcome.Detail, "no interleaving probe is registered") {
 		t.Fatalf("detail = %q, does not explain the gap", outcome.Detail)
 	}
-	claims, ok := outcome.Evidence["claims"].([]ClaimOutcome)
+	claims, ok := outcome.Evidence["concurrency_claims"].([]ClaimOutcome)
 	if !ok || len(claims) != 1 {
-		t.Fatalf("evidence claims = %#v, want exactly one ClaimOutcome", outcome.Evidence["claims"])
+		t.Fatalf("evidence claims = %#v, want exactly one ClaimOutcome", outcome.Evidence["concurrency_claims"])
 	}
 	if claims[0].Evidence.Status != ResourceUnmeasured {
 		t.Fatalf("claim status = %q, want unmeasured", claims[0].Evidence.Status)

@@ -14,6 +14,7 @@ import (
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/executor"
 	"codeflux.dev/codeflux/internal/providers"
+	"codeflux.dev/codeflux/internal/redact"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -27,8 +28,13 @@ import (
 // attributed to the plan it was supposed to be carrying out.
 type agentToolJournal struct {
 	repositories *storage.Repositories
-	taskID       domain.TaskID
-	runID        domain.RunID
+	// redactor is the run's secret set. PIPE-168c persists model reply bodies,
+	// and a model's own output is untrusted data -- it can carry a
+	// credential-shaped string the model typed into a field it should not
+	// have. Nothing here writes a reply that has not crossed it.
+	redactor *redact.Pipeline
+	taskID   domain.TaskID
+	runID    domain.RunID
 	// provider and model name what the requests in this journal were made
 	// against. A tool record binds to the model request that asked for it, and
 	// that request binds to a registered, configured, priced provider.
@@ -121,13 +127,15 @@ type toolAttribution struct {
 // newAgentToolJournal builds the journal for one run.
 func newAgentToolJournal(
 	repositories *storage.Repositories,
+	redactor *redact.Pipeline,
 	taskID domain.TaskID,
 	runID domain.RunID,
 	provider storage.RegisteredProvider,
 	model providers.ModelIdentity,
 ) *agentToolJournal {
 	return &agentToolJournal{
-		repositories: repositories, taskID: taskID, runID: runID,
+		repositories: repositories, redactor: redactor,
+		taskID: taskID, runID: runID,
 		provider: provider, model: model,
 		attribution: map[string]toolAttribution{},
 		planned:     map[domain.ModelRequestID]bool{},

@@ -40,9 +40,9 @@ func TestPIPE027_CompositionObligationWithAQualifyingPropertyIsSatisfied(t *test
 			"satisfy its composition obligation, got held=%t skipped=%t: %s",
 			outcome.Held, outcome.Skipped, outcome.Detail)
 	}
-	satisfied, _ := outcome.Evidence["satisfied"].([]string)
+	satisfied, _ := outcome.Evidence["satisfied_molecules"].([]string)
 	if len(satisfied) != 1 || satisfied[0] != "Combine" {
-		t.Errorf("evidence does not credit Combine as satisfied: %#v", outcome.Evidence["satisfied"])
+		t.Errorf("evidence does not credit Combine as satisfied: %#v", outcome.Evidence["satisfied_molecules"])
 	}
 }
 
@@ -87,9 +87,9 @@ func TestPIPE027_APropertyOverOnlyOnePartDoesNotSatisfyTheCompositionObligation(
 	if outcome.Held {
 		t.Fatal("a table-driven test over a single part alone was credited as a composition property")
 	}
-	open, _ := outcome.Evidence["open"].([]string)
+	open, _ := outcome.Evidence["open_molecules"].([]string)
 	if len(open) != 1 || open[0] != "Combine" {
-		t.Errorf("Combine should still be reported open: %#v", outcome.Evidence["open"])
+		t.Errorf("Combine should still be reported open: %#v", outcome.Evidence["open_molecules"])
 	}
 	// The same fixture proves the check does not merely require "any table
 	// somewhere in the suite": checkPropertyTests (the atom-level gate) would

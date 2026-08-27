@@ -37,14 +37,20 @@ func TestPropertyTestsSkipWhenThereIsNoInputSpaceToVary(t *testing.T) {
 	})
 
 	outcome := checkPropertyTests(worktree)
-	if !outcome.Skipped {
+	// Recorded as a decided vacuous pass rather than a skip since rung 145:
+	// the evidence bundle fails a hard gate closed on a runtime skip, so an
+	// examined-and-empty obligation set had to be a verdict. What this
+	// fixture proves is unchanged — the gate must not fail a program that
+	// has no input space to state a property over.
+	if !outcome.Held || outcome.Skipped {
 		t.Fatalf("a unit with no inputs has no property over an input space "+
-			"to state, so this must record skipped rather than held=%t: %s",
-			outcome.Held, outcome.Detail)
+			"to state, so this must record a vacuous pass rather than "+
+			"held=%t skipped=%t: %s",
+			outcome.Held, outcome.Skipped, outcome.Detail)
 	}
-	if !strings.Contains(outcome.Detail, "no atom whose inputs could be varied") {
-		t.Errorf("the reason should say what atom-case-synthesis says for the "+
-			"same fact, got %q", outcome.Detail)
+	if !strings.Contains(outcome.Detail, "none takes variable data") {
+		t.Errorf("the reason should say the obligation set was examined and "+
+			"found empty, got %q", outcome.Detail)
 	}
 }
 
@@ -83,10 +89,10 @@ func TestPropertyTestsSkipWhenTheOnlyParameterIsAnOutputSink(t *testing.T) {
 	})
 
 	outcome := checkPropertyTests(worktree)
-	if !outcome.Skipped {
+	if !outcome.Held || outcome.Skipped {
 		t.Fatalf("an injected output sink is a destination, not an input space, "+
-			"so this must record skipped rather than held=%t: %s",
-			outcome.Held, outcome.Detail)
+			"so this must record a vacuous pass rather than held=%t skipped=%t: %s",
+			outcome.Held, outcome.Skipped, outcome.Detail)
 	}
 }
 

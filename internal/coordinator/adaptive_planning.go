@@ -340,6 +340,37 @@ func architecturePhaseInstruction() string {
 // the model, it just refuses every answer.
 //
 // 128 covers rung 151's catalog with room, and still bounds a response.
+//
+// SchemaFlux adoption (PIPE-165c): RECORD for all five planning phases.
+//
+// Recorded once here rather than five times, because the blockers are the
+// phases' shared ones and the ticket asked for surgical diffs.
+//
+//  1. NO IMPORTABLE SURFACE. SchemaFlux's schema builder is
+//     internal/ops/jsonschema.go's jsonSchemaFor -- unexported and inside
+//     internal/. None of the root package's 191 exported functions builds a
+//     schema or decodes a reply.
+//  2. THE BYTES MAY NOT MOVE, and here that is not a hash-tidiness point:
+//     RecordPlanningPhaseDispatch stores SchemaSHA256 over exactly these
+//     bytes, and adaptive_planning.go's own revalidation refuses a stored
+//     turn whose freshly rendered schema no longer matches. A generator
+//     emitting equivalent-but-reordered JSON would invalidate every stored
+//     planning turn and break resume. Pinned in
+//     pipe165c_schema_bytes_test.go, which is proven to catch a
+//     semantically identical key reorder.
+//  3. REJECTION AUTHORITY STAYS HERE (their 19.2.5). These phases feed
+//     planning_phase_turns, the identical-rejection breaker and
+//     digitFreePlanningRejection; SchemaFlux cannot yet observe
+//     contract-level degradation, so handing decode rejection to it would
+//     weaken exactly the machinery rung 6 was fixed with.
+//
+// The mechanics underneath our authority were considered separately and do
+// not fit either: every phase decodes with encoding/json into a typed struct
+// and then adjudicates on domain rules (exact-substring evidence grounding,
+// cross-field policy coherence). ValidateDeterministically is the only pure
+// exported validator and reaches top-level scalar fields with a vocabulary of
+// email/url/uuid/iso3166/nonempty/min/max -- it cannot address a nested
+// interfaces[].inputs[] structure at all.
 func semanticsPhaseSchema() *providers.StructuredOutputRequirement {
 	return &providers.StructuredOutputRequirement{Name: "codeflux_program_semantics", Strict: true, Description: "typed cross-source semantic relationships", Schema: json.RawMessage(`{"type":"object","properties":{"relations":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^relation-[a-z0-9-]+$","maxLength":100},"kind":{"type":"string","enum":["coupled-record","constraint","feasibility","objective","output-binding","acceptance-oracle","state-flow"]},"subject_source_id":{"type":"string","minLength":1,"maxLength":240},"source_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":240}},"relation_ids":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":100}}},"required":["id","kind","subject_source_id","source_ids","relation_ids"],"additionalProperties":false}}},"required":["relations"],"additionalProperties":false}`)}
 }

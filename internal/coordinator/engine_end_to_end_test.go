@@ -75,6 +75,44 @@ func (model *scriptedEngineModel) ObserveThink(
 	// is where the review's own verdict logic is pinned. It is still counted in
 	// model.round, because it is a real provider call and a test asserting how
 	// many the cascade makes should see it.
+	// EVERY MACHINERY CALL IS ANSWERED OFF-SCRIPT, NOT ONLY THE REVIEWS.
+	//
+	// Configuring an escalator so stage 65 has a reviewer also switches on
+	// every other feature that reads execution.escalate as "a model can be
+	// built": structured contract authoring, data-model authoring and
+	// doc-comment authoring each make their own call. A positional script
+	// hands the first of those the turn meant for the implementation, and the
+	// run then spends its whole attempt budget failing to compile code it
+	// never wrote — measured on AUDIT009f1, which fell from failing at 72s on
+	// the stage-65 gap to dying at 13s in recovery-required after ten such
+	// attempts.
+	//
+	// What separates a machinery call from an implementation turn is that
+	// machinery asks for a structured answer against a schema and the script
+	// never does: its turns are tool calls. So a structured request consumes
+	// no turn. The specific ones this fixture knows how to satisfy are
+	// answered properly below; anything else gets an empty object, which every
+	// caller already treats as "the model returned nothing usable" and
+	// degrades honestly on, exactly as it does today with no escalator at all.
+	if input.StructuredOutput != nil && !scriptedReviewRequest(input) &&
+		!scriptedPlanningRequest(input) {
+		message := "{}"
+		if scriptedIndependentReviewRequest(input) {
+			// Stage 65 runs a real round through the product's own driver. The
+			// scripted critic finds nothing to refute, which is the honest
+			// answer for a fixture whose program is correct by construction.
+			message = `{"resolved":[],"raised":[]}`
+		}
+		// model.round is not advanced. It is both the positional index into
+		// the script and the count of calls made, and for a machinery call
+		// those two want opposite things: advancing it hands the next
+		// implementation attempt the turn after the one it was owed, which is
+		// how attempt 1 came to request direction instead of writing the file
+		// it had been scripted to write.
+		return model.stampPrompt(model.stamp(agentloop.ModelTurn{
+			MessageRedacted: message,
+		}), input), nil
+	}
 	if scriptedReviewRequest(input) {
 		model.round++
 		return model.stampPrompt(model.stamp(agentloop.ModelTurn{
@@ -324,7 +362,38 @@ type engineFixture struct {
 // startEscalatingEngineFixture.
 func startEngineFixture(t *testing.T, model agentloop.FixedModel) engineFixture {
 	t.Helper()
-	return startEngineWith(t, ApplicationOptions{AgentModel: model})
+	// STAGE 65 NEEDS A REVIEWER, AND A FIXTURE SUPPLIES ONE THE WAY THE
+	// PRODUCT DOES. independent-review is a hard gate whose performer reads a
+	// nil round runner as "nobody has been configured to review this", which
+	// is the correct production behaviour and was, in every fixture, the
+	// reason a finished run ended with the evidence bundle failing closed on a
+	// blocked hard gate and the task paused rather than awaiting review.
+	//
+	// examineAppendedStages builds the real pipeline.IndependentReviewRoundFunc
+	// from execution.escalate, so the reviewer is configured at exactly that
+	// seam -- by being able to build a model by name -- and the round that runs
+	// is the product's own, over the run's real change set and specification.
+	// The scripted model answers the review turn itself; see ObserveThink.
+	// Nothing about stage 65 is weakened: a coordinator with no escalator
+	// still records that no reviewer was supplied.
+	//
+	// The planning cascade is held where it already sat. It defaults on and is
+	// gated only by escalate being non-nil, so handing every plain fixture a
+	// factory would also switch the cascade on for scripted runs whose turns
+	// are positional -- the desynchronisation ObserveThink's own comment
+	// describes, arriving in sixteen files at once. A test that wants the
+	// cascade sets the variable itself, and an already-set value is left
+	// alone; startEscalatingEngineFixture remains the fixture for runs that
+	// are meant to climb the ladder.
+	if strings.TrimSpace(os.Getenv(adaptivePlanningStageAuditEnvironment)) == "" {
+		t.Setenv(adaptivePlanningStageAuditEnvironment, "0")
+	}
+	return startEngineWith(t, ApplicationOptions{
+		AgentModel: model,
+		AgentModelFactory: func(string) (agentloop.FixedModel, error) {
+			return model, nil
+		},
+	})
 }
 
 // startEscalatingEngineFixture starts the product the way it ships: able to
@@ -573,11 +642,52 @@ func (engine engineFixture) rows(table string) int {
 	return count
 }
 
+// engineRunStalledStates are the task states a run does not leave on its own.
+//
+// A run that reaches one of these has stopped doing work. Nothing in these
+// fixtures resumes it: there is no operator waiting to answer a pause, no
+// recovery decision being recorded, and a failed run does not restart. A
+// condition that was not already true when the run arrived here will never
+// become true, so continuing to poll only buys wall-clock time.
+var engineRunStalledStates = map[domain.TaskState]struct{}{
+	domain.TaskStateRecoveryRequired: {},
+	domain.TaskStatePaused:           {},
+	domain.TaskStateFailed:           {},
+}
+
+// stalledRunState reports the thread's most recently touched task state when
+// that state is one a run does not leave on its own.
+//
+// The thread row already carries the newest task's identity and state, which
+// is the task these fixtures are watching: one task per fixture in the usual
+// case, and in a shared ladder the rung currently running is the one being
+// updated. A read failure reports no stall rather than inventing one, because
+// a transient database error is not evidence that a run died.
+func (engine engineFixture) stalledRunState() (domain.TaskState, bool) {
+	thread, err := engine.repositories.GetThread(context.Background(), engine.threadID)
+	if err != nil || thread.TaskID.IsZero() {
+		return "", false
+	}
+	if _, stalled := engineRunStalledStates[thread.TaskState]; !stalled {
+		return "", false
+	}
+	return thread.TaskState, true
+}
+
 // waitFor polls until something the agent does in the background happens.
 //
 // On timeout it reports what the run itself said, because the engine narrates
 // its own failures into the conversation, and that narration is far more use
 // than the name of a condition that never came true.
+//
+// It watches the task's own state alongside the condition (PIPE-163n).
+// Polling the condition alone turned every early run death into a silent
+// wall-clock hang: the worker goroutine was already gone, the rows the
+// condition counted would never appear, and the wait still ran to
+// t.Deadline() minus two minutes. One dead run held a package sweep for
+// thirty-eight minutes that way, and the message it finally printed named a
+// condition rather than the death. Watching the state turns that into a fast
+// failure that names the state the run stopped in and shows the transcript.
 func (engine engineFixture) waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()
 	// A run can now legitimately take much longer than it used to: it plans on
@@ -606,9 +716,35 @@ func (engine engineFixture) waitFor(t *testing.T, what string, done func() bool)
 		}
 	}
 	deadline := time.Now().Add(budget)
+	started := time.Now()
 	for time.Now().Before(deadline) {
 		if done() {
 			return
+		}
+		if state, stalled := engine.stalledRunState(); stalled {
+			// A stall is confirmed before it is reported, because the state
+			// change and the narration a condition reads are two separate
+			// writes and a poll can land between them. A test waiting for
+			// "Finished:" would otherwise lose a race it used to win. Three
+			// seconds is long enough for the other write to land and short
+			// enough to cost nothing against the wall-clock hang it replaces.
+			confirmed := true
+			for grace := time.Now().Add(3 * time.Second); time.Now().Before(grace); {
+				if done() {
+					return
+				}
+				if _, still := engine.stalledRunState(); !still {
+					confirmed = false
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			if confirmed {
+				t.Fatalf("the run stopped in %s after %s, so %s will never "+
+					"happen.\nThe run said:\n%s",
+					state, time.Since(started).Round(time.Millisecond),
+					what, engine.narration())
+			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -642,6 +778,36 @@ func shortDigest(body string) string {
 
 // scriptedReviewRequest recognises the hostile-review call by the context item
 // the reviewer always supplies, rather than by turn position.
+// scriptedIndependentReviewRequest recognises stage 65's round by the brief
+// its driver attaches, the same way scriptedReviewRequest recognises the
+// planning frontier's.
+func scriptedIndependentReviewRequest(input agentloop.ModelInput) bool {
+	for _, item := range input.RepositoryContext {
+		if item.Path == "independent-review/brief" {
+			return true
+		}
+	}
+	return false
+}
+
+// scriptedPlanningRequest recognises an adaptive-planning phase call: every
+// phase attaches at least one context item under planning/ (the contract, a
+// projection, or a rejected-attempt echo). Planning calls are structured but
+// they are NOT machinery: cascade tests script their replies positionally, so
+// the {} machinery arm must not swallow them -- it decodes to zero interfaces
+// with no inapplicable reason, which the interface phase rejects identically
+// three times until the breaker abandons the cascade (found while the {} arm
+// was landing: TestSemanticsStagePersistsOneTurnAndStopsForReview failed with
+// the scripted reply at index 0 never consumed).
+func scriptedPlanningRequest(input agentloop.ModelInput) bool {
+	for _, item := range input.RepositoryContext {
+		if strings.HasPrefix(item.Path, "planning/") {
+			return true
+		}
+	}
+	return false
+}
+
 func scriptedReviewRequest(input agentloop.ModelInput) bool {
 	for _, item := range input.RepositoryContext {
 		if item.Path == "review/brief" {

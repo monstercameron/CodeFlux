@@ -14,6 +14,7 @@ package coordinator
 // protobuf tag carries its own number and keeps it.
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -140,13 +141,56 @@ func wireFieldsInSource(source []byte) ([]wireField, error) {
 	return fields, nil
 }
 
+// compatibilityFileSet is every produced Go file whose wire surface this run
+// may have changed: the diff against the base revision when one is supplied,
+// and `git status`' uncommitted view when the comparison is against HEAD.
+func compatibilityFileSet(worktree, baseRevision string) ([]string, error) {
+	if baseRevision == "HEAD" {
+		return producedGoFiles(worktree)
+	}
+	changed := exec.Command("git", "diff", "--name-only", baseRevision)
+	changed.Dir = worktree
+	output, err := changed.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("the changed files could not be listed: %s",
+			strings.TrimSpace(string(output)))
+	}
+	var files []string
+	for _, line := range strings.Split(string(output), "\n") {
+		path := strings.TrimSpace(line)
+		if strings.HasSuffix(path, ".go") && !strings.HasPrefix(path, ".codeflux") {
+			files = append(files, filepath.ToSlash(path))
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
 // deriveCompatibilityDeclaration diffs the produced tree's wire contract
-// against the worktree's HEAD version of each produced file. ok is false
-// when the derivation could not be established (unreadable tree), never
-// merely because the diff found a break — a found break is exactly what
-// the declaration must carry.
-func deriveCompatibilityDeclaration(worktree string) (pipeline.CompatibilityDeclaration, bool) {
-	files, err := producedGoFiles(worktree)
+// against the base revision's version of each produced file. ok is false when
+// the derivation could not be established (unreadable tree), never merely
+// because the diff found a break — a found break is exactly what the
+// declaration must carry.
+//
+// baseRevision is the revision each produced file's PREVIOUS wire surface is
+// read from. Empty means HEAD, which is correct only while the run has
+// committed nothing: the moment it commits to its own worktree HEAD becomes
+// the run's own work, so the comparison is the new surface against itself and
+// a committed rename reads as a purely additive change with no removal to
+// report (PIPE-163j). The caller passes the task's own base revision, which
+// is the same reference point change attribution uses.
+func deriveCompatibilityDeclaration(
+	worktree, baseRevision string,
+) (pipeline.CompatibilityDeclaration, bool) {
+	if strings.TrimSpace(baseRevision) == "" {
+		baseRevision = "HEAD"
+	}
+	// The file set has the same blindness the revision did. producedGoFiles
+	// reads `git status`, which sees uncommitted edits only, so a run that
+	// committed to its own worktree enumerates NOTHING and derives an empty
+	// surface -- the wire break disappears twice over. Against a real base
+	// revision the changed set is the diff against it (PIPE-163j).
+	files, err := compatibilityFileSet(worktree, baseRevision)
 	if err != nil {
 		return pipeline.CompatibilityDeclaration{}, false
 	}
@@ -173,7 +217,7 @@ func deriveCompatibilityDeclaration(worktree string) (pipeline.CompatibilityDecl
 		}
 		// The base version: absent from HEAD is a wholly new file, whose
 		// fields are all purely additive.
-		show := exec.Command("git", "show", "HEAD:"+relative)
+		show := exec.Command("git", "show", baseRevision+":"+relative)
 		show.Dir = worktree
 		baseSource, showErr := show.Output()
 		if showErr != nil {

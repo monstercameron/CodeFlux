@@ -393,7 +393,18 @@ func testDeclarationPackages(worktree string, files []string) map[string]string 
 		}
 		for _, declaration := range tree.Decls {
 			function, ok := declaration.(*ast.FuncDecl)
-			if !ok || function.Name == nil || !strings.HasPrefix(function.Name.Name, "Test") {
+			if !ok {
+				continue
+			}
+			// The shared classifier, not a Test-prefix string match
+			// (PIPE-163l). A prefix test admits TestingHelper, which `go test`
+			// never dispatches, and refuses every fuzz target, which it does
+			// -- and stage 11's other implementation projects exactly the
+			// entry points -run can select. Two implementations of one stage
+			// returning different verdicts is the defect these two halves
+			// moved together to close.
+			kind, isEntryPoint := classifyTestEntryPoint(function)
+			if !isEntryPoint || kind == testEntryPointBenchmark {
 				continue
 			}
 			packages[function.Name.Name] = pkg
@@ -500,7 +511,7 @@ func checkAtomVerificationFromRun(worktree string, run instrumentedSuiteRun) sta
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
 	}
 	atoms, _ := atomsAndMolecules(functions)
-	return summariseUnits("atom", verifyEachUnitFromRun(worktree, atoms, run))
+	return summariseUnits("atom", len(atoms), verifyEachUnitFromRun(worktree, atoms, run))
 }
 
 // checkMoleculeVerificationFromRun is checkMoleculeVerification
@@ -521,11 +532,27 @@ func checkMoleculeVerificationFromRun(worktree string, run instrumentedSuiteRun)
 			testable = append(testable, molecule)
 		}
 	}
-	return summariseUnits("molecule", verifyEachUnitFromRun(worktree, testable, run))
+	return summariseUnits("molecule", len(testable), verifyEachUnitFromRun(worktree, testable, run))
 }
 
 // dischargeMoleculeVerificationFromRun is dischargeMoleculeVerification
 // (agent_proof_obligations.go) answered from a shared instrumented run.
+// Interface (PIPE-163l).
+//
+// Population: the compositions checkMoleculeVerificationFromRun proved --
+// summariseUnits proven_by map, which records molecules_examined on every
+// path so this stage and stage 20 can be checked against one partition.
+// Upstream facts: one shared instrumented suite run (PIPE-060), never a
+// second execution. Outputs: a verification that did not hold is passed
+// through UNCHANGED, keeping the reason it failed rather than replacing it
+// with an obligation count; otherwise the obligations stage 18 raised are
+// discharged by name. Evidence on the discharge path: verification_detail,
+// semantic_completeness (unmeasured), discharged, left_open.
+//
+// Shared invariant: semantic completeness stays unmeasured here for the same
+// reason it does at stage 18 -- nothing establishes that the obligation set
+// named every relationship worth stating. Pinned in
+// pipe163f_interface_test.go.
 func dischargeMoleculeVerificationFromRun(
 	ctx context.Context, worktree string, scope obligationScope, run instrumentedSuiteRun,
 ) stageOutcome {

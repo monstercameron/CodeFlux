@@ -7,8 +7,11 @@ import (
 	mrand "math/rand"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // PIPE-032: fuzzing over the produced program's own external boundary --
@@ -118,6 +121,41 @@ func (execution *AgentExecution) checkProgramFuzz(
 // checkProgramFuzzWithBudget is checkProgramFuzz with an injectable budget,
 // so a test can prove the budget is actually enforced without waiting out
 // the real one.
+// Interface (PIPE-163l).
+//
+// Population: the runnable packages producedCommands reports -- main
+// packages in a directory this run wrote a Go file in -- each built in
+// isolation before it is fuzzed. Upstream facts: producedGoFiles' git-status
+// scoping, moduleRootIn, and classifyProbeResult's crash-vs-legible-refusal
+// oracle, shared with stage 31 rather than reinvented. Outputs: held (every
+// built command survived to the depth it reached), broke (a finding, or a
+// command that does not build on its own), or a skip -- no runnable command,
+// no command that builds, or a built command nothing was ever run against.
+// Evidence: iteration_budget, time_budget_ms, seed, commands_probed,
+// depth_per_command and build_findings when nothing could be built; plus,
+// from the PIPE-164e envelope,
+// corpus_examined and corpus_derivation (the typed not-derived form of the
+// fixed-corpus disclosure below), established_by, and claims_measured /
+// claims_unmeasured carrying each command's own depth so a command nothing
+// ran against is unmeasured rather than shallow. commands_probed keeps its
+// spelling: it is an adopted key (agent_decision_telemetry).
+//
+// THE VERDICT CLAIMS BOUNDED SURVIVAL, NOTHING WIDER. Both budgets are
+// declared constants recorded in the evidence, and the held detail states the
+// per-command depth and what stopped it, because a sum across commands is not
+// a label for either of them (programFuzzDepth). Zero depth is an unmeasured
+// stage, never a survival. depth_per_command is the ONLY representation of
+// that fact since the PIPE-164e closeout: an iterations_run sum and a
+// budget_exhausted_by scalar sat beside it saying the same thing worse,
+// because one stopping reason for several commands can only be one
+// command's answer or the word "mixed".
+//
+// THE CORPUS IS FIXED, NOT DERIVED. programFuzzCorpus is a hand-picked set of
+// extreme byte shapes applied to every program's arguments, standard input,
+// and a file it is handed a path to, regardless of what input that program
+// actually declares it accepts -- nothing upstream declares an input grammar
+// this stage could specialise to. Recorded in corpus_derivation so the depth
+// evidence is not read as coverage of the program's real boundary.
 func (execution *AgentExecution) checkProgramFuzzWithBudget(
 	ctx context.Context, worktree string, iterationBudget int, timeBudget time.Duration,
 ) stageOutcome {
@@ -129,6 +167,11 @@ func (execution *AgentExecution) checkProgramFuzzWithBudget(
 		"iteration_budget": iterationBudget,
 		"time_budget_ms":   timeBudget.Milliseconds(),
 		"seed":             programFuzzSeed,
+		// PIPE-163i recorded this probe's applicability rather than implying
+		// it; PIPE-164e moved it onto the Derivation axis in
+		// programFuzzVerdict, which writes the corpus_derivation key from
+		// pipeline.NotDerived. It is not written here as well: one fact, one
+		// key, one owner.
 	}
 	if len(commands) == 0 {
 		evidence["commands_probed"] = 0
@@ -148,9 +191,8 @@ func (execution *AgentExecution) checkProgramFuzzWithBudget(
 	defer func() { _ = os.RemoveAll(filepath.Join(worktree, programFuzzScratchDir)) }()
 
 	var findings []string
+	var depths []programFuzzDepth
 	probed := 0
-	totalIterations := 0
-	budgetExhaustedBy := "iteration-budget"
 	for _, command := range commands {
 		binary := filepath.Join(binaries, builtBinaryName(filepath.Base(command)))
 		buildResult, buildErr := execution.runMediatedVerificationCommand(
@@ -170,13 +212,11 @@ func (execution *AgentExecution) checkProgramFuzzWithBudget(
 		commandFindings, attempted, reason := execution.fuzzOneCommand(
 			ctx, worktree, command, binary, iterationBudget, timeBudget)
 		findings = append(findings, commandFindings...)
-		totalIterations += attempted
-		budgetExhaustedBy = reason
+		depths = append(depths, programFuzzDepth{
+			Command: command, Attempted: attempted, ExhaustedBy: reason})
 	}
 
 	evidence["commands_probed"] = probed
-	evidence["iterations_run"] = totalIterations
-	evidence["budget_exhausted_by"] = budgetExhaustedBy
 
 	// PIPE-032 mirrors an existing quirk of adversarialDetail
 	// (agent_adversarial.go) on purpose, for the identical reason it exists
@@ -194,17 +234,131 @@ func (execution *AgentExecution) checkProgramFuzzWithBudget(
 			"none of the run's produced commands could be built, so there "+
 				"is no program boundary this stage could fuzz", evidence)
 	}
-	if len(findings) > 0 {
-		return broke(fmt.Sprintf(
-			"%d command(s) fuzzed across %d iteration(s) within the "+
-				"%d-iteration budget; %d finding(s): %s",
-			probed, totalIterations, iterationBudget, len(findings),
-			strings.Join(findings, "; ")), evidence)
+	return programFuzzVerdict(depths, findings, iterationBudget, evidence)
+}
+
+// programFuzzDepth is how deep this stage actually got against one built
+// command: how many fuzzed executions it ran, and which of the two declared
+// budgets stopped it.
+//
+// One entry per command, never a sum, because the audit rows require bounded
+// evidence to be labelled by the depth that produced it and a sum is not that
+// label. Two commands, one cut off by the time budget after two iterations
+// and one that ran its full twenty-four, summed to "26 fuzzed execution(s)
+// within the 24-iteration budget" -- a number larger than the budget it names
+// and true of neither command.
+type programFuzzDepth struct {
+	Command     string
+	Attempted   int
+	ExhaustedBy string
+}
+
+// programFuzzSummary renders the per-command depths the way the verdict must
+// state them: what was fuzzed, how deep, and what stopped it.
+func programFuzzSummary(depths []programFuzzDepth, iterationBudget int) string {
+	parts := make([]string, 0, len(depths))
+	for _, depth := range depths {
+		parts = append(parts, fmt.Sprintf("%s %d/%d (%s)",
+			depth.Command, depth.Attempted, iterationBudget, depth.ExhaustedBy))
 	}
-	return held(fmt.Sprintf(
-		"%d command(s) survived %d fuzzed execution(s) within the "+
-			"%d-iteration budget: no failure found within budget %d",
-		probed, totalIterations, iterationBudget, iterationBudget), evidence)
+	return strings.Join(parts, "; ")
+}
+
+// programFuzzVerdict decides stage 54 from the per-command depths and the
+// findings they produced.
+//
+// A COMMAND NOTHING WAS EVER RUN AGAINST DID NOT SURVIVE ANYTHING. It was
+// reported as having, before PIPE-163i: fuzzOneCommand returns early with
+// zero attempts when the context is cancelled, and the verdict then read
+// "1 command(s) survived 0 fuzzed execution(s) within the 24-iteration
+// budget: no failure found within budget 24" -- a sentence that reads as
+// robustness evidence and describes a fuzzer that never started. Zero depth
+// is an unmeasured stage, not a clean one.
+func programFuzzVerdict(
+	depths []programFuzzDepth, findings []string, iterationBudget int,
+	evidence map[string]any,
+) stageOutcome {
+	if evidence == nil {
+		evidence = map[string]any{}
+	}
+	var unfuzzed []string
+	for _, depth := range depths {
+		if depth.Attempted == 0 {
+			unfuzzed = append(unfuzzed, depth.Command)
+		}
+	}
+	// PIPE-164e closeout: depth_per_command is the ONE representation.
+	//
+	// iterations_run was the sum of what depth_per_command already carries
+	// per command, and budget_exhausted_by was a single scalar for a fact
+	// that is per-command -- the very defect PIPE-163i added depths to fix,
+	// left standing beside them as a second, lossier spelling. Keeping both
+	// meant a reader could join on the scalar and get "mixed", which names
+	// no command at all. Both were confirmed unadopted through
+	// pipeline.AdoptedKeyReader (pipe163i_key_adoption_test.go).
+	//
+	// iteration_budget stays: the declared bound is not derivable from what
+	// ran, and a depth means nothing without the budget it ran against.
+	evidence["depth_per_command"] = depths
+	sort.Strings(unfuzzed)
+
+	// PIPE-164e. depth_per_command becomes a claims ledger as well as a list:
+	// a command fuzzed to some depth is a measured claim CARRYING that depth,
+	// and a command nothing ran against is unmeasured. The two were already
+	// distinguished in the verdict; naming them here makes the distinction
+	// joinable with every other stage's measured/unmeasured split instead of
+	// requiring a reader to know this stage's own key.
+	claims := &pipeline.StageClaims{}
+	for _, depth := range depths {
+		entry := fmt.Sprintf("%s: %d/%d fuzzed execution(s) (%s)",
+			depth.Command, depth.Attempted, iterationBudget, depth.ExhaustedBy)
+		if depth.Attempted == 0 {
+			claims.Unmeasured = append(claims.Unmeasured, entry)
+			continue
+		}
+		claims.Measured = append(claims.Measured, entry)
+	}
+	sort.Strings(claims.Measured)
+	sort.Strings(claims.Unmeasured)
+
+	envelope := pipeline.StageEvidence{
+		// The population with a derivation gap worth disclosing is the CORPUS,
+		// not the command list: the commands are derived by producedCommands'
+		// git-status scoping, while the corpus is a fixed hand-picked set
+		// applied to every program regardless of what input it declares. This
+		// is the typed form of the corpus_derivation key PIPE-163i added, and
+		// it keeps that key's exact spelling.
+		Population: &pipeline.StagePopulation{
+			Subject: "corpus", Examined: len(programFuzzCorpus),
+			Derivation: pipeline.NotDerived(
+				"fixed hand-picked extreme byte shapes, mutated from a " +
+					"pinned seed; no declared input grammar for the probed " +
+					"program exists to specialise to"),
+			EstablishedBy: "the fixed programFuzzCorpus, mutated from a pinned seed",
+		},
+		Claims: claims,
+		Extra:  evidence,
+	}
+
+	summary := programFuzzSummary(depths, iterationBudget)
+	if len(findings) > 0 {
+		return brokeEnvelope(fmt.Sprintf(
+			"%d command(s) fuzzed [%s]; %d finding(s): %s",
+			len(depths), summary, len(findings),
+			strings.Join(findings, "; ")), envelope)
+	}
+	if len(unfuzzed) > 0 {
+		return skippedEnvelope(fmt.Sprintf(
+			"%d built command(s) were never fuzzed at all: %s [%s]; nothing "+
+				"was run against them, so this stage establishes no "+
+				"robustness for them",
+			len(unfuzzed), strings.Join(unfuzzed, ", "), summary), envelope)
+	}
+	return heldEnvelope(fmt.Sprintf(
+		"%d command(s) survived every fuzzed execution this stage ran "+
+			"against them, to the depth each reached and no further [%s]: no "+
+			"failure found within budget %d",
+		len(depths), summary, iterationBudget), envelope)
 }
 
 // fuzzOneCommand runs one built program against a budgeted, randomized
@@ -233,8 +387,12 @@ func (execution *AgentExecution) fuzzOneCommand(
 		result, err := execution.runMediatedVerificationCommand(
 			ctx, worktree, worktree, "program-fuzz-probe", arguments,
 			fuzzCase.stdin, programFuzzProbeTimeout, nil)
+		// A generated fuzz case declares no output-grammar expectation
+		// (hostileRun carries only its description), so the channel question
+		// outputGrammarFindings asks does not arise for it and there is no
+		// causal claim to qualify.
 		findings = append(findings,
-			classifyProbeResult(name, fuzzCase.hostileRun(), result, err)...)
+			classifyProbeResult(name, fuzzCase.hostileRun(), result, err, true)...)
 	}
 	return findings, attempted, budgetExhaustedBy
 }

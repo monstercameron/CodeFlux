@@ -752,8 +752,81 @@ func canonicalNumericCallComparedToInput(formatted, original ast.Expr) bool {
 // Not unboundedly: a run told three times what a property test is, and given
 // the shape wanted in plain Go, will not write one on the fourth telling.
 const propertyRoundBackstop = 3
+
+// caseRoundBackstop bounds how many times one run is taught the case ladder.
+// Hoisted here from outstandingWork so decideCaseRefinement can read it; its
+// rationale stays at the block that applies it.
+const caseRoundBackstop = 8
 const coverageRoundBackstop = 3
 const fuzzRoundBackstop = 2
+
+// coverageRefinement says how the next attempt is told about lines nothing
+// executes. It is caseRefinement's shape at stage 25, for the same reason and
+// with one difference already present here: a debt set that changed is new
+// work and always earns the full instruction, so ordinary progress is never
+// silenced. Only the identical uncovered set, three rounds running, reaches
+// the cap -- and past it the gate was going unmentioned while continuing to
+// fail the rung, which is the bounded-ask/unbounded-gate defect K7 named.
+type coverageRefinement uint8
+
+const (
+	coverageRefinementNone coverageRefinement = iota
+	coverageRefinementInstruct
+	coverageRefinementRemind
+)
+
+// decideCoverageRefinement bounds the teaching rather than the debt.
+func decideCoverageRefinement(
+	uncovered int, coverageRounds int, previousFingerprint, currentFingerprint string,
+) coverageRefinement {
+	if uncovered <= 0 || currentFingerprint == "" {
+		return coverageRefinementNone
+	}
+	if currentFingerprint != previousFingerprint ||
+		coverageRefinementAvailable(false, coverageRounds) {
+		return coverageRefinementInstruct
+	}
+	return coverageRefinementRemind
+}
+
+// caseRefinement says how the next attempt is told about inputs nothing tries.
+type caseRefinement uint8
+
+const (
+	caseRefinementNone caseRefinement = iota
+	caseRefinementInstruct
+	caseRefinementRemind
+)
+
+// decideCaseRefinement keeps a bounded ask from becoming silence in front of
+// an unbounded gate.
+//
+// atom-case-synthesis is hard: untried cases fail the rung whether or not
+// anything ever mentioned them. The round cap is still right about its own
+// risk -- a run that oscillates must not spend its whole ceiling on this one
+// category -- but removing the ask entirely reintroduced exactly what the cap
+// was added to prevent. Past the cap the debt left the instruction, and with
+// no other debt outstanding the attempt loop has nothing to send back at all
+// (outstandingWork returns early on an empty part list), so the run declares
+// itself finished with the stage still failing. That is the ledger and the
+// run disagreeing about one fact, which is the rung-2 defect this constant's
+// own comment records as the wrong answer.
+//
+// So the ask is bounded and the debt is not. Past the cap the gate is named
+// and not re-taught: the ladder instruction a run has already been shown
+// eight times is replaced by one line saying which gate is still unsatisfied
+// and where. The run keeps being told what it still fails, the convergence
+// tracker keeps seeing the category, and neither pays for the instruction
+// again.
+func decideCaseRefinement(owed int, caseRounds int) caseRefinement {
+	if owed <= 0 {
+		return caseRefinementNone
+	}
+	if caseRounds < caseRoundBackstop {
+		return caseRefinementInstruct
+	}
+	return caseRefinementRemind
+}
 
 type fuzzRefinementDecision uint8
 
@@ -1023,8 +1096,10 @@ func (execution *AgentExecution) outstandingWork(
 	// disagree.
 	//
 	// The backstop is a cap on rounds rather than on progress, so a run that
-	// oscillates cannot spend its whole ceiling here alone.
-	const caseRoundBackstop = 8
+	// oscillates cannot spend its whole ceiling here alone. It caps the
+	// teaching, not the debt: see decideCaseRefinement, which keeps naming the
+	// gate past the cap so a bounded ask cannot leave an unbounded hard gate
+	// unmentioned. The constant itself now sits beside the other backstops.
 	if owed, err := untriedCases(scope.worktree); err == nil && len(owed) == 0 {
 		satisfied = append(satisfied,
 			"Every input case derived from a signature is tried by a test.")
@@ -1033,12 +1108,17 @@ func (execution *AgentExecution) outstandingWork(
 		for _, cases := range owed {
 			owedNow += len(cases)
 		}
-		if caseRounds < caseRoundBackstop {
+		if decision := decideCaseRefinement(
+			owedNow, caseRounds); decision != caseRefinementNone {
 			if work.gate == "" {
 				work.gate = "atom-case-synthesis"
 				work.because = "inputs it was meant to try were never tried"
 			}
-			parts = append(parts, untriedCaseInstruction(owed, testsPassed))
+			if decision == caseRefinementInstruct {
+				parts = append(parts, untriedCaseInstruction(owed, testsPassed))
+			} else {
+				parts = append(parts, untriedCaseReminder(owed))
+			}
 			summaries = append(summaries, fmt.Sprintf(
 				"%d function(s) have inputs nothing tries", len(owed)))
 			categoryNames = append(categoryNames, "atom-case-synthesis")
@@ -1178,20 +1258,23 @@ func (execution *AgentExecution) outstandingWork(
 	// change what the debt IS and cannot read as a regression.
 	coverageIdentities := coverageDebtIdentity(scope.worktree, uncovered)
 	work.coverageFingerprint = coverageDebtFingerprint(coverageIdentities)
-	if len(uncovered) > 0 {
-		if coverageRefinementAvailableForDebt(
-			coverageRounds, coverageFingerprint, coverageIdentities,
-		) {
-			work.gate = "path-coverage"
-			work.because = "some of what it wrote is executed by nothing"
-			work.askedForCoverage = true
+	if decision := decideCoverageRefinement(
+		len(uncovered), coverageRounds, coverageFingerprint,
+		work.coverageFingerprint,
+	); decision != coverageRefinementNone {
+		work.gate = "path-coverage"
+		work.because = "some of what it wrote is executed by nothing"
+		work.askedForCoverage = true
+		if decision == coverageRefinementInstruct {
 			parts = append(parts, uncoveredLineInstruction(uncovered))
-			summaries = append(summaries, fmt.Sprintf(
-				"%d changed line(s) no test executes", len(uncovered)))
-			categoryNames = append(categoryNames, "path-coverage")
-			categoryDebt["path-coverage"] = len(uncovered)
+		} else {
+			parts = append(parts, uncoveredLineReminder(uncovered))
 		}
-	} else if coverageHeld {
+		summaries = append(summaries, fmt.Sprintf(
+			"%d changed line(s) no test executes", len(uncovered)))
+		categoryNames = append(categoryNames, "path-coverage")
+		categoryDebt["path-coverage"] = len(uncovered)
+	} else if len(uncovered) == 0 && coverageHeld {
 		// Asserted only when the gate held. A failed gate with nothing
 		// itemized used to land here and tell every attempt the invariant
 		// was already true.
@@ -2037,6 +2120,44 @@ func boundariesWithoutFuzzTargets(worktree string) []string {
 		return nil
 	}
 	return boundaries
+}
+
+// untriedCaseReminder names the unsatisfied gate without teaching it again.
+//
+// What a run needs past the ask backstop is not the ladder a second time; it
+// is the fact that a hard gate is still unsatisfied and which functions carry
+// it. The full instruction stays available to the rounds before the cap.
+func untriedCaseReminder(owed map[string][]atomCase) string {
+	names := make([]string, 0, len(owed))
+	for name, cases := range owed {
+		names = append(names, fmt.Sprintf("%s (%d)", name, len(cases)))
+	}
+	sort.Strings(names)
+	return "atom-case-synthesis is still unsatisfied, and it is a hard gate: " +
+		"inputs these functions were meant to try are still untried — " +
+		strings.Join(names, ", ") + ". The ladder itself was given earlier " +
+		"in this run and is not repeated here; what is missing has not " +
+		"changed since it was."
+}
+
+// uncoveredLineReminder names the unsatisfied gate without teaching it again.
+//
+// Past the ask backstop a run does not need the instruction a fourth time; it
+// needs to know a hard gate is still unsatisfied and which lines carry it.
+func uncoveredLineReminder(uncovered []string) string {
+	shown := uncovered
+	const most = 12
+	suffix := ""
+	if len(shown) > most {
+		shown = shown[:most]
+		suffix = fmt.Sprintf(", and %d more", len(uncovered)-most)
+	}
+	return fmt.Sprintf(
+		"path-coverage is still unsatisfied, and it is a hard gate: %d changed "+
+			"line(s) are executed by no test — %s%s. The instruction for this "+
+			"was given earlier in this run and is not repeated; the same lines "+
+			"are still the ones nothing runs.",
+		len(uncovered), strings.Join(shown, ", "), suffix)
 }
 
 // fuzzTargetInstruction asks for a fuzz target over each decoding boundary.

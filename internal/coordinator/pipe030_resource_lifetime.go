@@ -690,6 +690,45 @@ func checkResourceLifetime(
 	return checkResourceLifetimeWithRunner(ctx, worktree, runner, measureResourceGrowth)
 }
 
+// Interface (PIPE-163l).
+//
+// Population: produced non-test functions containing a locally assigned
+// variable that some statement RELEASES through the closed vocabulary
+// (Close, Commit, Rollback, Wait, or a directly-called cancel/release/stop),
+// validated through pipeline.DeclareResourcesAndEffects. Upstream facts:
+// producedGoFiles' git-status view of what this run wrote, and PIPE-023's
+// accessor for the declaration shape. Outputs: held (every candidate
+// releases on every path the static walk reaches, plus the repetition half's
+// own separately-statused result), broke (a path leaves a resource
+// unreleased, or measured unreclaimed growth), or a typed empty-population
+// Evidence (PIPE-164e envelope): population resources_examined with
+// established_by, carrying resources_derivation on the skip -- the typed
+// "not-derived: <why>" form of the release-keyed blindness below;
+// claims_measured / claims_unmeasured naming the static half as measured and
+// both the coordinator-not-produced-program sampling and the never-released
+// resource as unmeasured; Extra keeps functions_examined and, on the verdict
+// paths, resources, repetitions, repetitions_succeeded, growth,
+// growth_status and measures. resources_declared and a bare "violations"
+// were collapsed away in the PIPE-164e closeout: the first duplicated
+// resources_examined exactly, and the second is now resource_violations,
+// which names the subject a reader would otherwise have to guess. Both
+// were confirmed unadopted through pipeline.AdoptedKeyReader, pinned in
+// pipe163i_key_adoption_test.go.
+//
+// THE POPULATION IS KEYED ON THE RELEASE, WHICH IS THE BLIND SPOT. A
+// resource acquired and never released anywhere produces no candidate, so
+// the worst case this stage names is the one case it cannot see. The skip
+// says what the scan read rather than asserting the program has no resource,
+// and records that inversion in population_derivation; closing it needs the
+// acquisition-side PIPE-023 declaration this stage's Unestablished entry in
+// internal/pipeline/checks.go already names.
+//
+// THE TWO HALVES MEASURE DIFFERENT SUBJECTS. The static half is about the
+// produced source. The dynamic half samples THIS process's goroutines and
+// heap across repeated verification passes of the module -- stated in the
+// measures key, not implied -- and growth_status says whether those passes
+// actually ran, because an action that failed every time leaves the same
+// flat trace a clean one does.
 func checkResourceLifetimeWithRunner(
 	ctx context.Context,
 	worktree string,
@@ -702,17 +741,55 @@ func checkResourceLifetimeWithRunner(
 	}
 	resources := analysis.Declaration.DeclaredResources()
 	if len(resources) == 0 {
-		return skippedWith(fmt.Sprintf(
+		// PIPE-163i. What this scan establishes is narrower than what the
+		// skip used to claim. candidateResourceReleases only records a
+		// candidate once it has already found a release call on a locally
+		// assigned variable, so the population is keyed on the RELEASE, not
+		// on the acquisition: a program that opens a file and never closes it
+		// anywhere produces no candidate at all. The single worst case this
+		// stage exists to catch is the one case its own scan cannot see, and
+		// saying "there is no declared resource" converted that blindness
+		// into a fact about the program. It says what it read instead, and
+		// records the derivation beside it, the same way stage 46 records
+		// that its secret count is the absence of a deriver (PIPE-163c).
+		//
+		// Turning the scan around needs an acquisition-side derivation
+		// nothing provides -- PIPE-023's declarations are not stored for this
+		// stage to read, which is this stage's own Unestablished entry in
+		// internal/pipeline/checks.go. The typed authority stays: an empty
+		// population of released variables IS mechanically established, and
+		// the population field now names which population that is.
+		return skippedEnvelope(fmt.Sprintf(
 			"scanned %d produced function(s) and found no variable released "+
 				"through the known vocabulary (Close, Commit, Rollback, Wait, "+
-				"or a directly-called cancel/release/stop func value), so "+
-				"there is no declared resource this stage can verify the "+
-				"lifetime of", analysis.FunctionsScanned),
-			map[string]any{
-				"functions_scanned": analysis.FunctionsScanned,
-				"skip_authority":    "mechanically-established-empty-population",
-				"population":        "declared resources in the produced source",
-				"established_by":    "release-vocabulary scan of every produced function",
+				"or a directly-called cancel/release/stop func value), so this "+
+				"stage has no release path to verify; a resource this program "+
+				"acquires and never releases at all produces no candidate for "+
+				"this scan and is not covered by that",
+			analysis.FunctionsScanned),
+			pipeline.StageEvidence{
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "produced variables released through the known release vocabulary",
+					EstablishedBy: "release-vocabulary scan of every produced function",
+				},
+				// PIPE-164e: the blindness this skip discloses is exactly what
+				// the Derivation axis is for, so it stops being prose under a
+				// writer-local key and becomes the typed "not-derived: <why>"
+				// form. The subject is the RESOURCES -- the population the gate
+				// quantifies over -- not the functions, which really were
+				// scanned and are reported beside it.
+				Population: &pipeline.StagePopulation{
+					Subject: "resources", Examined: 0,
+					Derivation: pipeline.NotDerived(
+						"keyed on the release call, not the acquisition; " +
+							"nothing derives a PIPE-023 resource declaration " +
+							"for this stage to read, so an acquired-and-never-" +
+							"released resource is invisible to this population"),
+				},
+				Extra: map[string]any{
+					"functions_examined": analysis.FunctionsScanned,
+				},
 			})
 	}
 
@@ -731,41 +808,125 @@ func checkResourceLifetimeWithRunner(
 			details = append(details, fmt.Sprintf("%s: %s", violation.Resource, violation.Path))
 		}
 		sort.Strings(details)
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d of %d declared resource(s) are not released on every path: %s",
 			len(violations), len(resources), strings.Join(details, "; ")),
-			map[string]any{
-				"resources_declared": len(resources),
-				"violations":         details,
+			pipeline.StageEvidence{
+				Population: &pipeline.StagePopulation{
+					Subject: "resources", Examined: len(resources),
+					Derivation:    pipeline.DerivationDerived,
+					EstablishedBy: "release-vocabulary scan of every produced function",
+				},
+				Extra: map[string]any{
+					// PIPE-164e closeout: resources_declared was the same integer
+					// as resources_examined, which the population already writes.
+					// resource_violations names its subject, because a bare
+					// "violations" is the shape the vocabulary sweep flagged on
+					// "failures": a name two stages could write over two different
+					// populations, which a reader would then join to nothing.
+					"resource_violations": details,
+				},
 			})
 	}
 
 	const repetitions = 20
+	// PIPE-163i: the repeated action's own outcome was discarded -- all four
+	// return values, success and error alike. A module that does not compile
+	// fails this command twenty times in a row, allocates almost nothing
+	// doing so, and leaves exactly the flat goroutine and heap trace a clean
+	// program leaves; the stage then credited "20 repeated verification
+	// passes show no unreclaimed growth" to twenty passes that never ran.
+	// Counting them is what lets the verdict say whether the trend it
+	// measured was a trend across anything at all.
+	attempted, succeeded := 0, 0
 	report := growth(repetitions, func() {
-		_, _, _, _ = runner(ctx, worktree, "resource-lifetime",
+		attempted++
+		_, ok, _, runErr := runner(ctx, worktree, "resource-lifetime",
 			[]string{"test", "-run", "^$", "-count=1", "./..."}, 20*time.Second)
+		if ok && runErr == nil {
+			succeeded++
+		}
 	})
-	evidence := map[string]any{
-		"resources_declared": len(resources),
-		"resources":          resourceNames(resources),
-		"repetitions":        repetitions,
-		"growth":             report.Detail,
-		"measures": fmt.Sprintf(
-			"the coordinator's own goroutines and heap across %d repeated "+
-				"verification passes of the module holding these resources, "+
-				"not yet the produced program's own process directly -- see "+
-				"this stage's Unestablished entry in internal/pipeline/checks.go",
-			repetitions),
+	// Only a measurement this function actually drove is downgraded. A
+	// caller-injected growth measurer that never invokes the action at all
+	// is supplying its own evidence, and second-guessing it from a
+	// repetition count this function never observed would be inventing a
+	// fact rather than reading one.
+	growthStatus := ResourceMeasured
+	if attempted > 0 && succeeded == 0 {
+		growthStatus = ResourceUnmeasured
+	}
+	// PIPE-164e. The two halves land in the claims ledger as what they are:
+	// the static release-path analysis really did examine every produced
+	// function, and the repetition half measures THIS process rather than the
+	// produced program -- a disclaimer that lived in the "measures" prose and
+	// is now a named unmeasured claim, joinable across stages.
+	claims := &pipeline.StageClaims{
+		Measured: []string{fmt.Sprintf(
+			"release on every path the static analysis reaches, for %d "+
+				"declared resource(s)", len(resources))},
+		Unmeasured: []string{
+			"the produced program's own process: the repetition half samples " +
+				"the coordinator's goroutines and heap, not the produced " +
+				"program's -- see this stage's Unestablished entry in " +
+				"internal/pipeline/checks.go",
+			"resources this program acquires and never releases: the " +
+				"population is keyed on the release call",
+		},
+	}
+	if growthStatus == ResourceMeasured {
+		claims.Measured = append(claims.Measured, fmt.Sprintf(
+			"goroutine and heap growth across %d of %d repeated verification "+
+				"passes", succeeded, repetitions))
+	} else {
+		claims.Unmeasured = append(claims.Unmeasured, fmt.Sprintf(
+			"goroutine and heap growth under repetition: none of the %d "+
+				"verification passes succeeded", repetitions))
+	}
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject: "resources", Examined: len(resources),
+			Derivation:    pipeline.DerivationDerived,
+			EstablishedBy: "release-vocabulary scan of every produced function",
+		},
+		Claims: claims,
+		Extra: map[string]any{
+			"resources":             resourceNames(resources),
+			"repetitions":           repetitions,
+			"repetitions_succeeded": succeeded,
+			"growth":                report.Detail,
+			"growth_status":         string(growthStatus),
+			"measures": fmt.Sprintf(
+				"the coordinator's own goroutines and heap across %d repeated "+
+					"verification passes of the module holding these resources, "+
+					"not yet the produced program's own process directly -- see "+
+					"this stage's Unestablished entry in internal/pipeline/checks.go",
+				repetitions),
+		},
+	}
+	if growthStatus == ResourceUnmeasured {
+		// Held on the static half alone, which really did examine every
+		// release path, and explicitly NOT on the dynamic half. Failing here
+		// would fail a correct produced program for a harness that could not
+		// run; claiming the passes happened is what this fix exists to stop.
+		return heldEnvelope(fmt.Sprintf(
+			"%d resource(s) release on every path this stage's static "+
+				"analysis reaches; the repetition half is unmeasured -- none "+
+				"of the %d verification passes it repeats actually "+
+				"succeeded, so its flat goroutine and heap trace says "+
+				"nothing about this program", len(resources), repetitions),
+			envelope)
 	}
 	if report.GoroutineGrowing || report.HeapGrowing {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d resource(s) release on every path this stage's static "+
-				"analysis reaches, but %d repeated verification passes show "+
-				"unreclaimed growth: %s", len(resources), repetitions, report.Detail),
-			evidence)
+				"analysis reaches, but %d of %d repeated verification passes "+
+				"show unreclaimed growth: %s",
+			len(resources), succeeded, repetitions, report.Detail), envelope)
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d resource(s) release on every path this stage's static analysis "+
-			"reaches, and %d repeated verification passes show no unreclaimed "+
-			"goroutine or heap growth", len(resources), repetitions), evidence)
+			"reaches, and %d of %d repeated verification passes show no "+
+			"unreclaimed goroutine or heap growth",
+		len(resources), succeeded, repetitions), envelope)
 }

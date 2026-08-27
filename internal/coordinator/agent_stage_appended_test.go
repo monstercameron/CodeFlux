@@ -24,7 +24,7 @@ func TestAppendedStageDerivations(t *testing.T) {
 	if _, derived := deriveProcessBoundaryThreatModel(hermetic); !derived {
 		t.Error("a program reading nothing must yield an honest zero-boundary threat model")
 	}
-	if _, modeled := deriveConcurrencyModel(hermetic); !modeled {
+	if _, modeled, _ := deriveConcurrencyModel(hermetic); !modeled {
 		t.Error("a sequential program must yield an honest zero-unit concurrency model")
 	}
 	if entries, derived := deriveDependencyBudget(hermetic); !derived || len(entries) != 0 {
@@ -59,7 +59,7 @@ func TestAppendedStageDerivations(t *testing.T) {
 			"// main races two goroutines.\n" +
 			"func main() { done := make(chan bool); go func() { done <- true }(); <-done }\n",
 	})
-	if _, modeled := deriveConcurrencyModel(concurrent); modeled {
+	if _, modeled, _ := deriveConcurrencyModel(concurrent); modeled {
 		t.Error("a concurrent program must be reported underived, not " +
 			"given a fabricated zero-unit model")
 	}
@@ -109,7 +109,7 @@ func TestAppendedSweepWorktreeStages(t *testing.T) {
 	if outcome := checkThreatModel(threat, derived); !outcome.Held {
 		t.Errorf("threat-model: %s", outcome.Detail)
 	}
-	model, modeled := deriveConcurrencyModel(worktree)
+	model, modeled, _ := deriveConcurrencyModel(worktree)
 	if outcome := checkConcurrencyModel(model, modeled); !outcome.Held {
 		t.Errorf("concurrency-model: %s", outcome.Detail)
 	}

@@ -106,7 +106,8 @@ func (execution *AgentExecution) examineAppendedStages(
 	// tree with neither has nothing whose shape a previous version could
 	// disagree with.
 	ledger.decide(ctx, pipeline.StageCompatibility,
-		compatibilityStageOutcome(scope.worktree))
+		compatibilityStageOutcome(scope.worktree,
+			execution.resolveBaseRevision(ctx, scope.taskID)))
 
 	// 45 + 52 share one static analysis: the declaration IS the derived
 	// resource list, and the lifetime walk judges it.
@@ -133,24 +134,41 @@ func (execution *AgentExecution) examineAppendedStages(
 
 	// 47 + 51: a program with no concurrency construct is a zero-unit model,
 	// honestly declared; one WITH concurrency has no deriver yet and says so.
-	model, modeled := deriveConcurrencyModel(scope.worktree)
+	model, modeled, concurrent := deriveConcurrencyModel(scope.worktree)
 	ledger.decide(ctx, pipeline.StageConcurrencyModel,
 		checkConcurrencyModel(model, modeled))
-	if modeled {
+	switch {
+	case modeled:
 		ledger.decide(ctx, pipeline.StageConcurrencyVerification,
 			execution.checkConcurrencyVerification(ctx, scope.worktree,
-				model, nil, 0, 0, execution.mediatedVerificationStageRunner))
-	} else {
+				model, nil, 0, 0, modeled,
+				execution.mediatedVerificationStageRunner))
+	case concurrent:
 		ledger.decide(ctx, pipeline.StageConcurrencyVerification, skippedWith(
 			"the produced source uses concurrency constructs and no "+
 				"concurrency model has been derived for it yet, so there "+
 				"are no declared claims for the interleaving harness to "+
 				"exercise",
 			map[string]any{"reason": "no concurrency model was derived"}))
+	default:
+		// The other absence: nothing was modelled because nothing could be
+		// read. Saying the source uses concurrency here would describe a
+		// program this run never parsed (PIPE-163i).
+		ledger.decide(ctx, pipeline.StageConcurrencyVerification, skippedWith(
+			"the produced source could not be parsed, so neither a "+
+				"concurrency model nor the absence of one was established "+
+				"and there is nothing for the interleaving harness to "+
+				"exercise",
+			map[string]any{"reason": "the produced source could not be parsed"}))
 	}
 
-	// 48 + 59: the budget derives from the module's own go.mod, and the
-	// audit examines the same module against that budget.
+	// 48 + 59: the budget derives from what the PRODUCED FILES IMPORT, not
+	// from go.mod (the 8/24 packet's rule). go.mod is read only to learn this
+	// run's own module path, so an import of the run's own packages is not
+	// counted as a dependency; everything else is classified by whether its
+	// first path element contains a dot, which is the same rule the Go
+	// toolchain applies to separate a fetched module from the standard
+	// library. The audit then examines the same module against that budget.
 	entries, budgetDerived := deriveDependencyBudget(scope.worktree)
 	ledger.decide(ctx, pipeline.StageDependencyBudget,
 		checkDependencyBudget(entries, budgetDerived))
@@ -354,7 +372,7 @@ func difficultyRatingStageOutcome(worktree string) stageOutcome {
 
 // compatibilityStageOutcome records the mechanically empty population when
 // the produced tree declares no wire contract and no persisted schema.
-func compatibilityStageOutcome(worktree string) stageOutcome {
+func compatibilityStageOutcome(worktree, baseRevision string) stageOutcome {
 	_, files, err := parseProducedGoFiles(worktree)
 	if err != nil {
 		return broke("the produced source could not be parsed: "+err.Error(), nil)
@@ -395,7 +413,7 @@ func compatibilityStageOutcome(worktree string) stageOutcome {
 			"wire-contract fields and persisted schemas in the produced source",
 			"go/ast struct-tag and storage-import scan of every produced file")
 	}
-	declaration, derived := deriveCompatibilityDeclaration(worktree)
+	declaration, derived := deriveCompatibilityDeclaration(worktree, baseRevision)
 	return checkCompatibility(declaration, derived)
 }
 
@@ -409,11 +427,22 @@ func securityVerificationStageOutcome(
 		return checkSecurityVerification(securityVerificationInput{}, false)
 	}
 	if len(threat.Secrets) == 0 && len(threat.NeverEmit) == 0 {
+		// SAID AS A FACT ABOUT THE DERIVER, NOT ABOUT THE PROGRAM. This read
+		// "the derived threat model declares no secret", credited to a go/ast
+		// scan of the produced source -- which sounds like a scan looked for
+		// secrets here and found none. None exists:
+		// deriveProcessBoundaryThreatModel has no secret path at all, so this
+		// branch is taken by every run there has ever been, and the emptiness
+		// is undetermined rather than examined. Stage 46 records the same
+		// provenance beside its own count, and stage 60 no longer probes a
+		// secret on the strength of it (PIPE-163c).
 		return skippedEmptyPopulation(
-			"the derived threat model declares no secret and no never-emit "+
-				"value, so there is no leak check for this stage to perform",
+			"nothing derives a secret or a never-emit value for this run, so "+
+				"there is no declared leak check to perform: the population "+
+				"is underived rather than examined and found empty",
 			"declared secrets and never-emit values in the threat model",
-			"the threat model derived from a go/ast scan of the produced source")
+			"the threat model derivation, which derives boundaries and "+
+				"untrusted inputs and derives no secret at all")
 	}
 	return checkSecurityVerification(securityVerificationInput{}, false)
 }
@@ -440,6 +469,21 @@ func (execution *AgentExecution) apiSurfaceStageOutcome(
 	if ok && len(base) > 0 {
 		input.Base = base
 		input.Scope = pipeline.APISurfaceScopeExistingCode
+	}
+	// The minimality claim is scoped to what this run changed (PIPE-163j).
+	// Derived from the same attribution every other scoped gate reads; an
+	// attribution that could not be established leaves Changed empty, which
+	// checkAPISurface treats as unscoped rather than as nothing to examine.
+	if attribution := execution.resolveAttribution(ctx, scope); attribution.Established {
+		changedPaths := map[string]bool{}
+		for _, file := range attributionFiles(attribution) {
+			changedPaths[file] = true
+		}
+		for _, file := range candidate {
+			if changedPaths[filepath.ToSlash(file.Path)] {
+				input.Changed = append(input.Changed, file)
+			}
+		}
 	}
 	return checkAPISurface(input, true)
 }
@@ -470,7 +514,7 @@ func (execution *AgentExecution) auditDependencyStage(
 		"known-vulnerabilities": report.KnownVulnerabilities,
 		"budget-membership":     report.BudgetMembership,
 	}
-	evidence := map[string]any{"examined": report.Examined}
+	evidence := map[string]any{}
 	var failed, unmeasured []string
 	for name, result := range checks {
 		evidence[name] = string(result.Status)
@@ -484,9 +528,44 @@ func (execution *AgentExecution) auditDependencyStage(
 	}
 	sort.Strings(failed)
 	sort.Strings(unmeasured)
+	// The unmeasured dimensions as a typed list, not only as prose appended to
+	// the detail (PIPE-163i). known-vulnerabilities is unmeasured on every run
+	// by construction -- no scanner is pinned and no offline database exists
+	// here -- so a reader needs the dimension names in a field they can count
+	// rather than a sentence they have to parse.
+	//
+	// THE VERDICT STILL READS SATISFIED, and that is the defect this key makes
+	// visible rather than the fix. Measured on 2026-08-27: dependency-audit is
+	// neither advisory nor essential-deferred, so hardGateUnavailable returns
+	// true for a skipped row here and the evidence bundle would refuse EVERY
+	// run -- the dimension is unmeasured on all of them. broke fails every run
+	// outright for the same reason. The bundle has no vocabulary for "the
+	// mechanism this stage needs was not attached", which is the identical
+	// governance question the conformance harness holds open for
+	// composeCompositionObligations, composeControlObligations,
+	// dischargeControlFlow, checkNonFunctionalWithRunner and
+	// checkRegressionWithRunner. Stage 64 R11 is a different case and its
+	// held verdict is right there: its unpopulated rules are EMPTY
+	// POPULATIONS, vacuously satisfied, while nine dependencies here really
+	// could carry a vulnerability nothing looked for.
+	// The measured/unmeasured split as DATA (PIPE-164d): what was
+	// unmeasured_dimensions beside a satisfied verdict is now
+	// StageClaims.Unmeasured, which is the shape a reader can join across
+	// stages instead of a key one stage happened to spell that way.
+	// One owner for the split: the report renders its own claims and
+	// population (pipe033), and this caller consumes them — the wave-164d
+	// hand-built copy and the wave-164e renderers computed the same facts
+	// twice, which is the drift the envelope exists to remove.
+	claims := report.Claims()
+	population := report.Population()
+	envelope := pipeline.StageEvidence{
+		Population: &population,
+		Claims:     &claims,
+		Extra:      evidence,
+	}
 	if len(failed) > 0 {
-		return broke("the dependency audit failed: "+
-			strings.Join(failed, "; "), evidence)
+		return brokeEnvelope("the dependency audit failed: "+
+			strings.Join(failed, "; "), envelope)
 	}
 	detail := fmt.Sprintf(
 		"%d dependencies examined; every measured check passed",
@@ -494,7 +573,7 @@ func (execution *AgentExecution) auditDependencyStage(
 	if len(unmeasured) > 0 {
 		detail += "; unmeasured: " + strings.Join(unmeasured, "; ")
 	}
-	return held(detail, evidence)
+	return heldEnvelope(detail, envelope)
 }
 
 // deriveDependencyBudget derives the budget over the dependencies the
@@ -630,12 +709,24 @@ func deriveProcessBoundaryThreatModel(
 // deriveConcurrencyModel reports an honest zero-unit model for a program
 // with no concurrency construct at all, and refuses to invent one for a
 // program that has any.
-func deriveConcurrencyModel(worktree string) (pipeline.ConcurrencyModel, bool) {
+// deriveConcurrencyModel reports an honest zero-unit model for a program with
+// no concurrency construct, and refuses to invent one for a program that has
+// any.
+//
+// TWO ABSENCES, TOLD APART (PIPE-163i). derived=false meant either of two
+// unrelated things: the produced source could not be parsed at all, or it
+// parses and genuinely uses concurrency this deriver will not model. The
+// consumer then printed one sentence for both, telling a run whose source
+// failed to parse that it "uses concurrency constructs". concurrent is the
+// third value: true only when a goroutine, channel, select, send or sync
+// import was actually seen.
+func deriveConcurrencyModel(
+	worktree string,
+) (model pipeline.ConcurrencyModel, derived bool, concurrent bool) {
 	_, files, err := parseProducedGoFiles(worktree)
 	if err != nil {
-		return pipeline.ConcurrencyModel{}, false
+		return pipeline.ConcurrencyModel{}, false, false
 	}
-	concurrent := false
 	for path, file := range files {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -656,9 +747,9 @@ func deriveConcurrencyModel(worktree string) (pipeline.ConcurrencyModel, bool) {
 		})
 	}
 	if concurrent {
-		return pipeline.ConcurrencyModel{}, false
+		return pipeline.ConcurrencyModel{}, false, true
 	}
-	return pipeline.ConcurrencyModel{}, true
+	return pipeline.ConcurrencyModel{}, true, false
 }
 
 // workingTreeAPISurfaceFiles reads every Go file in the produced tree into

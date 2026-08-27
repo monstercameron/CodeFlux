@@ -44,6 +44,30 @@ type authoredDocComment struct {
 
 // docCommentAuthoringSchema pins each entry to one of the functions the
 // completeness gap actually named, and requires every one of them.
+//
+// SchemaFlux adoption (PIPE-165c): RECORD, not adopt.
+//
+// Three blockers, the first two categorical across every consumer site:
+//
+//  1. THERE IS NO IMPORTABLE SURFACE. SchemaFlux's schema construction is
+//     internal/ops/jsonschema.go's jsonSchemaFor -- unexported, and inside
+//     internal/, so Go's own rule keeps it out of this module. Of the 191
+//     exported functions in the root package, none builds a schema and none
+//     decodes a reply; they are provider-CALLING operations (Extract,
+//     Generate, Classify) plus error classification and control-flow sugar.
+//  2. THE SCHEMA BYTES MAY NOT MOVE (non-negotiable (b)). Every planning
+//     dispatch stores SchemaSHA256 over exactly these bytes, and two sites
+//     revalidate a stored turn against freshly rendered ones, so a generator
+//     emitting equivalent-but-reordered JSON would invalidate stored turns
+//     and break resume. pipe165c_schema_bytes_test.go pins this.
+//  3. REJECTION AUTHORITY STAYS HERE (their 19.2.5). SchemaFlux cannot yet
+//     observe contract-level degradation, so decode-rejection semantics
+//     remain CodeFlux's -- adopting their decode would weaken the rejection
+//     machinery rung 6 was fixed with.
+//
+// Site-specific: same runtime-enum shape as the data-model site. The target
+// names come from this run's scan, so the schema is worktree-derived and has
+// no Go type to be generated from.
 func docCommentAuthoringSchema(names []string) *providers.StructuredOutputRequirement {
 	quoted := make([]string, 0, len(names))
 	for _, name := range names {

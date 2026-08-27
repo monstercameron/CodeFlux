@@ -112,12 +112,38 @@ func skipped(detail string) stageOutcome {
 // where a bare runtime "nothing to do" skip fails closed: a universally
 // quantified gate over a mechanically empty population holds vacuously, and
 // the typed fields let a reader re-run the same scan and get the same set.
+// PIPE-164a: this is now the StageSkip constructor rather than a hand-written
+// map, and its output is byte-identical to the map it replaced -- proven
+// against real durable rows in
+// internal/pipeline/pipe164a_envelope_test.go and against this function
+// specifically in pipe164a_outcome_helpers_test.go. The three key spellings
+// are the evidence bundle's matching contract, so they live in the pipeline
+// package's canonical constants and nowhere else.
 func skippedEmptyPopulation(detail, population, establishedBy string) stageOutcome {
-	return skippedWith(detail, map[string]any{
-		"skip_authority": "mechanically-established-empty-population",
-		"population":     population,
-		"established_by": establishedBy,
-	})
+	return skippedEnvelope(detail,
+		pipeline.NewEmptyPopulationSkip(population, establishedBy))
+}
+
+// heldEnvelope, brokeEnvelope and skippedEnvelope are the envelope-taking
+// forms of held, broke and skippedWith (PIPE-164a).
+//
+// Additive on purpose. The map-taking helpers keep their exact signatures and
+// behaviour, because migrating 65 stages in one change is how a tree stays red
+// for a week: the waves (PIPE-164b-e) move one stage family at a time, and
+// until a family moves, its helper call is untouched. A stage that has moved
+// and a stage that has not produce the same JSON, so nothing downstream can
+// tell which is which -- which is the property that makes the waves
+// independently landable.
+func heldEnvelope(detail string, evidence pipeline.StageEvidence) stageOutcome {
+	return held(detail, evidence.Flatten())
+}
+
+func brokeEnvelope(detail string, evidence pipeline.StageEvidence) stageOutcome {
+	return broke(detail, evidence.Flatten())
+}
+
+func skippedEnvelope(detail string, evidence pipeline.StageEvidence) stageOutcome {
+	return skippedWith(detail, evidence.Flatten())
 }
 
 func skippedWith(detail string, evidence map[string]any) stageOutcome {
@@ -125,6 +151,33 @@ func skippedWith(detail string, evidence map[string]any) stageOutcome {
 		evidence = map[string]any{}
 	}
 	return stageOutcome{Skipped: true, Detail: detail, Evidence: evidence}
+}
+
+// skipCarriesAcceptedAuthority reports whether a skipped row carries one of
+// the two authorities this flow accepts (PIPE-163l).
+//
+// The one definition of "an acceptable skip". It is asked in two places that
+// answer different questions about the same row -- hardGateUnavailable
+// (agent_stage_delivery.go) asks whether a hard gate went unestablished, and
+// SkipAuditEntry.Authorized (skip_audit.go) asks what kind of decline each row
+// was -- and the two got the disjunction right independently. That is exactly
+// the arrangement that drifts: the day a third authority is admitted, or the
+// day one consumer adds a condition, they stop agreeing and no test says so,
+// because each one is individually correct against its own copy.
+//
+// The two accepted authorities are deliberately narrow and deliberately
+// different in kind. mechanically-established-empty-population is decided
+// during the run, by scanning the produced tree and finding no member of the
+// population; declared-run-profile is decided before the run starts, by a
+// versioned applicability policy. Everything else -- a bare runtime "nothing
+// to do", however confidently worded -- fails closed, because it is
+// indistinguishable from a stage that silently did not run.
+//
+// Pinned in pipe163l_shared_predicates_test.go, which asserts this is exactly
+// the disjunction both consumers compute today, so pointing them at it is a
+// refactor with no behaviour in it.
+func skipCarriesAcceptedAuthority(record storage.PipelineStageRecord) bool {
+	return mechanicallyEmptyPopulationSkip(record) || authorizedProfileSkip(record)
 }
 
 // platformTarget is one system and architecture a program claims to run on.
@@ -420,6 +473,14 @@ func checkGlobalInvariants(
 	// deliberately does not do.
 	taken := map[string][]string{}
 	primitiveTaken := map[string][]string{}
+	// PIPE-151q: the same two maps again, for capabilities reached only by the
+	// suite. They are kept and reported rather than discarded -- a suite that
+	// starts processes is a real fact -- but they are not folded into what the
+	// PROGRAM can do, because the standard way to cover a main that exits is to
+	// re-execute the test binary, and that made a program which only prints
+	// report that it "starts other processes".
+	testTaken := map[string][]string{}
+	testPrimitiveTaken := map[string][]string{}
 	// Kept for the whole-program pass below. A per-function scan cannot see a
 	// capability that is named in one function and used in another, which is
 	// the shape dependency injection produces and the shape this project asks
@@ -433,15 +494,25 @@ func checkGlobalInvariants(
 			continue
 		}
 		imports := importMap(parsed)
-		parsedFiles[file] = parsed
-		fileImports[file] = imports
+		// PIPE-151q: propagation answers "what does the program exercise", so
+		// it is resolved over production files only. A test file entering here
+		// would let a capability the suite injects propagate into the
+		// program's own report.
+		isTest := isProducedTestFile(file)
+		importsTaken, primitives := taken, primitiveTaken
+		if isTest {
+			importsTaken, primitives = testTaken, testPrimitiveTaken
+		} else {
+			parsedFiles[file] = parsed
+			fileImports[file] = imports
+		}
 		for _, declaration := range parsed.Decls {
 			function, ok := declaration.(*ast.FuncDecl)
 			if !ok {
 				continue
 			}
 			for _, capability := range primitiveProcessCapabilities(function, imports) {
-				primitiveTaken[capability] = append(primitiveTaken[capability], file)
+				primitives[capability] = append(primitives[capability], file)
 			}
 		}
 		for _, imported := range parsed.Imports {
@@ -450,10 +521,10 @@ func checkGlobalInvariants(
 				continue
 			}
 			if capability, ok := capabilityOfImport[path]; ok {
-				taken[capability] = append(taken[capability], file)
+				importsTaken[capability] = append(importsTaken[capability], file)
 			}
 			if path == "os" && fileUsesOSFilesystem(parsed) {
-				taken[pipeline.CapabilityFilesystem] = append(taken[pipeline.CapabilityFilesystem], file)
+				importsTaken[pipeline.CapabilityFilesystem] = append(importsTaken[pipeline.CapabilityFilesystem], file)
 			}
 			// PIPE-134: os.Args is read separately from fileUsesOSFilesystem so
 			// a program that only reads its own arguments is never reported as
@@ -461,7 +532,7 @@ func checkGlobalInvariants(
 			// filesystem is never reported as merely reading arguments -- see
 			// fileUsesOSArguments in pipe134_capability_map.go.
 			if path == "os" && fileUsesOSArguments(parsed) {
-				taken[pipeline.CapabilityArguments] = append(taken[pipeline.CapabilityArguments], file)
+				importsTaken[pipeline.CapabilityArguments] = append(importsTaken[pipeline.CapabilityArguments], file)
 			}
 		}
 	}
@@ -488,6 +559,31 @@ func checkGlobalInvariants(
 	}
 	sort.Strings(named)
 
+	// PIPE-151q: what the suite reaches and the program does not. Stated in
+	// the same vocabulary, kept separate from `named`, and reported both in
+	// the evidence and in the detail sentence, so the separation makes the
+	// report more precise rather than quieter.
+	programNames := map[string]bool{}
+	for _, name := range named {
+		programNames[name] = true
+	}
+	testOnlyNames := map[string]bool{}
+	for capability := range testTaken {
+		if meaning := capabilityMeaning[capability]; !programNames[meaning] {
+			testOnlyNames[meaning] = true
+		}
+	}
+	for capability := range testPrimitiveTaken {
+		if !programNames[capability] {
+			testOnlyNames[capability] = true
+		}
+	}
+	testOnlyNamed := make([]string, 0, len(testOnlyNames))
+	for name := range testOnlyNames {
+		testOnlyNamed = append(testOnlyNamed, name)
+	}
+	sort.Strings(testOnlyNamed)
+
 	var exceeded []string
 	for _, restriction := range forbidden {
 		if where, ok := taken[restriction]; ok {
@@ -502,6 +598,15 @@ func checkGlobalInvariants(
 		"declared_forbidden": forbidden, "exceeded": exceeded,
 		"primitive_process_capabilities": primitiveTaken,
 		"propagated_capability_bindings": describePropagatedCapabilities(propagated),
+		// PIPE-151q: the suite's own reach, named separately from the
+		// program's. `capabilities` above is now a claim about the program
+		// alone; these two say what the test scaffolding adds and where.
+		"test_only_capabilities":              testOnlyNamed,
+		"test_capability_sources":             testTaken,
+		"test_primitive_process_capabilities": testPrimitiveTaken,
+		"capability_scope": "capabilities describe production source; " +
+			"_test.go reach is reported separately and does not exceed a " +
+			"declared program restriction (PIPE-151q)",
 	}
 	hazards, hazardErr := uncheckedIntegerAccumulations(worktree)
 	if hazardErr != nil {
@@ -530,13 +635,21 @@ func checkGlobalInvariants(
 		return broke("the program takes capabilities this run declared it "+
 			"would not: "+strings.Join(exceeded, "; "), evidence)
 	}
+	// PIPE-151q: the suite's extra reach is appended rather than merged, so a
+	// reader sees both what the program does and what only its tests do, and
+	// cannot mistake one for the other.
+	suiteReach := ""
+	if len(testOnlyNamed) > 0 {
+		suiteReach = fmt.Sprintf("; its tests additionally %s",
+			strings.Join(testOnlyNamed, ", "))
+	}
 	if len(named) == 0 {
 		return held(fmt.Sprintf(
-			"%d produced file(s) reach for nothing beyond their own arguments",
-			len(files)), evidence)
+			"%d produced file(s) reach for nothing beyond their own arguments%s",
+			len(files), suiteReach), evidence)
 	}
-	return held(fmt.Sprintf("%d produced file(s); the program %s",
-		len(files), strings.Join(named, ", ")), evidence)
+	return held(fmt.Sprintf("%d produced file(s); the program %s%s",
+		len(files), strings.Join(named, ", "), suiteReach), evidence)
 }
 
 // fileUsesOSFilesystem distinguishes process adapters such as os.Stdin,
@@ -623,6 +736,61 @@ func nonFunctionalLimit(baseline time.Duration) time.Duration {
 	return scaled
 }
 
+// Interface (PIPE-163l). Stage 34, written from lane A's Round 8 findings.
+//
+// Population: ONE whole-suite duration, never narrowed. PIPE-126 routes this
+// through test selection like every other suite-running stage and then always
+// resolves to `./...`, because the baseline it is judged against was
+// calibrated on the whole suite: a narrowed subset runs faster for reasons
+// that have nothing to do with a regression, so narrowing here would not make
+// the gate stricter, it would make it blind while still reporting a verdict.
+//
+// Upstream facts: the recorded baseline for this repository, the measured
+// wall-clock duration of the run, and nonFunctionalLimit's two-part bound.
+//
+// THE BASELINE IS WRITTEN ONCE AND NEVER RATCHETED. The first run for a
+// repository establishes it; no later run may raise it. That asymmetry is the
+// whole gate -- a limit a slow run is allowed to move is a limit that reports
+// nothing, because every regression becomes the new normal one run after it
+// lands, and the ledger would record a passing stage for a suite that had
+// doubled.
+//
+// The effective limit is the LARGER of 1.5x the baseline and one second of
+// absolute slack (nonFunctionalTolerance, nonFunctionalFloor). Ratio alone
+// measures noise at small scale: ladder rung 2 failed at 591ms against a
+// 372ms baseline, which is a thermal step rather than a defect. On a suite
+// taking a minute the ratio dominates and the floor changes nothing.
+//
+// Outputs: held when the measured duration is within the limit, broke naming
+// the measured duration and the limit it exceeded, or one of SIX skips -- each
+// of which means the measurement itself is meaningless rather than favourable:
+//
+//   - the suite timed out, so no duration was measured;
+//   - the suite failed, so the duration is of a different program;
+//   - no baseline store is attached;
+//   - the baseline could not be read;
+//   - this is the first run for the repository, which WRITES the baseline
+//     rather than being judged against one (two variants, according to
+//     whether the write itself succeeded);
+//   - the baseline was recorded on another host, so the two numbers were
+//     produced by different hardware and comparing them measures the
+//     machines.
+//
+// Evidence: suite_selection and elapsed_ms wherever a duration was measured;
+// baseline_available on every baseline-aware path; baseline_ms,
+// baseline_revision, baseline_host, tolerance, absolute_floor_ms and limit_ms
+// once a comparable baseline exists; baseline_recorded_ms on the first run.
+//
+// Shared invariant: every one of those six is a "the mechanism was not
+// available" decline rather than an empty population, and none of them may
+// read as a pass. NONE of them carries a skip authority today, and the first
+// two carry no evidence at all -- they use the bare skipped() helper. That is
+// the same category gap agent_proof_obligations.go and pipe039_regression.go
+// have, and it is reported as one ticket rather than patched per stage,
+// because the remedy is a THIRD accepted authority for a declared-unavailable
+// mechanism and admitting one is a governance decision about the evidence
+// bundle, not a horizontal repair. Recorded, and held from widening, in
+// pipe163l_conformance_test.go's known-gap table.
 func checkNonFunctionalWithRunner(
 	ctx context.Context,
 	worktree string,
@@ -756,6 +924,25 @@ func checkFuzzing(ctx context.Context, worktree string) stageOutcome {
 		(&AgentExecution{}).mediatedVerificationStageRunner)
 }
 
+// Interface (PIPE-163l).
+//
+// Population: fuzzTargetsInFiles over the produced files — the same
+// enumeration stage 9 counts as discharging a property obligation — against
+// decodingBoundaries' classification of what is worth fuzzing. Upstream facts:
+// producedGoFiles, the boundary signals (a decoding verb, raw input yielding a
+// value alongside an error, or a recognised decoder call). Outputs: held
+// (every target ran clean), broke (boundaries with no target, a reproducible
+// finding, or a fuzzer that could not run — each distinguished, because a
+// fuzzer that never ran has found nothing), or a typed empty-population skip
+// when there is neither a boundary nor a target. Evidence:
+// decoding_boundaries, decoding_boundary_count, fuzz_targets, fuzz_result,
+// fuzz_retries, fuzz_transient_failures, boundary_fuzz_coverage.
+//
+// Shared invariants: the target enumeration is one function, so a target
+// counted as a property by stage 9 is a target this stage runs; and no target
+// is mapped to the boundary it exercises, so a held verdict means every target
+// ran clean and never that every boundary was fuzzed. Pinned in
+// pipe163a_interface_test.go.
 func checkFuzzingWithRunner(
 	ctx context.Context, worktree string, runner verificationStageRunner,
 ) stageOutcome {
@@ -780,19 +967,26 @@ func checkFuzzingWithRunner(
 		"fuzz_worker_limit":       fuzzWorkerLimit,
 		"boundary_detection_rule": "a case-insensitive decoding verb, a string/[]byte parameter with an error result, or a recognized decoder call",
 	}
-	if len(boundaries) == 0 {
-		boundaryEvidence["skip_authority"] = "mechanically-established-empty-population"
-		boundaryEvidence["population"] = "decoding boundaries in the produced source"
-		boundaryEvidence["established_by"] = "go/ast scan of every produced function against the boundary detection rule"
-		return skippedWith(
-			"no decoding boundary was found in the produced source, so there is "+
-				"nothing for fuzzing to examine", boundaryEvidence)
+	// Only when there is also nothing to run. A run that wrote a fuzz target
+	// has produced evidence worth gathering whether or not the boundary
+	// classifier recognised what it fuzzes, and skipping past it threw away a
+	// real measurement on the strength of a signature heuristic's opinion.
+	if len(boundaries) == 0 && len(targets) == 0 {
+		skip := pipeline.NewEmptyPopulationSkip(
+			"decoding boundaries in the produced source",
+			"go/ast scan of every produced function against the boundary "+
+				"detection rule")
+		skip.Extra = boundaryEvidence
+		return skippedEnvelope(
+			"no decoding boundary was found in the produced source, so there "+
+				"is nothing for fuzzing to examine", skip)
 	}
 	if len(targets) == 0 {
-		return broke(fmt.Sprintf(
+		return brokeEnvelope(fmt.Sprintf(
 			"%d decoding boundary(ies) were produced and no fuzz target was "+
 				"written for any of them: %s",
-			len(boundaries), strings.Join(boundaries, ", ")), boundaryEvidence)
+			len(boundaries), strings.Join(boundaries, ", ")),
+			pipeline.StageEvidence{Extra: boundaryEvidence})
 	}
 	// One package per run of the fuzzer, because Go refuses to fuzz several at
 	// once — and every package that has a target, because there is no basis to
@@ -891,11 +1085,19 @@ func checkFuzzingWithRunner(
 	boundaryEvidence["fuzz_retries"] = retried
 	boundaryEvidence["fuzz_transient_failures"] = recovered
 	boundaryEvidence["fuzz_result"] = "passed"
+	// Counted, not claimed as coverage. One target satisfies this gate and
+	// nothing here maps a target onto the boundaries it exercises, so
+	// "N target(s) covering M boundary(ies)" recorded that a run with one
+	// target had fuzzed all seven of them. Reporting both counts and naming
+	// the gap is what the retained §10 evidence can actually support.
+	boundaryEvidence["boundary_fuzz_coverage"] = "not-measured; no target is " +
+		"mapped to the boundary it exercises, so a held verdict means every " +
+		"target ran clean, never that every boundary was fuzzed"
 	return held(fmt.Sprintf(
-		"%d fuzz target(s) covering %d decoding boundary(ies) ran for %ds "+
-			"across %d package(s) without a reproducible failing input; "+
-			"%d transient failure(s) recovered by isolated replay",
-		len(targets), len(boundaries), each, len(packages), recovered),
+		"%d fuzz target(s) ran for %ds across %d package(s) without a "+
+			"reproducible failing input, alongside %d classified decoding "+
+			"boundary(ies); %d transient failure(s) recovered by isolated replay",
+		len(targets), each, len(packages), len(boundaries), recovered),
 		boundaryEvidence)
 }
 

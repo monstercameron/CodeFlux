@@ -168,6 +168,15 @@ func argumentsInvariant(arguments []ast.Expr, variants map[string]bool, onlyFirs
 	return true
 }
 
+// Interface (PIPE-163l).
+//
+// Population: mechanically demonstrated avoidable work inside a hot loop, on
+// lines this run changed. Upstream facts: the same attributed file set every
+// other attribution-scoped stage reads. Outputs: held when nothing avoidable
+// remains -- which is the honest verdict for an optimiser that correctly made
+// no change, not a skip -- or broke naming each demonstrated cost. There is
+// no skip path here on purpose: the population is decided by scanning, and an
+// empty scan is a held gate rather than an unexamined one.
 func checkPerformanceOptimization(worktree string, attribution changeAttribution) stageOutcome {
 	findings, err := performanceHotspots(worktree, attribution)
 	if err != nil {
@@ -623,6 +632,12 @@ func expressionNames(expressions []ast.Expr, name string) bool {
 	return false
 }
 
+// complexityGrowthFitFloor is how well the bounded-range samples must fit
+// their own log-log regression before the slope is allowed to establish, or
+// refute, the static bound. Half the variance explained: loose on purpose,
+// because its only job is to refuse noise, never to certify a curve.
+const complexityGrowthFitFloor = 0.5
+
 func benchmarkGrowth(samples []benchmarkSample, field func(benchmarkSample) float64) (float64, int, int, float64) {
 	bySize := map[int][]float64{}
 	for _, sample := range samples {
@@ -676,6 +691,29 @@ func benchmarkGrowth(samples []benchmarkSample, field func(benchmarkSample) floa
 	return slope, sizes[0], sizes[len(sizes)-1], rSquared
 }
 
+// Interface (PIPE-163l).
+//
+// Population: scalableAtoms -- attributed cores whose parameters carry a
+// genuinely growable domain (a slice or map, a string the body visibly
+// traverses, a numeric bound the body loops over). A token dispatcher taking
+// a string is deliberately excluded; a constant-size core owes no benchmark.
+// Upstream facts: the structural exponent read from loop nesting and
+// recognised opaque library work, and a real multi-size benchmark sweep run
+// through the mediated boundary.
+//
+// TWO KINDS OF EVIDENCE, KEPT APART: the static label is a source-backed
+// upper-bound hypothesis; the benchmark is a bounded-range observation.
+// Neither establishes a complexity claim alone, and the stage says so in
+// established_complexity_claim on every path. A slope is allowed to confirm
+// or refute the static bound only when its own log-log fit reaches
+// complexityGrowthFitFloor: below that the samples support no growth curve,
+// and converting them into either verdict is how twenty-one seconds of
+// benchmarking a trivial core turned into a claim on rung 6.
+// Outputs: broke on a measured exponent that exceeds the structural bound, on
+// missing or shallow sweeps, or on a benchmark that could not run; held with
+// the claim withheld when the fit is unusable or static and empirical
+// evidence materially disagree; held with the claim established only when a
+// well-fitted measurement agrees with the static bound.
 func checkComplexityWithRunner(ctx context.Context, worktree string, attribution changeAttribution, runner verificationStageRunner) stageOutcome {
 	atoms, err := scalableAtoms(worktree, attribution)
 	if err != nil {
@@ -768,6 +806,10 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 	var missing []string
 	measurements := map[string]any{}
 	disagreements := make([]string, 0)
+	// Cores whose sweep produced no usable growth curve. They are neither
+	// agreements nor disagreements; recording them as either would be the
+	// defect this list exists to prevent.
+	unfitted := make([]string, 0)
 	requiredSizes := map[string][]int{}
 	// R36-SPINE-012: every scalable atom gets its own three-valued resource
 	// report -- input dimensions, time, peak allocation, and explicit input
@@ -819,6 +861,31 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 			"static_upper_bound_hypothesis":  atom.TimeComplexity,
 			"empirical_bounded_range_growth": timeExponent,
 		}
+		// A SLOPE THROUGH POINTS THAT FIT NOTHING IS NOT A MEASUREMENT.
+		// benchmarkGrowth already returns the goodness of fit of its own
+		// log-log regression, and until now nothing read it: a sweep whose
+		// timings carry no relationship to input size still produced an
+		// exponent, and that exponent was compared against the structural one
+		// as though it meant something. Both directions cost real runs. Above
+		// the bound it fails a correct program on a regression through noise;
+		// below it, or near it, the stage records that static and empirical
+		// evidence AGREE -- while its own policy line says the claim is none
+		// until they agree within tolerance, and agreement with noise is not
+		// agreement.
+		//
+		// Fifty milliseconds per sample on a trivial core is exactly the
+		// regime that produces this: rung 6 spent twenty-one seconds
+		// benchmarking a calculator, and what came back could not support
+		// either verdict. The floor is deliberately loose -- half the
+		// variance explained -- because this is not being used to establish a
+		// bound, only to refuse to convert noise into one, and it can only
+		// ever withhold a verdict this stage would otherwise have reached.
+		if timeFit < complexityGrowthFitFloor {
+			unfitted = append(unfitted, fmt.Sprintf(
+				"%s measured %.2f with fit %.2f over sizes %d..%d",
+				atom.Name, timeExponent, timeFit, minimum, maximum))
+			continue
+		}
 		if timeExponent > structuralExponent+0.75 {
 			return broke(fmt.Sprintf("%s measured time growth %.2f exceeds its structural %s expectation",
 				atom.Name, timeExponent, atom.TimeComplexity), map[string]any{
@@ -842,6 +909,17 @@ func checkComplexityWithRunner(ctx context.Context, worktree string, attribution
 	}
 	evidence["growth_measured"] = true
 	evidence["static_empirical_disagreements"] = disagreements
+	evidence["growth_fit_floor"] = complexityGrowthFitFloor
+	evidence["unfitted_growth_measurements"] = unfitted
+	if len(unfitted) > 0 && len(disagreements) == 0 {
+		evidence["established_complexity_claim"] = "withheld: the bounded-range samples do not fit a growth curve closely enough to establish or refute the static bound"
+		evidence["complexity_advisory"] = "re-measure over a wider size range, or accept the static upper-bound hypothesis as unconfirmed; a slope through unfitted points is not evidence either way"
+		return held(fmt.Sprintf(
+			"measured %d scalable core function(s); %d sweep(s) produced no "+
+				"usable growth fit and establish nothing about the static "+
+				"bound: %s",
+			len(atoms), len(unfitted), strings.Join(unfitted, "; ")), evidence)
+	}
 	if len(disagreements) > 0 {
 		evidence["established_complexity_claim"] = "withheld: static upper bound and bounded-range empirical scaling materially disagree"
 		evidence["complexity_advisory"] = "inspect the cited source bound and benchmark domain before establishing a complexity claim"

@@ -186,6 +186,54 @@ func raceDetectorCapability() (supported bool, reason string) {
 	return true, ""
 }
 
+// The three detail prefixes runRaceDetector emits for a detector that
+// actually ran, shared with raceDetectorFindingOf so the verdict reads a
+// typed finding rather than re-deriving one by matching prose it does not
+// own. They are constants precisely because the verdict now depends on
+// them: an edit to the wording that forgot the classifier would otherwise
+// silently turn a reported data race back into a pass.
+const (
+	raceDetectorRaceDetail  = "go test -race reported a data race: "
+	raceDetectorOtherDetail = "go test -race failed for a reason other than a reported data race: "
+	raceDetectorCleanDetail = "go test -race completed with no reported data race"
+)
+
+// raceDetectorFinding is what the detector established, as opposed to
+// whether it ran. ResourceDimensionReport carries only a three-valued status
+// and prose, which is enough to say "we looked" and not enough to say what
+// we saw -- and stage 51's verdict has to know the difference between a
+// clean run and a reported race, both of which are ResourceMeasured.
+type raceDetectorFinding string
+
+const (
+	raceFindingUnmeasured   raceDetectorFinding = "unmeasured"
+	raceFindingClean        raceDetectorFinding = "no-data-race-reported"
+	raceFindingRace         raceDetectorFinding = "data-race-reported"
+	raceFindingInconclusive raceDetectorFinding = "ran-but-failed-before-answering"
+)
+
+// raceDetectorFindingOf classifies one runRaceDetector report.
+//
+// A measured run that failed for a reason that is not a race answered
+// nothing about races -- the suite stopped before the detector could observe
+// the code paths it was pointed at -- so it is inconclusive rather than
+// clean. That is a weaker claim than the report's own ResourceMeasured
+// status, and deliberately so: the status says the detector ran, this says
+// what it found.
+func raceDetectorFindingOf(report ResourceDimensionReport) raceDetectorFinding {
+	if report.Status != ResourceMeasured {
+		return raceFindingUnmeasured
+	}
+	switch {
+	case strings.HasPrefix(report.Detail, raceDetectorRaceDetail):
+		return raceFindingRace
+	case strings.HasPrefix(report.Detail, raceDetectorOtherDetail):
+		return raceFindingInconclusive
+	default:
+		return raceFindingClean
+	}
+}
+
 // concurrencyRaceTimeout bounds the mediated `go test -race` this stage
 // runs, matching cmd/codeflux-dev's own runRace timeout for the same reason
 // it gives: race instrumentation can push a large suite past Go's default
@@ -246,18 +294,17 @@ func runRaceDetector(
 		if strings.Contains(output, "DATA RACE") {
 			return ResourceDimensionReport{
 				Status: ResourceMeasured,
-				Detail: "go test -race reported a data race: " + firstLineOf(trimmed),
+				Detail: raceDetectorRaceDetail + firstLineOf(trimmed),
 			}
 		}
 		return ResourceDimensionReport{
 			Status: ResourceMeasured,
-			Detail: "go test -race failed for a reason other than a reported " +
-				"data race: " + firstLineOf(trimmed),
+			Detail: raceDetectorOtherDetail + firstLineOf(trimmed),
 		}
 	}
 	return ResourceDimensionReport{
 		Status: ResourceMeasured,
-		Detail: "go test -race completed with no reported data race",
+		Detail: raceDetectorCleanDetail,
 	}
 }
 
@@ -281,12 +328,91 @@ const concurrencyVerificationPolicyVersion = "concurrency-verification-v1"
 // runner is verificationStageRunner (agent_stage_checks.go); see
 // runRaceDetector's own doc comment for what production and test callers
 // pass.
+// Interface (PIPE-163l).
+//
+// Population: the ordering and atomicity claims pipeline.ConcurrencyModel
+// declares, one runClaimProbe each; empty exactly when the model declares no
+// concurrent unit and no shared state. Upstream facts: stage 47's own model,
+// never a second reading of the source, plus the caller-supplied ClaimProbe
+// registry that carries the executable half PIPE-025 deliberately does not.
+// Outputs: held (every declared claim measured and holding, race detector
+// clean or honestly unmeasured), broke (a claim violated under interleaving,
+// or the race detector reported a data race), or a typed empty-population
+// skip; an untyped skip when a declared claim has no registered probe, which
+// is genuinely unmeasured and correctly fails the bundle closed.
+// Evidence (PIPE-164e envelope): population concurrency_claims_examined with
+// established_by; claims_measured / claims_unmeasured carrying every declared
+// claim AND the race detector itself, so an unmeasured detector is data rather
+// than a parenthesis in the detail; Extra keeps policy, race_detector_status,
+// race_detector_finding, race_detector_detail and concurrency_claims. The
+// underived skip
+// writes a different shape on purpose: model_examined, model_derivation, and
+// no skip authority.
+//
+// TWO KINDS OF SILENCE, KEPT APART. race_detector_status says whether the
+// detector ran; race_detector_finding says what it found. Only the second
+// reaches the verdict, and only its "race" value fails the stage
+// (concurrencyVerificationVerdict). An unmeasured detector -- which is every
+// run on this windows/arm64 host -- never becomes either a pass or a failure.
+//
+// WHOSE EMPTINESS IS THIS. A zero-unit model reaches the skip from two
+// unrelated places, and only one of them established anything: a scan that
+// read the produced source and found no concurrency, and the zero VALUE of a
+// model nothing derived. The performer takes the derived flag -- the shape
+// checkSecurityVerification (stage 59) already uses for declared -- so the
+// two are told apart rather than both stamped with the empty-population
+// authority the evidence bundle accepts. The underived branch carries no Skip
+// at all and records model_examined with a not-derived model_derivation,
+// because an authority claimed for a scan that never ran is the defect that
+// branch exists to avoid. Pinned in pipe163i_interface_test.go.
+//
+// THREE ABSENCES, ALL NAMED. The flag says derived or not; which KIND of
+// underived is the deriver's own answer, and deriveConcurrencyModel
+// (agent_stage_appended.go) now returns it as a third value: a program that
+// uses concurrency and has no model, and a tree that could not be read at
+// all, are no longer the same (zero model, false). The call site branches on
+// all three, so the skip that once said "the produced source uses concurrency
+// constructs" about a tree nobody could read now says what was actually read.
+// Pinned in pipe163i_interface_test.go.
 func (execution *AgentExecution) checkConcurrencyVerification(
 	ctx context.Context, worktree string, model pipeline.ConcurrencyModel,
 	probes map[string]ClaimProbe, iterations int, baseSeed int64,
+	derived bool,
 	runner verificationStageRunner,
 ) stageOutcome {
 	if len(model.Units) == 0 && len(model.Shared) == 0 {
+		// WHOSE EMPTINESS IS THIS (PIPE-163i). A zero-unit model that was
+		// DERIVED is an examined-and-empty population: the scan read the
+		// produced source and found no concurrency, so the harness has
+		// nothing to exercise and says so with the authority the evidence
+		// bundle accepts. A zero-unit model that was NOT derived is the zero
+		// VALUE of the type -- nothing established anything about this
+		// program -- and stamping empty-population authority on it would
+		// claim a scan that never ran, which is stage 59's shape exactly.
+		if !derived {
+			return skippedEnvelope(
+				"no concurrency model was derived for this run, so the "+
+					"absence of concurrent units is the zero value of an "+
+					"underived model rather than a scan that found none",
+				pipeline.StageEvidence{
+					// No Skip: an underived model has no authority the
+					// evidence bundle accepts, and claiming one would be the
+					// defect this branch exists to avoid. The population
+					// carries the honesty axis instead (PIPE-164d).
+					Population: &pipeline.StagePopulation{
+						Subject:  "model",
+						Examined: len(model.Units) + len(model.Shared),
+						Derivation: pipeline.NotDerived(
+							"the emptiness of this model is undetermined " +
+								"rather than established"),
+					},
+					Extra: map[string]any{
+						"reason":          "no concurrency model was derived",
+						"units_declared":  len(model.Units),
+						"shared_declared": len(model.Shared),
+					},
+				})
+		}
 		return skippedEmptyPopulation(
 			"not-required: the concurrency model declares no concurrent "+
 				"units and no shared state, so there is nothing for an "+
@@ -307,19 +433,41 @@ func (execution *AgentExecution) checkConcurrencyVerification(
 
 	supported, unsupportedReason := raceDetectorCapability()
 	race := runRaceDetector(ctx, worktree, supported, unsupportedReason, runner)
+	return concurrencyVerificationVerdict(claims, race)
+}
 
-	evidence := map[string]any{
-		"policy":               concurrencyVerificationPolicyVersion,
-		"race_detector_status": string(race.Status),
-		"race_detector_detail": race.Detail,
-		"claims":               claims,
-	}
+// concurrencyVerificationVerdict decides stage 51 from the two independent
+// bodies of evidence it gathers: what the registered interleaving probes
+// found, and what the race detector found.
+//
+// It is a separate pure function from checkConcurrencyVerification for the
+// reason PIPE-163i exists: the detector's own finding could not be exercised
+// through the performer at all on this repository's windows/arm64 host,
+// where raceDetectorCapability can only ever report unsupported, so the one
+// branch that had to be tested was the one branch no test could reach.
+//
+// A REPORTED DATA RACE FAILS THIS STAGE. It did not, before PIPE-163i:
+// race.Status was interpolated into the detail and recorded in the evidence
+// and never consulted, so a CI run whose detector printed WARNING: DATA RACE
+// was reported "N claim(s) held across every interleaving run (race
+// detector: measured)" -- the word "measured" reading as reassurance for the
+// one result that should have stopped the run. The three-valued status is
+// still never collapsed into pass/fail, which was always the point: an
+// unmeasured detector holds on the claims alone, and an inconclusive one
+// (the suite failed before the detector could answer) holds while saying so.
+// What changed is that a detector that DID answer, and answered "race", is
+// now read.
+func concurrencyVerificationVerdict(
+	claims []ClaimOutcome, race ResourceDimensionReport,
+) stageOutcome {
+	finding := raceDetectorFindingOf(race)
 
-	var violated, unmeasured []string
+	var violated, unmeasured, measured []string
 	for _, claim := range claims {
 		name := fmt.Sprintf("%s claim on %q", claim.Kind, claim.Shared)
 		switch claim.Evidence.Status {
 		case ResourceMeasured:
+			measured = append(measured, name)
 			if !claim.Held {
 				violated = append(violated, name)
 			}
@@ -329,19 +477,72 @@ func (execution *AgentExecution) checkConcurrencyVerification(
 	}
 	sort.Strings(violated)
 	sort.Strings(unmeasured)
+	sort.Strings(measured)
 
-	if len(violated) > 0 {
-		return broke(fmt.Sprintf(
+	// PIPE-164e. The detector belongs in the SAME measured/unmeasured ledger
+	// the claims do. It is this stage's second body of evidence, and on every
+	// run of this repository's own windows/arm64 host it is unmeasured -- a
+	// fact that reached the detail line as "(race detector: unmeasured)" and
+	// nothing a reader could join on. As a claim it is data: a held stage 51
+	// now names the detector among the things it did not measure.
+	claimLedger := &pipeline.StageClaims{Measured: measured, Unmeasured: unmeasured}
+	switch finding {
+	case raceFindingClean, raceFindingRace:
+		claimLedger.Measured = append(claimLedger.Measured,
+			"the Go race detector: "+race.Detail)
+	default:
+		claimLedger.Unmeasured = append(claimLedger.Unmeasured,
+			"the Go race detector: "+race.Detail)
+	}
+
+	envelope := pipeline.StageEvidence{
+		Population: &pipeline.StagePopulation{
+			Subject: "concurrency_claims", Examined: len(claims),
+			Derivation: pipeline.DerivationDerived,
+			EstablishedBy: "the ordering and atomicity claims stage 47's " +
+				"concurrency model declares",
+		},
+		Claims: claimLedger,
+		Extra: map[string]any{
+			"policy":               concurrencyVerificationPolicyVersion,
+			"race_detector_status": string(race.Status),
+			// Kept beside claims_measured/claims_unmeasured rather than
+			// replaced by them: the finding is the typed value the verdict
+			// branches on, and pipe163i pins it by name.
+			"race_detector_finding": string(finding),
+			"race_detector_detail":  race.Detail,
+			// PIPE-164e closeout: subject-named, matching the population's own
+			// concurrency_claims_examined. A bare "claims" is the shape the
+			// vocabulary sweep flagged on "satisfied" and "failures": a noun
+			// general enough that two stages will eventually write it over two
+			// different populations, and a reader joining them joins nothing.
+			"concurrency_claims": claims,
+		},
+	}
+
+	switch {
+	case len(violated) > 0 && finding == raceFindingRace:
+		return brokeEnvelope(fmt.Sprintf(
+			"violated under interleaving: %s; and the race detector reported "+
+				"a data race: %s", strings.Join(violated, "; "), race.Detail),
+			envelope)
+	case len(violated) > 0:
+		return brokeEnvelope(fmt.Sprintf(
 			"violated under interleaving: %s (race detector: %s)",
-			strings.Join(violated, "; "), race.Status), evidence)
+			strings.Join(violated, "; "), finding), envelope)
+	case finding == raceFindingRace:
+		return brokeEnvelope(fmt.Sprintf(
+			"%d ordering/atomicity claim(s) held across every interleaving "+
+				"run, but the race detector reported a data race in the "+
+				"produced program: %s", len(claims), race.Detail), envelope)
 	}
 	if len(unmeasured) > 0 {
-		return skippedWith(fmt.Sprintf(
+		return skippedEnvelope(fmt.Sprintf(
 			"no interleaving probe is registered for: %s; this run cannot say "+
 				"whether they hold (race detector: %s)",
-			strings.Join(unmeasured, "; "), race.Status), evidence)
+			strings.Join(unmeasured, "; "), finding), envelope)
 	}
-	return held(fmt.Sprintf(
+	return heldEnvelope(fmt.Sprintf(
 		"%d ordering/atomicity claim(s) held across every interleaving run "+
-			"(race detector: %s)", len(claims), race.Status), evidence)
+			"(race detector: %s)", len(claims), finding), envelope)
 }

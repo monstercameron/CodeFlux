@@ -76,6 +76,23 @@ func hostileInputClasses() []string {
 // stopped the probing itself. A run that produced no command is not a failure:
 // there is simply nothing to execute, and reporting that as a finding would
 // punish work that was never meant to be a program.
+// Interface (PIPE-163l).
+//
+// Population: every produced command, run against hostileRuns -- a FIXED
+// taxonomy, not one derived from the program declared interface, which is
+// this stage largest limitation and is recorded rather than hidden: three of
+// its classes feed structured-text records to programs whose grammar may have
+// no records at all. Upstream facts: producedCommands, and whether the source
+// reads arguments or standard input. Outputs: held when every command
+// survived legibly, broke listing findings, or a skip when nothing was
+// produced to probe.
+//
+// Shared invariant: an output-grammar finding is a causal claim, so it may
+// only be raised about a channel the program actually consumed -- stage 60
+// already applies that rule to its echo requirement. Deriving the hostile
+// classes themselves from a declared interface grammar needs an authoritative
+// interface IR (151ax) and is not attempted here. Pinned in
+// pipe163c_interface_test.go.
 func (execution *AgentExecution) probeProducedCommands(
 	ctx context.Context,
 	worktree string,
@@ -145,13 +162,20 @@ func (execution *AgentExecution) probeOneCommand(
 	binary string,
 ) []string {
 	var findings []string
+	// Read once per command rather than per probe: whether the program reads
+	// the channel a hostile run supplies is a fact about the source, and it
+	// decides whether an output-grammar finding may blame that channel.
+	readsStdin := producedSourceReadsStdin(worktree)
+	readsArguments := producedSourceReadsArguments(worktree)
 	for _, hostile := range hostileRuns {
 		arguments := append([]string{binary}, hostile.arguments...)
 		result, err := execution.runMediatedVerificationCommand(
 			ctx, worktree, worktree, "adversarial-probe", arguments,
 			hostile.stdin, adversarialProbeTimeout, nil)
+		consumed := (strings.TrimSpace(hostile.stdin) != "" && readsStdin) ||
+			(len(hostile.arguments) > 0 && readsArguments)
 		findings = append(findings,
-			classifyProbeResult(name, hostile, result, err)...)
+			classifyProbeResult(name, hostile, result, err, consumed)...)
 	}
 	return findings
 }
@@ -188,6 +212,7 @@ func (execution *AgentExecution) probeOneCommand(
 // killed, and a recovered panic can still leave a process to exit 0.
 func classifyProbeResult(
 	name string, hostile hostileRun, result verificationCommandResult, err error,
+	consumedTheChannel bool,
 ) []string {
 	switch {
 	case err != nil && couldNotStart(err):
@@ -229,11 +254,34 @@ func classifyProbeResult(
 		// reported as a finding on its own.
 		return nil
 	default:
-		return outputGrammarFindings(name, hostile, result.Combined)
+		return outputGrammarFindings(
+			name, hostile, result.Combined, consumedTheChannel)
 	}
 }
 
-func outputGrammarFindings(command string, hostile hostileRun, output string) []string {
+// outputGrammarFindings reports where a hostile input reached the produced
+// program's own output grammar.
+//
+// consumedTheChannel is what makes the claim a claim. Both findings below are
+// causal -- "an input value injected an output record", "input collided with
+// reserved output prefix" -- and nothing here traces an output line back to
+// the input that supposedly produced it. A program that never reads standard
+// input cannot have had a record injected through it, so its own output,
+// printed from its own logic, was being reported as a hostile input's doing:
+// a report generator that legitimately prints two TOTAL lines was told an
+// input it never read collided with them.
+//
+// The same channel-blind waiver stage 60 already applies to its echo
+// requirement (DL-20260824-024 item 6), applied to the one place in this
+// stage that makes a causal claim about a channel. It narrows the finding to
+// the programs the probe can actually speak about; it does not weaken what is
+// asserted about those.
+func outputGrammarFindings(
+	command string, hostile hostileRun, output string, consumedTheChannel bool,
+) []string {
+	if !consumedTheChannel {
+		return nil
+	}
 	counts := map[string]int{}
 	var findings []string
 	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {

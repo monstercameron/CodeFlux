@@ -124,12 +124,20 @@ func TestPIPE032_BudgetIsEnforcedAndRecorded(t *testing.T) {
 			t.Fatalf("fixture assumption broken: the trivial fixture was not "+
 				"held: %s", outcome.Detail)
 		}
-		iterations, ok := outcome.Evidence["iterations_run"].(int)
-		if !ok || iterations != 3 {
-			t.Fatalf("iterations_run = %#v, want 3", outcome.Evidence["iterations_run"])
+		// PIPE-164e closeout: depth_per_command is the one representation of
+		// how deep this stage got and what stopped it, so the assertion reads
+		// the command's own row rather than a sum and a scalar beside it.
+		depths, ok := outcome.Evidence["depth_per_command"].([]programFuzzDepth)
+		if !ok || len(depths) != 1 {
+			t.Fatalf("depth_per_command = %#v, want one command's depth",
+				outcome.Evidence["depth_per_command"])
 		}
-		if reason := outcome.Evidence["budget_exhausted_by"]; reason != "iteration-budget" {
-			t.Fatalf("budget_exhausted_by = %#v, want %q", reason, "iteration-budget")
+		if depths[0].Attempted != 3 {
+			t.Fatalf("attempted = %d, want 3", depths[0].Attempted)
+		}
+		if depths[0].ExhaustedBy != "iteration-budget" {
+			t.Fatalf("exhausted by %q, want %q",
+				depths[0].ExhaustedBy, "iteration-budget")
 		}
 		if budget, ok := outcome.Evidence["iteration_budget"].(int); !ok || budget != 3 {
 			t.Fatalf("iteration_budget = %#v, want 3", outcome.Evidence["iteration_budget"])
@@ -154,14 +162,21 @@ func main() {
 			t.Fatalf("fixture assumption broken: the trivial slow fixture was "+
 				"not held: %s", outcome.Detail)
 		}
-		iterations, ok := outcome.Evidence["iterations_run"].(int)
-		if !ok || iterations >= 24 {
-			t.Fatalf("iterations_run = %#v, want fewer than the 24-iteration "+
-				"budget because each fuzzed run sleeps 300ms against a 50ms "+
-				"time budget", outcome.Evidence["iterations_run"])
+		// PIPE-164e closeout: the depth and what stopped it are one row
+		// per command now, not a sum and a scalar beside it.
+		depths, ok := outcome.Evidence["depth_per_command"].([]programFuzzDepth)
+		if !ok || len(depths) != 1 {
+			t.Fatalf("depth_per_command = %#v, want one command's depth",
+				outcome.Evidence["depth_per_command"])
 		}
-		if reason := outcome.Evidence["budget_exhausted_by"]; reason != "time-budget" {
-			t.Fatalf("budget_exhausted_by = %#v, want %q", reason, "time-budget")
+		if depths[0].Attempted >= 24 {
+			t.Fatalf("attempted %d, want fewer than the 24-iteration "+
+				"budget because each fuzzed run sleeps 300ms against a 50ms "+
+				"time budget", depths[0].Attempted)
+		}
+		if depths[0].ExhaustedBy != "time-budget" {
+			t.Fatalf("exhausted by %q, want %q",
+				depths[0].ExhaustedBy, "time-budget")
 		}
 	})
 }

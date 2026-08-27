@@ -27,6 +27,15 @@ import (
 // The call site that adapts a run's design into a ConcurrencyModel remains
 // Unestablished (PIPE-025's own checks.go entry): agent_execution.go is
 // reserved for the single wiring packet and is not touched here.
+// Interface (PIPE-163l).
+//
+// Population: the concurrency model deriveConcurrencyModel produced. That
+// deriver reports underived the moment a goroutine, channel, select, send, or
+// sync import appears, and otherwise returns the zero-unit model, so a held
+// row here is always the honest empty case and never a modelled concurrent
+// design. Stage 51 consumes the same fact from the other side: derived means
+// there is nothing to interleave, underived means there is and no model
+// describes it.
 func checkConcurrencyModel(model pipeline.ConcurrencyModel, declared bool) stageOutcome {
 	if !declared {
 		return skippedWith(
@@ -41,10 +50,23 @@ func checkConcurrencyModel(model pipeline.ConcurrencyModel, declared bool) stage
 			"the declared concurrency model was refused: "+err.Error(),
 			map[string]any{"error": err.Error()})
 	}
-	return held(
+	// The zero-unit model is the ONLY one this constructor can be handed:
+	// deriveConcurrencyModel reports underived the moment a goroutine,
+	// channel, select, send, or sync import appears, so a held row here is
+	// always the honest empty case rather than a modelled concurrent design
+	// (PIPE-163h).
+	return heldEnvelope(
 		"the declared concurrency model validated",
-		map[string]any{
-			"unit_count":   len(model.Units),
-			"shared_count": len(model.Shared),
+		pipeline.StageEvidence{
+			Population: &pipeline.StagePopulation{
+				Subject:  "unit",
+				Examined: len(model.Units),
+				Derivation: pipeline.EmptyCaseOnly(
+					"the deriver reports underived the moment a goroutine, " +
+						"channel, select, send or sync import appears, so it " +
+						"can only ever hand this constructor the zero-unit model"),
+				EstablishedBy: "a go/ast scan of the produced source for concurrency constructs",
+			},
+			Extra: map[string]any{"shared_count": len(model.Shared)},
 		})
 }

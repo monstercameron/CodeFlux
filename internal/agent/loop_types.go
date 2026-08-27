@@ -448,6 +448,35 @@ type PromptProjectionStore interface {
 	PersistPromptProjection(context.Context, PromptProjectionRecord) error
 }
 
+// TurnReplyRecord is one coding turn's reply, as the loop saw it.
+//
+// The loop hands over the raw reply and the identity that turn was made under,
+// and nothing else. Redaction is the store's job, because the redaction
+// pipeline is a coordinator-owned object holding the run's secret set, and
+// handing it to the loop would put the loop in the business of deciding what
+// is safe to write down.
+type TurnReplyRecord struct {
+	TaskID         domain.TaskID
+	RunID          domain.RunID
+	Round          uint32
+	ModelRequestID domain.ModelRequestID
+	Model          providers.ModelIdentity
+	// Reply is the model's reply exactly as the transport returned it. It has
+	// NOT crossed a redaction boundary; the field is named for what it is so
+	// no reader mistakes it for something safe to persist.
+	Reply string
+}
+
+// TurnReplyStore persists what the model actually replied on a coding turn.
+//
+// PIPE-168c: before this port existed the reply was hashed, summarized in one
+// sentence, and dropped, so a coding run could prove what its replies hashed
+// to and never show what they said. The store is optional -- a loop without
+// one behaves exactly as before -- because it is evidence, not control flow.
+type TurnReplyStore interface {
+	PersistTurnReply(context.Context, TurnReplyRecord) error
+}
+
 // LoopLimits are immutable run ceilings. Provider and durable task budgets may
 // be stricter; these limits never grant additional authority.
 type LoopLimits struct {
@@ -610,6 +639,7 @@ type LoopDependencies struct {
 	Tools                   ToolExecutor
 	Journal                 ToolJournal
 	PromptProjections       PromptProjectionStore
+	TurnReplies             TurnReplyStore
 	PlanSteps               PlanStepStore
 	Checkpoints             CheckpointStore
 	PlanApprovalCheckpoints PlanApprovedCheckpointStore

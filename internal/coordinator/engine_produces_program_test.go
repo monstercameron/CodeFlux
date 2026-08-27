@@ -5921,6 +5921,45 @@ func retainedLadderEngineRoot(t *testing.T, label string) string {
 	return root
 }
 
+// retainedLadderRootStampLayout stamps a retained root with the UTC instant it
+// was allocated. Sixteen bytes wide, fixed, for every year this format is
+// plausibly in use.
+const retainedLadderRootStampLayout = "20060102T150405Z"
+
+// maximumRetainedLabelBytes bounds the readable identity inside a retained
+// ladder root's leaf name.
+//
+// Twenty, raised from sixteen: the old bound clipped a three-digit rung's
+// label to its first two digits, so every retained rung-151 root of
+// 2026-08-22 is named "isolated-rung-15" — which reads as a different rung
+// entirely and misled the operator. Four more bytes keeps "isolated-rung-NNN"
+// whole while staying far below the Windows path ceiling the bound exists for.
+const maximumRetainedLabelBytes = 20
+
+// maximumMkdirTempSuffixBytes is the widest uniqueness suffix os.MkdirTemp can
+// append to a pattern.
+//
+// MEASURED, not assumed. Go's os.nextRandom formats a uint32 in decimal
+// (go1.26.3, os/tempfile.go), so the suffix is one to ten digits wide and
+// 4294967295 is the widest it can be. Twenty successive calls on 2026-08-27
+// produced eleven ten-digit suffixes, eight nine-digit, and one eight-digit:
+// the width varies per call and Go documents no bound on it, so this constant
+// records the arithmetic ceiling rather than the sample. A budget derived from
+// an observed width would pass on most runs and fail on the rest.
+const maximumMkdirTempSuffixBytes = 10
+
+// retainedLadderRootLeafBudget is the widest leaf allocateRetainedLadderRoot
+// can return: stamp, separator, label, separator, uniqueness suffix.
+//
+// Derived from the parts rather than written as a number, because it was
+// written as a number once and went stale the moment the label bound moved
+// from sixteen to twenty -- the leaf grew to 48 bytes against a hand-computed
+// 44 and TestLAD078_LadderRootLeavesRoomForNestedTaskWorktrees failed on every
+// run. Bounding the leaf, rather than one machine's absolute prefix, preserves
+// the nested task-worktree path budget at every checkout location.
+const retainedLadderRootLeafBudget = len(retainedLadderRootStampLayout) + 1 +
+	maximumRetainedLabelBytes + 1 + maximumMkdirTempSuffixBytes
+
 func allocateRetainedLadderRoot(base, label string) (string, error) {
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return "", err
@@ -5948,17 +5987,10 @@ func allocateRetainedLadderRoot(base, label string) (string, error) {
 	// leading identity ("isolated-rung-3", for example), while MkdirTemp's
 	// random suffix supplies uniqueness and the database retains the full run
 	// ticket. Prior retained roots are never renamed or removed.
-	// Twenty, raised from sixteen: the old bound clipped a three-digit
-	// rung's label to its first two digits, so every retained rung-151 root
-	// of 2026-08-22 is named "isolated-rung-15" — which reads as a
-	// different rung entirely and misled the operator. Four more bytes
-	// keeps "isolated-rung-NNN" whole while staying far below the Windows
-	// path ceiling the bound exists for.
-	const maximumRetainedLabelBytes = 20
 	if len(label) > maximumRetainedLabelBytes {
 		label = label[:maximumRetainedLabelBytes]
 	}
-	prefix := time.Now().UTC().Format("20060102T150405Z") + "-" + label + "-"
+	prefix := time.Now().UTC().Format(retainedLadderRootStampLayout) + "-" + label + "-"
 	return os.MkdirTemp(base, prefix)
 }
 

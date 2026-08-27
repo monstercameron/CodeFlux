@@ -122,6 +122,25 @@ func dischargeObligations(
 // It replaces a stage that stated obligations in a detail string and reported
 // satisfied for having stated them. An obligation nobody can discharge by name
 // is a sentence, not §9's unit of assurance.
+// Interface (PIPE-163l).
+//
+// Population: the compositions that owe a direct test -- molecules filtered
+// by needsOwnTest, the same predicate stages 19, 20 and 49 apply, so an
+// obligation raised here is always one a later stage can discharge.
+// Outputs: held with one durable obligation per composition, a typed
+// empty-population skip when the run composed nothing, or a skip naming the
+// absent obligation store. Evidence: compositions, durable,
+// obligation_generation_completeness.
+//
+// WHAT THIS CANNOT ESTABLISH: that the generated obligation set is complete.
+// Each obligation states that a named test executes one composition and its
+// parts; nothing here measures whether the generator omitted a relationship
+// worth stating, and an omitted obligation is indistinguishable in the ledger
+// from a discharged one. obligation_generation_completeness records that as
+// unknown-not-measured on every path, and stage 21 carries the same
+// disclaimer into its discharge verdict, so a satisfied molecule-verification
+// row can never be read as "the composition does the whole job". Pinned in
+// pipe163f_interface_test.go.
 func composeCompositionObligations(
 	ctx context.Context,
 	worktree string,
@@ -142,18 +161,43 @@ func composeCompositionObligations(
 				"whole-answer completeness remains independently unmeasured",
 			molecule.Name, len(molecule.Calls))
 	}
-	evidence := map[string]any{
-		"compositions":                       len(statements),
+	// PIPE-164d: the population and the completeness disclaimer are typed.
+	// obligation_generation_completeness keeps its exact spelling -- it is an
+	// ADOPTED key, graded by agent_decision_telemetry -- and rides in Extra
+	// beside the Claims that now carry the same fact in joinable form.
+	population := &pipeline.StagePopulation{
+		Subject:       "composition",
+		Examined:      len(statements),
+		Derivation:    pipeline.DerivationDerived,
+		EstablishedBy: "atom/molecule classification of the parsed produced source",
+	}
+	claims := &pipeline.StageClaims{
+		Measured: []string{"a direct named test executes each composition"},
+		Unmeasured: []string{
+			"whether the generated obligation set names every relationship " +
+				"worth stating: an omitted obligation is indistinguishable " +
+				"in the ledger from a discharged one",
+		},
+	}
+	extra := map[string]any{
 		"durable":                            scope.available(),
 		"obligation_generation_completeness": "unknown-not-measured",
 	}
+	envelope := pipeline.StageEvidence{
+		Population: population, Claims: claims, Extra: extra,
+	}
+	evidence := envelope.Flatten()
 	if len(statements) == 0 {
-		evidence["skip_authority"] = "mechanically-established-empty-population"
-		evidence["population"] = "compositions among the produced functions"
-		evidence["established_by"] = "atom/molecule classification of the parsed produced source"
-		return skippedWith(
+		return skippedEnvelope(
 			"the run produced no composition, so there is nothing to guarantee",
-			evidence)
+			pipeline.StageEvidence{
+				Population: population, Claims: claims, Extra: extra,
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "compositions among the produced functions",
+					EstablishedBy: "atom/molecule classification of the parsed produced source",
+				},
+			})
 	}
 	if !scope.available() {
 		return skippedWith(
@@ -179,6 +223,23 @@ func composeCompositionObligations(
 // The unit is the function that declares the paths, matching PIPE-015: an
 // obligation per individual path needs the path itself to have an identity,
 // which nothing yet derives.
+// Interface (PIPE-163l).
+//
+// Population: produced declarations that owe a direct test and take at least
+// one decision -- needsOwnTest with a non-zero branch count, the identical
+// predicate checkControlTests judges and dischargeControlFlow settles, so an
+// obligation raised here is always one a later stage can discharge. Upstream
+// facts: readProducedFunctions. Outputs: held (one durable obligation per
+// branching function), a typed empty-population skip when the program takes
+// no decision, or a skip naming the absent obligation store. Evidence:
+// branching_functions, decision_points, durable,
+// obligation_generation_completeness (unknown-not-measured, because nothing
+// derives a per-path identity yet), and the unit rule the count means.
+//
+// Shared invariant: this count, checkControlTests' branching_functions list,
+// and dischargeControlFlow's eligible decision_points describe one
+// population; the aggregate checkControlFlow analyses may be larger, never
+// smaller. Pinned in pipe163b_interface_test.go.
 func composeControlObligations(
 	ctx context.Context,
 	worktree string,
@@ -200,7 +261,18 @@ func composeControlObligations(
 				"named test executes the function; branch completeness remains unmeasured",
 			function.Branches, function.Name)
 	}
-	evidence := map[string]any{
+	// PIPE-164d. branching_functions and decision_points are ADOPTED --
+	// evidence_consistency reconciles them by name across stages 22 and 24 --
+	// so both keep their exact spellings in Extra rather than folding into
+	// the population subject.
+	claims := &pipeline.StageClaims{
+		Measured: []string{"every branching function is reached by a direct named test"},
+		Unmeasured: []string{
+			"branch completeness: a function a test reaches may still have a " +
+				"path nothing provokes",
+		},
+	}
+	extra := map[string]any{
 		"branching_functions":                len(statements),
 		"decision_points":                    paths,
 		"durable":                            scope.available(),
@@ -208,13 +280,18 @@ func composeControlObligations(
 		"unit": "one branching function, not one individual path: a path has " +
 			"no identity of its own until something derives one",
 	}
+	evidence := pipeline.StageEvidence{Claims: claims, Extra: extra}.Flatten()
 	if len(statements) == 0 {
-		evidence["skip_authority"] = "mechanically-established-empty-population"
-		evidence["population"] = "decision-taking functions in the produced source"
-		evidence["established_by"] = "go/ast control-flow scan of every produced function"
-		return skippedWith(
+		return skippedEnvelope(
 			"the program takes no decision, so every run follows one path",
-			evidence)
+			pipeline.StageEvidence{
+				Claims: claims, Extra: extra,
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "decision-taking functions in the produced source",
+					EstablishedBy: "go/ast control-flow scan of every produced function",
+				},
+			})
 	}
 	if !scope.available() {
 		return skippedWith(
@@ -261,12 +338,17 @@ func dischargeStage(
 		return broke("the obligations could not be settled: "+err.Error(), evidence)
 	}
 	if len(discharged) == 0 && len(unsettled) == 0 {
-		evidence["skip_authority"] = "mechanically-established-empty-population"
-		evidence["population"] = "raised obligations of this kind"
-		evidence["established_by"] = "the run's own durable obligation ledger, which raised none"
-		return skippedWith(
+		return skippedEnvelope(
 			"no obligation of this kind was raised, so there is nothing to "+
-				"discharge", evidence)
+				"discharge",
+			pipeline.StageEvidence{
+				Skip: &pipeline.StageSkip{
+					Authority:     pipeline.SkipAuthorityEmptyPopulation,
+					Population:    "raised obligations of this kind",
+					EstablishedBy: "the run's own durable obligation ledger, which raised none",
+				},
+				Extra: evidence,
+			})
 	}
 	if len(unsettled) > 0 {
 		return broke(fmt.Sprintf(
@@ -281,6 +363,21 @@ func dischargeStage(
 // A branching function is settled when its own check holds for it: the
 // existing control-flow analysis decides, and its verdict is what discharges
 // the obligation rather than a separate assertion.
+// Interface (PIPE-163l).
+//
+// Population: the control obligations this run raised, settled against the
+// same needsOwnTest/branching predicate that raised them, with testedNames
+// deciding which are reached. Upstream facts: checkControlFlow's aggregate
+// verdict, which is passed through unchanged when it did not hold -- an
+// analysis that could not run settles nothing, and replacing its reason with
+// an obligation count would lose why. Outputs: held (every obligation
+// discharged), broke naming what stayed open, or a skip when no obligation
+// was raised or no durable store is attached. Evidence: control_flow_detail,
+// branch_completeness (unmeasured), decision_points,
+// total_program_decision_points, discharged, left_open.
+//
+// Shared invariant: eligible decision points never exceed the whole-program
+// count the analysis saw. Pinned in pipe163b_interface_test.go.
 func dischargeControlFlow(
 	ctx context.Context,
 	worktree string,

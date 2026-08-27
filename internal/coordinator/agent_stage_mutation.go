@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"codeflux.dev/codeflux/internal/pipeline"
 )
 
 // mutationBuildTimeout and mutationSuiteTimeout bound the mediated build and
@@ -744,15 +746,17 @@ func (execution *AgentExecution) prepareMutationSample(
 		}
 		var early stageOutcome
 		if attribution.Established {
-			early = skippedEmptyPopulation(
+			early = skippedEnvelope(
 				"none of this run's changed lines held anything worth mutating",
-				"mutation candidates in this run's changed lines",
-				"mutation-candidate discovery over the parsed produced source")
+				pipeline.NewEmptyPopulationSkip(
+					"mutation candidates in this run's changed lines",
+					"mutation-candidate discovery over the parsed produced source"))
 		} else {
-			early = skippedEmptyPopulation(
+			early = skippedEnvelope(
 				"the produced source held nothing worth mutating",
-				"mutation candidates in the produced source",
-				"mutation-candidate discovery over the parsed produced source")
+				pipeline.NewEmptyPopulationSkip(
+					"mutation candidates in the produced source",
+					"mutation-candidate discovery over the parsed produced source"))
 		}
 		return mutationPreparation{early: &early}
 	}
@@ -781,6 +785,25 @@ type mutationEvaluationTally struct {
 	survivorSites                                     []string
 }
 
+// Interface (PIPE-163l).
+//
+// Population: AST operator candidates on the lines change attribution says
+// this run wrote, minus the mechanically proven equivalents, sampled to
+// maximumMutationSample. Upstream facts: attributionOrProducedFiles, the
+// unmutated baseline suite. Outputs, through aggregateMutationOutcome, which
+// checkMutationsParallel shares byte-for-byte: held (every viable mutant
+// killed), broke (a survivor remains, or the score is below threshold), or a
+// skip when nothing reached the suite. Evidence: mutations_sampled,
+// mutations_reached_verdict, mutations_unrun, mutations_applied,
+// mutations_caught, mutations_discarded_uncompilable, equivalent_mutants,
+// score_percent, conclusive_pass, survivors, survivor_sites, and
+// domain_specific_mutation_coverage, which names what the operator classes do
+// not prove.
+//
+// Shared invariant: sampled equals reached-a-verdict plus unrun, and
+// conclusive_pass says exactly that unrun is zero — agent_decision_telemetry
+// grades this stage on those keys, so they must describe one plan. Pinned in
+// pipe163a_interface_test.go.
 func (execution *AgentExecution) checkMutations(
 	ctx context.Context,
 	worktree string,
@@ -859,19 +882,39 @@ func aggregateMutationOutcome(
 	survivors, survivorSites := tally.survivors, tally.survivorSites
 	threshold := mutationSampleThreshold
 
-	lowerBound := float64(caught) / float64(len(sample)) * 100
+	// PIPE-171-V2: guarded because this divisor is taken before the
+	// applied-is-zero branch below, so an empty sample produced NaN — and
+	// encoding/json refuses NaN, which loses the whole evidence bundle rather
+	// than one key. An empty sample proved nothing, and zero is what "nothing
+	// proven" reads as on a percentage.
+	lowerBound := 0.0
+	if len(sample) > 0 {
+		lowerBound = float64(caught) / float64(len(sample)) * 100
+	}
 	operatorCounts := make(map[string]int)
 	mutationClasses := make(map[string]int)
 	for _, candidate := range sample {
 		operatorCounts[candidate.From.String()+"->"+candidate.To.String()]++
 		mutationClasses[mutationClass(candidate.From)]++
 	}
-	conclusivePass := evaluated == len(sample)
+	// Counted from the mutants that reached a verdict, not from the ones an
+	// evaluator started. Every evaluator increments evaluated at the top of
+	// its loop -- the serial one, the fallback, and tallyMutationOutcomes over
+	// a fan-out that returns exactly one outcome per sampled candidate -- so
+	// evaluated always equals len(sample), which made mutations_unrun
+	// structurally zero and conclusive_pass structurally true. A candidate
+	// whose splice was refused, whose write failed, or that never got an
+	// admission slot proves nothing and was being counted as though it had.
+	// A mutant discarded for not compiling did reach a verdict (PIPE-127) and
+	// stays on this side of the line.
+	reachedVerdict := applied + discardedUncompilable
+	conclusivePass := reachedVerdict == len(sample)
 	evidenceBase := map[string]any{
 		"mutations_candidates":                discoveredCount,
 		"mutations_sampled":                   len(sample),
 		"mutations_evaluated":                 evaluated,
-		"mutations_unrun":                     len(sample) - evaluated,
+		"mutations_reached_verdict":           reachedVerdict,
+		"mutations_unrun":                     len(sample) - reachedVerdict,
 		"mutations_applied":                   applied,
 		"mutations_caught":                    caught,
 		"mutations_discarded_uncompilable":    discardedUncompilable,
@@ -895,20 +938,32 @@ func aggregateMutationOutcome(
 	}
 	if applied == 0 {
 		if discardedUncompilable > 0 {
-			return skippedWith(fmt.Sprintf(
+			// Deliberately NOT an empty-population skip: candidates existed
+			// and every one of them failed to build, which is a different
+			// fact from having none. It keeps the untyped shape until the
+			// operator rules on the mechanism-not-attached category
+			// (PIPE-164f), because stamping the empty-population authority on
+			// it would be a lie the evidence bundle would then accept.
+			return skippedEnvelope(fmt.Sprintf(
 				"every sampled mutation (%d) failed to build, so none of them "+
-					"ever reached the suite", discardedUncompilable), evidenceBase)
+					"ever reached the suite", discardedUncompilable),
+				pipeline.StageEvidence{Extra: evidenceBase})
 		}
 		if attribution.Established {
-			return skippedEmptyPopulation(
-				"none of this run's changed lines held anything worth mutating",
+			skip := pipeline.NewEmptyPopulationSkip(
 				"mutation candidates in this run's changed lines",
 				"mutation-candidate discovery over the parsed produced source")
+			skip.Extra = evidenceBase
+			return skippedEnvelope(
+				"none of this run's changed lines held anything worth mutating",
+				skip)
 		}
-		return skippedEmptyPopulation(
-			"the produced source held nothing worth mutating",
+		skip := pipeline.NewEmptyPopulationSkip(
 			"mutation candidates in the produced source",
 			"mutation-candidate discovery over the parsed produced source")
+		skip.Extra = evidenceBase
+		return skippedEnvelope(
+			"the produced source held nothing worth mutating", skip)
 	}
 	score := float64(caught) / float64(applied) * 100
 	evidenceBase["score_percent"] = score
@@ -922,10 +977,20 @@ func aggregateMutationOutcome(
 	// behavior obligation and must be killed or separately classified before
 	// the implementation is ready for review.
 	if score < threshold || len(survivors) > 0 {
+		// The threshold is quoted only when it is the thing that was missed.
+		// Every applied mutant is either caught or a survivor, so a run can
+		// sit above the stated 50% and still fail on a survivor -- and being
+		// told "62%; threshold 50%" alongside a failure hands it a number it
+		// cannot act on, because reaching that number is not what would pass.
+		// What passes is killing or classifying every viable survivor.
+		bar := fmt.Sprintf("; threshold %.0f%%", threshold)
+		if score >= threshold {
+			bar = ""
+		}
 		detail := fmt.Sprintf(
-			"the tests caught %d of %d deliberate defects (%.0f%%; threshold %.0f%%); "+
+			"the tests caught %d of %d deliberate defects (%.0f%%%s); "+
 				"%d behaviorally distinct candidate(s) remain unresolved: %s",
-			caught, applied, score, threshold, len(survivors), strings.Join(survivors, "; "))
+			caught, applied, score, bar, len(survivors), strings.Join(survivors, "; "))
 		// A MUTANT IN AN UNDRIVABLE BRANCH CANNOT BE KILLED, and telling a run
 		// to write a test for one is the same impossible ask the coverage gate
 		// used to make. Rung 145 met it four runs running: the survivors sit in
@@ -936,13 +1001,17 @@ func aggregateMutationOutcome(
 			detail += ". " + advice
 			evidenceBase["uncoverable_capability_advice"] = advice
 		}
-		return broke(detail, evidenceBase)
+		return brokeEnvelope(detail, pipeline.StageEvidence{Extra: evidenceBase})
 	}
-	return held(fmt.Sprintf(
-		"the tests caught %d of %d viable deliberate defects (%.0f%%), meeting "+
-			"the %.0f%% threshold after evaluating all %d planned mutations; %d "+
-			"surviving candidates remain explicit review feedback",
-		caught, applied, score, threshold, len(sample), len(survivors)), evidenceBase)
+	// No survivor clause: this branch is reached only when the survivor list
+	// is empty, so it always rendered "0 surviving candidates remain explicit
+	// review feedback" -- a sentence about a set the branch has proven empty,
+	// in the detail a reviewer reads to weigh the evidence.
+	return heldEnvelope(fmt.Sprintf(
+		"the tests caught %d of %d viable deliberate defects (%.0f%%), leaving "+
+			"no survivor, after %d of %d planned mutation(s) reached a verdict",
+		caught, applied, score, reachedVerdict, len(sample)),
+		pipeline.StageEvidence{Extra: evidenceBase})
 }
 
 func mutationClass(operator token.Token) string {

@@ -29,6 +29,22 @@ import (
 // constructor remains Unestablished (PIPE-026's own checks.go entry):
 // agent_execution.go is reserved for the single wiring packet and is not
 // touched here.
+// Interface (PIPE-163l).
+//
+// Population: dependency budget entries derived from what the PRODUCED FILES
+// IMPORT -- not from go.mod, which is read only to learn this run's own module
+// path so a self-import is not counted as a dependency. Everything else is
+// classified by whether its first path element contains a dot, the same rule
+// the Go toolchain applies to separate a fetched module from the standard
+// library (the 8/24 packet).
+//
+// WHAT THE DERIVED PATH CAN CARRY: only the empty budget.
+// deriveDependencyBudget reports underived the moment a third-party import
+// appears, and otherwise returns an empty entry list, so it has no path that
+// populates an entry. entry_derivation records that, because entry_count: 0
+// otherwise reads as a measured absence of dependencies rather than as the
+// reach of the deriver -- the distinction stage 46 secret_derivation records
+// for a field nothing fills (PIPE-163c C3).
 func checkDependencyBudget(entries []pipeline.DependencyBudgetEntry, declared bool) stageOutcome {
 	if !declared {
 		return skippedWith(
@@ -45,7 +61,19 @@ func checkDependencyBudget(entries []pipeline.DependencyBudgetEntry, declared bo
 			"the declared dependency budget was refused: "+err.Error(),
 			map[string]any{"error": err.Error()})
 	}
-	return held(
+	return heldEnvelope(
 		"the declared dependency budget constructed without refusal",
-		map[string]any{"entry_count": len(budget.Entries()), "empty": budget.Empty()})
+		pipeline.StageEvidence{
+			Population: &pipeline.StagePopulation{
+				Subject:  "entry",
+				Examined: len(budget.Entries()),
+				Derivation: pipeline.EmptyCaseOnly(
+					"the deriver admits a budget solely for a module " +
+						"importing nothing outside its own packages and the " +
+						"standard library, and reports underived otherwise, " +
+						"so it can never populate an entry"),
+				EstablishedBy: "a go/ast scan of what the produced files import",
+			},
+			Extra: map[string]any{"empty": budget.Empty()},
+		})
 }

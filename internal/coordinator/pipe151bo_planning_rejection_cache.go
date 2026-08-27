@@ -42,17 +42,43 @@ import (
 // normalized rejection in the normalized report is the identity match.
 func countIdenticalPlanningRejections(rejections []string, report string) int {
 	normalizedReport := digitFreePlanningRejection(report)
-	count := 0
+	matched := make([]string, 0, len(rejections))
 	for _, rejection := range rejections {
 		normalized := digitFreePlanningRejection(rejection)
 		if strings.TrimSpace(normalized) == "" {
 			continue
 		}
 		if strings.Contains(normalizedReport, normalized) {
-			count++
+			matched = append(matched, normalized)
 		}
 	}
+	count := 0
+	for _, candidate := range matched {
+		// PIPE-171-V2: containment is not identity. A shorter refusal the run
+		// paid for once ("not exactly bound") is contained in a longer,
+		// different one ("the interface is not exactly bound to the declared
+		// contract"), so both counted toward a bound whose whole meaning is
+		// "this same rejection recurred" — and reaching it abandons the
+		// cascade, ending the run with no program written. A rejection that is
+		// a proper substring of another matching rejection is the shorter,
+		// different refusal and does not count as a repeat of the current one.
+		if properSubstringOfAnyPlanningRejection(candidate, matched) {
+			continue
+		}
+		count++
+	}
 	return count
+}
+
+// properSubstringOfAnyPlanningRejection reports whether candidate is strictly
+// contained in some other matching rejection.
+func properSubstringOfAnyPlanningRejection(candidate string, matched []string) bool {
+	for _, other := range matched {
+		if len(other) > len(candidate) && strings.Contains(other, candidate) {
+			return true
+		}
+	}
+	return false
 }
 
 // durablePlanningRejectionCount is the storage-backed count for one graph

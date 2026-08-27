@@ -30,6 +30,17 @@ import (
 // The call site that adapts a run's own contracts into declared resources
 // remains Unestablished (PIPE-023's own checks.go entry): agent_execution.go
 // is reserved for the single wiring packet and is not touched here.
+// Interface (PIPE-163l).
+//
+// Population: the resources analyzeResourceLifetime found in the produced
+// source -- unlike stages 47 and 48, this deriver genuinely populates its
+// slice, and stage 52 judges the same analysis from the lifetime side. The
+// declaration IS the derived list; the gate is whether every declared
+// resource named a release path.
+//
+// declared is passed true unconditionally by the call site, because the
+// analysis always runs: the distinction it carries elsewhere -- derived
+// versus never adapted -- does not apply here.
 func checkResourceAndEffectDeclaration(resources []pipeline.DeclaredResource, declared bool) stageOutcome {
 	if !declared {
 		return skippedWith(
@@ -46,7 +57,12 @@ func checkResourceAndEffectDeclaration(resources []pipeline.DeclaredResource, de
 			"the declared resources were refused: "+err.Error(),
 			map[string]any{"error": err.Error()})
 	}
-	return held(
+	return heldEnvelope(
 		"every declared resource named a release path",
-		map[string]any{"resource_count": len(declaration.DeclaredResources())})
+		pipeline.StageEvidence{Population: &pipeline.StagePopulation{
+			Subject:       "resource",
+			Examined:      len(declaration.DeclaredResources()),
+			Derivation:    pipeline.DerivationDerived,
+			EstablishedBy: "the resource-lifetime analysis over the parsed produced source",
+		}})
 }

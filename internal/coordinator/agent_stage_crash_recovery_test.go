@@ -283,21 +283,21 @@ func TestPIPE036_KillPointsSampledIsRecordedNotImplied(t *testing.T) {
 	if !outcome.Held {
 		t.Fatalf("expected the idempotent fixture to hold, got: %s", outcome.Detail)
 	}
-	sampled, ok := outcome.Evidence["kill_points_sampled"]
+	sampled, ok := outcome.Evidence["kill_points_examined"]
 	if !ok {
-		t.Fatalf("evidence does not record kill_points_sampled at all: %#v",
+		t.Fatalf("evidence does not record kill_points_examined at all: %#v",
 			outcome.Evidence)
 	}
 	count, ok := sampled.(int)
 	if !ok {
-		t.Fatalf("kill_points_sampled is %T, want int", sampled)
+		t.Fatalf("kill_points_examined is %T, want int", sampled)
 	}
 	if count != len(crashRecoveryKillPoints) {
-		t.Fatalf("kill_points_sampled = %d, want %d (bounded and declared, "+
+		t.Fatalf("kill_points_examined = %d, want %d (bounded and declared, "+
 			"not merely however many happened to run)", count, len(crashRecoveryKillPoints))
 	}
 	if count == 0 {
-		t.Fatalf("kill_points_sampled is 0: a stage that samples nothing proves nothing")
+		t.Fatalf("kill_points_examined is 0: a stage that samples nothing proves nothing")
 	}
 }
 

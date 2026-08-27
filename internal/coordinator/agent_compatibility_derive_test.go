@@ -10,7 +10,7 @@ func TestDeriveCompatibilityAllAdditiveOnAFreshTree(t *testing.T) {
 	worktree := writeWorktree(t, map[string]string{
 		"cmd/generated/main.go": "package main\n\ntype entry struct {\n\tName   string `json:\"name\"`\n\tAmount int64  `json:\"amount\"`\n\tSkip   string `json:\"-\"`\n}\n\nfunc main() {}\n",
 	})
-	declaration, derived := deriveCompatibilityDeclaration(worktree)
+	declaration, derived := deriveCompatibilityDeclaration(worktree, "")
 	if !derived {
 		t.Fatal("a readable fresh tree must derive")
 	}

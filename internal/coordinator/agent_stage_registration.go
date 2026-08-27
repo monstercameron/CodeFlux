@@ -262,7 +262,15 @@ func producedFunctionFromStoredImplementation(
 		}
 		results := fieldNames(function.Type.Results)
 		receiverType, receiverPointer, _ := receiverDescription(function)
-		receiverReads, receiverWrites, receiverWriteUnknown := observedReceiverAccess(function)
+		// nil fields (PIPE-151p): a stored implementation is re-parsed on its
+		// own, without the struct declarations that say what a receiver field
+		// holds, so this path cannot resolve a field to a capability type and
+		// keeps the conservative reading -- a method call through the receiver
+		// is a receiver write. That is the pre-PIPE-151p behaviour exactly,
+		// which is what keeps the stored path's classification identical to
+		// the live-source path's for everything the live path also cannot
+		// resolve.
+		receiverReads, receiverWrites, receiverWriteUnknown := observedReceiverAccess(function, nil)
 		externalImpure := callsAnythingImpure(function)
 		produced := producedFunction{
 			Name: function.Name.Name, Parameters: fieldNames(function.Type.Params),
@@ -909,6 +917,19 @@ func recordRegistrationStageResult(
 		"registered":   names,
 		"skip_reasons": skipReasons,
 	}
+	// A RUN THAT PRODUCED NO CANDIDATE HAS AN EXAMINED-EMPTY POPULATION, and
+	// a run whose candidates were all refused established nothing. Both
+	// record StateSkipped, and until now both reached the skip audit carrying
+	// no authority at all -- so the audit could not tell "there was nothing
+	// here" from "three atoms were refused for reasons the evidence names"
+	// (PIPE-163g's Authorized predicate judges exactly this shape). Only the
+	// first is a mechanically established empty population; the refusals keep
+	// their reasons and stay unauthorized, which is the honest reading.
+	if len(records) == 0 {
+		evidence["skip_authority"] = "mechanically-established-empty-population"
+		evidence["population"] = "produced " + kind + " declarations eligible for registration"
+		evidence["established_by"] = "atom/molecule classification of this run's own parsed produced source"
+	}
 	// Evidence is passed through storage.RecordPipelineStage as map[string]any
 	// and marshalled there; json.Marshal is called here only to fail fast
 	// (and skip the write) if this evidence ever stopped being JSON-safe,
@@ -938,6 +959,26 @@ func recordRegistrationStageResult(
 // defect that had nothing to do with documentation. The detail line is what
 // the skip-audit and the run report surface, so it must carry the reasons
 // themselves, deterministically ordered.
+// Interface (PIPE-163l), stages 40 and 41.
+//
+// Population: this run's own produced declarations, split by the flow's own
+// atom/molecule rule, each carried through the eligibility chain --
+// classifyDeclaration for the role, the sanitizer bind for the documentation
+// the registry can admit, and the verified map for whether this attempt's own
+// verification held (registration is fail-closed, PIPE-151bg: an unverified
+// atom is not admitted on a documentation match alone).
+//
+// Outputs: satisfied when anything registered; skipped otherwise, and the two
+// skip shapes are deliberately distinguishable. A run that produced no
+// candidate records typed empty-population authority, because the population
+// was examined and was empty. A run whose candidates were refused records the
+// refusals themselves and NO authority, because it established nothing --
+// which is what stage 39's Authorized predicate reads (PIPE-163g/163h).
+//
+// The detail line carries the refusals, deterministically ordered, because it
+// is what the skip audit and the run report surface: rung 6 read "0 of 3
+// carried schema-v1 documentation" while every atom carried valid docs, and
+// the real reasons sat only in the evidence JSON (PIPE-151cn).
 func registrationSkipDetail(kind string, candidates int, skipReasons map[string]int) string {
 	reasons := make([]string, 0, len(skipReasons))
 	for reason := range skipReasons {

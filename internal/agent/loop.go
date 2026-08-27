@@ -338,6 +338,32 @@ func (loop *ExecutionLoop) Run(
 			)
 		}
 		modelRequestIDs[turn.ModelRequestID] = struct{}{}
+		// PIPE-168c: write the reply down before the loop starts consuming it.
+		//
+		// Placed here, immediately after the identity checks and before any
+		// tool call runs, because from this point on the turn's effects begin
+		// and a failure downstream would otherwise lose the one artifact that
+		// cannot be reconstructed. The prompt projection above and this row
+		// bracket the provider call: what was asked, and what came back.
+		//
+		// A capture failure is reported but does not stop the run. Refusing to
+		// continue work over a missing evidence row would trade the work for
+		// the record of it, which is the wrong trade -- the same judgment the
+		// tool journal already makes, and the store reports its own failure at
+		// the end so the gap is visible rather than discovered later as an
+		// empty table.
+		if loop.dependencies.TurnReplies != nil {
+			if replyErr := loop.dependencies.TurnReplies.PersistTurnReply(
+				context.WithoutCancel(ctx), TurnReplyRecord{
+					TaskID: input.TaskID, RunID: input.RunID, Round: rounds,
+					ModelRequestID: turn.ModelRequestID,
+					Model:          turn.Model,
+					Reply:          ReplyBodyForCapture(turn),
+				},
+			); replyErr != nil {
+				return LoopOutcome{}, replyErr
+			}
+		}
 		roundTokens, err := usageTokenCount(turn.Usage)
 		if err != nil {
 			return LoopOutcome{}, errors.Join(ErrAccountingUnknown, err)
@@ -2263,4 +2289,23 @@ func mergeContextByPath(
 		}
 	}
 	return merged
+}
+
+// ReplyBodyForCapture is the text of one turn, for durable capture.
+//
+// PromptEvidence.ReplyRedacted is the provider's whole reply body -- tool
+// calls included -- which is what a fine-tuning target has to be, because tool
+// calls are most of what a coding turn produces. MessageRedacted is only the
+// prose, and is the fallback for a model layer that populates one and not the
+// other.
+//
+// Neither field has crossed a redaction boundary despite the naming: on the
+// codex path both are the transport's bytes verbatim (see
+// codexmodel.withPromptProvenance). That is exactly why this returns them to a
+// store that redacts rather than to a writer that persists.
+func ReplyBodyForCapture(turn ModelTurn) string {
+	if turn.PromptEvidence.ReplyRedacted != "" {
+		return turn.PromptEvidence.ReplyRedacted
+	}
+	return turn.MessageRedacted
 }

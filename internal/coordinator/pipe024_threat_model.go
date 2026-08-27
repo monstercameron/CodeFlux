@@ -40,6 +40,23 @@ type threatModelDeclaration struct {
 // untrusted inputs, secrets, and never-emit values remains Unestablished
 // (PIPE-024's own checks.go entry): agent_execution.go is reserved for the
 // single wiring packet and is not touched here.
+// Interface (PIPE-163l).
+//
+// Population: whatever deriveProcessBoundaryThreatModel (agent_stage_appended.go)
+// read from the produced source -- process-input channels the program
+// actually reads, declared as untrusted crossings validated by the program
+// own parsing. Upstream facts: the go/ast scan of every non-test produced
+// file. Outputs: held when the declaration constructs, broke when
+// pipeline.NewThreatModel refuses it, or a skip when nothing derived one.
+// Evidence: trust_boundary_count, untrusted_input_count, secret_count, and
+// secret_derivation, which says the third of those is the absence of a
+// deriver rather than a scan result.
+//
+// Shared invariant: this declaration is the ONE source stages 59 and 60 read
+// about secrets -- 59 for whether a leak check has a population, 60 for
+// whether it may probe one. A probe asserting a declared secret this model
+// does not hold is verifying a different program (PIPE-163c). Pinned in
+// pipe163c_interface_test.go.
 func checkThreatModel(decl threatModelDeclaration, declared bool) stageOutcome {
 	if !declared {
 		return skippedWith(
@@ -56,11 +73,25 @@ func checkThreatModel(decl threatModelDeclaration, declared bool) stageOutcome {
 			"the declared threat model was refused: "+err.Error(),
 			map[string]any{"error": err.Error()})
 	}
-	return held(
+	return heldEnvelope(
 		"the declared threat model constructed without refusal",
-		map[string]any{
-			"trust_boundary_count":  len(model.TrustBoundaries()),
-			"untrusted_input_count": len(model.UntrustedInputs()),
-			"secret_count":          len(model.Secrets()),
+		pipeline.StageEvidence{
+			// The secret population carries the honesty axis structurally
+			// (PIPE-164d): what was previously the prose marker
+			// secret_derivation is now StagePopulation.Derivation, and it
+			// flattens to that same key, so durable rows are unchanged.
+			Population: &pipeline.StagePopulation{
+				Subject:  "secret",
+				Examined: len(model.Secrets()),
+				Derivation: pipeline.NotDerived(
+					"no deriver maps a requirement or source onto declared " +
+						"secrets yet, so this count is the absence of a " +
+						"derivation rather than an examined-and-empty set"),
+				EstablishedBy: "the process-boundary threat model derived from a go/ast scan of the produced source",
+			},
+			Extra: map[string]any{
+				"trust_boundary_count":  len(model.TrustBoundaries()),
+				"untrusted_input_count": len(model.UntrustedInputs()),
+			},
 		})
 }

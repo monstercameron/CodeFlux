@@ -65,6 +65,12 @@ type SkipAuditEntry struct {
 	Name           string
 	State          pipeline.State // pipeline.StateSkipped or pipeline.StateNotImplemented
 	Classification SkipAuditClassification
+	// Authorized is whether this skip carries evidence the run's own bundle
+	// accepts -- typed empty-population authority or an authorized profile
+	// decline (PIPE-163g). False marks a skip the bundle refuses while
+	// ClassifyDecline, which sees only the name and the state, reports it as
+	// a principled decline.
+	Authorized bool
 	// Reason is the governing PIPE ticket, prefixed to this run's own
 	// recorded detail, when pipeline.Checks or pipeline.Section33Resolved
 	// names one; otherwise it is this run's own recorded detail alone, so a
@@ -102,6 +108,12 @@ type SkipAuditResult struct {
 	// Entries classifies every stage recorded skipped or not-implemented.
 	// Its length equals Skipped + NotImplemented, ordered by stage number.
 	Entries []SkipAuditEntry
+	// UnauthorizedSkips counts skipped stages whose evidence carries none of
+	// the authority the run's own bundle accepts (PIPE-163g). Reported beside
+	// the classification counts rather than folded into them: the taxonomy
+	// says what KIND of decline a row is, and this says whether the decline
+	// established anything a later reader can re-check.
+	UnauthorizedSkips int
 	// The protected-profile partition (PIPE-151b, from the operator's
 	// rung-151 and rung-155 audits). The headline ratio is computed over
 	// recorded stages, and the protected assurance stages (42 and above)
@@ -167,7 +179,11 @@ func ComputeSkipAudit(
 			result.Blocked++
 		case pipeline.StateSkipped:
 			result.Skipped++
-			result.Entries = append(result.Entries, classifySkipAuditEntry(record, profile))
+			entry := classifySkipAuditEntry(record, profile)
+			if !entry.Authorized {
+				result.UnauthorizedSkips++
+			}
+			result.Entries = append(result.Entries, entry)
 		case pipeline.StateNotImplemented:
 			result.NotImplemented++
 			result.Entries = append(result.Entries, classifySkipAuditEntry(record, profile))
@@ -247,6 +263,21 @@ func classifySkipAuditEntry(
 		Classification: SkipUnimplemented,
 		Reason:         record.DetailRedacted,
 	}
+	// WHETHER THE SKIP ESTABLISHED ANYTHING, which ClassifyDecline cannot
+	// see. It reads a stage name and a state, so every skipped row with a
+	// bound performer comes back a principled decline -- including the ones
+	// hardGateUnavailable refuses, which accepts a skip only when its
+	// evidence carries typed authority naming the population and the
+	// mechanism that established it empty, or an authorized profile decline.
+	//
+	// Two adjudicators of one fact, disagreeing: the bundle fails the run
+	// closed on a bare runtime skip while the audit whose whole job is to say
+	// which declines were principled endorses it. This function holds the
+	// record, so it can tell them apart where ClassifyDecline cannot, and
+	// says so rather than quietly reclassifying -- the taxonomy itself and
+	// the counts PIPE-044 reads off it are unchanged.
+	entry.Authorized = record.State != pipeline.StateSkipped ||
+		skipCarriesAcceptedAuthority(record)
 	// One implementation, shared with the browser, which recomputes this from
 	// the wire because the classification is not carried on it. Two copies
 	// drifted apart the day the second was written; see
@@ -266,6 +297,10 @@ func classifySkipAuditEntry(
 		entry.Reason = ticket + ": " + record.DetailRedacted
 	case class == pipeline.DeclineNoCheckByDesign:
 		entry.Reason = "no check performs this stage by design: " + record.DetailRedacted
+	}
+	if !entry.Authorized {
+		entry.Reason = "established nothing and carries no skip authority the " +
+			"evidence bundle accepts: " + entry.Reason
 	}
 	return entry
 }
@@ -301,6 +336,28 @@ func checkSkipAudit(
 // record skipped rather than a ratio computed from nothing, the same
 // fallback checkSimplification (PIPE-010) and checkComplexity (PIPE-011) use
 // when their own gate cannot be established.
+// Interface (PIPE-163l).
+//
+// Population: this run's own ledger rows, read through
+// PipelineStageLedgerStore -- what this run did, never what the product could
+// in principle do. Upstream facts: pipeline.ClassifyDeclineForProfile for the
+// KIND of each decline, and each record's own evidence for whether the
+// decline established anything.
+//
+// TWO QUESTIONS, KEPT APART. The classification says what kind of gap a row
+// is: declined by profile, principled, no check by design, or unimplemented.
+// Authorized says whether a skipped row carries the evidence shape the run's
+// own bundle accepts -- mechanicallyEmptyPopulationSkip or
+// authorizedProfileSkip, the identical predicates hardGateUnavailable
+// applies. ClassifyDecline sees only a name and a state, so it cannot tell
+// those apart and reports every bound-performer skip as principled; the
+// bundle meanwhile fails the run closed on the bare ones. Both numbers are
+// now reported, so the two adjudicators can no longer disagree silently
+// about one row (PIPE-163g).
+//
+// Applicability is also rechecked independently for atom-fuzz
+// (validateSkipAuditApplicability): classification explains why a row says
+// skipped, it does not prove the skip was legitimate.
 func checkSkipAuditWithProfile(
 	ctx context.Context,
 	store PipelineStageLedgerStore,
@@ -309,18 +366,37 @@ func checkSkipAuditWithProfile(
 	profile pipeline.RunProfile,
 ) stageOutcome {
 	if store == nil {
-		return skipped("no pipeline stage ledger is attached, so no skip " +
-			"ratio can be computed")
+		// No authority: a ledger that was never attached is a mechanism this
+		// stage needed and did not get, which is the category the evidence
+		// bundle has no vocabulary for (PIPE-163o). Recorded as an absence
+		// rather than dressed as an empty population (PIPE-164d).
+		return skippedEnvelope(
+			"no pipeline stage ledger is attached, so no skip ratio can be computed",
+			pipeline.StageEvidence{Population: &pipeline.StagePopulation{
+				Subject: "stage",
+				Derivation: pipeline.NotDerived(
+					"no pipeline stage ledger was attached to this run"),
+			}})
 	}
 	records, err := store.ListPipelineStages(ctx, taskID, attempt)
 	if err != nil {
-		return skipped(fmt.Sprintf(
+		return skippedEnvelope(fmt.Sprintf(
 			"this run's ledger could not be read, so no skip ratio can be "+
-				"computed: %s", err.Error()))
+				"computed: %s", err.Error()),
+			pipeline.StageEvidence{Population: &pipeline.StagePopulation{
+				Subject: "stage",
+				Derivation: pipeline.NotDerived(
+					"this run's ledger could not be read: " + err.Error()),
+			}})
 	}
 	result, computeErr := ComputeSkipAudit(records, pipeline.StageSkipAudit, profile)
 	if computeErr != nil {
-		return skipped(computeErr.Error())
+		return skippedEnvelope(computeErr.Error(),
+			pipeline.StageEvidence{Population: &pipeline.StagePopulation{
+				Subject: "stage",
+				Derivation: pipeline.NotDerived(
+					"the audit could not be computed: " + computeErr.Error()),
+			}})
 	}
 	return held(skipAuditDetail(result), skipAuditEvidence(result))
 }
@@ -369,7 +445,8 @@ func skipAuditDetail(result SkipAuditResult) string {
 			"%d declined by profile, %d principled decline(s), "+
 			"%d stage(s) with no check by design, %d unimplemented; "+
 			"protected profile: %d stage(s) recorded of which %d established "+
-			"nothing, %d not yet recorded",
+			"nothing, %d not yet recorded; %d skip(s) carry no authority the "+
+			"evidence bundle accepts",
 		result.Skipped+result.NotImplemented, result.TotalStages,
 		result.SkipRatio*100,
 		countSkipAuditClassification(result.Entries, SkipDeclinedByProfile),
@@ -377,7 +454,7 @@ func skipAuditDetail(result SkipAuditResult) string {
 		countSkipAuditClassification(result.Entries, SkipNoCheckByDesign),
 		countSkipAuditClassification(result.Entries, SkipUnimplemented),
 		result.ProtectedRecorded, result.ProtectedEstablishedNothing,
-		result.ProtectedUnrecorded)
+		result.ProtectedUnrecorded, result.UnauthorizedSkips)
 }
 
 // countSkipAuditClassification counts entries carrying one classification.

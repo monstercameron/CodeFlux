@@ -49,6 +49,8 @@
 // function states them and everything else asks it.
 package coordinator
 
+import "strings"
+
 // declarationRoleKind is what a declaration is, structurally.
 type declarationRoleKind string
 
@@ -127,24 +129,82 @@ func classifyDeclaration(function producedFunction) declarationRole {
 // atomAdmissionRefusal states which admission rule rejects a leaf, or returns
 // empty when none does.
 //
-// These are worthAdmitting's rules, unchanged, with the reason attached. The
-// reason is the point: "0 of 2 produced atom(s) reached the registry" told a
-// reader that something went wrong without telling them what, and it took a
-// full ladder session to find out that nothing had gone wrong at all -- the
-// declarations had simply never been candidates.
+// These are worthAdmitting's rules with the reason attached. The reason is the
+// point: "0 of 2 produced atom(s) reached the registry" told a reader that
+// something went wrong without telling them what, and it took a full ladder
+// session to find out that nothing had gone wrong at all -- the declarations
+// had simply never been candidates.
+//
+// PIPE-151s corrected three of these rules against the rung-151 run,
+// which produced thirty registry gaps and had a defensible reason for none of
+// them. What changed is which QUESTION each rule asks; none of them was
+// loosened into "admit everything".
+//
+//   - INPUTS. "It takes no arguments" was read off the parameter list alone,
+//     so `func (a Account) LoginAllowed() error` was refused as having nothing
+//     a later task could apply to its own inputs. Its input is the account. A
+//     receiver has been an explicit semantic input in producedFunction since
+//     PIPE-139; this rule simply never asked. A declaration with neither a
+//     parameter nor a receiver is still refused, which is the whole original
+//     point.
+//
+//   - AN ERROR IS A VALUE. `func ValidateName(name string) error` is a total
+//     function of its argument that computes one of two answers and reports
+//     the negative one the way Go reports negative answers. Calling that "an
+//     effect with a receipt" reads a return convention as evidence of an
+//     effect. Purity is what distinguishes the two, and purity is already
+//     asked below; the sole-error shape says nothing on its own.
+//
+//   - EFFECTFUL IS NOT INADMISSIBLE. A molecule that reaches outside itself
+//     has always been registrable. An atom that reached outside itself was
+//     refused outright, so membership turned on whether the effectful
+//     declaration happened to call a second produced function -- not a fact
+//     about reusability. What the registry must not hold is a declaration
+//     whose effects are UNKNOWN, and that is now the rule: an atom is
+//     admitted when it is pure, or when every effect it has is named. It fails
+//     closed on an unresolved one.
 func atomAdmissionRefusal(function producedFunction) string {
 	switch {
 	case len(function.Results) == 0:
 		return "it returns nothing, so a later task has no value to reuse from it"
-	case len(function.Parameters) == 0:
-		return "it takes no arguments, so a later task cannot apply it to its own inputs"
-	case len(function.Results) == 1 && function.ReturnsError:
-		return "it returns only an error, which is an effect with a receipt rather than a value"
-	case !function.Pure:
-		return "it is not pure, so its result is not determined by its arguments alone"
+	case len(function.Parameters) == 0 && function.ReceiverType == "":
+		return "it takes no arguments and has no receiver, so a later task " +
+			"cannot apply it to its own inputs"
+	case !function.Pure && !atomEffectsAreEstablished(function):
+		return "it is not pure and its effects are not established, so neither " +
+			"its result nor what it does to the world is determined"
 	}
 	return ""
 }
+
+// atomEffectsAreEstablished reports whether an impure declaration's effects
+// are all named, which is what makes it admissible as an explicitly effectful
+// atom rather than as an unknown (PIPE-151s).
+//
+// The distinction is the one AGENTS.md draws between a fact and a derived
+// property: "not pure" is the absence of a claim, while a named effect is a
+// recorded fact a later task can reason about. Two markers say the analysis
+// did not resolve something and are therefore not names:
+// unclassified_external_call, which the stored-implementation path records
+// when it can see a call but not what it reaches, and a `.write-possible`
+// receiver effect, which says a mutation path exists but was not observed.
+func atomEffectsAreEstablished(function producedFunction) bool {
+	if len(function.Effects) == 0 || function.ReceiverWriteUnknown {
+		return false
+	}
+	for _, effect := range function.Effects {
+		if effect == unclassifiedExternalCallEffect ||
+			strings.HasSuffix(effect, ".write-possible") {
+			return false
+		}
+	}
+	return true
+}
+
+// unclassifiedExternalCallEffect is what producedFunctionFromStoredImplementation
+// records when it can see that a declaration calls outward but not what the
+// call reaches. It is the absence of a name, not a name.
+const unclassifiedExternalCallEffect = "unclassified_external_call"
 
 // registrableDeclarationRefusals collects, for one classified set, every
 // in-scope declaration the registry refused and why.

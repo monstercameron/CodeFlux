@@ -149,6 +149,25 @@ func (execution *AgentExecution) prepareRecallCandidatesAsync(
 	return prepared
 }
 
+// Interface (PIPE-163l), recall half.
+//
+// Population: the non-test declarations this run produced, each of which must
+// leave with a binding decision -- bindRecallDecisions refuses rather than
+// silently dropping one, which is what makes "bound" checkable instead of
+// asserted. Candidates come from ListProjectSourceArtifactsExcludingTask, so
+// earlier means earlier: a run cannot match against the file it just wrote.
+// Upstream facts: the contract-hash and signature-shape indexes over prior
+// artifacts, the registered contract index, and this attempt's own
+// verification verdict -- admitReuseDecisions downgrades a hash match to a
+// written justification when this run's own tests did not hold, so a
+// coincidental agreement can never vouch for an unverified atom.
+// Outputs: broke when a decision is missing or a matched registry row cannot
+// supply atom, evidence and revision together; a typed empty-population skip
+// when the run produced nothing to recall for; otherwise held.
+//
+// Shared invariant: this population is the same produced-declaration set
+// stage 5 describes, and both record their empty-population skip in the shape
+// the evidence bundle accepts. Pinned in pipe163d_interface_test.go.
 func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	ctx context.Context,
 	scope agentScope,
@@ -171,7 +190,14 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 		}
 	}
 	if len(wanted) == 0 {
-		return skipped("the run needed no atom, so there was nothing to recall"), registration
+		// Typed for the same reason stage 5's is: a bare prose skip on a hard
+		// gate fails the evidence bundle closed, and "this run declared no
+		// non-test function" is a population the parse itself established.
+		return skippedEnvelope(
+			"the run needed no atom, so there was nothing to recall",
+			pipeline.NewEmptyPopulationSkip(
+				"produced non-test function declarations this run could reuse an earlier atom for",
+				"go/ast parse of every file this run wrote")), registration
 	}
 
 	// Earlier work means earlier: the artifacts this run has already stored
@@ -360,7 +386,15 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 	// used to look for. Recorded as evidence rather than raised as a failure:
 	// the registry gate below already refuses unverified atoms, so a divergence
 	// here means the two disagree, and naming that is the job.
-	closure := computeAtomIdentityClosure(wanted, verifiedAtoms, nil)
+	//
+	// PIPE-151m: the membership answer above is now ONE of four identities,
+	// not the identity. atom_identity_closed used to be closure.Closed(),
+	// which rung 151 satisfied completely while no declaration carried a
+	// validated semantic identity -- membership agreeing is a different fact
+	// from identity being established. computeAtomIdentitySplit reports the
+	// structural, semantic, verification and registry notions separately and
+	// makes atom_identity_closed their conjunction.
+	identity := computeAtomIdentitySplit(wanted, verifiedAtoms, nil)
 
 	reused := reusedFunctionNames(decisions)
 	evidence := map[string]any{
@@ -369,9 +403,6 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 		"registry_coherent":                    coherence.Coherent(),
 		"registry_coherence_detail":            coherence.Detail(),
 		"registry_declarations_reconciled":     len(coherence.Entries),
-		"atom_identity_closed":                 closure.Closed(),
-		"atom_identity_considered":             closure.Considered,
-		"atom_identity_detail":                 closure.Detail(),
 		"functions_needed":                     len(wanted),
 		"decisions":                            decisions,
 		"registry_backed_reuse":                registryBackedReuse,
@@ -386,6 +417,12 @@ func (execution *AgentExecution) recallKnownAtomsWithCandidates(
 		"atoms_registered":                     countRegistered(atomRecords),
 		"molecules_registered":                 countRegistered(moleculeRecords),
 		"candidate_preparation_elapsed_micros": prepared.elapsed.Microseconds(),
+	}
+	// PIPE-151m: the four identity notions, merged in after the literal so the
+	// keys stay in one place (atomIdentitySplit.Evidence) rather than being
+	// spelled out at every reporting site.
+	for key, value := range identity.Evidence() {
+		evidence[key] = value
 	}
 	if prepared.artifacts == 0 {
 		return held("the project holds no earlier work, so every contract "+
@@ -440,7 +477,13 @@ func registrationStageOutcome(kind string, records []registrationRecord) stageOu
 	}
 	switch {
 	case len(records) == 0:
-		return skipped("this run produced no candidate " + kind)
+		// A run that produced no candidate has an examined-empty population,
+		// which is what stage 39's Authorized predicate reads (PIPE-163h);
+		// typed rather than a bare prose skip (PIPE-164d).
+		return skippedEnvelope("this run produced no candidate "+kind,
+			pipeline.NewEmptyPopulationSkip(
+				"produced "+kind+" declarations eligible for registration",
+				"atom/molecule classification of this run's own parsed produced source"))
 	case registered > 0:
 		return held(fmt.Sprintf(
 			"%d of %d produced %s(s) registered with schema-v1 documentation, "+
