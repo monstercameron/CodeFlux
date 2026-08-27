@@ -200,6 +200,26 @@ func (service *TaskPreflightService) IntakeTask(
 			return TaskIntakeResult{}, err
 		}
 	}
+	// The decided risk level becomes the task's durable initial
+	// classification here, at the decision site. Nothing else writes the
+	// initial row: ValidationReviewWorkflow's own recorder has no production
+	// caller, so every engine-driven run reached completion with a decided
+	// risk level and no classification -- and the final evidence report's
+	// risk snapshot then refused to seal over a row that never existed
+	// (measured 2026-08-27 on the mounted drive and AUDIT-009f2/f3). No
+	// change signals exist yet at intake; the classification is the decided
+	// level as an explicit floor, and later evidence can only escalate it.
+	if _, riskErr := service.store.GetLatestTaskRiskClassification(ctx, task.ID); riskErr != nil {
+		if !errors.Is(riskErr, storage.ErrNotFound) {
+			return TaskIntakeResult{}, riskErr
+		}
+		if _, recordErr := service.store.RecordInitialTaskRiskClassification(
+			ctx, task.ID, nil, request.RiskLevel,
+		); recordErr != nil {
+			return TaskIntakeResult{}, fmt.Errorf(
+				"record the intake risk classification: %w", recordErr)
+		}
+	}
 
 	// The hard budget is NOT supplied by the caller: ForecastTask
 	// materializes it from the selected fixed policy's own BudgetDefaults,

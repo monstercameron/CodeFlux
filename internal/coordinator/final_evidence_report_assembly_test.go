@@ -183,6 +183,10 @@ func TestPIPE148z_EveryMissingPieceIsRefusedByName(t *testing.T) {
 		{"requirement_revision", func(p *finalEvidenceProvenance) { p.RequirementRevision = 0 }},
 		{"accepted_plan_revision", func(p *finalEvidenceProvenance) { p.AcceptedPlanRevision = 0 }},
 		{"plan_approval_id", func(p *finalEvidenceProvenance) {
+			// The refusal is owed exactly when the plan REQUIRED approval; a
+			// routine plan's absent approval is a recorded fact, not a
+			// missing piece (routine_plan_assembly_test.go pins that half).
+			p.PlanApprovalRequired = true
 			p.PlanApproval.ApprovalID = domain.ApprovalID{}
 		}},
 		{"base_revision", func(p *finalEvidenceProvenance) { p.BaseRevision = "" }},

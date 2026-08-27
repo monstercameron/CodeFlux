@@ -126,7 +126,14 @@ func TestHealthReportsOK(t *testing.T) {
 	}
 }
 `,
-		".gitignore": "/bin\n",
+		// A real repository ignores its own build outputs, and the diff the
+		// final evidence report seals depends on that: the coding loop's build
+		// tool leaves the produced binary at the module root (go build
+		// ./cmd/report writes report.exe into the cwd), and a 2.3MB binary in
+		// the untracked set overflowed the bounded diff capture at seal time
+		// (2026-08-27). --exclude-standard makes ignoring it here the exact
+		// mechanism a user's own .gitignore provides.
+		".gitignore": "/bin\n*.exe\n/report\n/server\n",
 	}
 }
 

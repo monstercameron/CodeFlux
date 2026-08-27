@@ -20,6 +20,19 @@ import (
 
 // ReportCard renders an immutable report. Guarantee labels are deliberately
 // scoped to individual claims; the card never presents one global guarantee.
+// planApprovalDisplay names the authority the plan proceeded under: the
+// cited approval when one exists, and the recorded no-approval-required fact
+// for a routine-risk plan -- never an empty cell a reader must interpret.
+func planApprovalDisplay(report reportevidence.Report) string {
+	if !report.PlanApprovalID.IsZero() {
+		return report.PlanApprovalID.String()
+	}
+	if !report.PlanApprovalRequired {
+		return "not required (routine risk classification)"
+	}
+	return "required but absent"
+}
+
 func ReportCard(props Props) ui.Node {
 	if err := props.Validate(); err != nil {
 		return primitives.InlineAlert(primitives.InlineAlertProps{
@@ -68,7 +81,7 @@ func bindingSection(mode primitives.Mode, report reportevidence.Report) ui.Node 
 			definition{"Task", report.TaskID.String(), "task-id"},
 			definition{"Requirement revision", strconv.FormatUint(report.RequirementRevision, 10), "requirement-revision"},
 			definition{"Accepted plan revision", strconv.FormatUint(report.AcceptedPlanRevision, 10), "accepted-plan-revision"},
-			definition{"Plan approval", report.PlanApprovalID.String(), "plan-approval-id"},
+			definition{"Plan approval", planApprovalDisplay(report), "plan-approval-id"},
 			definition{"Base revision", report.BaseRevision, "base-revision"},
 			definition{"Final diff identity", report.DiffIdentity, "diff-identity"},
 			definition{"Risk classification revision", strconv.FormatUint(report.RiskClassificationRevision, 10), "risk-revision"},

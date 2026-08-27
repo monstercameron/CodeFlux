@@ -163,10 +163,18 @@ type Claim struct {
 }
 
 type Report struct {
-	ID                         string
-	TaskID                     domain.TaskID
-	RequirementRevision        uint64
-	AcceptedPlanRevision       uint64
+	ID                   string
+	TaskID               domain.TaskID
+	RequirementRevision  uint64
+	AcceptedPlanRevision uint64
+	// PlanApprovalRequired records whether the accepted plan revision
+	// demanded operator approval. Routine-risk plans do not
+	// (agent_plan_repository derives approval_required from the risk level),
+	// and for those PlanApprovalID is legitimately empty: the authority the
+	// work proceeded under is the risk classification this report already
+	// carries, and the report says so rather than refusing to exist or
+	// citing an approval nobody granted.
+	PlanApprovalRequired       bool
 	PlanApprovalID             domain.ApprovalID
 	BaseRevision               string
 	DiffIdentity               string
@@ -196,8 +204,9 @@ func (report Report) Validate() error {
 		return invalid("requirement_revision", "must be greater than zero")
 	case report.AcceptedPlanRevision == 0:
 		return invalid("accepted_plan_revision", "must be greater than zero")
-	case report.PlanApprovalID.IsZero():
-		return invalid("plan_approval_id", "must not be empty")
+	case report.PlanApprovalRequired && report.PlanApprovalID.IsZero():
+		return invalid("plan_approval_id",
+			"must not be empty when the plan required approval")
 	case !validGitRevision(report.BaseRevision):
 		return invalid("base_revision", "must be a lowercase Git object identity")
 	case !validDigest(report.DiffIdentity):
@@ -335,6 +344,13 @@ func validateValidations(checks []ValidationCheck, diffIdentity string) error {
 }
 
 func validateApprovals(approvals []ApprovalUse, planApproval domain.ApprovalID) error {
+	// A report whose plan required no approval cites none, and an empty
+	// authority history is then the true one. Any entries that do exist
+	// (an approval granted anyway, or a non-plan authority) still validate
+	// individually below.
+	if planApproval.IsZero() && len(approvals) == 0 {
+		return nil
+	}
 	if len(approvals) == 0 || len(approvals) > MaximumApprovals {
 		return invalid("approvals", "must contain a bounded authority history")
 	}
@@ -363,7 +379,7 @@ func validateApprovals(approvals []ApprovalUse, planApproval domain.ApprovalID) 
 		seen[approval.ApprovalID] = struct{}{}
 		planGranted = planGranted || approval.ApprovalID == planApproval && approval.State == domain.ApprovalRequestStateGranted
 	}
-	if !planGranted {
+	if !planGranted && !planApproval.IsZero() {
 		return invalid("plan_approval_id", "must identify a granted approval in the report")
 	}
 	return nil

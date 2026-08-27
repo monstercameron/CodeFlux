@@ -23,9 +23,13 @@ import (
 // exist. Nothing here has a default: a zero value is a missing fact, and a
 // missing fact is a refusal rather than a substitution.
 type finalEvidenceProvenance struct {
-	TaskID                     domain.TaskID
-	RequirementRevision        uint64
-	AcceptedPlanRevision       uint64
+	TaskID               domain.TaskID
+	RequirementRevision  uint64
+	AcceptedPlanRevision uint64
+	// PlanApprovalRequired is the accepted plan revision's own
+	// approval_required. When false, PlanApproval may legitimately be zero:
+	// a routine-risk plan proceeds under its risk classification.
+	PlanApprovalRequired       bool
 	PlanApproval               reportevidence.ApprovalUse
 	AdditionalApprovals        []reportevidence.ApprovalUse
 	BaseRevision               string
@@ -72,15 +76,17 @@ func assembleFinalEvidenceReport(
 		return reportevidence.Report{}, missingProvenance("accepted_plan_revision",
 			"no accepted plan revision was recorded for this run")
 	}
-	if provenance.PlanApproval.ApprovalID.IsZero() {
+	if provenance.PlanApproval.ApprovalID.IsZero() && provenance.PlanApprovalRequired {
 		return reportevidence.Report{}, missingProvenance("plan_approval_id",
-			"no plan approval was recorded for this task")
+			"the plan required approval and none was recorded for this task")
 	}
-	// Validate() requires the plan approval to be GRANTED and present in the
-	// report. A pending or denied approval is a real state, and a report that
-	// listed it as the authority the work proceeded under would be claiming
-	// permission that was never given.
-	if provenance.PlanApproval.State != domain.ApprovalRequestStateGranted {
+	// Validate() requires a CITED plan approval to be GRANTED and present in
+	// the report. A pending or denied approval is a real state, and a report
+	// that listed it as the authority the work proceeded under would be
+	// claiming permission that was never given. A plan that required no
+	// approval cites none and this rule has nothing to check.
+	if !provenance.PlanApproval.ApprovalID.IsZero() &&
+		provenance.PlanApproval.State != domain.ApprovalRequestStateGranted {
 		return reportevidence.Report{}, missingProvenance("plan_approval_id",
 			fmt.Sprintf("the plan approval is %q rather than granted, so there "+
 				"is no authority for this work to be reported under",
@@ -126,9 +132,11 @@ func assembleFinalEvidenceReport(
 		return reportevidence.Report{}, err
 	}
 
-	approvals := append(
-		[]reportevidence.ApprovalUse{provenance.PlanApproval},
-		provenance.AdditionalApprovals...)
+	approvals := append([]reportevidence.ApprovalUse(nil), provenance.AdditionalApprovals...)
+	if !provenance.PlanApproval.ApprovalID.IsZero() {
+		approvals = append([]reportevidence.ApprovalUse{provenance.PlanApproval},
+			provenance.AdditionalApprovals...)
+	}
 	runIDs := make([]string, 0, len(checks))
 	for _, check := range checks {
 		if check.ValidationRunID != "" {
@@ -142,6 +150,7 @@ func assembleFinalEvidenceReport(
 		TaskID:                     provenance.TaskID,
 		RequirementRevision:        provenance.RequirementRevision,
 		AcceptedPlanRevision:       provenance.AcceptedPlanRevision,
+		PlanApprovalRequired:       provenance.PlanApprovalRequired,
 		PlanApprovalID:             provenance.PlanApproval.ApprovalID,
 		BaseRevision:               provenance.BaseRevision,
 		DiffIdentity:               provenance.DiffIdentity,

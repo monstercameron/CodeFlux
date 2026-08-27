@@ -12,6 +12,7 @@ import (
 	"codeflux.dev/codeflux/internal/forecast"
 	"codeflux.dev/codeflux/internal/retrieval"
 	"codeflux.dev/codeflux/internal/retrievalgate"
+	"codeflux.dev/codeflux/internal/review"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -661,6 +662,33 @@ func (fixture *taskPreflightStoreFixture) CreateTask(
 ) (storage.Task, error) {
 	fixture.calls = append(fixture.calls, "CreateTask")
 	return storage.Task{ID: input.ID, ThreadID: input.ThreadID, RepositoryID: input.RepositoryID}, nil
+}
+
+// The intake now records the decided risk level as the task's durable
+// initial classification; this fixture answers not-found so the recording
+// arm runs, and captures what it was given.
+func (fixture *taskPreflightStoreFixture) GetLatestTaskRiskClassification(
+	_ context.Context,
+	_ domain.TaskID,
+) (storage.TaskRiskClassification, error) {
+	fixture.calls = append(fixture.calls, "GetLatestTaskRiskClassification")
+	return storage.TaskRiskClassification{}, storage.ErrNotFound
+}
+
+func (fixture *taskPreflightStoreFixture) RecordInitialTaskRiskClassification(
+	_ context.Context,
+	taskID domain.TaskID,
+	signals []review.RiskSignal,
+	override domain.RiskLevel,
+) (storage.TaskRiskClassification, error) {
+	fixture.calls = append(fixture.calls, "RecordInitialTaskRiskClassification")
+	classification, err := review.ClassifyChangeRisk(signals, override)
+	if err != nil {
+		return storage.TaskRiskClassification{}, err
+	}
+	return storage.TaskRiskClassification{
+		TaskID: taskID, Revision: 1, Classification: classification,
+	}, nil
 }
 
 func (fixture *taskPreflightStoreFixture) GetTask(

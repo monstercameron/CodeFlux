@@ -649,6 +649,10 @@ the operator's own; tickets keep that order.
   interface/structural-validity, so a re-measurement over newer report
   formats tallies one class for everything; the classifier must refuse
   what it cannot classify before any future PIPE-147u re-run.
+  ALSO (2026-08-27, CL-20260827-016): RecordRunConfiguration and
+  RecordRunToolSchema have no production callers, so every sealed report
+  carries four honestly-unknown version bindings; wiring both at run
+  start turns them into known model/provider/tool/policy provenance.
   origins unrecorded by schema, "pipeline attempt: unrecorded",
   `planning_accepted=true` on a degraded fallback, and double-counted
   provider-turn metadata.

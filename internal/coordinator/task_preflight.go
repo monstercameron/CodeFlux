@@ -12,6 +12,7 @@ import (
 	"codeflux.dev/codeflux/internal/providers"
 	"codeflux.dev/codeflux/internal/retrieval"
 	"codeflux.dev/codeflux/internal/retrievalgate"
+	"codeflux.dev/codeflux/internal/review"
 	"codeflux.dev/codeflux/internal/storage"
 )
 
@@ -21,6 +22,14 @@ type taskPreflightStore interface {
 	// recording the task and its hard budget before any preflight runs.
 	GetThread(context.Context, domain.ThreadID) (storage.Thread, error)
 	CreateTask(context.Context, storage.CreateTask) (storage.Task, error)
+	// The initial risk classification is recorded AT INTAKE, where the risk
+	// decision is made and shown (agent_plan_record.go's own rule): every
+	// later consumer -- validation planning, the sealed final evidence
+	// report's risk snapshot trigger -- reads task_risk_classifications,
+	// and a task whose decided level lives only on the task row can never
+	// seal a report.
+	GetLatestTaskRiskClassification(context.Context, domain.TaskID) (storage.TaskRiskClassification, error)
+	RecordInitialTaskRiskClassification(context.Context, domain.TaskID, []review.RiskSignal, domain.RiskLevel) (storage.TaskRiskClassification, error)
 	GetTask(context.Context, domain.TaskID) (storage.Task, error)
 	GetTaskByRequestMessage(context.Context, domain.MessageID) (storage.Task, bool, error)
 

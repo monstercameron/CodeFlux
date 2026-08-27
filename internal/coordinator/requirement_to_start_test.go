@@ -187,6 +187,14 @@ func initializeCoordinatorGitRepository(t *testing.T, path string) {
 		"go.mod":  fixtureGoMod(t),
 		"go.sum":  fixtureGoSum(t),
 		"main.go": "package main\n\nfunc main() {}\n",
+		// A real repository ignores its own build outputs, and the sealed
+		// diff identity depends on it: the coding loop's build tool writes
+		// the produced binary into the worktree (go build ./cmd/auditreview2
+		// leaves a multi-megabyte auditreview2.exe at the root), and that
+		// untracked binary overflowed the bounded diff capture at seal time,
+		// so the final evidence report could not compute the diff identity
+		// the acceptance path later reads (2026-08-27, AUDIT-009f2/f3).
+		".gitignore": "*.exe\n/auditreview2\n/report\n",
 	} {
 		if err := os.WriteFile(
 			filepath.Join(path, name), []byte(content), 0o600,

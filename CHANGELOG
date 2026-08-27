@@ -50,8 +50,62 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-015
+Change-ID: CL-20260827-016
 Commit: pending
+Date: 2026-08-27
+Type: FIX+SCHEMA -- an engine-driven run can seal its final evidence
+  report at last: routine plans need no approval, intake records the
+  risk decision, fixtures ignore build outputs, absent runtime bindings
+  are stated rather than fatal
+Request-or-TODO: Operator goal 2026-08-27; the AUDIT-009f2/f3 push-gate
+  failures; PIPE-148z follow-through.
+Outcome: The seal-before-completion path (CL-20260827-006) had never
+  produced a sealed report on a real engine run -- each refusal was
+  said and dropped, so tasks reached review with no report and the
+  acceptance path that reads it back failed. Walking one refusal at a
+  time on live runs found four causes, each fixed at its own layer.
+  (1) APPROVAL: routine-risk plans carry no approval by design, and the
+  schema demanded one. evidence.Report gains PlanApprovalRequired;
+  migration 000107 rebuilds final_evidence_reports (nullable
+  plan_approval_id, requirement column, agreement trigger against the
+  accepted plan revision, binding trigger scoped to cited approvals;
+  defer_foreign_keys rebuild with the four foreign triggers recreated).
+  A required-but-absent approval still refuses at every layer.
+  (2) DIFF: the coding loop's build tool leaves the produced binary at
+  the module root, and a 2.3MB report.exe in the untracked set
+  overflowed the bounded diff capture; the shared repository fixtures
+  now carry the .gitignore any real repository has, which is the exact
+  --exclude-standard mechanism production relies on.
+  (3) RISK: ValidationReviewWorkflow's risk recorder has no production
+  caller, so no engine task ever held the classification row the
+  report's snapshot trigger demands. Intake now records the decided
+  level as the durable initial classification at the decision site,
+  idempotently.
+  (4) VERSIONS: RecordRunConfiguration also has no production caller;
+  an absent run configuration now yields four honestly-unknown version
+  bindings with reasons -- the shape the schema was built for --
+  instead of refusing every seal.
+Affected-behavior: internal/evidence/report.go; migrations/000107 +
+  catalog; internal/buildinfo; internal/storage/
+  evidence_report_repository.go; internal/coordinator/
+  {final_evidence_report_wiring,final_evidence_report_assembly,
+  task_preflight,task_intake}.go; internal/testfixtures/repository.go;
+  web/frontend/evidencereport (renders "not required (routine risk
+  classification)").
+Compatibility-or-migration: migration 000107 rebuilds
+  final_evidence_reports preserving rows (existing reports backfill
+  plan_approval_required = 1, which is factually what the old rule
+  enforced); the proto/wire surface is unchanged.
+Verification: TestAUDIT009f2 green end to end -- a real engine run
+  seals a report and the stale-accept/fresh-accept cycle reads it back;
+  evidence/storage/migrations suites green; routine_plan_report_test
+  and routine_plan_assembly_test pin both sides (routine seals,
+  required-but-absent refuses, cited-ungranted refuses); the
+  missing-piece walk updated to the required-flag contract.
+Dev-Log: DL-20260827-016
+
+Change-ID: CL-20260827-015
+Commit: 4254274
 Date: 2026-08-27
 Type: FIX -- the mounted-thread drive reaches awaiting-review again: the
   seed fixture satisfies the gates it drives, stage 65 gets a reviewer,

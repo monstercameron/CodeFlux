@@ -76,10 +76,21 @@ func (repositories *Repositories) RecordFinalEvidenceReport(
 	return stored, nil
 }
 
+// evidenceReportNullableApprovalID writes NULL for the approval a
+// routine-risk plan never had, so the foreign key binds exactly when an
+// approval is cited.
+func evidenceReportNullableApprovalID(id domain.ApprovalID) any {
+	if id.IsZero() {
+		return nil
+	}
+	return id
+}
+
 func insertEvidenceReportRoot(ctx context.Context, transaction *Transaction, report reportevidence.Report, micros int64) error {
 	metrics := report.Metrics
 	_, err := transaction.sql.ExecContext(ctx, `INSERT INTO final_evidence_reports (
-		id, schema_version, task_id, requirement_revision, accepted_plan_revision, plan_approval_id,
+		id, schema_version, task_id, requirement_revision, accepted_plan_revision,
+		plan_approval_required, plan_approval_id,
 		base_revision, diff_identity, risk_classification_revision, risk_level, risk_explanation,
 		graph_revision_id, forecast_duration_known, forecast_p50_nanos, forecast_p90_nanos, forecast_duration_unknown_reason,
 		forecast_tokens_known, forecast_tokens_p50, forecast_tokens_p90, forecast_tokens_unknown_reason, forecast_cost_known,
@@ -87,8 +98,9 @@ func insertEvidenceReportRoot(ctx context.Context, transaction *Transaction, rep
 		actual_duration_nanos, actual_duration_unknown_reason, actual_tokens_known, actual_input_tokens, actual_cached_input_tokens,
 		actual_cache_write_tokens, actual_output_tokens, actual_reasoning_tokens, actual_tokens_unknown_reason,
 		actual_cost_known, actual_cost_minor, actual_currency, actual_cost_unknown_reason, idempotency_key, created_at_unix_micros
-	) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		report.ID, report.TaskID, report.RequirementRevision, report.AcceptedPlanRevision, report.PlanApprovalID,
+	) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		report.ID, report.TaskID, report.RequirementRevision, report.AcceptedPlanRevision,
+		boolInteger(report.PlanApprovalRequired), evidenceReportNullableApprovalID(report.PlanApprovalID),
 		report.BaseRevision, report.DiffIdentity, report.RiskClassificationRevision, report.Risk,
 		report.RiskExplanation, report.GraphRevisionID,
 		boolInteger(metrics.ForecastDurationKnown), evidenceReportNullableDuration(metrics.ForecastDurationKnown, metrics.ForecastP50), evidenceReportNullableDuration(metrics.ForecastDurationKnown, metrics.ForecastP90), evidenceReportNullableString(metrics.ForecastDurationUnknownReason),
@@ -342,8 +354,10 @@ func (repositories *Repositories) loadEvidenceReportRoot(ctx context.Context, ta
 	var fp50, fp90, ftp50, ftp90, fcp50, fcp90, ad, ai, aci, acw, ao, ar, ac sql.NullInt64
 	var fcurrency, acurrency sql.NullString
 	var fdUnknown, ftUnknown, fcUnknown, adUnknown, atUnknown, acUnknown sql.NullString
+	var approvalRequired int
+	var approvalID sql.NullString
 	err := repositories.database.sql.QueryRowContext(ctx, `SELECT id, task_id, requirement_revision,
-		accepted_plan_revision, plan_approval_id, base_revision, diff_identity,
+		accepted_plan_revision, plan_approval_required, plan_approval_id, base_revision, diff_identity,
 		risk_classification_revision, risk_level, risk_explanation, graph_revision_id,
 		forecast_duration_known, forecast_p50_nanos, forecast_p90_nanos, forecast_duration_unknown_reason,
 		forecast_tokens_known, forecast_tokens_p50, forecast_tokens_p90, forecast_tokens_unknown_reason,
@@ -356,7 +370,7 @@ func (repositories *Repositories) loadEvidenceReportRoot(ctx context.Context, ta
 		JOIN final_evidence_report_seals AS seal ON seal.report_id = report.id
 		WHERE report.task_id = ? AND report.id = ?`, taskID, reportID).Scan(
 		&report.ID, &report.TaskID, &report.RequirementRevision, &report.AcceptedPlanRevision,
-		&report.PlanApprovalID, &report.BaseRevision, &report.DiffIdentity,
+		&approvalRequired, &approvalID, &report.BaseRevision, &report.DiffIdentity,
 		&report.RiskClassificationRevision, &report.Risk, &report.RiskExplanation, &report.GraphRevisionID,
 		&fdKnown, &fp50, &fp90, &fdUnknown, &ftKnown, &ftp50, &ftp90, &ftUnknown, &fcKnown, &fcp50, &fcp90, &fcurrency, &fcUnknown,
 		&adKnown, &ad, &adUnknown, &atKnown, &ai, &aci, &acw, &ao, &ar, &atUnknown, &acKnown, &ac, &acurrency, &acUnknown,
@@ -366,6 +380,14 @@ func (repositories *Repositories) loadEvidenceReportRoot(ctx context.Context, ta
 	}
 	if err != nil {
 		return reportevidence.Report{}, classify("get final evidence report", err)
+	}
+	report.PlanApprovalRequired = approvalRequired != 0
+	if approvalID.Valid {
+		parsed, parseErr := domain.ParseApprovalID(approvalID.String)
+		if parseErr != nil {
+			return reportevidence.Report{}, classify("get final evidence report", parseErr)
+		}
+		report.PlanApprovalID = parsed
 	}
 	report.CreatedAt = repositoryTime(createdMicros)
 	metrics := &report.Metrics

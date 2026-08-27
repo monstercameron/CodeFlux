@@ -12,6 +12,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,25 +60,35 @@ func (execution *AgentExecution) gatherFinalEvidenceProvenance(
 
 	// The plan approval is the authority the work proceeded under. Its
 	// identity lives on the plan revision; its STATE does not, and a report
-	// may not describe an approval it never read the state of.
+	// may not describe an approval it never read the state of. A routine-risk
+	// plan requires no approval by design (agent_plan_repository derives
+	// approval_required from the risk level), and for those the absent
+	// identity is a fact the report records rather than missing provenance:
+	// the authority the work proceeded under is the risk classification this
+	// report already carries. A plan that REQUIRED approval and has none is
+	// still a refusal.
+	provenance.PlanApprovalRequired = planRevision.ApprovalRequired
 	if planRevision.ApprovalID == nil || planRevision.ApprovalID.IsZero() {
-		return provenance, missingProvenance("plan_approval_id",
-			"the accepted plan revision carries no approval identity")
-	}
-	approval, err := execution.repositories.GetApproval(ctx, taskID, *planRevision.ApprovalID)
-	if err != nil {
-		return provenance, missingProvenance("plan_approval_id",
-			"the plan approval could not be read: "+err.Error())
-	}
-	provenance.PlanApproval = reportevidence.ApprovalUse{
-		ApprovalID: approval.ID, State: approval.State,
-		Scope: boundedReportText(approval.Scope),
-	}
-	// AuthorityUsed may only be recorded for a granted approval; the assembly
-	// refuses an ungranted one anyway, and setting this only when granted
-	// keeps the two rules from disagreeing.
-	if approval.State == domain.ApprovalRequestStateGranted {
-		provenance.PlanApproval.AuthorityUsed = "accepted plan revision approval"
+		if planRevision.ApprovalRequired {
+			return provenance, missingProvenance("plan_approval_id",
+				"the accepted plan revision required approval but carries no approval identity")
+		}
+	} else {
+		approval, err := execution.repositories.GetApproval(ctx, taskID, *planRevision.ApprovalID)
+		if err != nil {
+			return provenance, missingProvenance("plan_approval_id",
+				"the plan approval could not be read: "+err.Error())
+		}
+		provenance.PlanApproval = reportevidence.ApprovalUse{
+			ApprovalID: approval.ID, State: approval.State,
+			Scope: boundedReportText(approval.Scope),
+		}
+		// AuthorityUsed may only be recorded for a granted approval; the
+		// assembly refuses an ungranted one anyway, and setting this only
+		// when granted keeps the two rules from disagreeing.
+		if approval.State == domain.ApprovalRequestStateGranted {
+			provenance.PlanApproval.AuthorityUsed = "accepted plan revision approval"
+		}
 	}
 
 	// One diff read answers three fields, and answers them the way the
@@ -119,11 +130,21 @@ func (execution *AgentExecution) gatherFinalEvidenceProvenance(
 	}
 
 	runtime, err := execution.repositories.ReadCheckpointRuntimeState(ctx, taskID, runID)
-	if err != nil {
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		// No run configuration was ever recorded for this run --
+		// RecordRunConfiguration has no production caller today -- and the
+		// version schema is built to carry exactly that: four bindings,
+		// each honestly unknown with its reason, rather than a refusal to
+		// seal over a row nothing writes. Wiring the recorder is the
+		// improvement; refusing every report until then was the defect.
+		provenance.Versions = versionBindingsFromRuntime(checkpoint.RuntimeState{})
+	case err != nil:
 		return provenance, missingProvenance("versions",
 			"the run's runtime bindings could not be read: "+err.Error())
+	default:
+		provenance.Versions = versionBindingsFromRuntime(runtime)
 	}
-	provenance.Versions = versionBindingsFromRuntime(runtime)
 	provenance.Metrics = unmeasuredCompletionMetrics()
 	provenance.CitableValidationRuns = execution.citableValidationRuns(ctx, validation)
 	return provenance, nil

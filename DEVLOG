@@ -19392,7 +19392,7 @@ Dev-Log: DL-20260827-015
 Date: 2026-08-27
 Status: Complete -- REPO-041 was four bugs wearing one symptom
 Change-ID: CL-20260827-015
-Commit: pending
+Commit: 4254274
 Request-or-TODO: REPO-041 push-gate failure
 Goal: The mounted drive reaches a reviewable state for the reasons the
   product intends, not by loosening any gate.
@@ -19417,3 +19417,40 @@ Known-limitations: worktree ADD itself still dies somewhere past a
   creation rather than silently downstream.
 Next-safe-step: sweep other bare git reads in stage code for the same
   missing flag if another long-path 128 appears.
+
+Dev-Log: DL-20260827-016
+Date: 2026-08-27
+Status: Complete -- the seal chain works on a real run for the first time
+Change-ID: CL-20260827-016
+Commit: pending
+Request-or-TODO: AUDIT-009f2/f3 gate failures; PIPE-148z follow-through
+Goal: A task that reaches awaiting-review carries a sealed final
+  evidence report, produced by the engine itself, on the trivial-risk
+  path the fast planner routes.
+Assumptions: Say-and-drop sealing (the PIPE-166 stability rule) is
+  right and stays; what was wrong was every LINK in the gather chain
+  refusing on states that are ordinary for engine runs.
+Decisions: Represent "no approval was required" explicitly instead of
+  minting policy approvals (the intake comment owns that decision and
+  the loop's own PlanApprovalID is already a placeholder identity);
+  record risk at intake because that is where the decision is made and
+  shown; state absent runtime bindings as unknown-with-reason because
+  the schema was built for exactly that; fix fixtures rather than widen
+  the diff bound, because a binary in the diff is a wrong identity even
+  under the bound.
+Files-or-schemas: as in CL-20260827-016; schema version 107.
+Validation: refusal-by-refusal live drives (mounted harness with a
+  persistent root, stage-table dumps from the failing runs), then
+  TestAUDIT009f2 end to end.
+Failures-or-discarded-approaches: minting an auto-approval row for
+  routine plans (approveCurrentDurablePlan's tuning-mode pattern) was
+  considered and declined: it would rewrite every routine task's
+  authority ledger to serve reporting.
+Known-limitations: RecordRunConfiguration and the risk ESCALATION path
+  remain unwired (initial classification only); wiring the run
+  configuration recorder would turn the four unknown version bindings
+  into known ones. POSIX bare-binary names are not covered by the
+  fixture .gitignore additions (*.exe covers Windows, /report and
+  /auditreview2 the named commands).
+Next-safe-step: wire RecordRunConfiguration at run start so versions
+  bind known; then PIPE-151f.

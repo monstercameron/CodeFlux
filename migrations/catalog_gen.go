@@ -111,4 +111,5 @@ var Catalog = []Descriptor{
 	{Number: 104, Name: "000104_lesson_observed_rung.sql", SHA256: "a2109d9e2897087ab82ae848b1f7506f16d0602126647f176f9ba4f2172afc8d"},
 	{Number: 105, Name: "000105_virtual_outputs.sql", SHA256: "c7ea5b73047eb72a84eb28695e2d4f59041c920dd5ecc6725b4fab682c774697"},
 	{Number: 106, Name: "000106_agent_turn_replies.sql", SHA256: "98775507c88a140529ce67cc9eae27374deaad75dea49515400d1e382ea3b5d7"},
+	{Number: 107, Name: "000107_routine_plan_evidence_reports.sql", SHA256: "a12c29004e13acee6c07a286f9842fca22061776d6317da5a4c0f885ad6df4dd"},
 }
