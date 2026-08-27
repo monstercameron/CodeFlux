@@ -139,7 +139,12 @@ func TestPIPE137_NoDeclaredCoreContractFails(t *testing.T) {
 		// with byte-identical content to the module's usual placeholder, so a
 		// fixture must write something that differs from it to read as
 		// produced by git status — lib.go, undocumented, does that here.
-		"lib.go": "package lib\n\nfunc Flat() int { return 1 }\n",
+		// The function carries a parameter on purpose: the unified admission
+		// boundary (classifyDeclaration, atom_identity.go) refuses a leaf with
+		// neither parameter nor receiver as having nothing a later task could
+		// apply its own inputs to, and this test's claim is about an
+		// undeclared REGISTRABLE core, not about that refusal.
+		"lib.go": "package lib\n\nfunc Twice(value int) int { return value * 2 }\n",
 	})
 
 	outcome := describeContracts(worktree)
@@ -179,7 +184,15 @@ func Canonicalize(input string) string { return input }
 	}
 }
 
-func TestPrivatePureValueHelpersDoNotMultiplyContractProse(t *testing.T) {
+// Under registration-identity-v3 there is ONE boundary: classifyDeclaration
+// decides registrability for the classifier, the schema ask, the contract
+// stage, and the registry alike (the R36 split is what that unification
+// removed). normalize and render are leaf atoms with real inputs, so they
+// are registrable and OWE contracts -- PIPE-151s deliberately widened leaf
+// admission after rung 151 produced thirty registry gaps with a defensible
+// reason for none. The earlier pin's "exported boundary only" scope
+// predates that unification.
+func TestPrivatePureValueHelpersAreRegistrableUnderOneIdentity(t *testing.T) {
 	worktree := testedNamesFixture(t, map[string]string{
 		"go.mod": "module codeflux.test/contracts\n\ngo 1.26.0\n",
 		"main.go": `package main
@@ -192,11 +205,11 @@ func render(input string) string { return input }
 	})
 	outcome := describeContracts(worktree)
 	required, _ := outcome.Evidence["required_undeclared"].([]string)
-	if strings.Join(required, ",") != "Run" {
-		t.Fatalf("required undeclared contracts = %v, want exported boundary only", required)
+	if strings.Join(required, ",") != "Run,normalize,render" {
+		t.Fatalf("required undeclared contracts = %v, want the whole registrable identity", required)
 	}
 	private, _ := outcome.Evidence["private_implementation_undeclared"].([]string)
-	if strings.Join(private, ",") != "normalize,render" {
-		t.Fatalf("private value-helper classification = %v", private)
+	if strings.Join(private, ",") != "" {
+		t.Fatalf("private value-helper classification = %v, want none: leaf atoms with inputs are registrable", private)
 	}
 }

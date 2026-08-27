@@ -64,13 +64,27 @@ func TestPIPE001_AFailingRunKeepsItsRealAdversarialAndEvidenceVerdicts(t *testin
 	// A requirement whose program compiles but whose behaviour is wrong, so
 	// verification fails while everything downstream still has something real
 	// to say.
-	const requirement = "Create cmd/wrong/main.go so the program prints the answer."
-	const program = "package main\n\nimport \"fmt\"\n\n" +
-		"func main() {\n\tfmt.Println(\"unverified\")\n}\n"
+	// The acceptance example expects 42 and the program prints "unverified"
+	// on purpose: the run compiles, its own tests pass, and verification
+	// still FAILS -- which is exactly the failing-run ledger this test
+	// exists to read. The companion test and the final test run are what
+	// carry the run far enough for the sweep to have real verdicts to keep.
+	const requirement = "Create cmd/wrong/main.go so the program prints the answer." +
+		"\n\n<<<ACCEPTANCE\nexpected:\n42\n>>>"
+	const program = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n" +
+		"// main prints a value verification will refuse, reporting a failed\n" +
+		"// write on os.Stderr with a non-zero exit.\n" +
+		"func main() {\n\tif _, err := fmt.Println(\"unverified\"); err != nil {\n" +
+		"\t\tfmt.Fprintln(os.Stderr, err)\n\t\tos.Exit(1)\n\t}\n}\n"
+	const programTest = "package main\n\nimport \"testing\"\n\n" +
+		"// TestMainRuns calls main to confirm the program runs without a panic.\n" +
+		"func TestMainRuns(t *testing.T) {\n\tmain()\n}\n"
 
 	engine := startEngineFixture(t, &scriptedEngineModel{
 		turns: []func(agentloop.ModelInput) agentloop.ModelTurn{
 			writeFile("cmd/wrong/main.go", program),
+			writeFile("cmd/wrong/main_test.go", programTest),
+			runFinalTests,
 		},
 	})
 	ctx := context.Background()
@@ -115,14 +129,32 @@ func TestPIPE001_AFailingRunKeepsItsRealAdversarialAndEvidenceVerdicts(t *testin
 	// Wait for the run to reach the end of its flow rather than for the first
 	// row. The three stages under test are recorded late, and reading after
 	// the first write would report them missing rather than blocked.
+	// NEWEST PER STAGE, not attempt 1: a failing run spends several
+	// attempts (escalation, decomposition) and the terminal ledger close
+	// records under the attempt that actually ended the run, so reading
+	// attempt 1 reported stages "never recorded" that the run recorded
+	// late and kept (the PIPE-151cq read, same as certification and the
+	// run report).
+	newestStates := func() map[pipeline.Number]pipeline.State {
+		records, err := engine.repositories.ListNewestPipelineStages(
+			context.Background(), created.TaskID)
+		if err != nil {
+			t.Fatalf("reading the pipeline ledger: %v", err)
+		}
+		states := make(map[pipeline.Number]pipeline.State, len(records))
+		for _, record := range records {
+			states[record.Stage] = record.State
+		}
+		return states
+	}
 	engine.waitFor(t, "the run to reach its evidence bundle", func() bool {
-		_, recorded := pipelineStageStates(t, engine, created.TaskID)[pipeline.StageEvidenceBundle]
+		_, recorded := newestStates()[pipeline.StageEvidenceBundle]
 		return recorded
 	})
 
 	// The evidence bundle must carry a real verdict rather than a blocked row.
 	// This is the stage the old sweep most reliably destroyed.
-	states := pipelineStageStates(t, engine, created.TaskID)
+	states := newestStates()
 	for _, stage := range []pipeline.Number{
 		pipeline.StageEvidenceBundle,
 		pipeline.StageAdversarial,

@@ -15,8 +15,14 @@ func TestRollbackResumesTheSurvivingFrontierNotTheVanishedRegression(t *testing.
 	if gate != "path-coverage" {
 		t.Fatalf("gate = %q", gate)
 	}
+	// "regression is gone" was deliberately removed from the instruction:
+	// discard_refinement.go's own comment records that phrase inviting the
+	// same approach again (rung 145, attempts 11-14 cycling), and the text
+	// now carries the negative evidence -- the code is gone, what it
+	// ESTABLISHED is not.
 	for _, wanted := range []string{
-		"extra", "checkpoint restored", "regression is gone", "cover main.go:245",
+		"extra", "checkpoint restored", "That code is gone",
+		"do not repair the regression itself", "cover main.go:245",
 	} {
 		if !strings.Contains(instruction, wanted) {
 			t.Errorf("instruction omitted %q: %s", wanted, instruction)

@@ -158,12 +158,25 @@ func TestPIPE019b_RequirementSummaryIsAlwaysABoundedLabel(t *testing.T) {
 // not be recorded, so this run will not be diagrammed". This proves the
 // opposite now holds.
 func TestPIPE019b_MultiLineAcceptanceRequirementReachesABoundPlanThroughRun(t *testing.T) {
-	const program = "package main\n\nimport \"fmt\"\n\n" +
-		"func main() {\n\tfmt.Println(42)\n}\n"
+	// The scripted turns satisfy the strict gates the run must clear on the
+	// way to a bound plan: the plan expects the companion test file too, the
+	// failure-handling gate refuses a discarded Println result, and the run
+	// only reaches its verified checkpoint once its own tests have run.
+	const program = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n" +
+		"// main prints the answer, reporting a failed write on os.Stderr with\n" +
+		"// a non-zero exit rather than claiming success for output nobody\n" +
+		"// received.\n" +
+		"func main() {\n\tif _, err := fmt.Println(42); err != nil {\n" +
+		"\t\tfmt.Fprintln(os.Stderr, err)\n\t\tos.Exit(1)\n\t}\n}\n"
+	const programTest = "package main\n\nimport \"testing\"\n\n" +
+		"// TestMainRuns calls main to confirm the program runs without a panic.\n" +
+		"func TestMainRuns(t *testing.T) {\n\tmain()\n}\n"
 
 	engine := startEngineFixture(t, &scriptedEngineModel{
 		turns: []func(agentloop.ModelInput) agentloop.ModelTurn{
 			writeFile("cmd/answer/main.go", program),
+			writeFile("cmd/answer/main_test.go", programTest),
+			runFinalTests,
 		},
 	})
 	ctx := context.Background()

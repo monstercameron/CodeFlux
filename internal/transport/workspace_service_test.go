@@ -341,15 +341,28 @@ func TestAMissingRepositoryIsNotFoundRatherThanInternal(t *testing.T) {
 
 func TestOpeningAWorkspaceIsRefusedRatherThanFaked(t *testing.T) {
 	// Opening a workspace grants a coordinator authority over a directory.
-	// Returning one here would be the coordinator claiming an authority
-	// nobody granted.
-	service, _ := NewWorkspaceService(&stubWorkspaceApplication{})
-	_, err := service.OpenWorkspace(context.Background(),
-		&codefluxv1.OpenWorkspaceRequest{SelectedPath: "/anything"})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("opening a workspace reported %s, want FailedPrecondition", status.Code(err))
+	// The authority DECISION lives in the coordinator application
+	// (workspace_open.go's durable approval flow); what the transport owes
+	// is the mapping -- an unapproved open surfaces as PermissionDenied
+	// with the approval command a person can actually run, never as a
+	// faked workspace or an anonymous Unknown.
+	projectID, err := domain.NewProjectID()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(status.Convert(err).Message(), "approval") {
+	projectProto, err := ProjectIDToProto(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, _ := NewWorkspaceService(&stubWorkspaceApplication{
+		openErr: ErrWorkspaceOpenNotApproved,
+	})
+	_, err = service.OpenWorkspace(context.Background(),
+		&codefluxv1.OpenWorkspaceRequest{ProjectId: projectProto, SelectedPath: "/anything"})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("opening an unapproved workspace reported %s, want PermissionDenied", status.Code(err))
+	}
+	if !strings.Contains(status.Convert(err).Message(), "approve") {
 		t.Errorf("the refusal does not say what is missing: %s", status.Convert(err).Message())
 	}
 }

@@ -93,17 +93,23 @@ func TestACorrectionInvalidatesRatherThanRemoving(t *testing.T) {
 			produced = obligation
 		}
 	}
-	// IT STAYS ACTIVE. Two rules meet here: validatePhaseConservation requires
-	// every previously active obligation to be consumed exactly once by a new
-	// node, and graph.go forbids an accepted node from consuming an INACTIVE
-	// one. Superseding it satisfies neither and breaks both. Consumption is
-	// the discharge, so the state must not move.
-	if produced.State != planning.ObligationActive {
-		t.Fatalf("obligation state = %q, want it left active for the corrected node to consume",
+	// IT IS SUPERSEDED, AND THE CORRECTED NODE STILL CONSUMES IT. This pin
+	// used to demand the obligation stay active, on the theory that graph.go
+	// forbids consuming an inactive one -- and holding that theory live left
+	// the whole proposed graph invalid the moment the source node was
+	// invalidated ("has no active source"). supersedeInterfaceArtifact's own
+	// comment records the resolution: the refused obligation is superseded,
+	// pointing at its replacement, and validateNodeObligationBindings
+	// deliberately admits exactly one disposition shape against an inactive
+	// obligation -- DispositionSuperseded -- which is how the correction
+	// consumes what it replaces (pinned end to end in
+	// internal/planning/pipe149x_composite_transition_test.go).
+	if produced.State != planning.ObligationSuperseded {
+		t.Fatalf("obligation state = %q, want superseded by the correction",
 			produced.State)
 	}
-	if produced.SupersededByID != "" {
-		t.Fatalf("superseded by %q, want no supersession recorded", produced.SupersededByID)
+	if produced.SupersededByID != "interface-obligation-inventory-r4" {
+		t.Fatalf("superseded by %q, want the correcting obligation", produced.SupersededByID)
 	}
 	for _, obligation := range corrected.Obligations {
 		if obligation.ID == "intent-obligation" && obligation.State != planning.ObligationActive {

@@ -54,11 +54,23 @@ import (
 // below proves the actual "reaches a bound plan" claim at the storage layer,
 // where PIPE-019a's fix is complete.
 func TestPIPE019a_UntrimmedRequirementStallsSilently(t *testing.T) {
-	// Trailing newline, the way an appended <<<ACCEPTANCE ... >>> block on its
-	// own line leaves the requirement.
-	const requirement = "Create cmd/wrong/main.go so the program prints the answer.\n"
-	const program = "package main\n\nimport \"fmt\"\n\n" +
-		"func main() {\n\tfmt.Println(\"unverified\")\n}\n"
+	// Trailing newline, the way an appended <<<ACCEPTANCE ... >>> block on
+	// its own line leaves the requirement -- this one carries the actual
+	// block, both because that is the shape PIPE-019 is about and because
+	// stage 1 fails a requirement with no executable acceptance example
+	// under the strict default, which would end the run before the ledger
+	// this test waits on ever closed.
+	const requirement = "Create cmd/wrong/main.go so the program prints the answer." +
+		"\n\n<<<ACCEPTANCE\nexpected:\n42\n>>>\n"
+	const program = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n" +
+		"// main prints the answer, reporting a failed write on os.Stderr with\n" +
+		"// a non-zero exit rather than claiming success for output nobody\n" +
+		"// received.\n" +
+		"func main() {\n\tif _, err := fmt.Println(42); err != nil {\n" +
+		"\t\tfmt.Fprintln(os.Stderr, err)\n\t\tos.Exit(1)\n\t}\n}\n"
+	const programTest = "package main\n\nimport \"testing\"\n\n" +
+		"// TestMainRuns calls main to confirm the program runs without a panic.\n" +
+		"func TestMainRuns(t *testing.T) {\n\tmain()\n}\n"
 
 	// The concrete claim the whole ticket turns on: the same computation that
 	// used to be refused for this exact untrimmed body must now succeed, and
@@ -73,6 +85,8 @@ func TestPIPE019a_UntrimmedRequirementStallsSilently(t *testing.T) {
 	engine := startEngineFixture(t, &scriptedEngineModel{
 		turns: []func(agentloop.ModelInput) agentloop.ModelTurn{
 			writeFile("cmd/wrong/main.go", program),
+			writeFile("cmd/wrong/main_test.go", programTest),
+			runFinalTests,
 		},
 	})
 	ctx := context.Background()

@@ -43,7 +43,7 @@ func TestPreseededLessonsUseTheGovernedMemoryPath(t *testing.T) {
 	}
 	context := again.contextItemsForSurface(memorySurfaceImplementation, scope.requirement)
 	if len(context) != 1 || !strings.Contains(context[0].ContentRedacted,
-		"current requirements and verification remain authoritative") {
+		"Current requirements and verification remain authoritative") {
 		t.Fatalf("preseed context lost advisory boundary: %#v", context)
 	}
 	if context[0].Path != "verified-preventive-constraints/implementation" {
@@ -321,7 +321,11 @@ func TestLanguageEvaluationPreseedDoesNotPolluteOrdinaryArithmetic(t *testing.T)
 
 func TestSpecializedPreseedsDoNotPolluteTextDiffConstruction(t *testing.T) {
 	execution, scope, _, _ := mustOpenRunEpisodeFixture(t)
-	scope.requirement = "build a command that reads two blocks of lines and emits their longest common subsequence diff"
+	// The requirement names standard input on purpose: the governed topic
+	// gate (preventivePreseedApplicable) admits stream-capability advice
+	// only when the task actually has a stream -- an argv-only command
+	// must not be handed a fictional input reader.
+	scope.requirement = "build a command that reads two blocks of lines from standard input and emits their longest common subsequence diff"
 	execution.ensurePreseededLessons(t.Context(), scope)
 	flight := execution.loadPreventiveLessons(t.Context(), scope)
 	items := flight.contextItemsForSurface(memorySurfaceImplementation, scope.requirement)

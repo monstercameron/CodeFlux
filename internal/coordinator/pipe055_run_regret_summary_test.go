@@ -2,11 +2,14 @@ package coordinator
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
 	"codeflux.dev/codeflux/internal/storage"
+
+	_ "modernc.org/sqlite"
 )
 
 // TestPIPE055_CombineRunRegretSkipSummaryCarriesBothFiguresTogether covers
@@ -91,6 +94,12 @@ func TestPIPE055_BuildRunRegretSkipSummaryReadsRealStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The stage ledger and the regret record both FOREIGN KEY runs(id)
+	// (migrations 000030 and 000058), so the run this summary is ABOUT has
+	// to exist. Production reaches a run through the whole preflight chain;
+	// this fixture follows the sanctioned raw-SQL pattern (mustSetTaskState,
+	// MEM-001a) for a row no exported method mints in isolation.
+	mustInsertBareRun(t, repositories, taskID, runID)
 
 	// Three stages besides the audit itself: one satisfied, one skipped, one
 	// not-implemented -- 2 of 3 established nothing, a 66.7% (2/3) skip
@@ -293,5 +302,32 @@ func ReserveFundsForCheckout(amount int, currency string) (string, error) {
 	}
 	if classification == "recall-miss" {
 		t.Fatal("a changed-contract same-named registry entry must never read as recall-miss")
+	}
+}
+
+// mustInsertBareRun writes the one runs row a per-run fixture needs, through
+// the repositories' own database handle. Raw SQL on purpose and per
+// precedent: the exported path to a run is the full preflight chain, and a
+// summary test re-running that chain would be testing preflight, not the
+// summary.
+func mustInsertBareRun(
+	t *testing.T,
+	repositories *storage.Repositories,
+	taskID domain.TaskID,
+	runID domain.RunID,
+) {
+	t.Helper()
+	handle, err := sql.Open("sqlite", "file:"+repositories.DatabasePath()+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	if _, err := handle.ExecContext(context.Background(),
+		`INSERT INTO runs (
+			id, task_id, state, attempt, task_revision, idempotency_key,
+			created_at_unix_micros, updated_at_unix_micros, revision
+		) VALUES (?, ?, 'running', 1, 1, ?, 1, 1, 0)`,
+		runID, taskID, "pipe055-run-"+runID.String()); err != nil {
+		t.Fatal(err)
 	}
 }

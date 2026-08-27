@@ -19640,7 +19640,7 @@ Dev-Log: DL-20260827-023
 Date: 2026-08-27
 Status: Complete -- the first live cascades earned their cost
 Change-ID: CL-20260827-023
-Commit: pending
+Commit: 815e78f
 Request-or-TODO: live plan-output runs; complete-gate failures
 Goal: Every defect the first live codex cascades exposed is fixed at
   its own layer, and the cascade demonstrably advances further on each
@@ -19665,3 +19665,28 @@ Failures-or-discarded-approaches: grounding "eof" on prose keywords
 Known-limitations: run 3's cascade is mid-flight at this entry; its
   compiled plan lands separately.
 Next-safe-step: full gate; push; deliver the plan outputs.
+
+Dev-Log: DL-20260827-024
+Date: 2026-08-27
+Status: Complete -- the tail the gate never reached is paid
+Change-ID: CL-20260827-024
+Commit: pending
+Request-or-TODO: complete-gate long tail
+Goal: The full suite is green because every pin states a contract that
+  is currently true, with the superseding decision cited in place.
+Assumptions: A pin that contradicts a deliberate, evidenced product
+  decision is the stale artifact; each repin names its decision (rung
+  28, rung 145, PIPE-151bg, PIPE-151s, the one-identity boundary, the
+  codex transport sizing) rather than asserting taste.
+Decisions: Where a fixture could not reach its own claim any more
+  (PIPE-019a/b, PIPE-001, LAD-054, PIPE-055), the fixture was brought
+  to the strict-gate era rather than the claim weakened; PIPE-001
+  deliberately keeps a FAILING run and asserts its real verdicts
+  survive on the newest-per-stage read.
+Files-or-schemas: coordinator + transport test files; run_lessons.go.
+Validation: all families green in isolation.
+Failures-or-discarded-approaches: reading PIPE-001 at attempt 1 --
+  the terminal ledger close records under the FINAL attempt, measured
+  with a persistent-root diagnostic before the repin.
+Known-limitations: none new.
+Next-safe-step: full gate, then push.

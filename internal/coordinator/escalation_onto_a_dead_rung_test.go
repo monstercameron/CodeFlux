@@ -106,16 +106,23 @@ func TestEscalationStillHappensWhenTheRungIsUp(t *testing.T) {
 // in four of five passes.
 func TestARunComesBackDownTheWayItWentUp(t *testing.T) {
 	settings := pipeline.DefaultSettings()
-	first := settings.FirstRung()
-	next, more := settings.NextRung(first)
-	if !more {
-		t.Skip("the ladder has one rung")
+	if len(settings.ModelLadder) < 3 {
+		t.Skip("the semantic family needs three rungs to climb and return")
 	}
+	// The stall gate here (adversarial-review) is a SEMANTIC family, and the
+	// family routing starts semantic repair on the ladder's second rung
+	// rather than the first (preferredRung: mechanical work stays cheap,
+	// semantic work starts where it has a chance). So the climb this test
+	// exercises is ladder[1] -> ladder[2], and coming back down the way it
+	// went up lands on ladder[1] -- the rung it climbed FROM -- not on the
+	// ladder's first rung, which this run never occupied for this family.
+	from := settings.ModelLadder[1]
+	next := settings.ModelLadder[2]
 
 	tracker := newConvergence(settings)
 	tracker.health = func(string) (string, bool) { return "", false }
 	if decision := stallTwice(tracker, settings.StallBeforeEscalation); decision.Escalated != next {
-		t.Fatalf("the fixture needs the run to have escalated: %+v", decision)
+		t.Fatalf("the fixture needs the run to have escalated to %s: %+v", next, decision)
 	}
 
 	stepped, why := tracker.stepDown()
@@ -123,9 +130,9 @@ func TestARunComesBackDownTheWayItWentUp(t *testing.T) {
 		t.Fatal("a run that escalated must be able to come back down, or a " +
 			"closed socket on the rung above ends it")
 	}
-	if tracker.currentModel() != first {
+	if tracker.currentModel() != from {
 		t.Errorf("the run came down to %s rather than the rung it climbed "+
-			"from, %s", tracker.currentModel(), first)
+			"from, %s", tracker.currentModel(), from)
 	}
 	if !strings.Contains(why, next) {
 		t.Errorf("the reason should name the rung that did not answer: %q", why)

@@ -24,12 +24,16 @@ import (
 func TestAUDIT019_ModelChangesAreNarratedAndApprovalGated(t *testing.T) {
 	source := readCoordinatorSource(t, "agent_execution.go")
 
-	// The escalation site must keep both controls.
-	if !strings.Contains(source, "execution.settings.NeedsApproval(decision.Escalated)") {
+	// The escalation site must keep both controls. The governed variable is
+	// nextModel now, which folds decision.Routed, decision.Escalated, and
+	// the project's per-gate rung pins into ONE value -- so the approval
+	// gate covers family routing and pinned stages too, not only classic
+	// escalation, which is strictly more of the property this test pins.
+	if !strings.Contains(source, "execution.settings.NeedsApproval(nextModel)") {
 		t.Error("escalation no longer consults the approval-required rung list, " +
 			"so a run could climb to a rung the person gated")
 	}
-	if !strings.Contains(source, "execution.escalate(decision.Escalated)") {
+	if !strings.Contains(source, "execution.escalate(nextModel)") {
 		t.Fatal("the escalation site has moved; re-check what governs a model change")
 	}
 	// The change is stated to the person rather than made quietly.

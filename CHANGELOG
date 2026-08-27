@@ -50,8 +50,52 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-023
+Change-ID: CL-20260827-024
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- the complete gate's long tail: thirteen tests repinned to
+  contracts that deliberately superseded theirs, and four fixtures
+  modernized to the strict-gate era
+Request-or-TODO: The first COMPLETE full-suite gate (the old gate died
+  at go test's 10m default inside the coordinator package, so
+  everything alphabetically past it had never once run under a gate);
+  operator goal 2026-08-27.
+Outcome: Every failure the newly-reachable tail held traced to a stale
+  pin or a fixture predating a deliberate contract change -- none to
+  the product, and no gate was weakened. Repins, each citing the
+  superseding decision: LAD-021 (the codex-era 5m request bound, with
+  the one-stage-wall ceiling kept); supersede semantics (the corrected
+  obligation is superseded and consumed via DispositionSuperseded --
+  the old "stays active" theory made the graph invalid); LAD-058 (path
+  coverage is the coverage family: starts cheap, capped at Terra --
+  rung 28's measurement); the semantic-family come-back-down climb
+  (ladder[1] -> ladder[2]); AUDIT-019 (the governed variable is
+  nextModel, folding routing and pins under the same approval gate);
+  the rollback instruction's negative-evidence wording (rung 145);
+  preseeded-lesson surface policy (learned lessons enter via the
+  contested-gate REPAIR surface; the clean first attempt admits only
+  the bootstrap pack -- dead generic contextItems path deleted);
+  PIPE-137/PrivatePureValueHelpers (the one-identity admission
+  boundary: leaf atoms with inputs owe contracts; a leaf with neither
+  parameter nor receiver owes none); PIPE-052's sibling text pin.
+  Fixture modernizations: PIPE-055 mints the run row both its tables
+  FOREIGN KEY (raw-SQL per the mustSetTaskState precedent); LAD-054
+  binds through the documented semantic-identity sources; PIPE-019a/b
+  and PIPE-001 carry acceptance blocks, checked-print programs,
+  companion tests and a final test run, with PIPE-001 reading the
+  newest-per-stage ledger view (a failing run's terminal close records
+  under the attempt that ended it). The transport refusal pin maps
+  ErrWorkspaceOpenNotApproved to PermissionDenied naming the approval
+  command.
+Affected-behavior: test files only, plus run_lessons.go's dead
+  contextItems removal (U1000 after the repin).
+Compatibility-or-migration: none.
+Verification: every named family green in isolation; full gate rerun
+  follows this commit.
+Dev-Log: DL-20260827-024
+
+Change-ID: CL-20260827-023
+Commit: 815e78f
 Date: 2026-08-27
 Type: FIX -- what the first live codex cascades and the first complete
   gate found: the SchemaFlux transport dropped provider events, the

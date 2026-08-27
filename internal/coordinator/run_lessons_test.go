@@ -130,11 +130,20 @@ func TestOnlyDeterministicClassifierLessonsEnterPreventiveContext(t *testing.T) 
 		t.Fatalf("preventive lessons = %#v, want only exact classifier output", presented)
 	}
 	flight := preventiveLessonPreflight{considered: 2, presented: presented, refused: 1}
-	items := flight.contextItems()
-	if len(items) != 1 || items[0].Path != "verified-preventive-constraints" ||
+	// Learned classifier lessons no longer inject on the clean first
+	// attempt: planning and implementation admit only the versioned
+	// bootstrap pack (selectedForSurface), and a learned observation enters
+	// through the REPAIR surface once a gate is actually contested. The
+	// property this test owns is unchanged there: exact classifier output
+	// enters, an invented preference never does.
+	if first := flight.contextItemsForSurface(memorySurfaceImplementation, ""); len(first) != 0 {
+		t.Fatalf("a learned lesson entered the clean first attempt: %#v", first)
+	}
+	items := flight.contextItemsForSurface(memorySurfaceRepair, "")
+	if len(items) != 1 || items[0].Path != "verified-preventive-constraints/repair" ||
 		!strings.Contains(items[0].ContentRedacted, trusted) ||
 		strings.Contains(items[0].ContentRedacted, "global mutable state") {
-		t.Fatalf("preventive context = %#v", items)
+		t.Fatalf("preventive repair context = %#v", items)
 	}
 }
 

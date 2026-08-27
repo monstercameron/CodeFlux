@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -13,24 +14,28 @@ import (
 // unusable snapshot that final binding ignores.
 func TestLAD054_PreparedRecallUsesThePreAttemptSnapshot(t *testing.T) {
 	execution, scope := recallFixture(t)
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
-
-func EarlierUnrelated(value string) bool { return value != "" }
-`)
+	// PIPE-151bg/PIPE-052: reuse admission is fail-closed on this attempt's
+	// own verification evidence, so the fixture seeds the satisfied rows
+	// naming the produced declaration -- exactly as every other recall
+	// fixture does. The property under test (snapshot-vs-fresh preparation)
+	// is unchanged.
+	seedUnitVerificationProvenBy(t, execution, scope, "ProducedMatching")
+	// The stored artifacts and the produced worktree carry the atom
+	// documentation the semantic-identity index binds on (PIPE-151m split
+	// identity from structure): a bare undocumented source stopped binding
+	// when identity moved onto declared contracts, which is not what this
+	// test is about -- it is about WHEN the candidate snapshot is prepared.
+	storeKnownArtifact(t, execution, scope.projectID, strings.ReplaceAll(
+		audit009iValidAtomDocSource,
+		"ReserveWidgetInventoryUntilCheckoutExpires", "EarlierUnrelated"))
 
 	prepared := execution.prepareRecallCandidates(context.Background(), scope)
 	if prepared.err != nil {
 		t.Fatal(prepared.err)
 	}
 
-	storeKnownArtifact(t, execution, scope.projectID, `package reserve
-
-func EarlierMatching(amount int) (string, error) { return "reservation", nil }
-`)
-	worktree := recallWorktree(t, `package reserve
-
-func ProducedMatching(amount int) (string, error) { return "reservation", nil }
-`)
+	storeKnownArtifact(t, execution, scope.projectID, semanticRecallSource("EarlierMatching"))
+	worktree := recallWorktree(t, semanticRecallSource("ProducedMatching"))
 
 	before, _ := execution.recallKnownAtomsWithCandidates(
 		context.Background(), scope, worktree, prepared)
