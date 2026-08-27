@@ -108,6 +108,17 @@ type Repositories struct {
 	acceptanceObservations AcceptanceObservationSource
 }
 
+// DatabasePath is the run's database file, so a caller can find the run
+// root — the directory holding codeflux.sqlite3 is where run-scoped
+// artifacts like the PIPE-166 stage log belong, the same convention
+// run_launcher_wiring.go derives its worktree root from.
+func (repositories *Repositories) DatabasePath() string {
+	if repositories == nil || repositories.database == nil {
+		return ""
+	}
+	return repositories.database.Path()
+}
+
 // ContextManifest is one immutable, revision-bound provider-context selection.
 type ContextManifest struct {
 	ID                  string

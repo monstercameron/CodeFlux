@@ -101,6 +101,34 @@ func (repositories *Repositories) CreateApproval(
 	return approval, err
 }
 
+// GetApproval returns one approval's authority record, task-scoped, so a
+// reader can state the authority the work proceeded under rather than
+// assert it — PIPE-148z's final evidence report refuses to fabricate a
+// granted approval, which means it has to be able to read the real one.
+func (repositories *Repositories) GetApproval(
+	ctx context.Context,
+	taskID domain.TaskID,
+	id domain.ApprovalID,
+) (Approval, error) {
+	if repositories == nil || repositories.database == nil {
+		return Approval{}, errors.New("get approval: repository is unavailable")
+	}
+	switch {
+	case id.IsZero():
+		return Approval{}, errors.New("get approval: approval ID must not be empty")
+	case taskID.IsZero():
+		return Approval{}, errors.New("get approval: task ID must not be empty")
+	}
+	return scanApproval(repositories.database.sql.QueryRowContext(
+		ctx,
+		`SELECT id, task_id, run_id, state, scope, request_reason,
+		        resolution_reason, idempotency_key, requested_at_unix_micros,
+		        decided_at_unix_micros, expires_at_unix_micros, revision
+		 FROM approvals WHERE id = ? AND task_id = ?`,
+		id, taskID,
+	), "get approval")
+}
+
 func (repositories *Repositories) ResolveApproval(
 	ctx context.Context,
 	input ResolveApproval,

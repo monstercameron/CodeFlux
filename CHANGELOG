@@ -50,6 +50,48 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-004
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE -- queued single-writer, virtual output store, reply capture
+  storage, and the bounded-text backstop (PIPE-169a, 168c storage half,
+  148z reads, 171v3, 171v4)
+Request-or-TODO: PIPE-169 (operator: all files virtually stored in the
+  sqlite layer unless requested; queued and cached writing for the single
+  writer); PIPE-168c (durable coding-turn replies); PIPE-148z (approval
+  read); PIPE-171v3/v4 fixes.
+Outcome: One lazily-started drain goroutine per Database owns a bounded
+  4096-record queue committing 64-record/250ms batches: EnqueueObservational
+  never blocks the work it observes (full queue drops and counts),
+  EnqueueAwaitable returns only after its batch commits (read-your-writes by
+  construction), shutdown flush is wired first in Close. Governance writes
+  are excluded STRUCTURALLY: a batch is all-or-nothing, so a queued record
+  is durable only if no neighbour failed -- the property a governance write
+  may not have. No read cache by design: the monitor polls from a separate
+  process, so post-commit visibility is the only kind, and 250ms is a third
+  of its 750ms poll. VirtualOutput (Put/Get/List/Materialize) classifies
+  over artifacts -- retention stays the caller's decision, content is not
+  duplicated, refs are derived sha256(run,kind,name,content_hash) so
+  retries are idempotent, Materialize refuses to overwrite, 16MiB cap in Go
+  and SQL CHECK. Turn-reply capture (migration 000106): redacted coding-turn
+  replies at a measured 64KiB bound (worst rung-6 reply 13,051 bytes).
+  GetApproval reads task-scoped. The 171v3 wave fixed five bugs BEFORE first
+  ship: a panicking QueuedWrite wedged the process; EnqueueAwaitable racing
+  Close blocked a caller forever; a cancelled caller context destroyed
+  unrelated writers' batched records; a NUL-forgeable virtual-output ref
+  silently dropped an export reported durable; and 171v4's worst find -- a
+  stage detail over 4096 bytes silently destroyed the ENTIRE durable row --
+  is closed by rune-safe TruncateRedactedText on detail and rationale, with
+  PipelineStageDetailLimit exported so the ledger truncates once.
+Affected-behavior: internal/storage + migrations 000105/000106. Monitor
+  staleness bound unchanged.
+Compatibility-or-migration: Two additive migrations; catalog regenerated.
+Verification: FULL internal/storage suite exit 0 (2073s, 171v3 lane);
+  targeted 169a/171v3/168c/PipelineStage/148z battery 78.7s by integration
+  lane; migration-check ok; WAL separate-connection visibility proof;
+  transaction-count batching proof.
+Dev-Log: DL-20260827-004
+
 Change-ID: CL-20260827-003
 Commit: pending
 Date: 2026-08-27

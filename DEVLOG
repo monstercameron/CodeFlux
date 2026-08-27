@@ -18993,3 +18993,50 @@ Known-limitations: Selector-prefix = corruption stands (documented trade
   since pasted secrets land there.
 Next-safe-step: PIPE-171v2f items (unicode digits, unbounded read, backfill
   mixing).
+
+Dev-Log: DL-20260827-004
+Date: 2026-08-27
+Status: Complete -- built by one lane, broken by a second, fixed before ship
+Change-ID: CL-20260827-004
+Commit: pending
+Request-or-TODO: PIPE-169a, PIPE-168c (storage half), PIPE-148z
+  (GetApproval), PIPE-171v3, PIPE-171v4 (storage half)
+Goal: SQLite has one writer; give every observational record a bounded,
+  owned, cancellable queue and every generated output a virtual home so the
+  filesystem stops accumulating junk (.artifacts measured 6,324 files /
+  2.1GB at ticket-open).
+Assumptions: Cross-process read visibility exists only post-commit, so an
+  in-process cache serves nobody who needs it while adding a second source
+  of truth (runmonitor polls mode=ro at 750ms from another process).
+Decisions: Batch interval 250ms IS the monitor staleness bound; drops and
+  failures counted separately (a full queue and a broken database must not
+  read identically); virtualness orthogonal to retention (a run report is
+  permanent-evidence AND virtual) -- the 000041 side-table precedent; reply
+  capture takes the direct path, not the queue (individually-durable rule,
+  affirmed); per-record panic recovery hands RunInTransaction an ordinary
+  error so one bad record cannot wedge the drain.
+Files-or-schemas: queued_writer.go, virtual_output.go,
+  turn_reply_repository.go, artifact_repository.go
+  (recordArtifactWithinTransaction extraction), database.go (writer
+  lifecycle), authority_repository.go (GetApproval), repositories.go
+  (DatabasePath), pipeline_stage_repository.go (TruncateRedactedText +
+  PipelineStageDetailLimit), migrations 000105/000106, catalog_gen.go.
+Validation: full storage suite exit 0 (2073s); 169a 15 tests incl.
+  transaction-count batching and drop accounting under a genuinely full
+  queue; 171v3 hostile battery x3 consecutive runs; Go-vs-SQL bound
+  agreement at the exact caps and +1.
+Failures-or-discarded-approaches: A recent-appends cache (cross-process
+  visibility makes it a lie); extending storage_class with virtual-output
+  (storage class is retention; folding materialization in forces every
+  virtual output to stop saying how long it is worth keeping); refusing
+  overlong rationale at normalize (rejected the WHOLE durable write, which
+  recordMeasured swallows -- the row vanished precisely when a gate had
+  the most to say).
+Known-limitations: the batch stays all-or-nothing across unrelated callers
+  (per-record SAVEPOINT is the contract-changing fix, reported);
+  Writer-after-Close starts an unstoppable drain (one-line fix reported);
+  observational records lost during shutdown stay counted Accepted.
+  PutVirtualOutput has no production caller yet -- 169b/169c wire
+  producers; the monitor materialize control ships disabled until then.
+Next-safe-step: 169b (stage log through the queue), 169c (DB-first report
+  export via VirtualOutput).

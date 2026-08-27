@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/pipeline"
@@ -148,10 +149,7 @@ func (repositories *Repositories) RecordPipelineStageResult(
 	if err != nil {
 		return PipelineStageRecord{}, fmt.Errorf("encode stage evidence: %w", err)
 	}
-	detail := input.DetailRedacted
-	if len(detail) > 4096 {
-		detail = detail[:4096]
-	}
+	detail := TruncateRedactedText(input.DetailRedacted, PipelineStageDetailLimit)
 	decision, decisionErr := normalizePipelineDecisionTelemetry(input.Decision, input.State, stage.Name, detail)
 	if decisionErr != nil {
 		return PipelineStageRecord{}, decisionErr
@@ -225,6 +223,29 @@ func (repositories *Repositories) RecordPipelineStageResult(
 	}, nil
 }
 
+// PipelineStageDetailLimit is the byte bound on a stage row's DetailRedacted
+// and RationaleRedacted columns. Exported so the ledger can truncate ONCE at
+// its chokepoint and hand the identical string to both the durable write and
+// the stage-log emission -- two truncations that could drift are exactly the
+// two-sources defect stage_log.go's contract forbids (PIPE-171v4).
+const PipelineStageDetailLimit = 4096
+
+// TruncateRedactedText bounds an already-redacted text column without ever
+// splitting a rune: a byte-position cut can leave invalid UTF-8, which the
+// decision tree then renders as replacement characters mid-word (found live
+// on rung 6 by PIPE-171v4). Truncation, not refusal, because these are
+// bounded evidence columns and the text is already redacted.
+func TruncateRedactedText(text string, maximum int) string {
+	if len(text) <= maximum {
+		return text
+	}
+	trimmed := text[:maximum]
+	for len(trimmed) > 0 && !utf8.ValidString(trimmed) {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	return trimmed
+}
+
 func normalizePipelineDecisionTelemetry(
 	value PipelineDecisionTelemetry,
 	state pipeline.State,
@@ -243,6 +264,12 @@ func normalizePipelineDecisionTelemetry(
 			value.RationaleRedacted = "no additional rationale was recorded"
 		}
 	}
+	// A caller-supplied rationale longer than the column's bound must be
+	// truncated here, not refused below: refusing rejects the WHOLE durable
+	// write, and recordMeasured swallows that rejection by design -- so a
+	// stage would lose its row, its stage-log record, and its decision-tree
+	// line precisely when a gate had the most to say (PIPE-171v4).
+	value.RationaleRedacted = TruncateRedactedText(value.RationaleRedacted, PipelineStageDetailLimit)
 	if value.Actor == "" {
 		value.Actor = "mechanical"
 	}

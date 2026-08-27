@@ -118,60 +118,10 @@ func (repositories *Repositories) RecordProducedArtifact(
 	err := repositories.database.RunInTransaction(
 		ctx,
 		func(transaction *Transaction) error {
-			// Content addressing makes the content row idempotent for free:
-			// recording the same bytes for the same project twice reuses the
-			// first content row rather than accumulating a row per attempt.
-			existing, found, err := findArtifactByContent(
-				ctx, transaction, input.ProjectID, contentHash)
+			artifact, err := recordArtifactWithinTransaction(
+				ctx, repositories, transaction, input, contentHash)
 			if err != nil {
 				return err
-			}
-			var artifact Artifact
-			if found {
-				artifact = existing
-			} else {
-				id, err := domain.NewArtifactID()
-				if err != nil {
-					return err
-				}
-				_, micros := repositories.timestamp()
-				if _, err := transaction.sql.ExecContext(
-					ctx,
-					`INSERT INTO artifacts (
-						id, project_id, repository_id, task_id, artifact_type,
-						immutable_version, content_hash, media_type, storage_class,
-						sanitized_content, created_at_unix_micros,
-						repository_relative_path
-					) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
-					id, input.ProjectID, nullableRepositoryID(input.RepositoryID),
-					nullableTaskID(input.TaskID), input.Type,
-					contentHash, input.MediaType, string(input.StorageClass),
-					input.Content, micros, nullableArtifactPath(input.Path),
-				); err != nil {
-					return repositoryWriteError("record artifact", err)
-				}
-				artifact = Artifact{
-					ID: id, ProjectID: input.ProjectID, Type: input.Type,
-					ContentHash: contentHash, Version: 1,
-					MediaType: input.MediaType, Content: input.Content,
-					Path: input.Path,
-				}
-			}
-			// Per-task attribution is recorded independent of whether the
-			// content row above is new or was deduplicated from an earlier
-			// task's identical bytes (FE-006e). Two tasks producing the same
-			// bytes now each get their own row naming their own path; a task
-			// recorded with no TaskID (not every artifact belongs to one)
-			// leaves the content row's own first-recorded path as the answer,
-			// since there is no task to attribute it to.
-			if input.TaskID != nil {
-				attributedPath, err := recordArtifactTaskAttribution(
-					ctx, repositories, transaction, artifact.ID, *input.TaskID,
-					input.Path)
-				if err != nil {
-					return err
-				}
-				artifact.Path = attributedPath
 			}
 			stored = artifact
 			return nil
@@ -181,6 +131,79 @@ func (repositories *Repositories) RecordProducedArtifact(
 		return Artifact{}, err
 	}
 	return stored, nil
+}
+
+// recordArtifactWithinTransaction is RecordProducedArtifact's body, factored
+// out so a caller that already owns a transaction -- the queued writer's batch
+// (PIPE-169a) -- records an artifact the same way rather than through a second
+// copy of this logic that could drift from it.
+//
+// It takes the already-computed content hash because the caller may need it
+// before the write, and recomputing a SHA-256 of the same bytes twice is work
+// nobody needs done.
+func recordArtifactWithinTransaction(
+	ctx context.Context,
+	repositories *Repositories,
+	transaction *Transaction,
+	input RecordArtifact,
+	contentHash string,
+) (Artifact, error) {
+	// Content addressing makes the content row idempotent for free:
+	// recording the same bytes for the same project twice reuses the
+	// first content row rather than accumulating a row per attempt.
+	existing, found, err := findArtifactByContent(
+		ctx, transaction, input.ProjectID, contentHash)
+	if err != nil {
+		return Artifact{}, err
+	}
+	var artifact Artifact
+	if found {
+		artifact = existing
+	} else {
+		id, err := domain.NewArtifactID()
+		if err != nil {
+			return Artifact{}, err
+		}
+		_, micros := repositories.timestamp()
+		if _, err := transaction.sql.ExecContext(
+			ctx,
+			`INSERT INTO artifacts (
+				id, project_id, repository_id, task_id, artifact_type,
+				immutable_version, content_hash, media_type, storage_class,
+				sanitized_content, created_at_unix_micros,
+				repository_relative_path
+			) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+			id, input.ProjectID, nullableRepositoryID(input.RepositoryID),
+			nullableTaskID(input.TaskID), input.Type,
+			contentHash, input.MediaType, string(input.StorageClass),
+			input.Content, micros, nullableArtifactPath(input.Path),
+		); err != nil {
+			return Artifact{}, repositoryWriteError("record artifact", err)
+		}
+		artifact = Artifact{
+			ID: id, ProjectID: input.ProjectID, Type: input.Type,
+			ContentHash: contentHash, Version: 1,
+			MediaType: input.MediaType, Content: input.Content,
+			Path: input.Path,
+		}
+	}
+	// Per-task attribution is recorded independent of whether the
+	// content row above is new or was deduplicated from an earlier
+	// task's identical bytes (FE-006e). Two tasks producing the same
+	// bytes now each get their own row naming their own path; a task
+	// recorded with no TaskID (not every artifact belongs to one)
+	// leaves the content row's own first-recorded path as the answer,
+	// since there is no task to attribute it to.
+	if input.TaskID != nil {
+		attributedPath, err := recordArtifactTaskAttribution(
+			ctx, repositories, transaction, artifact.ID, *input.TaskID,
+			input.Path)
+		if err != nil {
+			return Artifact{}, err
+		}
+		artifact.Path = attributedPath
+	}
+	return artifact, nil
 }
 
 // recordArtifactTaskAttribution records that one task produced one piece of

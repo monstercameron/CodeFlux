@@ -45,6 +45,12 @@ type Database struct {
 	// faults is the SQLite storage boundary's fault injector (AUDIT-027). Nil
 	// in production; set only by SetFaultInjector.
 	faults FaultInjector
+	// writer is the queued writer for observational and bulk streams
+	// (PIPE-169a). Started on first use rather than at Open, so a database
+	// that never queues anything never starts a goroutine, and stopped by
+	// Close before the pool shuts under it.
+	writerOnce sync.Once
+	writer     *QueuedWriter
 }
 
 // OpenDefault opens the database at DefaultDatabasePath.
@@ -245,6 +251,13 @@ func (database *Database) CheckHealth(ctx context.Context) (Health, error) {
 // Close checkpoints the WAL and closes the pool. It is safe to call repeatedly.
 func (database *Database) Close(ctx context.Context) error {
 	database.closeOnce.Do(func() {
+		// The write queue stops first and flushes what it holds. Order is the
+		// whole point: buffered records are written while the pool is still
+		// open, so run-end never loses them (PIPE-169a). A flush that could
+		// not finish is reported alongside the close errors rather than
+		// dropped, because records were lost and the caller is entitled to
+		// know.
+		flushErr := database.writer.Close()
 		var checkpointErr error
 		checkpoint, err := database.CheckpointWAL(ctx, true)
 		if err != nil {
@@ -257,7 +270,9 @@ func (database *Database) Close(ctx context.Context) error {
 				checkpoint.CheckpointedFrames,
 			)
 		}
-		database.closeErr = errors.Join(checkpointErr, classify("close SQLite", database.sql.Close()))
+		database.closeErr = errors.Join(
+			flushErr, checkpointErr,
+			classify("close SQLite", database.sql.Close()))
 	})
 	return database.closeErr
 }

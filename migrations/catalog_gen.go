@@ -109,4 +109,6 @@ var Catalog = []Descriptor{
 	{Number: 102, Name: "000102_repair_memory_influence_links.sql", SHA256: "8db16bdfcadc96afa960b5f4c56d0c42b5e5baa848f631dee339769b4c632eb1"},
 	{Number: 103, Name: "000103_run_review_metadata.sql", SHA256: "aa4919c4ecef9d9d462b3f7ccaf9296eb2a216ac7db991450ddec0f57fbed292"},
 	{Number: 104, Name: "000104_lesson_observed_rung.sql", SHA256: "a2109d9e2897087ab82ae848b1f7506f16d0602126647f176f9ba4f2172afc8d"},
+	{Number: 105, Name: "000105_virtual_outputs.sql", SHA256: "c7ea5b73047eb72a84eb28695e2d4f59041c920dd5ecc6725b4fab682c774697"},
+	{Number: 106, Name: "000106_agent_turn_replies.sql", SHA256: "98775507c88a140529ce67cc9eae27374deaad75dea49515400d1e382ea3b5d7"},
 }
