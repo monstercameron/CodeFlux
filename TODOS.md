@@ -319,7 +319,7 @@ Governed by the same frontend rules as every other surface: Go/WASM +
 GoWebComponents v5 only, deterministic reducers, every data state distinct,
 no color-only status.
 
-- [ ] `PIPE-160a P1` Reduce ledger rows + session events into the monitor
+- [x] `PIPE-160a P1` Reduce ledger rows + session events into the monitor
   projection. Done: `runmonitor.Reduce` applies wholesale ledger reads
   (keyed by stage name, stale rows removed) and stream events
   (attempt-death, task-state-changed) with sequence-based dedup; rollups and
@@ -334,23 +334,191 @@ no color-only status.
   `-db <path>`: read-only SQLite watch mode tailing `session_events` and
   `pipeline_stage_records` from a live run's database — verified against the
   real rung-155 database with counts matching its run report.
+  - CLOSED 2026-08-27 (lane L1). The CLI's own HTML check had never passed:
+    the `visible current-stage label` needle was written as `</span>current `
+    and no render has ever produced that byte sequence, so `runmonitor-sanity`
+    exited 1 before writing either artifact and the "writes
+    {monitor.html,summary.json}" clause above was false. The root cause was a
+    real defect, not merely a bad needle: PIPE-160j replaced the repeated
+    per-stage status words with a glyph and took the current-stage marker with
+    them, leaving the spine's frontier encoded in border colour, light colour
+    and a pulse -- and the pulse is removed for reduced-motion users, so at
+    that setting colour alone carried it, which the repository forbids. Fixed
+    by rendering a visible `current` marker on the one row that has it
+    (`run-monitor-stage-current`, aria-hidden because the status glyph's
+    accessible name already says it). Evidence: `go test
+    ./web/frontend/runmonitor/` (3 new tests: visible at both motion settings,
+    exactly one marker, none once the flow completes); `go run
+    ./cmd/runmonitor-sanity` now reports SANITY OK across 32 steps and writes
+    both artifacts; `-db` watch verified against the retained rung-6 and
+    rung-7 ladder databases with counts matching direct SQL.
 - [ ] `PIPE-160b P1` Wire the monitor into the shell as a secondary route or
   region fed by `sessionclient`: subscribe to the existing session stream,
   refresh `ListPipelineStages` on attempt-death/task-state changes, render
   `RunMonitorCard`. Must pass mounted browser checks (real clicks, keyboard
   path, loading/empty/error/stale states) before it is reported as working.
+  - BLOCKED, established 2026-08-27 (lane L1); not started. The premise does
+    not hold: `sessionclient` cannot deliver attempt-death at all. The wire
+    enum `codefluxv1.SessionEventKind` has 26 values and no attempt-death
+    among them, and `sessionclient/event.go`'s `decodePayload` has no case for
+    one, so "refresh on attempt-death" has nothing to subscribe to. The kind
+    exists only in the domain vocabulary (`internal/events/session.go`) and in
+    the durable `session_events` table, which is why the standalone monitor
+    polls SQLite directly instead. Second constraint: `web/frontend/shell` is
+    asserted by its own `contract_completeness_test.go` never to import
+    `syscall/js`, `grpc`, or `/sessionclient`, so the subscription must live
+    in `web/client` and reach the shell as a mounted `ui.Node` -- the shape
+    `useMountedPipelineLedger` already uses. Ordered remaining work: (1) add
+    `SESSION_EVENT_KIND_ATTEMPT_DEATH` to
+    `api/proto/codeflux/v1/session.proto` and regenerate; (2) add the
+    `decodePayload` case; (3) add `useMountedRunMonitor` in `web/client`
+    owning the subscription and the `ListPipelineStages` refresh; (4) thread
+    it through `RootProps` -> `RouteShellProps`; (5) mounted Playwright
+    checks. Depends on PIPE-160c's wire half. NOT reported as working: no
+    browser was driven.
 - [ ] `PIPE-160c P2` Put rung transitions on the wire: an event kind (or
   ledger field) carrying from-rung/to-rung, gate, fingerprint repeat count,
   sent-back vs escalated vs converged outcome, shadow-router agreement, and
   per-rung budget deltas -- so the router panel renders escalation live
   instead of after the fact. Reducer + presentation already reserve
   `Transition` vocabulary for this.
+  - MOSTLY LANDED 2026-08-27 (lane L1) via the ticket's own "or ledger field"
+    branch, which turned out to need no new write at all: every named fact
+    except one is already durable in `episode_attempt_transitions` (gate,
+    rung, outcome and next_rung since migration 35; routing actor and
+    `progress_vector_json` carrying `repeat_count`, `escalation_threshold`,
+    `smart_routing_agreed` and `smart_routing_recommendation` since migration
+    46). Delivered read-side only, touching no coordinator emission path:
+    `runmonitor.RungTransition` + `TransitionRung` + `UpdateRungTransition`
+    (deduped by durable row handle, since these carry no stream sequence), a
+    `run-monitor-router` panel naming the current rung and escalation count,
+    and `watchScan.rungTransitions` reading incrementally by rowid watermark.
+    Verified against the retained rung-6 ladder database: the projection
+    reports 12 escalations and a current rung of `gpt-5.6-luna:low`, both
+    matching direct SQL over the same table, with shadow-router agreement and
+    disagreement rendered per movement and every line carrying its
+    `episode_attempt_transitions#<rowid>` handle. Evidence: 14 tests across
+    `web/frontend/runmonitor/pipe160c_rung_transitions_test.go` and
+    `cmd/runmonitor-sanity/pipe160c_reads_test.go`.
+  - STAYS OPEN for one clause: per-rung budget deltas. The attempt allowance a
+    rung is granted and how much of it was spent live only on the
+    coordinator's in-memory `convergence` tracker
+    (`internal/coordinator/agent_convergence.go`: `spent`, `total`,
+    `refunded`, `extended`) and are persisted nowhere, so no read can surface
+    them. Completing this clause needs a durable write from the coordinator;
+    the natural home is the existing `progress_vector_json` on the same row,
+    which keeps it additive and needs no migration.
+- [ ] `PIPE-160n P1` (operator directive 2026-08-27) The monitor API and
+  frontend catch up to the campaign's new structures. The wire
+  (internal/runmonitortransport + api/gen/codeflux/v1) and the client
+  (cmd/runmonitor-client + its GWC views) must surface: the typed stage-
+  evidence envelope (population/skip-authority/measured-vs-unmeasured via
+  pipeline.ParseStageEvidence, never re-parsed raw maps); gate obligations
+  raised/discharged (the rung-6 18-undischarged class must be VISIBLE
+  live); planning rejection streaks (identical-rejection counts); stage-
+  log/rationale availability; and virtual outputs (list + on-demand
+  materialize, never auto-generate files). Read side stays mode=ro
+  post-commit (queued writer batches at 250ms; 750ms poll unchanged).
+  Proto changes additive only.
+  - NOTE, 2026-08-27: RENUMBERED 160d -> 160n by the integration lane,
+    which authored the ticket; "d" was already taken by a completed
+    standalone-monitor ticket below, and two tickets must not share an ID.
+  - LANDED 2026-08-27 (lane L1); four of the five surfaces complete.
+    Correction to the ticket's scope: there is nothing to regenerate in
+    `api/gen/codeflux/v1`. The run monitor has NO proto -- searching `api/`
+    for "runmonitor" returns nothing. `internal/runmonitortransport`
+    hand-registers `codeflux.runmonitor.v1.RunMonitor` over `wrapperspb`
+    well-known types, and its payload is a server-rendered HTML+CSS snapshot
+    (`Snapshot{Revision,HTML,Styles}`) shipped inside a `BytesValue`;
+    `cmd/runmonitor-client` is a DOM-differ over that HTML and holds no
+    per-feature views. New structures therefore reach the browser by being
+    rendered server-side, and the additive change belongs in the projection
+    and the render, not in a proto. No proto was touched and none needed to
+    be. Delivered: (1) the typed stage-evidence envelope consumed through
+    `pipeline.ParseStageEvidence` and never re-parsed here -- population
+    subject/examined/derivation, skip authority, and the measured-vs-
+    unmeasured split, with vocabulary violations counted so evidence that does
+    not typecheck cannot render as clean; (2) gate obligations raised vs
+    discharged, with the outstanding roster listed and each line carrying its
+    `gate_failure_obligations#<rowid>` handle -- verified against the retained
+    rung-6 database, which renders "48 raised, 30 discharged, 18
+    undischarged", reproducing exactly the class the ticket cites; (3)
+    identical-planning-rejection streak counts, normalized by the breaker's
+    own digit-removal rule and carrying counts ONLY -- the type has nowhere to
+    put rejection text -- reading "8 rejections, 8 identical in a row, 1
+    distinct" on rung 6; (4) per-stage rationale and log availability, with
+    the ledger's `historical-unknown` backfill deliberately NOT reported as an
+    available record. Read path unchanged: same mode=ro connection, same 750ms
+    poll, every new read bounded and gated on `sqlite_master` so a database
+    predating migration 87 or 105 reports "absent" rather than "empty".
+    Evidence: 26 tests across
+    `web/frontend/runmonitor/pipe160d_structures_test.go` and
+    `cmd/runmonitor-sanity/pipe160d_reads_test.go`.
+  - STAYS OPEN for the fifth surface: virtual outputs. The listing is built
+    and tested (`virtual_outputs` read newest-first and bounded) and the
+    materialize control renders for every output, but it is DISABLED and says
+    why, because no host can currently perform the action and a control that
+    looks live and does nothing is worse than one that says it cannot. Two
+    reasons it was not wired further: nothing in production writes a virtual
+    output at all -- `storage.PutVirtualOutput` has no non-test caller, so
+    `virtual_outputs` is empty in every retained database and no ladder run
+    even has the table -- and the watcher rendering this surface holds a
+    read-only connection. The seam exists
+    (`runmonitor.Props.OnMaterialize`), so a host that can write a file
+    activates the control by supplying one function. Completing this clause
+    should follow PIPE-169's producer side, not precede it.
 ### Cluster E -- Defects found by the 2026-08-21 codebase scan (PIPE-148)
 
 These were found by reading, not by a failing run; each carries its own
 confirm-first step. They are ordered by severity within one epoch and none
 blocks another.
 
+- [ ] `PIPE-148z1 BLOCKER` Wire the validation-run and risk-
+  classification seams into production. validation.Service — the sole
+  writer of validation_run_intents and validation_run_results — is
+  constructed only by NewValidationReviewWorkflow, whose only caller
+  in the repository is its own test (validation_review_workflow_test.
+  go:32). Nothing in production ever creates those rows. Consequences,
+  all proven by test (2026-08-27, PIPE-148z round-trip): (1)
+  RecordFinalEvidenceReport refuses any report citing a run identity a
+  real completion holds — the identity references the legacy
+  validations table (migration 14), not the migration-22 pair; (2)
+  148z's writer must cite nothing and cap its claim at runtime-only,
+  since contract-checked requires validation provenance; (3)
+  RecordInitialTaskRiskClassification/EscalateTaskRiskClassification
+  are reachable only through the same unreached workflow, so
+  task_risk_classifications is empty for every real task and migration
+  23's final_evidence_reports_risk_snapshot trigger can never be
+  satisfied — which is what now blocks AUDIT-009f1 after 148z's writer
+  landed. Output: ValidationReviewWorkflow constructed and driven on
+  the real completion path, or its two responsibilities relocated onto
+  the path that already runs. Verify: a real run produces a
+  task_risk_classifications row and at least one resolvable
+  validation_run_intent+result pair; 148z's writer then cites them and
+  its claim rises to contract-checked WITH NO CHANGE TO THE WRITER
+  (citability is proven per-execution against the DB). This is 148z's
+  long-term completion criterion.
+- [ ] `PIPE-148z2 P1` validation.BindingSource has no production
+  implementation. CurrentValidationBinding — the seam supplying the
+  worktree revision and diff identity every validation intent is
+  exact-bound to — is implemented only by test stubs. It is why 148z1's
+  workflow cannot simply be constructed: there is no production value
+  to hand it. Output: a production BindingSource over
+  GetWorktreeBinding + gitwork.ComputeDiffIdentity — the same pair
+  gatherFinalEvidenceProvenance already reads, so the two cannot
+  disagree about which tree a run was validated against. Verify: a
+  real run's validation intent carries the same diff identity the
+  sealed final evidence report carries. Gates PIPE-148z1.
+  PIPE-148z PROGRESS (2026-08-27): the production writer EXISTS —
+  assembly with typed per-field refusals (20 tests incl. a
+  real-database round-trip that satisfies every migration-23 trigger
+  except the plan-approval binding, whose engine-built chain AUDIT-
+  009f1 supplies), sealed BEFORE PrepareCompletion (log-and-continue,
+  observe-before-write race removed by construction), GetApproval
+  storage read landed, citability proven-not-assumed per execution.
+  Predicted residual for the acceptance pair: a NAMED refusal on
+  missing risk classification (dead seam #1's third consequence)
+  replacing the silent no-rows failure.
 - [ ] `PIPE-148z BLOCKER` Wire a production writer for the final evidence
   report. Nothing outside tests constructs a `reportevidence.Report` or calls
   `RecordFinalEvidenceReport`, so a task that reaches awaiting-review through
@@ -470,25 +638,112 @@ the operator's own; tickets keep that order.
 
 ### I-3 One semantic graph for verifier and registry (operator priority 4)
 
-- [ ] `PIPE-151m P1` Split structural classification, semantic identity,
+- [x] `PIPE-151m P1` Split structural classification, semantic identity,
   verification identity, and registry identity; `atom_identity_closed=true`
   is currently claimed while nothing has a validated semantic identity.
-- [ ] `PIPE-151n P1` Effect analyzer false negatives: `decodeJSON` (reads
+  LANDED 2026-08-27. computeAtomIdentitySplit
+  (internal/coordinator/pipe151m_identity_split.go) establishes the four
+  notions separately -- structural membership (computeAtomIdentityClosure,
+  unchanged, still proven by atom_identity_closure_test.go), semantic
+  documentation identity (producedFunction.SemanticIdentity, READ not
+  re-derived, because a second derivation would be a fifth notion),
+  verification, and registry admission -- and `atom_identity_closed` is now
+  their conjunction, so it cannot hold on membership agreement alone.
+  Reported from the recall stage row (agent_stage_recall.go) beside
+  atom_structural_identity_closed, atom_semantic_identity_closed,
+  atom_semantic_identities_missing/owed/established and
+  atom_registry_identities_admitted. Evidence: TestPIPE151m_* (5) in
+  internal/coordinator/pipe151_effect_analyzer_test.go, including a
+  discrimination control that the analyzer really does compute a semantic
+  identity from validated schema-v1 documentation (fixture lifted verbatim
+  from the rung-6 artifact's exitCode declaration) and a wiring test on the
+  real recall row. Mutation-checked three ways -- semantic notion forced
+  closed, semantic identity never established, recall row reverted to the
+  old closure.Closed() -- each caught.
+- [x] `PIPE-151n P1` Effect analyzer false negatives: `decodeJSON` (reads
   r.Body), `writeResult` (mutates response), `Open` (opens a DB),
   `newSessionToken` (crypto randomness) all marked pure.
-- [ ] `PIPE-151p P1` Effect analyzer false positives: read-only store
+  LANDED 2026-08-27. Four independent causes, four narrow repairs
+  (internal/coordinator/pipe151_effect_analyzer.go plus three call sites in
+  agent_stage_structure.go): capabilityIsUsed now recognises a capability
+  reached through a FIELD of a declared parameter (r.Body), reusing
+  receiverRootedExpression; capabilityParameterEffects unwraps a pointer
+  parameter and resolves its type through capabilityParameterEffectByType,
+  whose io entries are the previous switch verbatim and whose net/http
+  entries are new (http.Request.consume, http.ResponseWriter.emit);
+  effectPackages gains database/sql and crypto/rand by init merge (the
+  PIPE-134 pattern, to avoid colliding in a shared map literal). Evidence:
+  TestPIPE151n_* (5) in pipe151_effect_analyzer_test.go, fixtures copied
+  from the run's own produced source in
+  .artifacts/ladder/20260822T215943Z-isolated-rung-15-2030956441. All four
+  failed first with effects = []. Discrimination control: a function that
+  only json.Marshals and hex-encodes is still pure, so the vocabulary was
+  not widened back to PIPE-139's blanket rule.
+- [x] `PIPE-151p P1` Effect analyzer false positives: read-only store
   methods (`Account`, `SessionName`) labeled `receiver.Store.write`;
   receiver mutability conflated with observed effects.
-- [ ] `PIPE-151q P1` Separate production from test effects in global
+  LANDED 2026-08-27 AS A RE-ATTRIBUTION, NOT AN AMNESTY. Cause:
+  observedReceiverAccess read every method call rooted at the receiver as a
+  DEFINITE mutation, so s.db.QueryRow(...) -- a database read through a
+  field -- became a claim that the Store changed. Fix: resolve the
+  receiver's own struct field types from the produced source itself
+  (collectDeclaredStructFields; `db *sql.DB` is declared three lines above
+  the method) and, where a field resolves to a known standard-library
+  capability, name the call as that capability -- Account and SessionName
+  now carry database/sql.DB.QueryRow, CreateAccount carries
+  database/sql.DB.Exec -- instead of receiver.Store.write. A field that does
+  NOT resolve keeps the old conservative reading, so PIPE-139's
+  container/list control (TestReceiverMutationIsAPrimitiveEffect...) still
+  holds unchanged, as does the stored-implementation path, which is passed
+  nil fields because it re-parses a declaration without its struct
+  declarations. Evidence: TestPIPE151p_* (3) in
+  pipe151_effect_analyzer_test.go, including a control that assignment
+  through the receiver (s.db = other) is still a definite write.
+- [x] `PIPE-151q P1` Separate production from test effects in global
   capability analysis (main_test.go's subprocess build pollutes "the
   program starts other processes").
+  LANDED 2026-08-27. checkGlobalInvariants (agent_stage_checks.go) now
+  routes each produced file by isProducedTestFile: `capabilities`,
+  `primitive_process_capabilities` and the propagation pass describe
+  PRODUCTION source only, and a declared restriction can no longer be
+  exceeded by test scaffolding. The suite's reach is SEPARATED, never
+  dropped: new evidence keys test_only_capabilities, test_capability_sources
+  and test_primitive_process_capabilities, plus a trailing `; its tests
+  additionally ...` clause on the detail sentence, so both halves stay
+  visible and distinguishable. Evidence: TestPIPE151q_* (4) in
+  pipe151_effect_analyzer_test.go, over the rung-6 artifact's real
+  subprocess idiom (.artifacts/ladder/20260824T155346Z-isolated-rung-6-
+  1005401659 -> worktrees/.../cmd/generated/main_test.go). Mutation-checked:
+  disabling the split makes an RPN calculator report that it starts other
+  processes, reads the filesystem AND reads its command-line arguments, and
+  all three assertions fail. Control: production os/exec still reports, and
+  still exceeds a declared processes restriction.
 - [ ] `PIPE-151r P1/P2` Resolve `propagated_capability_bindings=null`:
   injected interfaces/receivers into precise final effects.
-- [ ] `PIPE-151s P1` Registry eligibility: an `error` return can be a
+- [x] `PIPE-151s P1` Registry eligibility: an `error` return can be a
   deterministic VALUE (pure validators are wrongly rejected as effectful);
   a receiver IS semantic input (`LoginAllowed` wrongly rejected as
   "takes no arguments"); the registry must admit explicitly effectful
   atoms/molecules, not only pure value functions. 30 registry gaps in R151.
+  LANDED 2026-08-27 in atomAdmissionRefusal (atom_identity.go), which is the
+  one place all three notions ask, so classifier/schema/registry move
+  together by construction. (1) INPUTS: the no-arguments rule now also asks
+  for a receiver, so `func (a Account) LoginAllowed() error` is admitted and
+  a package-level function with neither is still refused. (2) AN ERROR IS A
+  VALUE: the sole-error clause is gone -- it said nothing purity did not
+  already say -- so pure validators (ValidateName/ValidateAddress/
+  ValidatePassword) are admitted. (3) EFFECTFUL IS NOT INADMISSIBLE: an atom
+  is admitted when it is pure OR every effect it has is NAMED
+  (atomEffectsAreEstablished), which is the rule molecules have always had.
+  It FAILS CLOSED on an unestablished effect: unclassified_external_call and
+  a `.write-possible` receiver marker are the absence of a name, not a name,
+  and both still refuse. Evidence: TestPIPE151s_* (5) in
+  pipe151_effect_analyzer_test.go over the R151 domain/store/web fixtures;
+  the four defect cases failed first. Every prior admission test still
+  passes unchanged (TestATaskLocalProcedureIsNotWorthRegistering,
+  TestRegistrationJudgesTheSameAtomsTheAskAsksFor,
+  TestAnInScopeRefusalAlwaysCarriesItsReason,
+  TestTheClassifierAndTheRegistryCannotDisagree).
 
 ### I-4 Protected assurance stages (operator priority 5)
 
@@ -786,6 +1041,41 @@ New and distinct:
   copy, 300s timeout; the run's worker goroutine is gone while the test's
   waitFor polls attempt-1 stage rows forever — the run ends without
   recording a full attempt-1 ledger). Joins the 151be hang family.
+  2026-08-26 addition (PIPE-163d attribution runs, all verified at BOTH
+  878ad29 and current HEAD — predating the 2026-08-25 fix batch): four
+  more reds join LAD054/PIPE055 already listed here —
+  TestPIPE052_ReuseStillAdmittedWhenNoVerificationEvidenceExists and
+  TestR36ClassifierIdentityDrivesContracts (both stale against the
+  151bg fail-closed semantics landed 2026-08-24: PIPE-052's own title
+  asserts the admission 151bg deliberately revoked — the TESTS need
+  re-basing on the new contract, or 151bg needs a carve-out ruling),
+  TestPIPE137_NoDeclaredCoreContractFails and
+  TestPrivatePureValueHelpersDoNotMultiplyContractProse (contract
+  scope policy registration-identity-v3 classifying an exported Flat()
+  as private-implementation-undeclared). These sit on the
+  recall/registration path the compounding-effort thesis rests on.
+  Also (163e attribution, 2026-08-27):
+  TestLAD078_LadderRootLeavesRoomForNestedTaskWorktrees fails 5/5 at
+  HEAD with unmodified files — the retained-root leaf
+  (<16-byte stamp>-<label>-<MkdirTemp suffix>) runs 48 bytes against
+  the 44-byte bound; deterministic, the bound assumes a 16-byte label
+  and Go does not bound MkdirTemp's suffix width.
+  Also (closeout attribution, 2026-08-27):
+  TestPIPE095_ScopeRiskLevelReachesTheReviewCallSite fails at 878ad29 —
+  its source regex expects reviewAdversariallyForRisk(ctx,
+  scope.worktree, scope.riskLevel) and the call site has been
+  reviewAdversariallyForRiskJudged since before the fix batch; the
+  test's source scan is stale against a rename it never followed.
+  TestPIPE036_NoOrphanedChildProcessSurvivesAKill: load-flaky under
+  wide parallel runs only (3/3 isolated).
+  2026-08-26 addition: TestAUDIT009f2_StaleAcceptanceAuthorityIsRefused
+  ThenFreshAcceptSucceeds fails at BOTH the pre-fix baseline 878ad29
+  (274s) and current HEAD (247s) — pre-existing, resolving the
+  DL-20260825-006 "undetermined" note. Its transcript is a hermetic
+  reproduction of the PIPE-163a churn: the run loops 9+ attempts on
+  "N function(s) have inputs nothing tries; no test states a property
+  over a set of inputs" without reaching awaiting-review, on a trivial
+  correct program. Primary evidence for the Round 1 stage audit.
 - [x] `PIPE-151bs P0` The raw-oracle acceptance grounds in its surface's
   outputs. Runs 4 and 6 both died wedged between a hostile review
   demanding direct output sources on the acceptance oracle and the
@@ -1165,6 +1455,1260 @@ This is the dependency-ordered execution checklist for the first usable Codeflux
 The prototype is a local-first coding agent for repositories the user controls. It optimizes correctness first, then speed and cost. Its primary interface is a GoWebComponents v5 chat thread with a task-scoped graph showing program structure, live execution, and correctness evidence. The local Go coordinator, task workers, model adapters, Git integration, and SQLite database remain authoritative.
 
 The detailed product and research rationale lives in [`docs/plan.md`](docs/plan.md). This file is the build queue.
+
+## Stage Audit Campaign (PIPE-163, opened 2026-08-26)
+
+Operator directive: the system is too buggy to converge economically —
+review and unit-test ALL 65 pipeline stages. Method: one Opus coding
+agent reviews each batch of stage performers for correctness defects of
+the classes the rung-6 audit proved (invented semantics, false
+inapplicability, misleading skip details, attempt-scoped reads, hard-coded
+conventions, validator over-constraint) and writes direct unit tests
+pinning each stage's contract; the coordinator lane integrates, runs the
+suites, and commits feature-atomically. Batch order is by measured
+convergence impact from the rungs 1-7 ascent (the gates that churned:
+atom-fuzz, atom-mutation, path-coverage, observability, deterministic-
+refinement), then full coverage of the remainder.
+
+- [x] `PIPE-163a P0` Round 1 — atom verification family: stages 9
+  (property-tests), 11 (verification), 12 (fuzz), 13 (mutation). The
+  "2 function(s) have inputs nothing tries" sendback looped 9+ attempts
+  on AUDIT009f2's flow and churned every ascent rung.
+  DONE 2026-08-26: 11 defects, 8 fixed failing-test-first, 3 reported.
+  Convergence killers: a Go fuzz target could not discharge the
+  property obligation (the strongest available answer read as absent —
+  AUDIT009f2's FuzzReviewLine now counts, via fuzzTargetsInFiles, not
+  name matching); any `func(string) error` classified as a decoding
+  boundary (the 151x root — producesValueBesidesError now enforces the
+  rule's own "value alongside the error" clause); `go test -run` exit 0
+  with "[no tests to run]" read as unit proof (namedTestsCouldNotRun,
+  established positively). Also: property population drawn through
+  needsOwnTest (rung-156 "none of 17"), unactionable repeat-identical
+  detail messages now name the candidate functions, summariseUnits bare
+  skip carried no evidence and denied atoms StageAtoms counted,
+  fuzz empty-boundary skip ordered before written targets, the invented
+  "N targets covering M boundaries" claim, mutation conclusive_pass
+  structurally true (evaluated==len(sample) always; now
+  reachedVerdict=applied+discardedUncompilable), and the misleading
+  50%-threshold quote on survivor-only failures. REPORTED-ONLY (not
+  this round's scope): iteratesOverCases accepts any loop as tabular;
+  verifyEachUnit nil-on-internal-error; fuzzSecondsEach doc/name
+  mismatch; mutation 50% policy + hand-adjudicated equivalence.
+  Tests: 18 in pipe163a_{property_tests,atom_verification,fuzz,
+  mutation}_test.go; the contradictory pre-existing
+  property_tests_no_input_space_test.go assertions (failed at 878ad29,
+  verified) realigned to the rung-145 vacuous-pass contract. Full
+  four-stage family battery green twice (coder 88.7s, integrator 85.9s).
+- [x] `PIPE-163k P0` Round 2 — the case half of the churn pair: stage 7
+  (atom-case-synthesis — mislabeled stage 8 in early round notes; stage 8
+  is atom-example-tests, still queued) plus the sendback sequencing in
+  agent_outstanding.go. "N function(s) have inputs nothing tries" comes
+  from untriedCases (agent_outstanding.go:1043) bounded by
+  caseRoundBackstop=8 against the property demand's
+  propertyRoundBackstop=3 — eight-plus-three identical attempts is the
+  measured AUDIT009f2 loop, and a bounded ASK in front of an unbounded
+  HARD GATE means the run stops being told what it still fails. Audit
+  stage 8's applicability the same way stage 9's was (which functions
+  owe case coverage and why), and reconcile backstops with the gates
+  they front.
+  DONE 2026-08-26: 7 defects (K1-K7). FIXED: untraversed-collection
+  element cases (reviewLine([]string) owed order/duplicate cases it
+  cannot distinguish), straight-line-sink input ladders (writeReviewLine
+  owed a 100k-char string; error obligation kept), and the
+  bounded-ask/unbounded-gate silence — past caseRoundBackstop the run
+  was told NOTHING while the hard gate kept failing (outstandingWork
+  early-returns on empty parts); decideCaseRefinement now caps the
+  teaching, not the debt, with untriedCaseReminder naming the gate.
+  REPORTED: K3 ladder/matcher shape-alphabet divergence (LAD-014/016
+  policy), K4 caseIsTried matches whole test source, K5 testsNaming
+  blind to fuzz/benchmark callers (three-stage cross-cut), K7 the same
+  backstop-silence shape at property/coverage/fuzz backstops.
+  PLUS 163l delivery: interface doc comments on all five audited
+  performers; 7 cross-stage agreement tests (stage 10≡11 population,
+  one fuzzTargetsInFiles feeding 9 and 12, mutation verdict keys,
+  ask⟺gate, stage 7⊆9 containment — rung-156's contradiction now
+  executable). PLUS stage-65 fixture wiring through the product's own
+  escalate→independentReviewRounds path (engine_end_to_end_test.go,
+  fixture layer only; the hard gate untouched).
+  ACCEPTANCE: AUDIT009f2 loop ERADICATED — 0 sendback occurrences,
+  full 65-stage flow in 72s (was 250s of churn), past awaiting-review;
+  both AUDIT009f runs now fail ONLY on the newly exposed
+  final-evidence-report gap below. 019b's hang confirmed a DIFFERENT
+  root: dies recovery-required at 5/65 rows; its waitFor has no
+  terminal-state escape and holds the package to t.Deadline()-2m.
+- [x] `PIPE-163m P0` RESOLVED AS DUPLICATE of `PIPE-148z` (2026-08-26):
+  the final-evidence-report gap is a PRODUCT defect, not fixture
+  wiring — RecordFinalEvidenceReport has exactly four callers, all
+  tests; nothing in the coordinator or any cmd/ binary constructs a
+  reportevidence.Report. Independently confirmed against production:
+  rung 6's converged ladder DB holds ZERO final_evidence_reports rows.
+  The coder correctly refused to fabricate a report in the fixture
+  layer (148z's own warning names fabrication as THE failure mode).
+  AUDIT009f1/f2 stay red on this one lookup until 148z lands; 148z's
+  recorded order-dependence (f1 passing inside full-suite runs) did
+  not reproduce this session — standalone and family scopes both fail.
+- [x] `PIPE-163b P0` Round 3 — coverage/control stages 22-25.
+  DONE 2026-08-26: 6 defects. FIXED: (B1) a changed file the coverage
+  profile never mentions was silently dropped, so a whole changed
+  package could pass the hard gate unmeasured, reading "this run
+  changed no line a test could exercise" about lines nothing measured
+  — changedLineCoverageResult.Unmeasured now records them and the
+  nothing-else-coverable skip names the files; (B2) both stage-25
+  skips and (B3) stage-24's branch-free skip were bare runtime skips
+  the evidence bundle fails closed on — all now typed; (B4) K7 applied
+  at coverageRoundBackstop: decideCoverageRefinement +
+  uncoveredLineReminder cap the teaching, never the debt (the
+  identical-uncovered-set-three-rounds case went fully silent).
+  REPORTED-ONLY: (B5) checkControlFlow's aggregate counts any _test.go
+  declaration as a test, so a stub suite passes it — load-bearing for
+  nothing since dischargeControlFlow supplies the real judgement, but
+  a gate that cannot fail; (B6) THE CHURN ENGINE, an operator policy
+  decision: stage 25 demands 100% of changed coverable lines on a
+  hard gate every attempt, so every repair that adds a line creates
+  fresh debt — the repo holds itself to a 60% floor while demanding
+  100% of generated code. Coder's proposed shape: keep the gate hard
+  on uncovered branches in functions a test already reaches; demote
+  never-reached lines to named-debt-carried-forward (the CL-20260824-025
+  treatment). AWAITING OPERATOR DECISION.
+  Tests: 7 in pipe163b_{coverage_control,interface}_test.go; interface
+  doc comments on all four performers; stage 22/23/24 one-population
+  agreement and ask⟺gate debt-identity agreement pinned.
+- [x] `PIPE-163n P1` DONE 2026-08-27 (lane H, test-only): waitFor now
+  polls task state beside its condition (via GetThread — no storage
+  API added), fails immediately on recovery-required/paused/failed
+  with the run's narration; condition checked FIRST each poll and a
+  stall confirmed over a 3s grace so the state-write/narration-write
+  race cannot flip a passing test. The three catalogued hangers now
+  fail fast and diagnosable (42-49s vs deadline-2m, transcripts name
+  the cause: 019a burns 13 attempts on "1 planned file(s) still
+  missing" then pauses awaiting-direction). A FOURTH hanger found and
+  A/B-proven (escape off = 5m panic, on = 49.9s failure, file restored
+  SHA-verified): TestEveryStageOfTheFlowIsRecordedIncludingTheOnes
+  NothingImplements joins the 151be family. 16-test regression sweep
+  both tag configs: no green→red; the escape fires nowhere else.
+  ALSO catalogued (151bq addition): TestAUDIT020_ARequirementReaches
+  AwaitingReviewThroughTheRealApplication is an uncatalogued
+  pre-existing red — 15-attempt churn signature matching the
+  AUDIT009f2 evidence, never leaves running. LAD078 fixed the real
+  thing: MkdirTemp's suffix measured (uint32 decimal, 1-10 digits;
+  bound was right) — the stale half was the label bound raised 16→20
+  for isolated-rung-151 legibility with the test never following;
+  bound now DERIVED from the allocator's own hoisted constants (48)
+  plus a shape assertion. PIPE095 repinned to the ...Judged call site
+  after verifying the risk genuinely reaches it (chain traced to
+  selectAdversarialChecks), plus a NEW hop assertion at the wrapper's
+  own source (the rename made single-file scanning prove one hop
+  less); both assertions mutation-checked non-vacuous.
+- [ ] `PIPE-163b P0` Round 3 — coverage/control family: stages 22-25
+  (control obligations/tests/flow, path-coverage) plus the monotonicity
+  interaction (path-coverage on freshly added lines discarded work,
+  CL-20260824-025).
+- [x] `PIPE-163c P0` Round 4 — probe family: stages 60 (observability),
+  59 (security-verification), 46 (threat-model), 31 (adversarial) — the
+  secret-argument contradiction that shipped invented semantics into
+  rung 6's artifact.
+  DONE 2026-08-26, chain traced end to end: stage 46's
+  deriveProcessBoundaryThreatModel has NO code path populating
+  Secrets/NeverEmit, so secret_count:0 was structurally constant for
+  every run ever; stage 59's real check was unreachable code behind an
+  always-true skip; stage 60 carried the declared-secret probe as an
+  UNCONDITIONAL fixed scenario and its findings named "the declared
+  secret input" — declared by nobody. FIXED: (C1)
+  observabilityScenariosFor selects probes from the run's own threat
+  model via the same derivation 46/59 read (a genuinely declared secret
+  still owes named-not-printed; an underived model gets no secret probe
+  either); (C2) stage 59's skip says underived-not-examined and names
+  the real basis; (C3) stage 46 records secret_derivation: not-derived;
+  (C4) adversarial output-grammar findings need the channel they blame
+  (consumedTheChannel from the same channel-blind rule as stage 60).
+  REPORTED for 151ax: (C5) hostileRuns' fixed 7-class taxonomy vs
+  grammar-derived classes; (C6) nothing derives secrets from a
+  requirement — the three-stage agreement now rests on a RECORDED
+  absence, not a papered one. Also established: rung 6's redaction path
+  was over-compliance to the unprovenanced probe (a plain echo already
+  satisfied both probe halves through internal/redact), so removing
+  probe applicability was the right fix, not relaxing assertions.
+  Tests: 9 in pipe163c_{probe_provenance,interface}_test.go incl. the
+  three-stages-one-declaration agreement; interface docs on all four
+  performers. Batteries green (coder 129.3s combined; integrator 23.9s
+  probe-family sweep).
+- [x] `PIPE-163d P1` Round 5 — planning-adjacent stages 1-6.
+  DONE 2026-08-26: 4 fixed, 1 pinned, 1 reported. FIXED: (D1) stage 1
+  told an author who wrote an acceptance block that they supplied none
+  — a declined block (empty expected:, unterminated) was
+  indistinguishable from no block; acceptance_blocks_present now
+  counted, detail names what a block must carry, admission unchanged
+  (control-tested); (D2/D3) stage 5 and recall bare skips typed (5th
+  and 6th instances of the bundle-fails-closed class); (D4) stage 53's
+  skip claimed "this project declares no failure path" from a read of
+  the REGISTRY joined to implementation rows — rung 6's contradiction
+  mechanism identified: stage 5 declares failure semantics from source
+  comments, stage 53 re-derives from the registry, two populations
+  with no relationship; the skip now names the registry basis and
+  states source-declared semantics are a set it does not read.
+  PINNED (D5): stage 5's held verdict already says exactly what it
+  claims (implementation-agreement only) — now the tested 151bi
+  baseline. REPORTED (D6): the two-population divergence, recorded in
+  stage 5's interface block with a test that starts failing when one
+  authoritative source exists (151ax).
+  Tests: 9 in pipe163d_{planning_gates,interface}_test.go; interface
+  docs on parseAcceptanceExamples, describeContractsWithPlan,
+  recallKnownAtomsWithCandidates. Stages 2/3/4 read, no provable
+  defect; stage 4's planningDeclarationBinding is the strongest check
+  in the group. Cross-round sweep green (coder 141.3s; integrator
+  48.5s).
+- [x] `PIPE-163e P1` Round 6 — atom shaping stages 8, 10, 14-17 (7 done
+  under 163k). DONE 2026-08-27: 3 fixed, 1 rejected-on-evidence, 2
+  audited-clean. FIXED: (E1) stage 16 computed a log-log fit R² on
+  every benchmark sweep and NEVER READ IT — noise converted into
+  verdicts in both directions (a correct linear function failable on a
+  regression through noise; "empirically confirmed" claims on
+  measurements fitting nothing — what rung 6's 21 benchmark seconds
+  actually bought); complexityGrowthFitFloor=0.5 now withholds the
+  claim on unfitted sweeps, never creates a new failure, real
+  superlinear growth still fails (control-tested); (E7) stage 10's
+  skip carried counts but no authority and StageAtoms is NOT advisory
+  — a refactor producing no new function failed its own bundle closed,
+  7th instance of the class; (E2) stage 17's skip typed with an HONEST
+  justification (it is advisory; the reason is shape consistency, not
+  fail-closed repair). REJECTED (E4): K7's shape at
+  essentialDocumentationDebt — investigated, implemented, the guarding
+  test failed as designed, REVERTED IN FULL: atom-documentation is
+  advisory so the bounded-ask/unbounded-hard-gate premise does not
+  hold; the once-only bound is deliberate. CLEAN: stage 14's eleven
+  go/ast detectors all cite parser-found nodes (no fixed-vocabulary
+  generation; Checks entry accurate); stage 15 has no skip path to
+  mistype. INTERFACES: the 7/8/9 triangle pinned (8's atoms∩
+  needsOwnTest ⊆ 7's population; 9 deliberately wider), and
+  "documented" disambiguated — stage 17's prose bar vs registration's
+  schema-v1 bar cannot quietly collapse (the pre-151cn ledger lie).
+  Tests: 7 in pipe163e_{atom_shaping,interface}_test.go (benchmark
+  transcripts replayed through a stub runner — verdict logic, not
+  timing noise); interface docs on all six performers.
+- [x] `PIPE-163f P1` Round 7 — molecule/program stages 18-21, 26-29,
+  49, 50. DONE 2026-08-27: 1 fixed, 2 pinned-baselines, K7 ruled out.
+  FIXED (F1): stage 50's "none of their wiring was worth mutating" was
+  a bare-statement syntax filter — discoverWithinMolecule collected
+  candidates only from calls discarded as expression statements, so a
+  molecule composing through return values (idiomatic Go, and rung 6's
+  exact skip) produced ZERO candidates while the skip read as a
+  considered judgment; argument-swap now ranges over allDeclaredCalls
+  (the callee-declares-two-same-typed-params question is independent
+  of whether the caller keeps the result) while drop/reorder/
+  substitute keep their sequence scope — two different questions, now
+  named in the interface doc. OPERATOR NOTE: F1 widens a hard gate's
+  population — suites that miss a swapped argument now fail where
+  they previously false-skipped; correctness fix, but it moves ladder
+  economics; rulable alongside B6 (one-line revert of the swappable
+  scan if demoted). PINNED: stage 18's
+  obligation_generation_completeness and stage 21's
+  semantic_completeness "unmeasured" markers (an omitted obligation is
+  ledger-indistinguishable from a discharged one — now a tested
+  baseline that cannot quietly start reading as whole-job coverage);
+  stage 21's pass-through-unchanged rule for failed verifications.
+  20≡21 population containment pinned beside 10≡11. K7 CONFIRMED
+  INAPPLICABLE to stages 26-29: no round counters exist for them, they
+  re-decide unbounded every attempt, and assembly short-circuits ahead
+  of outstandingWork — rung 6's attempt-8 assembly sendback was the
+  design working. Tests: 5 in pipe163f_{molecule_program,interface}_
+  test.go; interface docs on stages 18, 20, 21, 49, 50.
+- [x] `PIPE-163g P1` Round 8 — evidence/lifecycle stages 30, 32-39,
+  42, 43 (lane A). DONE 2026-08-27: 2 fixed, 3 pinned, 1 reported.
+  THE WHY-NOTHING-CAUGHT-RUNG-6 ANSWERS: stage 30 reads source only
+  (holds no ledger, compares no stages — by construction it could
+  never catch a cross-stage contradiction); stage 35's
+  "cross-stage checker" is a THREE-stage arithmetic reconciliation
+  (control-obligations/control-flow/path-coverage decision counts) —
+  the threat/security/observability trio was never in its comparison
+  set, so contradictions:null was TRUE AND USELESS beside
+  checked:true. FIXED: (G2) the bundle now records compared_stages +
+  comparison_kind so the claim's scope travels with it (a test asserts
+  the rung-6 trio is NOT claimed as compared); (G1) the skip audit
+  endorsed as "principled" exactly the bare skips hardGateUnavailable
+  refuses — two adjudicators of one row with no way to disagree out
+  loud; SkipAuditEntry.Authorized now computed from the bundle's own
+  predicates, unauthorized skips named in the headline detail,
+  PIPE-044's taxonomy/counts unchanged. PINNED: (G3) stage 34's
+  baseline is written once and never ratcheted by later runs (a slow
+  run cannot raise its own limit) — with the recorded consequence that
+  the baseline is immortal, so legitimate long-term slowdown is judged
+  forever against the first measurement; (G4) person gates exempt on
+  DECLARED MaySatisfy:false authority, not a hard-coded list; (G5) the
+  lifecycle two-state-machines contradiction pinned as today's
+  semantics (151c/151aw owns the state model). Tests: 6 in
+  pipe163g_{adjudication,interface}_test.go incl. the
+  bundle-and-audit-judge-one-skip-shape four-way. Exemplary ownership
+  compliance mid-round (self-reverted an edit to lane D's file;
+  stage-34 interface doc handed to lane D as a paste-ready patch).
+- [x] `PIPE-163h P1` Round 9 — registration/model stages 40, 41, 44,
+  45, 47, 48 (lane A). DONE 2026-08-27, CLOSING THE VERTICAL SWEEP —
+  every one of the 65 stages now covered. 3 fixed, 2 reported. THE C3
+  NOT-DERIVED PATTERN FOUND TWICE MORE: deriveDependencyBudget has no
+  path that populates an entry and deriveConcurrencyModel returns the
+  zero model either way — every held row stages 47/48 have EVER
+  produced was the empty case reported as measured; both now carry
+  the not-derived marker (entry_derivation mirroring R4's
+  secret_derivation). Stage 48's derivation source corrected: produced
+  imports, NOT go.mod (the 8/24 rule pinned with both branches
+  driven). Registration's two skip shapes made distinguishable —
+  "produced no candidate" now carries typed authority while "all
+  refused" honestly stays unauthorized, so R8's Authorized predicate
+  judges them correctly (the 39↔40/41 agreement, tested). Stage 45
+  audited GENUINELY DERIVED (unlike 47/48). REPORTED: stale checks.go
+  Unestablished markers for 47/48 (wiring closed since written;
+  deferred to avoid colliding with lane D in the shared file); (H5)
+  ValidateDataModel refuses any declaration with no unrepresentable
+  state ON A LIVE PATH — a data model whose types genuinely admit no
+  illegal state cannot pass without INVENTING one (the R1
+  validator-refuses-correct-shapes class; proposed: accept an explicit
+  why-none recording, the examined-empty shape). Tests: 5 in
+  pipe163h_registration_test.go incl. the 151cn detail repair pinned
+  (reasons, stable order, multiplicity, no-reason case). All nine
+  rounds' suites green together.
+- [x] `PIPE-163i P1` Round 10 — robustness stages 51-58 (lane B).
+  DONE 2026-08-27: 6 fixed red-first, 4 reported with exact patches, 8
+  interface docs, 17 tests. FIXED: (58, the round's strongest) stages
+  54 and 58 read two different populations for one fact — crash-
+  recovery walked the WHOLE MODULE while claiming "this run's produced
+  tree", so a scaffold main carrying the protocol markers was killed,
+  restarted and reported SATISFIED as the run's work while the program
+  the run wrote was never driven; discovery now scoped by
+  producedGoFiles matching stage 54, pinned by a scaffoldedWorktree
+  fixture no prior test could distinguish; (51) a MEASURED DATA RACE
+  never reached the verdict — race.Status was interpolated into prose
+  and stored in evidence, never read, so go test -race printing
+  WARNING: DATA RACE returned held (unreachable on this arm64 host,
+  which is why no test could reach it — now a pure verdict fn with
+  typed raceDetectorFinding); (52) population keyed on the RELEASE —
+  a program that opens and never closes produced no candidate at all
+  (the worst case declared to have no population) and the harness's
+  20-pass growth measurement credited passes whose exit code was
+  discarded (a non-compiling module left the same flat trace as a
+  clean one); (54) per-command fuzz depth (2+24 iterations summed to
+  "26 within the 24-iteration budget"), and zero executions no longer
+  reads as survival; (56) the library-only skip was UNREACHABLE dead
+  code — go build refuses no-main modules nonzero, so a correct
+  library FAILED the hard gate; plus two typed skips (the cgo skip
+  deliberately stays bare: applicability judgement, not empty
+  population). REPORTED with patches (both for agent_stage_appended.go,
+  sequenced after lane A's R9): stage 55's verdict goes green over
+  known-vulnerabilities=unmeasured on every run by construction (only
+  2 of 5 checks scope to the work; "9 dependencies examined" describes
+  the whole go.mod); deriveConcurrencyModel conflates uses-concurrency
+  with could-not-parse. PINNED: (53) EvaluateFailurePathInjection
+  FORCES NOTHING at runtime — "Forced" is a source-text shape match in
+  produced tests, obligations reduce to bare non-nilness, conditional
+  on another stage's verdict recorded nowhere here; (57) an
+  all-simulated fault report still records SATISFIED and the partition
+  scenario is a tautology asserting StateIntact without observing
+  anything (ticketed taxonomy, now a deliberate change not a
+  surprise). CLASS FLAG: any performer walking moduleRoot instead of
+  consuming producedGoFiles reports the repository's state as the
+  run's work — integration sweep found remaining walkers only in
+  non-performer infrastructure (attribution, checkpoint hashing,
+  acceptance-oracle scope — the last worth a closeout look).
+  TestPIPE036_NoOrphanedChildProcessSurvivesAKill is load-flaky under
+  parallel runs (passed isolated 3/3; failed once in a wide sweep).
+- [x] `PIPE-163j P1` Round 11 — audit tail stages 61-65 (lane C).
+  DONE 2026-08-27: 6 fixed red-first, 8 reported with exact patches, 4
+  pinned. FIXED: (62) exclusion lines now carry typed per-line
+  provenance {location, reason} with an unclassified residual bucket,
+  and changed_line_coverage_percent_raw reported beside the adjusted
+  figure; (63) the verdict no longer claims "broke no export the base
+  revision carried" when compared:false sat in its own evidence
+  (greenfield now says it makes no base claim); (64) the aggregate
+  verdict names which of its three rules had a population —
+  LegacyReads/MigrationDirection reach the validator zero-valued on
+  EVERY real run (confirms PIPE-161t: adapter-covered, not
+  implemented); (65) round-by-round history recorded instead of
+  collapsed to round_count, and no-finding vs findings-resolved get
+  different sentences (rung 6's "every round's findings resolved" was
+  emitted when nothing was ever raised).
+  REPORTED with patches: (61) the regression oracle never observes the
+  test POPULATION — deleting a passing pre-existing test is
+  structurally invisible (failing-set difference is sound, pinned:
+  fix-one/break-one IS refused by name); the dirty-tree fast path
+  restates "unchanged" outside the oracle; the stale-capture seam
+  (BaseRevisionResultStillBoundTo) is dead in production —
+  baseWorktree="" at both call sites; (63) MINIMAL quantifies over the
+  WHOLE MODULE (fails a run for a pre-existing dead export it never
+  opened — the PIPE-115 defect, back); greenfield is also the
+  git-failure silent-degradation path; (64) THE PREVIOUS VERSION IS
+  HEAD NOT THE BASE REVISION — once a run commits, stage 64 compares
+  the produced tree against itself and holds over a real wire break;
+  encoding/json absent from the persistence-import prong while gob is
+  present. PINNED: (65) self-adjudication (findings deleted on the
+  reviewer's own word, reason recorded nowhere) and zero independence
+  provenance (lineage is a struct literal at the call site; the
+  reviewer rides the same ladder as the implementer) — both now
+  mechanical via reflection.
+  INTERFACE VERDICT (the assigned 25-vs-62 question): NOT a
+  two-population defect — agreement by delegation (one attribution,
+  one evaluator, one exclusion fn), pinned; the real divergences are
+  DIFFERENT PROFILES in the live flow (25 rides PIPE-060's shared
+  instrumented run; 62 runs its own narrowed coverprofile — the
+  appended-stage comment claiming otherwise is wrong) and DIFFERENT
+  SEVERITIES (25 essential-deferred, 62 always blocking), both pinned.
+  Also established: ALL five audit-tail bare skips are honest
+  nothing-looked states that MUST stay bare — stamping authority would
+  launder unwired gates into vacuous passes; a guarding test refuses
+  it. Tests: 19 in pipe163j_{audit_tail,interface}_test.go; red-first
+  proven by HEAD-restore runs.
+- [ ] `PIPE-163l P0` STANDING REQUIREMENT (operator, 2026-08-26), applies
+  to every round including retroactively to 163a: the interfaces BETWEEN
+  stages are part of each stage's contract and must be exact and
+  documented. Concretely, per audited stage: (a) the performer's doc
+  comment states its interface — the population predicate it examines
+  (named, shared helpers by name), the upstream facts it consumes
+  (evidence keys, ledger rows, source populations), the downstream
+  outputs it produces (states it can record, every evidence key, skip
+  authority shape), and the invariants it shares with adjacent stages;
+  (b) any fact two stages both read gets an executable cross-stage
+  agreement test — the rung-6 contradictions were all interface breaks
+  nobody could see (threat-model secret_count=0 beside observability's
+  secret probe; stage 53 "no failure path" beside stage 5's declared
+  writer failures; stage 11 denying atoms stage 10 counted — the exact
+  summariseUnits defect 163a fixed). This is the campaign-scoped,
+  test-first slice of 151ax/151m/151bh: agreement tests land per round
+  against the stages that round touches; the one authoritative
+  SemanticSurface IR remains those tickets' larger design.
+  Deliverable per round, enforced at integration: contract doc comments
+  present on every audited performer, and a pipe163*_interface_test.go
+  pinning each shared-fact agreement the round's stages participate in.
+  LANE D DELIVERY (2026-08-27): the K5 three-parse unification — one
+  structural walk (classifyTestEntryPoint on the *testing.T/F/B
+  parameter, never name prefix) with executable and naming projections;
+  a fuzz target now discharges the completeness and case-ask
+  obligations it always satisfied (measured: -run '^FuzzX$' replays the
+  seed corpus, ok; benchmarks deliberately do NOT discharge — asserting
+  nothing, unselectable by -run — pinned both ways so flipping is a
+  decision). THE FLOW CONFORMANCE HARNESS
+  (pipe163l_conformance_test.go): 62 performers swept structurally, 29
+  driven against (a) the typed-skip triple with a closed authority set,
+  (b) each performer's own Interface-block evidence keys read from
+  source at test time, (c) 8 pinned containments end-to-end; a new
+  stage or renamed key fails ONE named assertion. It found 5 more
+  skip-shape gaps (compose*/dischargeControlFlow's durable:false skips,
+  regression's base_available skip, non-functional's six bare paths) —
+  held in a known-gaps table asserted to STILL be defective, pending
+  the declared-unavailable-mechanism authority decision (163o). 14
+  undocumented performers flagged; cheap ones fixed. EVIDENCE-KEY
+  RENAME MAP reported (544 keys: five spellings of examined, one
+  'untested' key naming three populations, _count/_total anarchy, four
+  authority suffixes) — nothing renamed; two vocabulary gates landed
+  (typed-triple single spelling, closed authority set — the second
+  caught its own author's near-miss). Shared predicate
+  skipCarriesAcceptedAuthority extracted; both consumers switched at
+  integration (behavior-free, pinned identical).
+- [x] `PIPE-163-closeout` (2026-08-27): the sequenced cross-lane patch
+  queue landed — stage 51's derived-provenance flag and the
+  deriveConcurrencyModel two-absence split; stage 64's base-revision
+  comparison FIXED TWICE OVER (the spec's revision threading plus a
+  second enumeration blindness the fixture exposed: producedGoFiles
+  reads git status, so a committed run enumerated nothing —
+  compatibilityFileSet now diffs against the base); stage 63's
+  minimality scoped to the run's own declarations (result filtered,
+  input untouched so cross-package usage still resolves; empty scope
+  fails toward examining more); the stage-11 projection pair landed as
+  one change (classifyTestEntryPoint in testDeclarationPackages;
+  TestingHelper no longer admitted, fuzz targets no longer refused);
+  stages 47/48's stale Unestablished markers refreshed. Stage 55's
+  VERDICT half blocked with a measurement: the gate is hard and
+  non-advisory while known-vulnerabilities is unmeasured on every run
+  by construction, so skippedWith and broke each fail EVERY bundle —
+  a sixth instance of 163o, recorded at the decision point in source.
+  All twelve 163 suites green together; full pipeline package green.
+- [ ] `PIPE-163o P2` OPERATOR DECISION: a fourth skip shape exists —
+  "the mechanism was not attached" (nil repositories, no baseline
+  store, no reviewer, base unavailable) — which is neither an empty
+  population (the population is non-empty and counted) nor a profile
+  decline. Today those skips are bare and the bundle fails closed on
+  them only when the stage is non-advisory and actually reached.
+  Choose: a third accepted authority (declared-unavailable-mechanism,
+  making the gap visible but tolerated) or broke (an unwired mechanism
+  fails the run). Lane D's known-gaps table holds the five instances
+  and refuses to let the record outlive the defect.
+
+
+## Enforcement & Consistency Defects (PIPE-173, opened 2026-08-27)
+
+- [ ] `PIPE-173a P0` BUDGET ENFORCEMENT NEVER SAW RUNG 6. The run consumed
+  10,866,716 input tokens against a HARD 1,000,000-token ceiling (10.8x)
+  and $50 hard cost cap, and nothing stopped it: budget_reservations and
+  budget_usage_postings are both EMPTY and the only budget_snapshots row
+  is the initial all-zero one. Pricing the model (PIPE-172a) fixes the
+  accounting rows; it posts NOTHING to the budget, so the enforcement gap
+  survives the ruling. Find where reservations/postings were supposed to
+  be written on the provider-attempt path, wire them, and add a ladder
+  acceptance criterion: a run exceeding its hard token ceiling must stop.
+  Evidence: lane A exit report 2026-08-27, real rung-6 DB counts.
+- [ ] `PIPE-173b P1` Planning review pause fails permanently on an
+  eventually-consistent read. adaptive_planning.go:145 synthesizes
+  storage.ErrConflict from a READ-state mismatch: LoadRecoverablePlanning-
+  Turn is a single-shot read with no retry, so a not-yet-settled accepted
+  frontier fails the pause instead of waiting. A/B-proven PRE-EXISTING
+  (1/15 failures from a bare 50ms sleep with no capture code running;
+  2/15 with 168c's redaction sweep, which raises incidence in
+  production). Fix: bounded retry on that read or tolerate the unsettled
+  frontier explicitly. Evidence: lane A A/B table, 5 arms x 15 runs.
+
+## Model-Tier Pricing & Spend Tracking (PIPE-172, opened 2026-08-27)
+
+Operator directive: "make sure the pricing and tracking for the 3
+tiers of luna, terra and sol are tracked properly." Audited end to
+end by lane D against the real escalating rung-6 DB (copy; original
+untouched). Chain proven intact: accounting -> request_attempts ->
+logical_requests.model_identifier; per-tier totals derivable (luna
+227 rows/4.24M in, terra 297/4.13M, sol 212/2.50M).
+
+- [x] `PIPE-172a P0` Codex-exec confident zero (audit F2): 309 rung-6
+  rows carried cost_known=1 at $0.00 beside 221,056 output tokens —
+  the pricing machinery asserted zero for an unmetered subscription.
+  FIXED 2026-08-27 by integration lane, then SUPERSEDED same day by
+  operator ruling: "I still wanna track costs even if the auth has an
+  invisible cost layer, use market rates/api pricing for the models."
+  Final shape: codexmodel.Options gains Price (TokenPrice); a stated
+  price is carried verbatim (shadow pricing at market rates for
+  cross-transport comparability), an unstated one defaults to
+  UnknownAmount -- never a confident zero either way. Pins:
+  tier_pricing_f2_test.go (both semantics). Coordinator half (hoist
+  the ONE rate table above the codex branch, pass Price, refusal arm
+  then covers codex too) routed to lane A with the F1 arm they
+  already applied. codexmodel suite green.
+- [x] `PIPE-172b P1` Unpriced-tier refusal (audit F1): nothing binds
+  DONE 2026-08-27: refusal arm landed (lane A), pin rewritten to the
+  stronger both-halves property, mutation-checked. Commit db5333a.
+  pipeline.KnownModels() to the pricing switch — a fourth tier would
+  silently bill at Luna's rates. Mutation-checked pin LANDED
+  (TestModelTierPricing_EveryKnownModelHasExplicitRates names the
+  unpriced tier). Refusal arm patch routed to lane A (contended file,
+  agent_execution.go ~3578) to fold in at 168c exit.
+- [ ] `PIPE-172c P2 OPERATOR` Rates are asserted nowhere but code
+  (audit F1b): no doc, config, or ledger states the twelve figures;
+  the switch is canonical by default, not decision. Stopgap pin
+  landed (TestModelTierPricing_TheRateTableIsTheOnlyCanonicalSource —
+  all twelve figures + scale). Needs a committed rate source with
+  provenance and an effective date; rates themselves need operator
+  confirmation.
+- [ ] `PIPE-172d P1` Per-tier spend surfaced nowhere (audit F3):
+  CostMetrics reads accounting with no model join/grouping, so
+  "which tier consumed the budget" is unanswerable from any report
+  despite escalation existing to spend more. Add GROUP BY
+  model_identifier aggregate + render in run-report/monitor.
+- [x] `PIPE-172e P2` Effort axis + vocabulary (audit F4/F5): reasoning
+  tokens counted per attempt on codex transport (66,274 across tiers,
+  real rows); Reasoning-priced-as-output now stated by test
+  (…ReasoningIsPricedAsOutputDeliberately); hand-typed tier strings in
+  policy/fixed.go + openaimodel DefaultModel pinned to the constants
+  (…TierNamesResolveThroughTheConstants). Frontend display strings
+  REPORTED only.
+## Adversarial Verification Wave (PIPE-171, opened 2026-08-27)
+
+Operator directive: four fresh Opus lanes adversarially unit-test the
+campaign's own deliveries — distrust the authors, break the claims,
+fix what breaks. Test files pipe171v{1..4}_*. Settled-territory only;
+active lanes' files avoided or REPORTED-ONLY.
+
+- [x] `PIPE-171v1 P1` Envelope/vocabulary/telemetry layer
+  (internal/pipeline): fuzz Flatten(Parse(m))==m totality invariant
+  seeded from the 71-row rung-6 corpus; Derivation/skip-triple/claims
+  property tests; adversarial vocabulary names; StageLogger concurrent
+  emit storm + sink failure accounting; retry-bounds validation edges.
+  DONE 2026-08-27: 8 bugs FIXED, 5 REPORTED, 30 tests, 2 fuzz
+  crashers committed as regression seeds. Fixed (evidence.go): parser
+  totality broken 6 ways — consumed-then-dropped plain "derived"
+  (broke EvidenceDigest joins); blank-subject keys vanishing; leading-
+  space keys silently RENAMED onto canonical names (value
+  destruction); blank established_by/population deleted (malformed
+  skip became absent skip); TWO writers for established_by
+  disagreeing verbatim-vs-trimmed (durable-row rewrite dependent on
+  sibling key presence — fuzzer-found); CheckVocabulary catching only
+  6/10 of pipe163l's skip near-misses (two gates, one rule,
+  disagreeing). Fixed (retry_bounds.go): Justified() case-sensitive
+  ARBITRARY match (audit product bypassable by shift key);
+  ZeroByDesign-must-be-justified absent from Validate() itself.
+  REPORTED: EvidenceDigest "unhashable" sentinel collides all
+  unhashable envelopes (unreachable from durable rows, patch in
+  test); coordinator skip predicates match literals not constants —
+  new source scan pins all four edit sites a third authority needs;
+  SourcePath() cuts drive-lettered sources at first colon (pinned as
+  format rule); attribute gate lacks segment-length ceiling +
+  leading-digit rule. Fuzz: 13M+ execs round-trip (canonical-JSON
+  compare, 71-row rung-6 seed corpus), 3.7M stage-log joins, 0
+  crashers after fixes. stage_log.go NEEDED NO FIX (100-goroutine
+  storm: one Write per record, exact drop counts, 16 Windows path
+  edges). All 125 pinned 164a/166a/167a assertions green.
+  Integration lane re-verified full package (5.1s).
+- [x] `PIPE-171v2 P1` Campaign coordinator/redact fixes: Go-source
+  corpus fuzz on redaction (valid-Go-in => byte-identical-out unless
+  genuine secret; labelled secrets never survive; output still
+  parses); crash-recovery discovery on hostile trees; newest-evidence
+  fallback ordering edges; aggregateMutationOutcome partition
+  properties; countIdenticalPlanningRejections containment/unicode.
+- [x] `PIPE-171v3 P1` Storage additions fresh-eyes: queued writer
+  DONE 2026-08-27: 5 severe bugs fixed failing-test-first (panic-wedge,
+  Close race, cross-caller batch destruction, NUL-forgeable ref,
+  failed-gate-as-contract-checked), 8 REPORTED with patches; full
+  storage suite exit 0 (2073s). Commits e490725 + bcd1e85.
+  DONE 2026-08-27: 5 bugs FIXED failing-test-first, 13 REPORTED, 7
+  test files incl. 2 fuzz targets. Fixed: (redact.go x3) labelled-
+  rule value class swallowed closing delimiters — log.Printf("token=
+  %s", tok) became unparseable Go (unmatchedTrailingDelimiters fix,
+  no secret byte can return); plain = still corrupted after the :=
+  carve-out — type Secret = string, for token = range (exact-match
+  goReservedValues carve-out; declined match no longer counts as a
+  redaction); redaction non-idempotent (fuzzer-found 0.4s) — second
+  pass over [REDACTED]# ate trailing punctuation (alreadyRedactedValue
+  fixed point; marker+letters still fully redacted so no evasion).
+  (pipe151bo) containment-is-not-identity: a shorter DIFFERENT
+  refusal contained in a longer one counted toward the destructive
+  abandon-at-3 bound — false positive threw away paid work (proper-
+  substring now excluded). (agent_stage_mutation) applied==0 yields
+  NaN -> encoding/json refuses -> WHOLE evidence bundle lost (guarded).
+  KEY REPORTED: digitFreePlanningRejection strips ASCII digits only —
+  fullwidth/Arabic-Indic digits normalize differently every attempt
+  so the breaker NEVER fires on such output (pinned); ListPlanning-
+  PhaseRejections unbounded (no LIMIT); newest-evidence backfill
+  mixes MAX(attempt) PER STAGE into one admission decision, atoms
+  fail-open molecules fail-closed on read error; proven_by wrong
+  JSON type silently fail-closed while verification says satisfied;
+  crash-recovery directory-granular scoping can kill a pre-existing
+  scaffold main beside one produced non-main file; re-judge within
+  one attempt silently discarded (first verdict wins — pinned both
+  directions). PRE-EXISTING failures proven not-V2's: TestPIPE052
+  Reuse... contradicts itself (evidence for the open PIPE052/R36
+  ruling); TestPIPE036 kill-timing flake under parallel load only.
+  Fuzz: ~66k Go-grammar execs (identity + parse-preservation on
+  separate corpora) + ~267k labelled-secret execs, regression seed
+  committed. Integration lane re-verified redact + targeted families.
+  under hostility (Close vs in-flight awaitable, panicking
+  QueuedWrite must not poison the drain, blob-bound deadlock hunt,
+  post-Close writer); VirtualOutput ref collisions, Windows reserved
+  names, 16MiB boundary Go-vs-SQL agreement, UNIQUE races;
+  GetApproval cross-task leak probe; evidence-report assembly on
+  empty/refusal/mid-write DBs; ListPlanningPhaseRejections NULL
+  reply_sha256 boundary.
+- [ ] `PIPE-171v2f P1` Fix the three worst V2 REPORTED items (all
+  pinned by tests already): (1) digitFreePlanningRejection must strip
+  unicode digits (fullwidth/Arabic-Indic), not ASCII-only — today the
+  identical-rejection breaker NEVER fires on such model output;
+  coordinate with PIPE-170c(3) since both touch the breaker family.
+  (2) ListPlanningPhaseRejections needs a read limit like every
+  neighbouring read. (3) newest-evidence backfill: stop combining
+  MAX(attempt) per stage across DIFFERENT attempts into one admission
+  decision, and make atoms/molecules symmetric on read failure
+  (fail-open vs fail-closed today).
+- [x] `PIPE-171v4 P1` Observability read path end-to-end: decision
+  tree vs hostile DBs (empty, NULL linkages, garbage evidence JSON,
+  terminal-escape injection in stored texts — sanitization rule to
+  pin); renderer determinism + scaling; rung-6 oracle re-check of the
+  18-obligations and 8-rejections claims; ledger stage-log public-
+  behavior end-to-end (JSONL validity, redaction grep, sink-dir
+  deleted mid-run); --transcript/--full flag plumbing.
+  DONE 2026-08-27: 5 bugs FIXED by V4 in the decision tree (terminal-
+  escape injection from content-unbounded stored text — one control
+  rune -> one U+FFFD, pinned rule; invalid UTF-8 from byte-boundary
+  truncation, LIVE on rung 6; byte-based column padding breaking
+  vertical scan; decisionRowLimit documented-but-unimplemented "never
+  silently clipped" — noteClippedRead wired into all six reads;
+  header promising ref resolution runmonitor-sanity refuses for 4 of
+  5 tables — now names the working route). Rung-6 oracle: both
+  headline claims hold with zero drift (18 undischarged, 8 identical
+  rejections, 18 run-unbound rows); default report byte-exact prefix
+  of --full, deterministic across 8 runs, linear scaling. WORST
+  REPORTED defect FIXED BY INTEGRATION LANE same day: a stage detail
+  >4096 bytes silently destroyed the ENTIRE durable row (untruncated
+  RationaleRedacted -> normalize refuses -> recordMeasured swallows;
+  no row, no log, no tree line, no loss report — failing when a gate
+  had the most to say). Fix: storage.TruncateRedactedText (rune-safe)
+  + PipelineStageDetailLimit exported; repository truncates detail
+  AND rationale; ledger truncates ONCE at the chokepoint so row, log,
+  and history carry the identical string. V4's deliberate red
+  reproduction now green; 166a family green. Hardening observations
+  (duration guard asymmetry, INNER-JOIN dangling rows) recorded as
+  unreachable-today. Ruled out: JSON/enum/NULL/rowid/flag classes.
+
+## Semantic Failure Rationale & Pattern Detection (PIPE-170, opened 2026-08-27)
+
+Operator directive: a semantic explanation layer for errors — why
+patches were rejected, why gates failed, with evidence — stored in the
+slog stream as rationale for later review; plus detection of loops and
+failure patterns for later analysis.
+
+Foundations already in place: the stage-log slog stream (166a) as the
+carrier; the decision-event derivation (168a) as the WHAT layer this
+adds WHY to; digitFreePlanningRejection as the normalization seed; the
+identical-rejection breaker, the K7 silence family, and 151br's
+alternating-pair evasion as the proven loop taxonomy; rich durable
+failure data (repair_finding_*, gate_failure_obligations, planning
+rejection texts, sendback categories, mutation survivors).
+
+- [x] `PIPE-170a P1` The rationale record. A typed shape
+  {subject_ref (what was attempted: patch/turn/stage row ref),
+  judge (gate/validator name + the performer, per pipeline.Checks),
+  verdict, failure_class (a closed taxonomy grown from the campaign's:
+  validator-refused-shape, population-mismatch, evidence-missing,
+  mechanism-not-attached, budget/backstop, decode-rejected,
+  test-failed, build-failed, non-monotonic, scope-violation, ...),
+  normalized_signature (digit-free + path-free canonical text),
+  evidence_refs (table#rowid list), reason_redacted (the prose)}.
+  DERIVED FROM DURABLE ROWS wherever they exist (the 168a pattern —
+  no invasive instrumentation of every judgment site); enriched
+  in-line only at the ledger choke point (failed/sendback decisions
+  gain rationale attributes in their EXISTING stage-log record) and
+  at patch-application refusal sites whose context is not otherwise
+  durable (inventory them first; repair_* tables may already carry
+  it). Emitted as pipeline.rationale slog records through the 166a
+  logger (the 169 queued writer once landed). Vocabulary-gated like
+  every attribute.
+- [x] `PIPE-170b P1` The pattern detector, ANALYSIS not intervention:
+  over rationale records (live tail or post-run), detect — identical
+  recurrence (same normalized_signature ≥N within a scope: attempt,
+  run, cross-run per requirement fingerprint), ALTERNATION (a small
+  cycle of signatures repeating — the 151br evasion, detected not
+  just remembered), category churn (a failure_class dominating
+  attempts, the AUDIT009f2/AUDIT020 15-attempt signature), and
+  silence-after-cap (a hard gate failing while its category emits no
+  ask — K7's shape as a runtime detection). Findings are typed
+  pattern records (kind, signatures, span, counts, refs) written as
+  virtual outputs + slog records; codeflux-dev patterns <db> renders
+  them. NO automatic intervention this ticket — the breaker machinery
+  may consume findings later, deliberately.
+
+  DONE 2026-08-27 (170a+170b). internal/failurerationale/ (taxonomy,
+  record, derivation, detector, emitter, gaps) + pipeline.Normalize-
+  FailureSignature (generalizes digitFreePlanningRejection byte-for-
+  byte + path axis; rung 6: 825 messages -> 320 texts -> 91
+  signatures). Derivation-first confirmed: all four sources projected
+  from existing *_redacted columns, zero new instrumentation,
+  redaction inherited. Separate pipeline.rationale emitter (ledger
+  emit hardcodes stage.decided; sendback has no pipeline.State at
+  all); same CheckAttributeVocabulary gate, collision-tested.
+  codeflux-dev patterns <db> [--json]. Rung-6 acceptance: finds the
+  required 8 identical planning rejections (planning_phase_turns#1-8,
+  validator-refused-shape) and category churn attempts 14->213.
+  HEADLINE: 211/399 records provider-unanswered — rung 6's dominant
+  failure was provider outage, not harness logic. Two ticket classes
+  DROPPED as unbacked (population-mismatch, mechanism-not-attached);
+  every surviving class pinned to Source+Instance by test. Silence-
+  after-cap absent from rung 6 (proved via fixture). Detector bounds:
+  window 64, period <=8 — RULED EXEMPT from the 167a registry by its
+  own precedent (maximumRetrievalMeasurementWindow: a measurement
+  window is not an attempt count); documented registry-style in situ.
+  VirtualOutput integration deferred until lane C's files are
+  committed (filed as VirtualOutputIntegration).
+- [ ] `PIPE-170c P1` Defects REPORTED by the 170 derivation, each
+  needing its own fix: (1) brokeWithCause has zero production callers
+  so every obligation cause is the coarse stage-N-gate form — all 48
+  rung-6 obligations confirmed; wire real causes at the raise sites.
+  (2) internal/repair refusal vocabulary is discarded entirely —
+  stageRepairPatch does zero DB writes on every refusal branch; the
+  ONE 170 gap needing instrumentation (smallest fix recorded in lane
+  report); internal/repair/failure.go taxonomy is dead code — wire or
+  delete. (3) identical-rejection threshold 3 is a bare duplicated
+  literal (agent_execution.go:579/:617) — name it and register in the
+  167a table (kind planning-retry).
+## Virtual Artifact Store & Queued Writer (PIPE-169, opened 2026-08-27)
+
+Operator directive: files are virtually stored in the SQLite layer
+unless a user/agent requests generation — no thousands of junk files
+slowing the filesystem — and, since SQLite is single-writer, a queued
+and cached writing system. Measured at opening: 6,324 files / 2.1GB
+under .artifacts (424 launch logs; per-run report walls; stage-log
+JSONL newly added; repo/ tar copies; export dirs pending). WAL is
+already on.
+
+THREE CATEGORIES, the design's spine:
+1. TOOLCHAIN-REQUIRED files stay real: worktrees (go build/test run
+   on actual trees), built binaries, the DB itself, live-tail launch
+   logs. Virtualizing what the compiler reads is not on the table.
+2. GENERATED OUTPUTS become virtual by default: run reports,
+   transcripts, finetune exports, stage logs, evidence dumps — rows in
+   the run's own DB (the existing artifacts table's Content/
+   StorageClass machinery extended with a virtual-output class),
+   materialized to FS only on explicit request (codeflux-dev
+   materialize <ref> / --emit flags on the producing commands).
+3. GOVERNANCE WRITES stay synchronous-transactional: ledger rows,
+   turns, accounting — durability-before-consequence is settled law
+   here (166a's emit-after-write proof). The QUEUE IS FOR
+   OBSERVATIONAL/BULK STREAMS ONLY (stage-log records, provider-turn
+   observations, narration fan-out, virtual-output blobs); routing a
+   governance write through it is a defect by definition.
+
+- [x] `PIPE-169a P1` The queued writer + virtual output API
+  DONE 2026-08-27: queued_writer.go + virtual_output.go + migration
+  000105. Lazy per-Database drain goroutine (sync.Once), 4096-cap
+  queue, 64-record/250ms batches, EnqueueObservational (drop-counted)
+  vs EnqueueAwaitable (returns post-commit => read-your-writes),
+  shutdown flush wired first in Close. Governance writes excluded
+  STRUCTURALLY (batch all-or-nothing vs individual durability).
+  No cache by design: monitor is cross-process ro at 750ms poll;
+  250ms batch interval IS the staleness bound. VirtualOutput: side
+  table over artifacts (retention orthogonal to materialization,
+  precedent 000041), derived refs sha256(run,kind,name,content_hash),
+  Materialize refuses overwrite, 16MiB cap Go+SQL CHECK. 15 tests
+  green incl. transaction-count batching + WAL separate-connection
+  visibility. Six bounds NOT in 167a registry (retry-kind-closed);
+  reported for a sibling table ruling. Integration lane re-verified
+  (26.8s). Follow-ups: 169b (lane D, EnqueueObservational), 169c
+  (lane G, PutVirtualOutput contract).
+  (internal/storage): one drain goroutine per database owning a
+  bounded queue (AGENTS.md: bounded, owned, cancellable, tested);
+  batch commits (N records or T ms, whichever first) in one
+  transaction; enqueue is non-blocking for droppable observational
+  records (drop-counted, the 166a sink pattern) and awaitable for
+  virtual-output blobs (an export must not silently vanish);
+  read-through visibility for the monitor (recent-appends cache or
+  read-your-writes via the queue's own buffer — design call, justify);
+  clean shutdown flushes (the run-end-never-loses-buffered-records
+  rule). Plus VirtualOutput API: Put(kind, name, content) -> ref,
+  Get/List, Materialize(ref, path) — content through the existing
+  redaction discipline (most producers already hold redacted text).
+- [ ] `PIPE-169b P1` Stage log converts from JSONL-beside-the-DB to
+  queued DB records (166a's sink abstraction makes this a sink swap;
+  the JSONL file becomes a materialization view: codeflux-dev
+  stage-log <db> [--emit]); runmonitor reads the table.
+- [ ] `PIPE-169c P1` DB-first outputs: run-report default writes a
+  virtual output (print to stdout stays; the 7.6MB txt file stops
+  landing unless --emit); finetune-export writes virtual outputs with
+  --out as the materialization; lane H-style evidence logs under
+  .artifacts/test-failures stay real (dev-time, small, greppable —
+  category 1 by judgment).
+- [ ] `PIPE-169d P2` Retention: existing per-run junk (repo/ tar
+  copies, stale launch logs) gets a codeflux-dev gc with age/keep
+  rules — OPERATOR CONFIRMS rules before any deletion code runs.
+
+## Observable Process & Fine-Tuning Corpus (PIPE-168, opened 2026-08-27)
+
+Operator directive: the run report is too verbose in an unhelpful way —
+surface the DECISION TREES, the PROMPTS used, and the MODEL RESPONSES,
+so the process can be observed and fine-tuning run over the harness.
+
+Data reality (verified against rung 6's DB): decision structure is
+fully derivable (stage records, gate bookkeeping, routing/attempt
+transitions); planning turns carry FULL redacted prompt+schema+reply;
+coding-loop turns carry full redacted prompt PROJECTIONS
+(agent_prompt_projections.projection_redacted_json, per-section byte
+counts) but replies survive only as effect-observed summaries + SHAs
+(provider_attempt_evidence) — full coding replies are NOT durable.
+The 7.6MB run-report wall dumps everything at one altitude, which is
+the verbosity complaint.
+
+- [x] `PIPE-168a P1` Decision tree + layered report. A typed
+  DONE 2026-08-27: run_report_decisions.go + run_report_tree.go in
+  cmd/codeflux-dev (reader-side placement justified: ref=table#rowid
+  convention, runmonitor precedent, fixed SELECTs on mode=ro). Rung 6
+  default report 24,095 lines/7.6MB -> 678 lines/113KB; --full is a
+  superset (24,738 lines), nothing deleted. Found real defect: 18
+  stage rows with NULL run_id (stages 40/41 x 9 attempts) silently
+  dropped by ListPipelineStagesForRun — derivation scopes by task,
+  marks run-unbound, NOTE explains. Also surfaced: 18 undischarged
+  obligations at attempt 213; 8 identical planning rejections under
+  effort escalation. 10 tests green; --transcript seam wired var for
+  168b. Verified by integration lane at --full.
+  decision-event derivation over durable rows (attempt opened/closed,
+  gate fired → sent-back/escalated/decomposed/converged, ask
+  categories raised/cleared, planning phase accepted/rejected/
+  abandoned, stage verdicts), rendered as the run's decision tree —
+  compact, one line per decision, indentation = causality, refs into
+  the DB rows (the runmonitor ref=table#rowid convention). run-report
+  becomes layered: DEFAULT = header + decision tree + final ledger
+  summary; --transcript adds the turn transcript (168b's view);
+  --full = today's dump, preserved for archaeology. The 7.6MB wall
+  stops being the default.
+- [x] `PIPE-168b P1` Turn transcript + fine-tuning export. Ordered
+  DONE 2026-08-27: internal/runtranscript (reader/render/finetune) +
+  run-transcript and finetune-export commands. Rung 6 read-only: 388
+  turns (8 planning all rejected:semantic byte-identical at interface
+  r2, 380 coding), 320KB vs 7.6MB; zero SFT/DPO with explanatory
+  notes; rung-15 positive case 6 SFT + 6 genuine DPO pairs. Honesty
+  rules: injective reply linking (197/380 coding replies linked, 183
+  reported never-recorded, no nearest-preceding lies); verdict label
+  produced-work-judged-by never collapses to accepted. 3 additive
+  storage reads (ListPlanningTurnBodiesForRun, ListPromptProjections-
+  ForRun, ListModelResponseEvidenceForRun). 21+5 tests green;
+  integration lane re-verified both packages. Seam for 168a:
+  runtranscript.TranscriptSections.
+  model-turn records across planning AND coding: {turn id, phase/round,
+  model+effort, prompt (planning: full; coding: projection), schema,
+  reply (planning: full; coding: summary+sha until 168c), the VERDICT
+  that judged it (decode accepted/rejected + reason, gate outcomes the
+  turn's work produced, sendback text it triggered), usage, duration}.
+  Export: codeflux-dev finetune-export <db> emitting JSONL in
+  SFT shape (prompt→reply for accepted turns) and preference shape
+  (accepted vs rejected reply pairs at the same frontier — the
+  identical-rejection machinery makes these natural DPO pairs), with
+  verdict labels as metadata; redacted-only content, never raw.
+- [x] `PIPE-168c P1` The capture upgrade: durably record the full
+  DONE 2026-08-27: migration 000106, redaction-gated capture at the
+  journal boundary, direct-path durability, 64KiB measured bound,
+  13 tests green x3 packages; TurnReplies wiring restored after an
+  A/B scaffold left it detached. Commits e490725 + db5333a + d1a3128.
+  REDACTED coding-turn reply (new evidence kind or table beside
+  agent_prompt_projections; same redaction boundary the projection
+  already crosses; size-bounded per turn with the bound registered in
+  the 167a table). Until this lands, coding-loop SFT pairs are
+  prompt→summary; after it, full pairs. Backfill impossible by design
+  — note it, never fake it.
+
+## Retry Policy Coherence (PIPE-167, opened 2026-08-27)
+
+Operator directive: SchemaFlux and the stages all carry sensible,
+configured retry policies. Inventory at opening: ONE typed policy
+exists (providers.RetryPolicy + RetryExecutor, deterministic backoff,
+5s default ceiling) and SIXTEEN bare constants sit outside it —
+loop_types' four model-turn repair ceilings (no-valid-mutation 3,
+empty-turn 4, out-of-scope 2, batching 3), the five ask backstops
+(property 3, case 8, coverage 3, fuzz 2, mutation 3 — the K7 family,
+now teaching-caps not debt-caps), crashRecoveryMaxRestarts 5,
+maximumUnjustifiedDirectionRetries 1, budget-release revision retries
+8, storage's memory guards (3) and planningRejectedRetryBudget 8.
+None registered, none cross-checked, rationales scattered in comments,
+zero coherence between e.g. case=8 and property=3 beyond archaeology.
+
+DESIGN: registration, not relocation — the pipeline.Checks pattern.
+A typed retry-bound registry (one table: name, value, kind
+[model-turn-repair | ask-teaching-cap | harness-restart-bound |
+provider-attempt | storage-guard | planning-retry], unit, rationale
+sentence, and the file:const it mirrors), with a source-scan
+conformance test asserting BOTH directions: every retry-shaped
+constant in the covered packages is registered, and every registered
+bound is finite, positive, and matches its source constant. Bounds
+stay code-governed — retry counts are SEMANTICS (they participate in
+gate behavior), and an env knob on a gate-adjacent bound is a config
+surface for gaming convergence; the only runtime-tunable member is
+the provider transport backoff ceiling, which is operational. The
+codex adapter's RetryPolicy(0,0) and SchemaFlux-layer zero-retry
+subordination are already test-pinned (165b) and get registry entries
+naming the one-accountant rationale.
+
+- [x] `PIPE-167a P1` DONE 2026-08-27 (lane B): 28-ENTRY registry (the
+  go/ast both-directions scan found NINE bounds beyond the ticket's
+  sixteen, plus a false negative in its own first heuristic — widened,
+  over-broad by design, 19 reasoned exemptions that fail when stale).
+  Boundedness invariant green: nothing unbounded, nothing
+  zero-meaning-infinite; the one legal zero (codex adapter) registered
+  ZeroByDesign with the load-bearing negative-vs-zero semantics.
+  RATIONALE AUDIT: 16 justified from history, 12 ARBITRARY — the
+  operator decision sheet is in lane B's report (keep-8/keep-3 family
+  coherence; crashRecoveryMaxRestarts 5→3 recommended; the 32-vs-3
+  provider-attempt pair with no stated relationship flagged for an
+  owner's eye; three historical claims checked, two corrected:
+  caseRoundBackstop's 8 is mechanism-justified value-arbitrary, and
+  planningRejectedRetryBudget is 2026-08-19 not 151-era — its
+  floor-formula rationale is the table's best). K7 CROSS-CHECK
+  CORRECTED THE PREMISE: only case and coverage are teaching-caps;
+  fuzz(2), property(3), mutation(3) REMAIN DEBT-CAPS — past the cap
+  the ask and gate mention vanish while the hard gate keeps failing,
+  the exact rung-2 wrong answer, now visible as a registry
+  inconsistency instead of a green run with a failing gate.
+- [ ] `PIPE-167c P1` Convert the three remaining debt-caps
+  (fuzzRoundBackstop, propertyRoundBackstop, mutationRoundBackstop)
+  to teaching-caps — the decideCaseRefinement/decideCoverageRefinement
+  pattern, one reminder line past the cap, never silence in front of
+  a hard gate. Behavior change in agent_outstanding.go; per lane B,
+  raise fuzz 2→3 for family coherence ONLY after the conversion (as a
+  debt-cap, raising it prolongs the silence). Registry Pattern values
+  flip with it.
+- [x] `PIPE-167b P2` DONE 2026-08-27 (lane E, SchemaFlux-side under its
+  governance): machinery verified SOUND — attempts bounded retries+1,
+  decorrelated jitter capped 5s, Retry-After wins un-jittered bounded
+  2m with unparsable/past values counting as server-did-not-say,
+  cancellation short-circuits backoff, classify.go the single
+  retryability authority. THE DOCUMENTATION WAS WRONG: README still
+  described the pre-A-008 doubling-from-500ms ladder removed when
+  jitter landed — anyone tuning against it tuned against nothing;
+  corrected, plus a seven-guarantee "retry contract" section for
+  embedders including the RetryPolicy return table and
+  WithRetries(0)-means-zero. Host-supplied policy now pinned end to
+  end (8 cases). One asymmetry deliberately preserved and documented:
+  WithRetries(-1) clamps to zero (a ceiling of -1 means none) while a
+  provider returning -1 gets the library default (declining to state
+  a policy) — two meanings, both depended on. Noted for their PS-012:
+  mw/retry.go is a second retry implementation; wrapping it around a
+  retrying provider multiplies budgets, README silent on it.
+  ALSO from lane E's main mission: the SEC-002 latent violation
+  (deprecated StartSpan writes caller steering text into a span
+  attribute) flagged to the operator — deprecated-surface deletion is
+  their call. CODEX-side note: our adapter's RetryPolicy(0,0) and the
+  one-accountant subordination remain correct against lane E's head;
+  SchemaFlux release cut + go.mod bump is the remaining gate for the
+  observer bridge.
+
+## SchemaFlux LLM Layer (PIPE-165, opened 2026-08-27)
+
+Operator directive: use SchemaFlux (Desktop/SchemaFlux, module
+github.com/monstercameron/schemaflux, v1.2.0 head — NOT the stale
+Desktop/SchemaFlow copy, same module one commit behind) to handle all
+LLM-related code. Recon established: pluggable Provider interface
+(Complete/Name/EstimateCost/RetryPolicy) with RegisterProvider/Factory,
+so the MANDATORY codex-exec transport rides as an adapter; telemetry is
+slog-based; v1.1.0 API frozen by snapshot test; 12 acceptance criteria
+were unmet at 1.0 (ADR 0005) — the integration MUST read that list
+before depending on any affected behavior.
+
+ARCHITECTURE BOUNDARY (the load-bearing decision): SchemaFlux becomes
+the TYPED-OPERATION layer — schema-driven request building, decode
+validation, provider abstraction — UNDERNEATH CodeFlux's evidence and
+governance boundary. CodeFlux keeps sole ownership of: redaction
+(nothing reaches storage unredacted), prompt/schema/reply SHA evidence,
+usage accounting via providers.ExactAmount and
+provider_attempt_accounting rows, budget enforcement and refunds,
+attempt/turn durability, and the identical-rejection machinery.
+SchemaFlux's own retries/cost/logging are DISABLED or subordinated
+where they would double-count CodeFlux's (one accountant rule).
+
+- [x] `PIPE-165a P1` DONE 2026-08-27 (lane A, design only). Inventory:
+  3 implementations (codexmodel, openaimodel, testharness fixture), 11
+  consumer call sites, 5 of which use PreparePrompt to record real
+  dispatches. BLOCKER RESOLVED FAVOURABLY: SchemaFlux logs no content
+  by construction (SEC-002 — content reaches a log only via explicit
+  telemetry.Content() wrapping, zero production call sites wrap,
+  contentPolicy's ZERO VALUE suppresses, unrecognised levels fail
+  closed, debug raises verbosity never exposure; requesttracking
+  stores IDs only). Residual: ADR 0001's Detail()/DiagnosticSink
+  escape hatch → NEVER-CALL RULE for the adapter, error text crosses
+  into CodeFlux through our redactor, one test pins it. SIX
+  SUBORDINATIONS, each verified against their code: RetryPolicy(0,0)
+  (their <=0 fix makes zero mean zero; never return negative — that
+  falls back to their global); EstimateCost=0 honest and only
+  reachable via mw/ wrappers we don't use; logging neutral at zero
+  value; pricing/ unimported; no DiagnosticSink; per-call client
+  snapshot (IN-004), never the mutable package globals (their 19.1.1).
+  Unmet-criteria exposure: their evidence/lineage gap (19.2.4) —
+  unused, ours are the SHAs; contract-level degradation invisible
+  (19.2.5/19.4.4) — 165c must keep OUR decode-rejection machinery as
+  authority. INTEGRATION RULING (2026-08-27): SchemaFlux is TRANSPORT
+  AND DECODE-VALIDATION ONLY in 165b — CodeFlux keeps prompt rendering
+  (same outputSchema()/prompt() bytes) so every durable
+  ProviderPromptSHA256 keeps matching; prompt-rendering migration is a
+  deliberate versioned break for 165c IF ever. Fixture strategy:
+  schemafluxtest's Player/Recorder cassettes, no paid calls. go.mod
+  additions at 165d: sashabaranov/go-openai, godotenv (rides unused —
+  we never call InitWithEnv; .env is never read on our paths),
+  yaml.v3. Their repo has never run -race (same arm64 limit as us);
+  our ubuntu CI will be first.
+- [ ] `PIPE-165b P1` The codex-exec schemaflux.Provider adapter +
+  a schemaflux-backed implementation of the agentloop model interface,
+  behind the EXISTING seam, proven against fixtures (scripted +
+  replay) with byte-identical prompt evidence. Feature-flagged
+  (CODEFLUX_MODEL_LAYER=schemaflux), default off.
+- [x] `PIPE-165c P1` ACTIVATED 2026-08-27 (operator: SchemaFlux funcs
+  DONE 2026-08-27 — swept, verdict RECORD at all 10 sites, zero ADOPT,
+  on categorical blockers proven from source: (B1) SchemaFlux v1.2.0
+  exports NO schema-construction or decode surface — jsonSchemaFor is
+  unexported inside internal/ops; none of the 191 exported root
+  functions builds a schema or decodes a reply; only the transport
+  surface exists (what 165b uses). (B2) non-negotiable (b): durable
+  SchemaSHA256 + revalidation at adaptive_planning.go:75/:1380 make
+  moving schema bytes a resume-breaking change — equivalent-but-
+  reordered JSON invalidates every stored planning turn. (B3)
+  ValidateDeterministically flattens top-level fields only, 7-rule
+  vocabulary; our validations are nested and domain-shaped. (B4)
+  19.2.5 keeps decode-rejection authority ours. TICKET PREMISE
+  CORRECTED: "mechanical schema assembly" as candidate surface
+  described a surface SchemaFlux does not export; re-sweep trigger =
+  SchemaFlux exporting schema/decode outside internal/, AND an
+  operator-accepted versioned break on stored turns. Delivered: RECORD
+  doc blocks at all 5 builders + pipe165c_schema_bytes_test.go golden
+  SHA pins (mutation-checked with reordered-key JSON — the exact
+  generator failure mode), first-ever enforcement of (b). H5 note:
+  stage-44 schema has no minItems on unrepresentable_states while
+  ValidateDataModel punishes empty — schema invites what validator
+  refuses; visible in the hand-written string, recorded at site.
+  used wherever usable across all stages): per-call-site sweep of
+  every structured-output consumer — for each, either it adopts
+  SchemaFlux's schema/typed-decode machinery, or the report records
+  WHY it cannot yet (the honest blocker being SchemaFlux's own
+  contract-level-degradation blindness, their 19.2.5: OUR decode-
+  rejection machinery stays authoritative until that closes; adoption
+  without it would weaken the very rejection semantics rung 6 was
+  fixed with). Rejection semantics, planning_phase_turns feeding, and
+  evidence SHAs unchanged throughout — pinned per site.
+- [x] `PIPE-165e P1` Retire the direct codex dispatch (operator: no
+  DONE 2026-08-27: selection constants + predicate DELETED (not
+  deprecated); withSchemaFluxDispatch folded into New, unexported;
+  CODEFLUX_MODEL_LAYER inert with once-per-process trace notice;
+  latent provider recursion removed structurally (Model.dispatch vs
+  Model.engine — Complete names the engine, cannot reach the chain);
+  nil-transport fallback replaced with ErrNoTransportInstalled; 165b
+  proofs converted to 11-test single-path suite incl. sent-vs-attested
+  keeper + recursion counter guard. dispatchCodexTurn has one caller
+  (verified by integration lane). go build ./... clean, codexmodel
+  suite green, coordinator 165/163i/164e/167a families green 15.5s.
+  non-SchemaFlux LLM handling sticks around). The direct transport
+  branch and the "direct" opt-out are deleted; the shell-out core
+  remains as the SchemaFlux provider's private engine (it IS the
+  provider, not a parallel path). Selection collapses to
+  unconditional; the 165b byte-identity and one-accountant proofs
+  become the permanent regression suite for the only path.
+- [ ] BLOCKED-ON-OPERATOR-RULING (2026-08-27): `PIPE-165f P1` openaimodel migrates onto schemaflux's own
+  Lane analysis complete, migration NOT started: openaimodel's
+  ProviderPromptSHA256 hashes the hand-rolled vendor request body
+  itself, so deleting that client redefines a durable evidence hash.
+  Options: (1) one-time dated evidence redefinition to rendered
+  content, RECOMMENDED; (2) keep buildRequest as evidence-renderer
+  only — rejected, attested body would no longer be the sent body;
+  (3) defer until SchemaFlux exposes rendered-body passthrough.
+  Deletion inventory (~230-260 lines) and key/retry/tool-call/no-
+  streaming feasibility all verified and recorded in lane report.
+  NewOpenAIProvider under the same single-swap pattern (CodeFlux keeps
+  rendering, evidence SHAs, key handling, ExactAmount pricing,
+  RetryExecutor — the one accountant; SchemaFlux retries subordinated
+  to zero exactly as on codex); then the hand-rolled HTTP/vendor
+  client code in openaimodel is DELETED. TRANSPORT=api thereafter
+  means schemaflux-with-openai-provider.
+- [x] `PIPE-165d P2` FLIPPED 2026-08-27 by operator ruling, ahead of
+  the parity rung: SchemaFlux is the DEFAULT model layer — unset or
+  unrecognised CODEFLUX_MODEL_LAYER selects it; "direct" is the named
+  opt-out (typo-safety inverted deliberately: a typo lands on the
+  supported default). Selection pin rewritten
+  (TheLayerIsTheDefaultAndOnlyTheExactOptOutDeclines). run-rung.sh
+  sets no layer variable, so ladder runs ride SchemaFlux from the
+  next launch. AUTH UNCHANGED BY CONSTRUCTION: the SchemaFlux client
+  on this path supplies no API key and reaches no vendor — its only
+  provider wraps the same codex CLI shell-out, so the operator's
+  codex login remains the auth (recorded in the selection constant's
+  doc). go.mod already carries schemaflux v1.2.0 direct (165b).
+  REMAINING VALIDATION (advisory now, not a gate): the fixture-parity
+  ladder rung — first paid rung on the new default doubles as it;
+  compare its planning_phase_turns/provider evidence against a
+  CODEFLUX_MODEL_LAYER=direct twin if anything looks off.
+  SCHEMAFLUX-NATIVE CODEX AUTH in flight (lane E): first-class
+  codex-CLI provider in the library itself, part of the release cut
+  CodeFlux's bump waits on.
+
+## Stage Telemetry (PIPE-166, opened 2026-08-27)
+
+Operator directive: OTel-structured slog for every pipeline stage —
+more structure and stability in the harness. Facts: otel v1.43.0 is
+already an INDIRECT dep (trace/metric/semconv importable without new
+module weight); log/slog is stdlib and already used in devdiag; every
+stage record flows through ONE choke point, pipelineLedger.decide
+(agent_pipeline_ledger.go:484), and PIPE-164's envelope gives every
+record typed fields for free.
+
+DESIGN: a stage-scoped slog.Logger emitted at the ledger choke point —
+one record per stage decision carrying OTel-semantic attributes
+(codeflux.run_id, task_id, attempt, stage.number, stage.name,
+stage.state, stage.duration_ms, skip.authority, population.subject/
+examined/derivation, claims.unmeasured_count, evidence.digest) plus
+span-shaped start/end pairs for the attempt and planning-cascade
+scopes; JSON handler to .artifacts/<run>/stage-log.jsonl (governance:
+repository-local disposable output stays under .artifacts) with the
+existing redaction boundary applied BEFORE emission; actual OTLP
+export deferred behind a later flag (the attribute schema is the
+contract, the exporter is a bolt-on).
+
+- [x] `PIPE-166a P1` The stage logger: attribute schema as typed
+  DONE 2026-08-27: vocabulary+sink in commit e70b17f, ledger emission
+  at recordMeasured after the durable write in db5333a; SIGKILL-durable
+  open-append-close sink; truncate-once chokepoint (171v4).
+  constants beside the envelope, emission at pipelineLedger.decide +
+  the direct-record sites (registration's recorder, resume paths),
+  redaction-before-emit, JSONL sink under the run root, and the
+  conformance harness asserting every stage decision emits exactly one
+  record whose attributes round-trip against the envelope.
+- [ ] `PIPE-166b P2` Span scopes: attempt open/close, planning cascade
+  phases, provider turns (duration + end state — the only codex-exec
+  signals), sendback/ask categories; runmonitor-sanity taught to tail
+  the JSONL as an alternative narration source.
+- [ ] `PIPE-166c P2` OTLP exporter behind CODEFLUX_OTEL_ENDPOINT,
+  promoting otel to a direct dependency; off by default.
+
+## Pipeline Evidence Envelope (PIPE-164, opened 2026-08-27)
+
+Operator directive: standardize the shape of the objects passing through
+the pipeline. The PIPE-163 campaign documented every stage's interface;
+this ticket gives those interfaces one typed shape instead of 544
+free-form evidence keys with five spellings of "examined".
+
+DESIGN (integration lane, from the campaign's own findings):
+A typed envelope in internal/pipeline, constructed by the stage helpers
+and FLATTENED to canonical JSON keys on write, so durable rows in old
+run DBs and new rows read identically — no migration of stored data,
+no dual-read code:
+
+  StagePopulation { Subject; Examined int; Derivation; EstablishedBy }
+    — Derivation is the campaign's honesty axis: "derived" |
+    "not-derived: <why>" | "empty-case-only: <why>" (the C3/H2 markers,
+    now structural instead of remembered).
+  StageSkip { Authority; Population; EstablishedBy }
+    — Authority is the CLOSED set the conformance harness already
+    enforces; serializes byte-identically to today's triple so
+    hardGateUnavailable and the skip audit read old and new rows alike.
+  StageClaims { Measured []string; Unmeasured []string }
+    — the aggregate-green killer: a verdict names what it did not
+    measure as data, not prose (stage 55/64/18/21's disclaimers become
+    one shape).
+  StageEvidence { Population*; Skip*; Claims*; Extra map[string]any }
+    — Extra holds stage-specific keys, vocabulary-gated.
+
+VOCABULARY (executes lane D's rename map): <subject>_examined; _count
+for a measured population, _total only as a denominator with a numerator
+beside it; established_by canonical, *_derivation only for
+absence-of-a-deriver; untested split into untested_atoms /
+undischarged_compositions / unreached_branching_functions. RENAME RULE:
+a key with a cross-run durable reader (proven_by, the skip triple,
+telemetry keys agent_decision_telemetry grades on, anything
+run_report.go or reVerificationHeldThisAttempt reads) KEEPS its spelling
+— the envelope adopts it as canonical; only writer-local drift renames.
+
+ENFORCEMENT: the conformance harness gains the envelope invariants —
+every performer's outcome must parse back into StageEvidence losslessly,
+and Extra keys must pass the vocabulary gate. The harness is what makes
+this stick for stage 66 onward.
+
+SEQUENCE:
+- [x] `PIPE-164a P1` DONE 2026-08-27 (lane D): the envelope: types, canonical flattening,
+  constructors threaded through held/broke/skipped*/
+  skippedEmptyPopulation, the closed-authority set moved from prose to
+  the type, round-trip parser, conformance-harness invariants, and the
+  consumer inventory pinned (hardGateUnavailable, skip audit,
+  evidence_consistency, telemetry, run_report, reVerificationHeld) —
+  each consumer's read expressed against the envelope with byte-compat
+  proven by tests over real rung-6 DB evidence JSON.
+  Delivered: internal/pipeline/evidence.go (closed authority set IN THE
+  TYPE — which retroactively caught the conformance test's own literal
+  being wrong); flattening proven byte-identical over 71 real durable
+  rows (one per stage/state pair, reassembled through dbq's cell cap,
+  secret-scanned twice, committed as
+  internal/pipeline/testdata/rung6_stage_evidence.tsv) and
+  MUTATION-CHECKED so the proof provably discriminates; total
+  round-trip parser (never errors, never drops — Flatten(Parse(m))==m);
+  helpers threaded with zero behavior change and a guard test that
+  scans the package so no wave can migrate early; two new conformance
+  invariants (lossless envelope parse + vocabulary gate), which caught
+  an unrecorded satisfied-key collision (molecule-property-tests' list
+  vs the bundle's integer); all six durable consumers pinned green
+  with NO code changes — and the adopted-keys loop closed both ways
+  (every adopted key must appear in its named reader's source;
+  operator_counts was caught missing from the list by its own test).
+  Derivation design call: "derived" writes NO key — the *_derivation
+  key's presence IS the disclosure signal.
+  Waves dispatched 2026-08-27 by FILE OWNERSHIP, not stage number:
+  164b→lane D (its helper set incl. 22-25 performers), 164c→lane C
+  (audit tail + transferred pipe027/molecule_mutation + the
+  satisfied-key fix), 164d→lane A (adjudicators/models/appended),
+  164e→lane B (robustness). Migrated-file registry maintained by the
+  integration lane.
+- [x] `PIPE-164b P1` DONE 2026-08-27 (lane D): 13 performers across 7
+  files; the untested/examined collisions ELIMINATED from the package
+  (untested_atoms / undischarged_compositions — stages 19+20 now share
+  one name for their one fact — / unreached_branching_functions, each
+  verified unadopted by test); Derivation axis on 4 vacuous verdicts +
+  3 derived populations; vocabulary backlog drained to {} (kept armed);
+  the no-migration guard replaced by a 29-entry both-directions
+  migrated-file registry that detected the other three lanes' landings
+  on its own. Scope rule recorded: nil-evidence broke() guards stay
+  legacy — the envelope adds nothing to them. Deliberate 164f holdout:
+  all-mutants-failed-to-build is NOT an empty population.
+- [x] `PIPE-164c P1` DONE 2026-08-27 (lane C): audit tail + molecule files; satisfied→satisfied_molecules collision fixed; four 163j findings became StageClaims data; bare skips guarded against migration-laundering (Skip==nil pinned).
+- [x] `PIPE-164d P1` DONE 2026-08-27 (lane A): 11 performers; secret/entry_derivation fold byte-identically into the Derivation axis; adopted keys kept verbatim beside typed twins; skip-audit's own three declines recorded as mechanism-not-attached absences.
+- [x] `PIPE-164e P1` DONE 2026-08-27 (lane B, two passes): 8 robustness files; measured/unmeasured ledgers across the family (57's simulated/production split, 53's cannot-be-forced, 58's undrivable mains); pipe029 collision resolved as disjoint halves; B rewrote its own dead-defect pin into a fix-guard. Stage-55 caller reconciled to one owner (report.Claims()/Population()) at integration.
+- [ ] `PIPE-164f P2` The 163o decision lands HERE as a type: whatever
+  the operator rules for mechanism-not-attached becomes a StageSkip
+  authority variant or a broke constructor, one place.
 
 ## Active Rung Ascent Hardening (PIPE-161, opened 2026-08-24)
 

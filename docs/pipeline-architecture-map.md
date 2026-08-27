@@ -95,7 +95,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every resource the work acquires is named with the path on which it is released
 - **Performed by:** `checkResourceAndEffectDeclaration` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-023 lands
 - **Resource class:** `pure-ast` — **cache policy:** `deterministic-tree-local`
 - **A failure here justifies memory of kind:** `nothing`
 - **Requires:** 5 `contracts`
@@ -104,7 +103,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every trust boundary is named with what validates what crosses it, every untrusted input names the boundary that validates it, every declared secret is recorded in a form that cannot itself leak it, and the values that may never be emitted are named, with an honest zero-secret model recorded for a run that touches no credential rather than the stage being treated as missing
 - **Performed by:** `checkThreatModel` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-024 lands
 - **Resource class:** `pure-ast` — **cache policy:** `deterministic-tree-local`
 - **A failure here justifies memory of kind:** `nothing`
 - **Requires:** 5 `contracts`
@@ -113,7 +111,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** what runs concurrently, what is shared, and which ordering and atomicity properties are required, with an honest zero-unit model recorded for a fully sequential program rather than the stage being treated as missing
 - **Performed by:** `checkConcurrencyModel` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-025 lands
 - **Resource class:** `pure-ast` — **cache policy:** `deterministic-tree-local`
 - **A failure here justifies memory of kind:** `nothing`
 - **Requires:** 5 `contracts`
@@ -122,7 +119,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every admitted third-party dependency is pinned to a version held by a stated enforcement mechanism and justified against writing it instead, with an honest empty budget recorded for a standard-library-only program rather than the stage being treated as missing
 - **Performed by:** `checkDependencyBudget` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-026 lands
 - **Resource class:** `pure-ast` — **cache policy:** `deterministic-tree-local`
 - **A failure here justifies memory of kind:** `nothing`
 - **Requires:** 5 `contracts`
@@ -223,7 +219,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** each verified atom that carries schema-v1 documentation is written to the durable atom registry with its documentation, contract hash, and the exact repository revision it was verified at
 - **Performed by:** `AgentExecution.registerVerifiedAtoms` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-048 lands
 - **Resource class:** `pure-ast` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `nothing`
 - **Requires:** 17 `atom-documentation`
@@ -257,7 +252,7 @@ conceptually, where their phase says they do. Read a stage by name.
 #### 21. `molecule-verification`
 
 - **Gate:** every composition obligation is discharged by name, or the ones left open are named
-- **Performed by:** `dischargeMoleculeVerification` — may record satisfied
+- **Performed by:** `dischargeMoleculeVerificationFromRun` — may record satisfied
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `hypothesis`
 - **Requires:** 20 `molecules`, 18 `composition-obligations`
@@ -266,7 +261,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** each verified molecule that carries schema-v1 documentation is written to the durable atom registry on the same terms as an atom, additionally naming the atoms it composes as its parts
 - **Performed by:** `AgentExecution.registerVerifiedMolecules` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-049 lands
 - **Resource class:** `pure-ast` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `nothing`
 - **Requires:** 21 `molecule-verification`, 40 `atom-registration`
@@ -275,7 +269,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** at least one property per composition obligation, stated over the composition rather than over its parts
 - **Performed by:** `checkMoleculePropertyTests` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-027 lands
 - **Resource class:** `pure-ast` — **cache policy:** `deterministic-tree-local`
 - **A failure here justifies memory of kind:** `hypothesis`
 - **Requires:** 20 `molecules`, 18 `composition-obligations`
@@ -284,7 +277,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** the composition's own tests are shown to detect a composition defect — a mutated argument order, a dropped or reordered call, or a substituted composed unit — with an honest report when the run produced no molecule to mutate rather than the stage being treated as satisfied
 - **Performed by:** `checkMoleculeMutation` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-028 lands
 - **Resource class:** `exclusive-mutating` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `hypothesis`
 - **Requires:** 21 `molecule-verification`, 49 `molecule-property-tests`
@@ -327,7 +319,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every ordering and atomicity claim the concurrency model declares is exercised under interleaving and either holds or is failed by name, and the race detector's own status is recorded as measured-clean, unmeasured with a stated reason, or not-required for a sequential program — never a silent pass for a platform where it did not run
 - **Performed by:** `AgentExecution.checkConcurrencyVerification` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-029 lands
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 47 `concurrency-model`
@@ -336,7 +327,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every resource stage nine (resource-and-effect-declaration) named is released on every path this stage's static analysis reaches, including an early return and an error path, and repeated verification of the same work shows no unreclaimed goroutine or heap growth; a program with no declared resource reports honestly rather than failing
 - **Performed by:** `checkResourceLifetime` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-030 lands
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 45 `resource-and-effect-declaration`
@@ -345,7 +335,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every declared failure path is forced to occur and behaves as its obligation says
 - **Performed by:** `EvaluateFailurePathInjection` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-031 lands
 - **Resource class:** `pure-ast` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `hypothesis`
 - **Requires:** 23 `control-tests`, 40 `atom-registration`, 41 `molecule-registration`
@@ -388,7 +377,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every examined dependency is checked for pinning, known vulnerabilities, licence compatibility, and use, each reported measured, unmeasured, or not-required rather than folded into one pass/fail, and every dependency outside the stage-48 budget is named
 - **Performed by:** `AuditDependencies` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-033 lands
 - **Resource class:** `pure-ast` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 26 `assembly`, 48 `dependency-budget`
@@ -441,7 +429,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** the produced program is fuzzed at its own external boundary -- arguments, standard input, and files -- within a recorded iteration and time budget, and any input that crashes it without a diagnostic is reported with the reproducing input; a clean run reports no failure found within the budget, never that no failure exists
 - **Performed by:** `AgentExecution.checkProgramFuzz` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-032 lands
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 27 `program`
@@ -450,7 +437,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** building the declared inputs twice, under a pinned toolchain and explicitly controlled build flags, produces byte-identical artifacts on this platform, with the exact toolchain identity recorded, or the reason the build cannot honestly claim reproducibility is reported instead of a pass
 - **Performed by:** `checkReproducibleBuild` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-034 lands
 - **Resource class:** `build-only` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 27 `program`
@@ -459,7 +445,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** a full disk, a timeout, a partition, and a failing dependency each produce a reported failure with an explicit post-condition showing no torn file, no half-written row, no orphaned lock, and no lost prior state, with any scenario only reachable at a fake seam recorded as simulated rather than implied as production coverage
 - **Performed by:** `checkFaultInjection` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-035 lands
 - **Resource class:** `pure-ast` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 27 `program`
@@ -486,7 +471,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every failure the produced program reports names what failed and with what input (a declared secret named but never printed), two scenarios engineered to fail for different reasons never report the same exit code, and a run that observed no failure path reports that honestly rather than as a pass
 - **Performed by:** `AgentExecution.checkObservability` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-038 lands
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 27 `program`
@@ -495,7 +479,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** the pre-existing suite's set of failing tests at the produced revision equals its set of failing tests at the base revision, and neither revision failed to build while the other succeeded
 - **Performed by:** `checkRegression` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-039 lands
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 28 `integration-tests`, 29 `end-to-end-tests`
@@ -504,7 +487,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every line PIPE-111 attributes to this run is executed by a test that runs it, measured directly rather than inferred from the suite passing or from whole-package coverage
 - **Performed by:** `checkChangedLineCoverage` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-039a lands
 - **Resource class:** `suite-read` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 28 `integration-tests`, 29 `end-to-end-tests`
@@ -513,7 +495,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** every exported identifier is referenced outside its own package, a _test.go-only user or an interface-required method exempted and named rather than silently counted as used, and package main excluded because nothing can ever import it; and, for a change to code that already existed, no export the base revision carried was removed or had its signature changed, with a brand-new package honestly reporting it has no base surface to have broken rather than a claimed pass
 - **Performed by:** `checkAPISurface` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-040 lands
 - **Resource class:** `pure-ast` — **cache policy:** `deterministic-tree-local`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 28 `integration-tests`, 29 `end-to-end-tests`
@@ -531,7 +512,6 @@ conceptually, where their phase says they do. Read a stage by name.
 
 - **Gate:** a reviewer who did not write the code evaluates the diff against the specification rather than the implementation, and every finding it raises is resolved -- the round loop bounded by progress rather than by a fixed count, and no setting able to skip the stage
 - **Performed by:** `checkIndependentReview` — may record satisfied
-- **Gate not yet established:** the check is weaker than the gate until PIPE-043 lands
 - **Resource class:** `pure-ast` — **cache policy:** `volatile-final-only`
 - **A failure here justifies memory of kind:** `negative`
 - **Requires:** 5 `contracts`, 27 `program`
@@ -590,31 +570,11 @@ performs. The ticket named beside it is what closes the gap.
 | 14 | `anti-patterns` | PIPE-113 |
 | 30 | `global-invariants` | PIPE-134 |
 | 31 | `adversarial` | PIPE-093a |
-| 40 | `atom-registration` | PIPE-048 |
-| 41 | `molecule-registration` | PIPE-049 |
 | 42 | `difficulty-rating` | PIPE-085 |
 | 44 | `data-model` | PIPE-022 |
-| 45 | `resource-and-effect-declaration` | PIPE-023 |
-| 46 | `threat-model` | PIPE-024 |
-| 47 | `concurrency-model` | PIPE-025 |
-| 48 | `dependency-budget` | PIPE-026 |
-| 49 | `molecule-property-tests` | PIPE-027 |
-| 50 | `molecule-mutation` | PIPE-028 |
-| 51 | `concurrency-verification` | PIPE-029 |
-| 52 | `resource-lifetime` | PIPE-030 |
-| 53 | `failure-path-injection` | PIPE-031 |
-| 54 | `program-fuzz` | PIPE-032 |
-| 55 | `dependency-audit` | PIPE-033 |
-| 56 | `reproducible-build` | PIPE-034 |
-| 57 | `fault-injection` | PIPE-035 |
 | 58 | `crash-recovery` | PIPE-036 |
 | 59 | `security-verification` | PIPE-037 |
-| 60 | `observability` | PIPE-038 |
-| 61 | `regression` | PIPE-039 |
-| 62 | `changed-line-coverage` | PIPE-039a |
-| 63 | `api-surface` | PIPE-040 |
 | 64 | `compatibility` | PIPE-041 |
-| 65 | `independent-review` | PIPE-043 |
 
 ### Stages that examine this run's produced source
 

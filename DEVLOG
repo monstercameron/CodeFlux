@@ -18969,7 +18969,7 @@ Dev-Log: DL-20260827-003
 Date: 2026-08-27
 Status: Complete -- fresh-eyes lane on a settled fix found the fix half-done
 Change-ID: CL-20260827-003
-Commit: pending
+Commit: 1564f51
 Request-or-TODO: PIPE-171v2 (redact half)
 Goal: The redaction layer must never corrupt the valid Go it exists to
   protect, and must be a fixed point on its own output -- SEC-002 text
@@ -18998,7 +18998,7 @@ Dev-Log: DL-20260827-004
 Date: 2026-08-27
 Status: Complete -- built by one lane, broken by a second, fixed before ship
 Change-ID: CL-20260827-004
-Commit: pending
+Commit: e490725
 Request-or-TODO: PIPE-169a, PIPE-168c (storage half), PIPE-148z
   (GetApproval), PIPE-171v3, PIPE-171v4 (storage half)
 Goal: SQLite has one writer; give every observational record a bounded,
@@ -19045,7 +19045,7 @@ Dev-Log: DL-20260827-005
 Date: 2026-08-27
 Status: Complete -- three days, eleven lanes, one spine commit
 Change-ID: CL-20260827-005
-Commit: pending
+Commit: db5333a
 Request-or-TODO: PIPE-163 (all 65 stages), PIPE-164 (envelope migration),
   PIPE-165c/e (coordinator half), PIPE-166a (emission), PIPE-168c (capture),
   PIPE-151n/p/q/s/m, PIPE-151bo containment fix, PIPE-171v2/v4 coordinator
@@ -19091,7 +19091,7 @@ Dev-Log: DL-20260827-006
 Date: 2026-08-27
 Status: Complete -- the acceptance residual is now a named refusal
 Change-ID: CL-20260827-006
-Commit: pending
+Commit: bcd1e85
 Request-or-TODO: PIPE-148z, PIPE-171v3 (assembly fix)
 Goal: A run's completion claim must be founded on a durable, citable
   evidence report, sealed before the transition that consumes it.
@@ -19123,7 +19123,7 @@ Dev-Log: DL-20260827-007
 Date: 2026-08-27
 Status: Complete -- derivation-first; the sensor network already existed
 Change-ID: CL-20260827-007
-Commit: pending
+Commit: b28cf9f
 Request-or-TODO: PIPE-170a (rationale record), PIPE-170b (pattern detector)
 Goal: Failures explain themselves with evidence, and recurring failure
   shapes are detectable from the durable record for later analysis and
@@ -19164,7 +19164,7 @@ Dev-Log: DL-20260827-008
 Date: 2026-08-27
 Status: Complete -- the 7.6MB wall is an opt-in archaeology layer now
 Change-ID: CL-20260827-008
-Commit: pending
+Commit: d1a3128
 Request-or-TODO: PIPE-168a, PIPE-168b, PIPE-170 (patterns command),
   PIPE-171v4 (report fixes), root-gate closures, TurnReplies restoration
 Goal: Observe the process: decisions as a tree, prompts and replies as a
@@ -19206,7 +19206,7 @@ Date: 2026-08-27
 Status: Complete -- four of 160n's five surfaces live; 160b blocked on a
   wire gap
 Change-ID: CL-20260827-009
-Commit: pending
+Commit: 2bfadff
 Request-or-TODO: PIPE-160a, PIPE-160c (read side), PIPE-160n
 Goal: An operator watching a run sees obligations, rejection streaks, and
   tier escalation while the run is going, not in post-mortem archaeology.
@@ -19236,3 +19236,36 @@ Known-limitations: 160b stays blocked: the session-stream wire enum has 26
   into progress_vector_json, queued; materialize enables when
   PutVirtualOutput gains its first production caller.
 Next-safe-step: Governance commit, hash backfills, then the push.
+
+Dev-Log: DL-20260827-010
+Date: 2026-08-27
+Status: Complete -- the campaign is committed in ten groups
+Change-ID: CL-20260827-010
+Commit: pending
+Request-or-TODO: Commit authorization 2026-08-27; PIPE-173 openings
+Goal: The three-day convergence campaign becomes ten feature-atomic
+  commits with ledger slices, and everything still open is a numbered
+  ticket rather than a memory.
+Assumptions: Shared-file interleaving across eleven lanes makes some
+  riders unavoidable; each commit message names them.
+Decisions: Groups ordered for commit-tree buildability (go.mod+codexmodel,
+  pipeline, redact, storage, coordinator spine, 148z, failurerationale,
+  read layer, monitor, governance), verified where risky by building the
+  staged index in isolation (git checkout-index); pre-existing red
+  TODOS-structure tests documented rather than repaired tonight (the
+  ledger debt predates the session).
+Files-or-schemas: TODOS.md, CHANGELOG, DEVLOG, docs/pipeline-architecture-
+  map.md, internal/buildinfo/versions_gen.go.
+Validation: per-group batteries recorded in each entry; hashes backfilled
+  001..009 (one cross-entry regex misassignment caught and repaired
+  before commit by per-entry verification).
+Failures-or-discarded-approaches: A single mega-commit (unreviewable);
+  package-atomic splitting (breaks intermediate builds where one function
+  signature spans files).
+Known-limitations: docs/index.html + docs/assets/ sit UNTRACKED with
+  unknown provenance -- not committed, operator to rule; the pre-push
+  full-suite gate is expected to trip on the pre-existing reds
+  (PIPE052/R36/LAD054, TODOS structure tests) which predate this
+  session.
+Next-safe-step: Push; then the operator decision queue (165f, SchemaFlux
+  release cut, 172c rates, 173a lane assignment).

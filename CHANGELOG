@@ -50,8 +50,38 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-009
+Change-ID: CL-20260827-010
 Commit: pending
+Date: 2026-08-27
+Type: GOVERNANCE -- campaign register, new defect tickets, doc catch-up,
+  schema constant
+Request-or-TODO: Operator: "start commiting and pushing the code in groups
+  and update the change and devlog as you go"; ticket hygiene for the
+  2026-08-25..27 campaign.
+Outcome: TODOS.md carries the full campaign register: PIPE-163 through
+  PIPE-172 opened, evidenced, and closed where delivered (163 all-65
+  audit, 164 envelope, 165a-e, 166a, 167a/b, 168a/b/c, 169a, 170a/b, 171
+  wave v1-v4 + registry extension, 172a/b/e), with open follow-ups
+  numbered (167c, 169b/c/d, 170c, 171v2f, 172c/d, 160b, 165f blocked on
+  the evidence-hash ruling). NEW: PIPE-173a records that budget
+  enforcement never saw rung 6 (10.8x the hard 1M-token ceiling with
+  budget_reservations and budget_usage_postings both EMPTY -- pricing
+  fixes accounting rows, posts nothing to the budget); PIPE-173b records
+  the A/B-proven pre-existing single-shot-read race in the planning
+  review pause that 168c's redaction sweep makes likelier.
+  pipeline-architecture-map.md drops stale "gate not yet established"
+  caveats for stages the campaign landed; versions_gen.go catches the
+  schema constant up to 106 for the two shipped migrations. Ledger hashes
+  CL/DL-20260827-001..009 backfilled.
+Affected-behavior: Governance and docs only.
+Compatibility-or-migration: None.
+Verification: commit-msg trailer gate; TODOS structure tests remain red
+  with PRE-EXISTING debt only (verified by running PIPE148o/REPO050
+  against the pre-session file: identical failures).
+Dev-Log: DL-20260827-010
+
+Change-ID: CL-20260827-009
+Commit: 2bfadff
 Date: 2026-08-27
 Type: FEATURE+FIX -- the run monitor surfaces the campaign structures live
   (PIPE-160a closed, 160c read-side, 160n)
@@ -84,7 +114,7 @@ Verification: 95 tests green across both packages (43 new); WASM client
 Dev-Log: DL-20260827-009
 
 Change-ID: CL-20260827-008
-Commit: pending
+Commit: d1a3128
 Date: 2026-08-27
 Type: FEATURE -- the observable process: decision trees, turn transcripts,
   fine-tuning export, pattern reports (PIPE-168a/b, 170 command, 171v4
@@ -126,7 +156,7 @@ Verification: cmd/codeflux-dev gate+168+171v4 battery 55.4s green;
 Dev-Log: DL-20260827-008
 
 Change-ID: CL-20260827-007
-Commit: pending
+Commit: b28cf9f
 Date: 2026-08-27
 Type: FEATURE -- semantic failure rationale and loop-pattern detection
   (PIPE-170a/b)
@@ -161,7 +191,7 @@ Verification: Validated against the REAL rung-6 database: 399 rationale
 Dev-Log: DL-20260827-007
 
 Change-ID: CL-20260827-006
-Commit: pending
+Commit: bcd1e85
 Date: 2026-08-27
 Type: FEATURE -- the final evidence report is written in production and
   sealed before completion (PIPE-148z, 171v3 fix)
@@ -190,7 +220,7 @@ Verification: TestPIPE148z + TestPIPE171v3 coordinator families green
 Dev-Log: DL-20260827-006
 
 Change-ID: CL-20260827-005
-Commit: pending
+Commit: db5333a
 Date: 2026-08-27
 Type: FEATURE+FIX -- the 65-stage convergence campaign lands: stage audit,
   envelope migration, ledger telemetry, effect analyzer, reply capture, and
@@ -239,7 +269,7 @@ Verification: staged-tree isolated go build ./... exit 0; coordinator
 Dev-Log: DL-20260827-005
 
 Change-ID: CL-20260827-004
-Commit: pending
+Commit: e490725
 Date: 2026-08-27
 Type: FEATURE -- queued single-writer, virtual output store, reply capture
   storage, and the bounded-text backstop (PIPE-169a, 168c storage half,
@@ -281,7 +311,7 @@ Verification: FULL internal/storage suite exit 0 (2073s, 171v3 lane);
 Dev-Log: DL-20260827-004
 
 Change-ID: CL-20260827-003
-Commit: pending
+Commit: 1564f51
 Date: 2026-08-27
 Type: FIX -- redaction stops corrupting Go and becomes idempotent (PIPE-171v2)
 Request-or-TODO: PIPE-171v2 (operator's adversarial verification wave); the
