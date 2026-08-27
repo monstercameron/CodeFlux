@@ -19759,7 +19759,7 @@ Dev-Log: DL-20260827-027
 Date: 2026-08-27
 Status: Complete -- the demotion no longer races the model's vocabulary
 Change-ID: CL-20260827-027
-Commit: pending
+Commit: 3a6e9e6
 Request-or-TODO: rung-6 live cascade forensics, attempt 4
 Goal: The interface phase cannot smuggle an unprovable blocker past
   planning in fresh wording.
@@ -19790,3 +19790,30 @@ Known-limitations: the interface instruction still invites the
   retained evidence distinguishes the alternatives") would cut the
   demotion's workload and is a candidate follow-up, not done here.
 Next-safe-step: attempt 5 on the fixed binary; render the sealed plan.
+
+Dev-Log: DL-20260827-028
+Date: 2026-08-27
+Status: Complete -- the demotion holds at both authorship sites
+Change-ID: CL-20260827-028
+Commit: pending
+Request-or-TODO: rung-6 live cascade forensics, attempt 5
+Goal: One classification rule, enforced wherever an unresolved entry
+  can be authored, so no path reintroduces a compile-blocking class the
+  host already ruled unproven.
+Assumptions: Attempt 5's frontier is authoritative: if-inventory
+  (invalidated) carried implementation-choice, if-inventory-r4
+  (accepted, repair-authored) carried blocking-ambiguity for the same
+  identity and constraint.
+Decisions: The repair-path demotion lives in normalizeOneUnresolved so
+  it covers exactly the entries PIPE-149h already ruled repair-authored
+  (added + content-mutated inherited); byte-identical inherited entries
+  remain untouchable under the PIPE-146e lease, which is correct
+  because an inherited entry only exists on an accepted base that the
+  initial demotion already normalized.
+Files-or-schemas: as in CL-20260827-028.
+Validation: family runs; attempt-5 exe stopped by PID one review short
+  of the guard firing.
+Failures-or-discarded-approaches: none.
+Known-limitations: as DL-027 (prompt-side rule still a candidate).
+Next-safe-step: attempt 6 on the fixed binary; render the sealed plan
+  with costs.

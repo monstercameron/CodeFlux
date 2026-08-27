@@ -148,3 +148,29 @@ func TestPIPE174m_CompileBlockingUnresolvedIsFoundOnAcceptedNodesOnly(t *testing
 		}
 	}
 }
+
+// Rung-6 attempt 5 (2026-08-27): the initial acceptance demoted the entry
+// correctly, then the first interface repair re-emitted it as
+// blocking-ambiguity and the repair path preserved the mutation -- the
+// smuggled class reached execution compile all over again. A repair-authored
+// entry passes the same burden-of-proof demotion the initial path applies.
+func TestPIPE174m_ARepairCannotSmuggleTheBlockingClassBack(t *testing.T) {
+	base := repairBaseGraph(planning.InterfaceUnresolved{
+		ID: "unresolved-division-semantics", ScopeID: "if-stderr",
+		PolicyKind: "other", Field: "integer division rounding behavior",
+		Class:      "implementation-choice",
+		Constraint: "Division must produce behavior consistent with an expression over integers."})
+	answer := repairAnswer(interfaceUnresolvedAnswer{
+		ID: "unresolved-division-semantics", ScopeID: "if-stderr",
+		PolicyKind: "other", Field: "integer division rounding behavior",
+		Class:      "blocking-ambiguity",
+		Constraint: "Division must produce behavior consistent with an expression over integers."})
+	normalized, annotations := normalizeRepairAddedUnresolved(base, answer)
+	kept := normalized.Interfaces[0].Unresolved
+	if len(kept) != 1 || kept[0].Class != "implementation-choice" {
+		t.Fatalf("the smuggled blocking class must demote, got %+v", kept)
+	}
+	if len(annotations) != 1 || annotations[0].Gate != "unresolved-uncited-blocking" {
+		t.Fatalf("the demotion must be recorded, got %+v", annotations)
+	}
+}

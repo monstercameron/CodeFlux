@@ -167,6 +167,22 @@ func normalizeOneUnresolved(
 			Note:     "class is not in the supported enum; the host retyped it as the weakest class, which claims no authority the model did not establish",
 		})
 	}
+	// PIPE-174m. The initial-acceptance demotion is useless if a repair can
+	// smuggle the class back: rung-6 attempt 5's interface was demoted
+	// correctly, then the first repair re-emitted the same entry as
+	// blocking-ambiguity and this path preserved it (2026-08-27).
+	if uncitedBlockingAmbiguity(entry.PolicyKind, entry.Class, entry.Constraint) {
+		entry.Class = "implementation-choice"
+		annotations = append(annotations, interfaceGateAnnotation{
+			Gate:     "unresolved-uncited-blocking",
+			Class:    interfaceGateMechanicalCorrectable,
+			TargetID: entry.ID,
+			Field:    "class",
+			Before:   "blocking-ambiguity",
+			After:    "implementation-choice",
+			Note:     "a blocking-ambiguity must cite what distinguishes its alternatives; a constraint that only demands consistency concedes any consistent choice is acceptable, so the class was demoted",
+		})
+	}
 	if seenID[entry.ID] {
 		return drop("unresolved-duplicate-id",
 			"a second entry reused this id; the first is retained and this one dropped, because two questions under one identity cannot both be answered")
@@ -186,6 +202,23 @@ func normalizeOneUnresolved(
 // unresolvedScopeUniverse is the set of IDs an unresolved entry may name. It
 // mirrors validateInterfaceEvidence's own scopeIDs construction exactly; the
 // two are checked against each other by test rather than by reading.
+// uncitedBlockingAmbiguity reports whether a kind-"other" blocking-ambiguity
+// fails its burden of proof. The class is DEFINED by whether alternatives
+// change acceptance, so the constraint -- the entry's only evidence slot --
+// must cite what distinguishes them; a constraint that only demands
+// consistency concedes any consistent choice is acceptable, which is the
+// implementation-choice contract verbatim. Shared by the initial-acceptance
+// demotion and the repair path so a repair cannot smuggle the class back.
+func uncitedBlockingAmbiguity(policyKind, class, constraint string) bool {
+	if class != "blocking-ambiguity" || policyKind != "other" {
+		return false
+	}
+	lowered := strings.ToLower(constraint)
+	return !strings.Contains(lowered, "differ") &&
+		!strings.Contains(lowered, "conflict") &&
+		!strings.Contains(lowered, "distinguish")
+}
+
 func unresolvedScopeUniverse(surface interfaceAnswer) map[string]bool {
 	scopeIDs := map[string]bool{surface.ID: true}
 	for _, input := range surface.Inputs {

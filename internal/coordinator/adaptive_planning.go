@@ -2475,7 +2475,6 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		removeShadowedAggregateInterfacePolicies(&answer.Interfaces[index])
 		for unresolvedIndex := range answer.Interfaces[index].Unresolved {
 			unresolved := &answer.Interfaces[index].Unresolved[unresolvedIndex]
-			constraint := strings.ToLower(unresolved.Constraint)
 			// The class is DEFINED by whether alternatives change acceptance,
 			// so a blocking claim carries a burden of proof: its constraint
 			// must CITE the distinguishing evidence (readings that differ,
@@ -2494,8 +2493,7 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 			// retained acceptance vectors still arbitrate it downstream; a
 			// retained fake blocker kills planning with certainty.
 			if unresolved.Class == "blocking-ambiguity" && (unresolved.PolicyKind == "occurrence" ||
-				(unresolved.PolicyKind == "other" && !strings.Contains(constraint, "differ") &&
-					!strings.Contains(constraint, "conflict") && !strings.Contains(constraint, "distinguish"))) {
+				uncitedBlockingAmbiguity(unresolved.PolicyKind, unresolved.Class, unresolved.Constraint)) {
 				unresolved.Class = "implementation-choice"
 			}
 		}

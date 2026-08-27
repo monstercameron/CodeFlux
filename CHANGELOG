@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-027
+Change-ID: CL-20260827-028
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- a repair cannot smuggle the blocking class back past the
+  initial demotion
+Request-or-TODO: Operator ("run rung 6 through planning and show me the
+  plan"); live rung-6 attempt 5 forensics, 2026-08-27.
+Outcome: Attempt 5's initial interface acceptance demoted the uncited
+  division blocker correctly, then the FIRST INTERFACE REPAIR re-emitted
+  the same entry as blocking-ambiguity and the repair path preserved the
+  mutation: the smuggled class rode the accepted repair node toward
+  execution compile all over again. The burden-of-proof predicate is
+  factored into uncitedBlockingAmbiguity (one definition, two callers)
+  and normalizeOneUnresolved now applies it to every repair-authored
+  entry with a recorded unresolved-uncited-blocking annotation, so both
+  authorship paths enforce the same rule.
+Affected-behavior: internal/coordinator/
+  {interface_unresolved_normalization.go, adaptive_planning.go} + the
+  pipe174m smuggle pin.
+Compatibility-or-migration: none.
+Verification: PIPE174/149/151, interface, and execution families green;
+  the new pin reproduces attempt 5's mutation byte-for-byte.
+Dev-Log: DL-20260827-028
+
+Change-ID: CL-20260827-027
+Commit: 3a6e9e6
 Date: 2026-08-27
 Type: FIX -- a blocking-ambiguity claim carries a burden of proof:
   uncited kind-"other" blockers demote instead of token-matching the
