@@ -520,6 +520,20 @@ func scheduledExecutionRepairArtifactIDs(before, after planning.Graph, allowed m
 					result[assertion.ID] = true
 				}
 			}
+			// PIPE-174n. A choice lease reaches the units that carry the
+			// choices: every implementation choice names a production unit
+			// that implements it and a test unit that verifies it, so a
+			// repair to a choice assertion necessarily rewrites those units'
+			// tests. Rung 6 sealed a plan, drew a choice-assertion finding,
+			// and every one of ten repair turns was refused for touching
+			// "unit-main-test" -- the only artifact that could satisfy the
+			// finding -- until the breaker abandoned the cascade
+			// (2026-08-27). The aggregate granularity matches unitAggregate
+			// above; collateral damage stays caught by the L9 re-review.
+			if choiceAggregate && node.Execution != nil {
+				result[node.ID] = true
+				result[node.Execution.ID] = true
+			}
 		}
 	}
 	return result

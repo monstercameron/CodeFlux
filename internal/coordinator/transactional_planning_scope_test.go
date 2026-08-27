@@ -80,9 +80,14 @@ func TestScheduledExecutionRepairArtifactsKeepsUnitAndChoiceAggregatesIndependen
 	if !units["unit-domain"] || units["assertion-new"] {
 		t.Fatalf("unit aggregate closure crossed into choices: %+v", units)
 	}
+	// PIPE-174n. The closure is one-way. A unit-scoped repair has no need to
+	// rewrite decisions, but a choice-scoped repair necessarily rewrites the
+	// units that implement and test the choice: rung 6's sealed plan died ten
+	// refused turns in a row because the only satisfying edit lived in
+	// "unit-main-test" and the choice lease could not reach it (2026-08-27).
 	choices := scheduledExecutionRepairArtifactIDs(before, after, map[string]bool{"verification-interface-choices-r12": true})
-	if !choices["assertion-new"] || choices["unit-domain"] {
-		t.Fatalf("choice aggregate closure crossed into units: %+v", choices)
+	if !choices["assertion-new"] || !choices["unit-domain"] {
+		t.Fatalf("choice aggregate closure must reach the units that carry the choices: %+v", choices)
 	}
 }
 

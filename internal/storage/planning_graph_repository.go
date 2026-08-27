@@ -1886,3 +1886,39 @@ func nullableDomainString(value fmt.Stringer) any {
 	}
 	return value.String()
 }
+
+// ListBlockedPlanningReviewReports returns every blocked hostile-review
+// report retained for a graph, oldest first, each clipped to a bounded
+// projection size.
+//
+// PIPE-174n. A blocked finding whose repair already cleared is settled
+// NEGATIVE knowledge, and phases that never see it can reintroduce exactly
+// what the reviewer rejected: rung 6's execution phase reasserted the LF
+// generalization review r7 had blocked at verification, and the final review
+// blocked the sealed plan for the same defect (2026-08-27). Later phase
+// dispatches project these rulings so a rejected claim costs a prompt line,
+// not a second review-block-repair cycle.
+func (repositories *Repositories) ListBlockedPlanningReviewReports(ctx context.Context, graphID string) ([]string, error) {
+	rows, err := repositories.database.sql.QueryContext(ctx,
+		`SELECT coalesce(report_redacted,'') FROM planning_phase_reviews
+		 WHERE graph_id = ? AND status = 'blocked' ORDER BY created_at_unix_micros LIMIT 8`, graphID)
+	if err != nil {
+		return nil, classify("list blocked planning review reports", err)
+	}
+	defer rows.Close()
+	reports := []string{}
+	for rows.Next() {
+		var report string
+		if err := rows.Scan(&report); err != nil {
+			return nil, classify("list blocked planning review reports", err)
+		}
+		report = strings.TrimSpace(report)
+		if len(report) > 600 {
+			report = report[:600]
+		}
+		if report != "" {
+			reports = append(reports, report)
+		}
+	}
+	return reports, rows.Err()
+}

@@ -174,3 +174,40 @@ func TestPIPE174m_ARepairCannotSmuggleTheBlockingClassBack(t *testing.T) {
 		t.Fatalf("the demotion must be recorded, got %+v", annotations)
 	}
 }
+
+// PIPE-174n. The host's canned output-terminator decision must not out-rank
+// a reviewed ruling: rung 6's hostile review blocked "general LF policy"
+// twice (r7 and r10, 2026-08-27) while the canned arm decreed exactly that.
+// The decision binds to retained acceptance evidence and says out loud that
+// the rest is free.
+func TestPIPE174n_TheCannedTerminatorDecisionDecreesNoGeneralPolicy(t *testing.T) {
+	decision := implementationChoiceDecision(planning.Graph{}, planning.InterfaceUnresolved{
+		ID: "unresolved-integer-result-terminator", ScopeID: "out-integer-result",
+		PolicyKind: "output-terminator", Class: planning.ResolutionImplementationChoice,
+		Constraint: "any selected behavior must not contradict retained acceptance evidence"})
+	if !strings.Contains(decision, "retained acceptance expectation") ||
+		!strings.Contains(decision, "free implementation choice") {
+		t.Fatalf("terminator decision must bind to acceptance evidence and leave the rest free, got %q", decision)
+	}
+	if strings.Contains(decision, "one LF") {
+		t.Fatalf("the general LF decree is back: %q", decision)
+	}
+}
+
+// PIPE-174n. A lease refusal is one rejection class no matter which artifact
+// it names: rung 6 alternated "unit-main" and "unit-main-test" refusals and
+// each quoted name held its own identical-rejection count, so ten turns were
+// paid for a mutation ruled out on turn one. Every other rejection keeps its
+// quoted subject, because there a new name can be genuine progress.
+func TestPIPE174n_LeaseRefusalsNormalizeAcrossArtifactNames(t *testing.T) {
+	first := digitFreePlanningRejection(`Canonical execution repair group rpg_01 was refused for writing outside its lease: changed unscheduled artifact "unit-main".`)
+	second := digitFreePlanningRejection(`Canonical execution repair group rpg_01 was refused for writing outside its lease: changed unscheduled artifact "unit-main-test".`)
+	if first != second {
+		t.Fatalf("alternating lease refusals must count as one class:\n%q\n%q", first, second)
+	}
+	otherA := digitFreePlanningRejection(`interface surface "if-cli" has blocking unresolved field "rounding"`)
+	otherB := digitFreePlanningRejection(`interface surface "if-cli" has blocking unresolved field "overflow"`)
+	if otherA == otherB {
+		t.Fatal("non-lease rejections must keep their quoted subjects distinct")
+	}
+}

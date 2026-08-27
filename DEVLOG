@@ -19822,7 +19822,7 @@ Dev-Log: DL-20260827-029
 Date: 2026-08-27
 Status: Complete -- pin realigned to the schema the adapter enforces
 Change-ID: CL-20260827-029
-Commit: pending
+Commit: d5fb38a
 Request-or-TODO: gate-full5 failure triage
 Goal: The full gate is green at HEAD so the 30-commit stack can push.
 Assumptions: The schema is the authority: capture.go refuses a
@@ -19836,3 +19836,41 @@ Validation: family run green. gate-full5 also logged one transient
 Failures-or-discarded-approaches: none.
 Known-limitations: none.
 Next-safe-step: push; the pre-push hook reruns the full suite at HEAD.
+
+Dev-Log: DL-20260827-030
+Date: 2026-08-27
+Status: Complete -- every mechanism in the sealed plan's death now has
+  either a fix or a numbered ticket
+Change-ID: CL-20260827-030
+Commit: pending
+Request-or-TODO: operator critique + subagent adversarial plan review
+Goal: The planner's semantic front end keeps its wins: nothing the
+  reviewers settle can be silently unsettled by the host, a repair, or
+  a later phase.
+Assumptions: The critique's P0 chain is the right priority order: the
+  lease could not reach the only satisfying artifact, the breaker
+  could not see the refusals were one class, the canned decision
+  re-decreed a blocked policy, and execution never learned what r7
+  settled.
+Decisions: The lease closure is aggregate-granularity (matching
+  unitAggregate) rather than per-choice narrowing -- the L9 re-review
+  still judges collateral edits. Refusal normalization strips quoted
+  identifiers ONLY for the lease class: elsewhere a fresh quoted
+  subject is often progress, and PIPE-149ab's distinctness pin holds.
+  Rulings projection is execution-only until PIPE-175c measures
+  projection cost. No storage pin for the new reader tonight: it is a
+  bounded SELECT exercised by the next live run.
+Files-or-schemas: as in CL-20260827-030.
+Validation: family runs + full storage suite; live validation is the
+  next rung-6 run (attempt 7) once attempt 6's coding completes.
+Failures-or-discarded-approaches: counting lease refusals per group in
+  durable attempt history (needs a new query surface for what the
+  in-flight normalizer now handles); demoting the r10 finding host-side
+  (the reviewer was right -- the plan overreached; the fix is repair
+  reachability, not overruling the review).
+Known-limitations: PIPE-175a-h, especially: the seal still happens
+  before the final review, and an abandoned cascade still plans from
+  the parser rather than the accepted prefix.
+Next-safe-step: rebuild ladder binary, rung 6 attempt 7, render the
+  plan and compare its decision ledger against the subagent's refined
+  plan.

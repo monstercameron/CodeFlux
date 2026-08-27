@@ -3,6 +3,7 @@ package coordinator
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -83,6 +84,17 @@ func adaptivePlanningWallClockDiagnostic() string {
 // before comparing; everything else is preserved so two genuinely different
 // rejections never collapse into one.
 func digitFreePlanningRejection(report string) string {
+	// PIPE-174n. A lease refusal is one rejection class regardless of WHICH
+	// artifact was out of bounds: rung 6's post-seal repair alternated
+	// between refusals naming "unit-main" and "unit-main-test", each quoted
+	// name held its own count under the identical-rejection breaker, and
+	// ten turns were paid for a mutation the host had ruled out on turn
+	// one (2026-08-27). Quoted identifiers are collapsed for THIS class
+	// only -- for every other rejection a different quoted subject can be
+	// genuine progress (one field fixed, the next surfaced).
+	if strings.Contains(report, "outside its lease") {
+		report = quotedIdentifierPattern.ReplaceAllString(report, `"..."`)
+	}
 	var builder strings.Builder
 	builder.Grow(len(report))
 	for _, character := range report {
@@ -92,3 +104,5 @@ func digitFreePlanningRejection(report string) string {
 	}
 	return builder.String()
 }
+
+var quotedIdentifierPattern = regexp.MustCompile(`"[^"]*"`)

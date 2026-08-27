@@ -54,7 +54,9 @@ Each unit is exactly one repository-relative slash-separated path. Order units t
 
 Assign every supplied active obligation to exactly one non-test unit and no other unit. Test units own no obligations. Every test unit must list concrete required_tests that observe behavior or structure; include package/import, database-schema, migration, parameterization, uniqueness, foreign-key, and integration checks when required. Do not invent obligation IDs.
 
-Return every supplied implementation choice exactly once. Choose the decision from the task and reviewed frontier, then name one production unit that implements it and one test unit that verifies it. Do not return verification IDs, tools, routes, graph nodes, or host edges: the host binds those from sealed authority. Preserve all reviewed interfaces, semantics, architecture, behavior, verification, MUST, and committed GOOD.`
+Return every supplied implementation choice exactly once. Choose the decision from the task and reviewed frontier, then name one production unit that implements it and one test unit that verifies it. Do not return verification IDs, tools, routes, graph nodes, or host edges: the host binds those from sealed authority. Preserve all reviewed interfaces, semantics, architecture, behavior, verification, MUST, and committed GOOD.
+
+Decisions and tests must stay inside the requirement's authority. Choose the narrowest decision retained evidence supports: bind output formatting to the retained acceptance expectation instead of decreeing general policy, and do not introduce capabilities or dependencies (for example arbitrary-precision arithmetic) that retained evidence does not require. Every required test must be executable as a black-box assertion naming concrete input (exact argv or stdin) and the exact expected stdout, stderr, and exit status; never emit structural inspect-the-source tests.`
 }
 
 type executionRunOptions struct {
@@ -109,6 +111,21 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhaseWith(ctx conte
 	contextItems := []agentloop.RepositoryContextItem{
 		agentContextItem("planning/execution-contract", executionPhaseInstruction()),
 		agentContextItem("planning/sealed-execution-input.json", string(projection)),
+	}
+	// PIPE-174n. Settled negative knowledge travels with the dispatch: a
+	// finding a hostile review blocked and a repair removed is a ruling,
+	// and a phase that never sees it can reintroduce exactly what the
+	// reviewer rejected (rung 6 reasserted the r7 LF-terminator
+	// generalization at execution and the final review blocked the sealed
+	// plan for the same defect, 2026-08-27).
+	rulings, err := execution.repositories.ListBlockedPlanningReviewReports(ctx, graphID)
+	if err != nil {
+		return "", err
+	}
+	if len(rulings) > 0 {
+		contextItems = append(contextItems, agentContextItem("planning/retained-review-rulings",
+			"Findings a hostile review already blocked and a repair already removed. They are settled rulings: do not reintroduce any claim, policy, decision, or test shape a ruling below rejected.\n- "+
+				strings.Join(rulings, "\n- ")))
 	}
 	if options.ReviewProjection != "" {
 		contextItems = append(contextItems, agentContextItem("planning/blocked-execution-review", "Repair the active hostile-review group by returning a complete execution DAG against the exact retained base. Preserve every unit, dependency, choice, test, and path outside active_group.scheduled_surfaces; the host will reject collateral changes.\n"+options.ReviewProjection))

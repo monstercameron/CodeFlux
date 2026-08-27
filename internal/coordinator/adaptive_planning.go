@@ -1777,7 +1777,13 @@ func implementationChoiceDecision(frontier planning.Graph, choice planning.Inter
 	case "record-delimiter", "line-ending":
 		return "accept LF-delimited records and reject embedded carriage returns"
 	case "output-terminator":
-		return "emit one LF after the result"
+		// Not "emit one LF": decreeing a general terminator policy is
+		// exactly the authority leak hostile review blocked twice on rung 6
+		// (r7 and r10, 2026-08-27) -- the host's canned decision must not
+		// out-rank a reviewed ruling. The retained acceptance expectation is
+		// the only terminator evidence a run holds, so the decision binds to
+		// it and explicitly leaves the rest free.
+		return "terminate output exactly as the retained acceptance expectation formats it; beyond retained acceptance evidence the terminator remains a free implementation choice"
 	case "final-terminator":
 		return "accept EOF with or without a final LF"
 	case "occurrence":

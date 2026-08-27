@@ -1749,6 +1749,56 @@ halves). Commits CL-20260827-013..021; full ledger detail per entry.
   model/provider/tool/policy arrive known rather than
   unknown-with-reason. Closes the CL-016/CL-018 chain with evidence.
 
+## Cascade Trust & Economy (PIPE-175, opened 2026-08-27)
+
+Source: operator's adversarial critique of the first sealed rung-6 plan
+plus the subagent plan review, 2026-08-27. Fixed same-day under
+PIPE-174n: lease closure choice->units, lease-refusal breaker
+normalization, acceptance-grounded canned terminator decision,
+blocked-ruling projection into execution dispatch, execution-instruction
+authority/test-concreteness hardening. Open remainder:
+
+- [ ] `PIPE-175a P1` "Sealed" is a snapshot, not a state: the compile
+  happens at execution acceptance, BEFORE the final hostile review, so a
+  plan can be "sealed" and then blocked (rung 6 was). Either compile
+  only after the final review clears, or rename the pre-review compile
+  to candidate and reserve sealed for review-cleared plans.
+- [ ] `PIPE-175b P1` Fallback discards the reviewed prefix: an abandoned
+  cascade falls back to the requirement parser even when interface
+  through verification were accepted and cleared. Compile the fallback
+  plan FROM the accepted cascade prefix (carrying its obligations and
+  decisions) so the paid, reviewed artifacts constrain synthesis;
+  PIPE-151f's findings-carry is necessary but not sufficient.
+- [ ] `PIPE-175c P1` Planning economy audit: rung 6 planning consumed
+  ~396k input tokens and 215s to seal a two-file plan, measured WITH
+  CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=full and CODEFLUX_TRACE=1.
+  Measure a clean run without debug modes, attribute tokens per phase
+  projection, and cut the largest projections (the whole reviewed graph
+  is currently re-serialized into every later phase prompt).
+- [ ] `PIPE-175d P2` Replace the "N/N choices decided" metric with a
+  closure ledger: required ambiguities closed / choices intentionally
+  left free / requirement-authority leaks. Deciding everything is
+  over-specification pressure, and test-bound decisions are authority
+  amplifiers (the LF defect's mechanism).
+- [ ] `PIPE-175e P2` Adaptive depth: a plan whose DAG is two files does
+  not need six interpretation boundaries. Collapse phases for trivial
+  intents (interface+semantics -> direct execution projection) under an
+  explicit size gate, keeping the full cascade for real DAGs.
+- [ ] `PIPE-175f P2` Reviewer independence: every hostile review of rung
+  6 ran on the same lineage (gpt-5.6-sol). Correlated reviewers validate
+  shared blind spots; route at least the final review to a different
+  lineage when the ladder has one.
+- [ ] `PIPE-175g P2` Authority lattice: tag every planning claim with
+  its provenance class (requirement fact / acceptance observation /
+  implementation choice / derived consequence) in the schema, and make
+  the compiler refuse authority amplification structurally, so an
+  acceptance observation cannot become a general policy anywhere
+  downstream. The LF defect is the visible instance.
+- [ ] `PIPE-175h P2` Project blocked-review rulings into the
+  verification dispatch as well (execution done under PIPE-174n), and
+  consider the semantics/architecture dispatches once projection cost
+  is measured (PIPE-175c).
+
 ## Enforcement & Consistency Defects (PIPE-173, opened 2026-08-27)
 
 - [ ] `PIPE-173a P0` BUDGET ENFORCEMENT NEVER SAW RUNG 6. The run consumed

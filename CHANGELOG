@@ -50,8 +50,50 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-029
+Change-ID: CL-20260827-030
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- PIPE-174n: the cascade's control plane stops undoing its
+  own front end (lease closure, refusal breaker, canned-decision
+  authority, negative-knowledge projection, instruction hardening)
+Request-or-TODO: Operator ("adversarially review the plan with a
+  subagent and refine and optimize"; "fix these critiques") + the
+  subagent plan review and the operator critique, 2026-08-27.
+Outcome: Five fixes from rung 6's first sealed plan and its post-seal
+  death. (1) Lease closure: a choice-assertion lease now reaches the
+  execution units that implement and test the choices
+  (scheduledExecutionRepairArtifactIDs); rung 6's ten refused repair
+  turns all needed "unit-main-test", which the lease could not name.
+  One-way: unit leases still exclude choices. (2) Refusal breaker:
+  lease refusals normalize across quoted artifact names in
+  digitFreePlanningRejection, so alternating unit names cannot evade
+  the identical-rejection breaker; other rejection classes keep their
+  quoted subjects. (3) The canned output-terminator decision no longer
+  decrees "one LF": it binds to the retained acceptance expectation
+  and states the remainder is a free implementation choice -- host
+  logic must not out-rank the reviewed r7 ruling. (4) Negative
+  knowledge travels: blocked hostile-review reports are projected into
+  the execution dispatch (ListBlockedPlanningReviewReports, bounded 8
+  x 600 chars) so a repaired finding cannot be reintroduced for free.
+  (5) executionPhaseInstruction demands authority-bounded decisions
+  (no capability inflation like arbitrary precision, output format
+  bound to acceptance) and concrete black-box tests (exact argv ->
+  exact stdout/stderr/exit; no inspect-the-source ceremony).
+Affected-behavior: internal/coordinator/{transactional_planning_scope.go,
+  planning_wall_clock.go, adaptive_planning.go,
+  adaptive_planning_execution.go}, internal/storage/
+  planning_graph_repository.go; PIPE-174n pins + repinned scope
+  independence test. TODOS.md gains PIPE-175a-h for the critiques not
+  fixed here (seal-after-review, fallback-from-prefix, planning
+  economy, closure-ledger KPI, adaptive depth, reviewer independence,
+  authority lattice, verification rulings projection).
+Compatibility-or-migration: none.
+Verification: coordinator scope/repair/execution/interface families +
+  storage suite green at this tree (full-suite sweep before commit).
+Dev-Log: DL-20260827-030
+
+Change-ID: CL-20260827-029
+Commit: d5fb38a
 Date: 2026-08-27
 Type: FIX -- the lane-A checkpoint adapter pin catches up with the
   trigger-shaped attribution schema
