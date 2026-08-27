@@ -320,3 +320,85 @@ func TestLoadingStateReportsWhatItIsWaitingForWhenTheCallerKnows(t *testing.T) {
 		t.Fatal("a caller with no note lost the loading sentence entirely")
 	}
 }
+
+// TestCurrentStageCarriesAVisibleLabelNotOnlyColourAndMotion is the
+// repository's "do not rely on colour alone for status" rule applied to the
+// one row the spine calls current.
+//
+// PIPE-160j replaced the *repeated* per-stage status words with a glyph, and
+// took the current marker down with them: afterwards "current" survived only
+// in the status glyph's title and aria-label. That leaves a sighted user with
+// an accent border, an accent light, and a pulse. The pulse is enhancement
+// only and is removed for reduced-motion users by design, so at that setting
+// the frontier of a 65-stage flow is distinguished by colour and nothing
+// else -- which is the failure the rule names.
+//
+// "current" is not one of the repeated words PIPE-160j was about. Exactly one
+// stage carries it, so rendering it as text costs one label on the whole
+// page and is the cheapest honest fix.
+func TestCurrentStageCarriesAVisibleLabelNotOnlyColourAndMotion(t *testing.T) {
+	for _, reducedMotion := range []bool{false, true} {
+		mode := primitives.Mode{
+			Theme: design.ThemeDark, Density: design.DensityComfortable,
+			ReducedMotion: reducedMotion,
+		}
+		// An empty monitor has recorded nothing, so the spine's frontier is
+		// the first declared stage of the flow.
+		output, err := ui.RenderToString(RunMonitorCard(Props{
+			Mode: mode, State: Ready, Monitor: NewMonitor(),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(output, `data-current="true"`) {
+			t.Fatalf("reduced-motion=%t: fixture has no current stage to check",
+				reducedMotion)
+		}
+		if !strings.Contains(output, `data-component="run-monitor-stage-current"`) {
+			t.Fatalf("reduced-motion=%t: current stage has no visible marker "+
+				"element; colour and motion are carrying the status alone",
+				reducedMotion)
+		}
+		if !strings.Contains(output, ">current<") {
+			t.Fatalf("reduced-motion=%t: the current marker rendered no text; "+
+				"an attribute is not visible", reducedMotion)
+		}
+	}
+}
+
+// TestOnlyTheCurrentStageRendersTheCurrentLabel guards the cheap way to pass
+// the test above: labelling every row.
+func TestOnlyTheCurrentStageRendersTheCurrentLabel(t *testing.T) {
+	mode := primitives.Mode{Theme: design.ThemeDark, Density: design.DensityComfortable}
+	output, err := ui.RenderToString(RunMonitorCard(Props{
+		Mode: mode, State: Ready, Monitor: NewMonitor(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(output, `data-component="run-monitor-stage-current"`); got != 1 {
+		t.Fatalf("current markers = %d, want exactly 1", got)
+	}
+}
+
+// TestCompletedFlowHasNoCurrentLabel: once every declaration has a ledger
+// row there is no frontier, and a marker left behind would point at a stage
+// nothing is working on.
+func TestCompletedFlowHasNoCurrentLabel(t *testing.T) {
+	mode := primitives.Mode{Theme: design.ThemeDark, Density: design.DensityComfortable}
+	monitor := NewMonitor()
+	for _, stage := range pipeline.Flow {
+		monitor.Stages[stage.Name] = StageView{
+			Number: stage.Number, Name: stage.Name, State: pipeline.StateSatisfied,
+		}
+	}
+	output, err := ui.RenderToString(RunMonitorCard(Props{
+		Mode: mode, State: Ready, Monitor: monitor,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, `data-component="run-monitor-stage-current"`) {
+		t.Fatal("a completed flow still marked a stage current")
+	}
+}

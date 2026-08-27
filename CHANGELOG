@@ -50,6 +50,39 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260827-009
+Commit: pending
+Date: 2026-08-27
+Type: FEATURE+FIX -- the run monitor surfaces the campaign structures live
+  (PIPE-160a closed, 160c read-side, 160n)
+Request-or-TODO: PIPE-160a/b/c; PIPE-160n (operator 2026-08-27: "make sure
+  the run monitor api and front end are updated aswell").
+Outcome: The monitor renders, live against a real database: the typed
+  stage-evidence envelope via pipeline.ParseStageEvidence (never re-parsed
+  raw maps), gate obligations raised/discharged -- rung 6 shows "48 raised,
+  30 discharged, 18 undischarged", the exact class that was invisible until
+  post-mortem -- planning-rejection streaks ("8 rejections, 8 identical in
+  a row"), rationale/log availability, rung transitions with escalation
+  counts and the current rung, and virtual outputs listed with the
+  materialize control shipped DISABLED and explaining why (no production
+  producer exists yet; the OnMaterialize seam waits for 169b/c). PIPE-160a
+  is closed by fixing its never-passing sanity needle, which exposed a real
+  accessibility defect: the current-stage marker had been removed, leaving
+  the frontier in colour and a pulse that reduced-motion users do not get
+  -- colour alone carried status, which AGENTS.md forbids; a visible
+  aria-hidden marker restores it. Scope correction recorded: the monitor
+  has NO proto -- it hand-registers over wrapperspb and ships
+  server-rendered HTML in a BytesValue, so new structures reach the browser
+  server-side and nothing needed regenerating.
+Affected-behavior: web/frontend/runmonitor, cmd/runmonitor-sanity. Read
+  path stays mode=ro post-commit at the 750ms poll.
+Compatibility-or-migration: None; read-side only, deduped by durable row
+  handle since transitions carry no stream sequence.
+Verification: 95 tests green across both packages (43 new); WASM client
+  builds; sanity CLI end-to-end (SANITY OK, 32 steps); all four headline
+  panels cross-checked against direct SQL on the retained rung-6 database.
+Dev-Log: DL-20260827-009
+
 Change-ID: CL-20260827-008
 Commit: pending
 Date: 2026-08-27

@@ -64,6 +64,8 @@ func Spine(m Monitor) (groups []SpineGroup, unphased []StageView) {
 		current.ElapsedMeasured = view.ElapsedMeasured
 		current.Elapsed = view.Elapsed
 		current.History = view.History
+		current.Evidence = view.Evidence
+		current.Disclosure = view.Disclosure
 		groups[pos.group].Stages[pos.stage] = current
 	}
 	// No wire reports a stage as actively executing yet. The most honest

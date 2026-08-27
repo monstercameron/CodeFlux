@@ -19200,3 +19200,39 @@ Known-limitations: Coding replies before migration 000106 render as
   (PIPE148o/REPO050) remain red with PRE-EXISTING ledger debt predating
   this session -- verified by running them against the pre-session file.
 Next-safe-step: Monitor group commits next; then governance and the push.
+
+Dev-Log: DL-20260827-009
+Date: 2026-08-27
+Status: Complete -- four of 160n's five surfaces live; 160b blocked on a
+  wire gap
+Change-ID: CL-20260827-009
+Commit: pending
+Request-or-TODO: PIPE-160a, PIPE-160c (read side), PIPE-160n
+Goal: An operator watching a run sees obligations, rejection streaks, and
+  tier escalation while the run is going, not in post-mortem archaeology.
+Assumptions: The ticket said "proto changes additive only"; reconnaissance
+  proved there is no proto at all -- the monitor is server-rendered HTML
+  over a BytesValue and the client is a DOM-differ, so the wire needed
+  nothing.
+Decisions: Consume ParseStageEvidence on the read side rather than
+  re-parsing evidence JSON (one vocabulary, one parser); dedupe rung
+  transitions by durable row handle; ship the materialize control disabled-
+  with-reason rather than absent (an absent control reads as unbuilt; a
+  disabled one names its precondition).
+Files-or-schemas: web/frontend/runmonitor/{model,spine,component,
+  pipe160d_sections}.go + tests; cmd/runmonitor-sanity/{main,watch,
+  pipe160c_reads,pipe160d_reads}.go + tests.
+Validation: 95 tests both packages; rung-6 SQL cross-checks (18
+  undischarged; 8-identical streak; 12 escalations; current rung
+  gpt-5.6-luna:low); GOOS=js GOARCH=wasm client build.
+Failures-or-discarded-approaches: The 160a acceptance needle
+  "</span>current " had NEVER matched any render since the CLI landed --
+  a check that cannot pass is how the colour-only defect survived; fixed
+  the defect, not the needle.
+Known-limitations: 160b stays blocked: the session-stream wire enum has 26
+  values and none is attempt-death (the five-step wiring plan is recorded
+  in the ticket); 160c's budget-delta clause is OPEN because per-rung
+  budget deltas are persisted nowhere -- one additive coordinator write
+  into progress_vector_json, queued; materialize enables when
+  PutVirtualOutput gains its first production caller.
+Next-safe-step: Governance commit, hash backfills, then the push.

@@ -61,6 +61,11 @@ type Props struct {
 	Note    string
 	Monitor Monitor
 	OnRetry func()
+	// OnMaterialize is the host's handler for an explicit materialize
+	// request on one virtual output, keyed by ref. Nil means the host cannot
+	// materialize -- a read-only watcher, for instance -- and the control
+	// renders disabled and says why rather than pretending.
+	OnMaterialize func(ref string)
 	// Runs, when non-empty, renders a picker strip above the summary: every
 	// observable run with exactly one marked selected. Empty means the
 	// caller shows no picker, and the strip is omitted entirely.
@@ -111,7 +116,14 @@ func RunMonitorCard(props Props) ui.Node {
 			Text: "No task attempt is running. Start one from the workspace and this view follows it.",
 		}))
 	default:
-		children = append(children, runContextSection(props), reviewArtifactsSection(props), activityLog(props))
+		children = append(children, runContextSection(props))
+		if router := routerPanel(props); router != nil {
+			children = append(children, router)
+		}
+		if structures := campaignStructuresSection(props); structures != nil {
+			children = append(children, structures)
+		}
+		children = append(children, reviewArtifactsSection(props), activityLog(props))
 		children = append(children, pipelineTracker(props))
 		children = append(children, transitionsLog(props))
 	}
@@ -956,6 +968,7 @@ func stageRow(props Props, stage StageView) ui.Node {
 					css.TextColor(css.Hex(string(stateColor))),
 				).String(),
 			},
+				currentStageMarker(tokens, stage.Current),
 				html.Span(html.Props{
 					Title: "Status: " + stateLabel,
 					Aria:  map[string]string{"label": "Status: " + stateLabel},
@@ -974,6 +987,8 @@ func stageRow(props Props, stage StageView) ui.Node {
 				}),
 				elapsedText(tokens, elapsed),
 				stageEvidenceText(tokens, stage.History),
+				stageEnvelopeText(tokens, stage.Evidence),
+				stageDisclosureText(tokens, stage.Disclosure),
 			),
 		),
 	)
@@ -1057,6 +1072,35 @@ func countedLabel(count int, singular, plural string) string {
 		label = singular
 	}
 	return fmt.Sprintf("%d %s", count, label)
+}
+
+// currentStageMarker names the spine's frontier in words on the one row that
+// has it. Everything else distinguishing the current stage -- accent border,
+// accent light, pulse -- is colour or motion, and the pulse is removed for
+// reduced-motion users, so without this label that setting leaves the
+// frontier of a 65-stage flow encoded in colour alone.
+//
+// It is aria-hidden deliberately: the status glyph beside it already carries
+// "current" inside its accessible name, and announcing the word twice on one
+// row is a regression for a screen-reader user, not an improvement. This
+// element exists to close the *visible* gap.
+func currentStageMarker(tokens design.Tokens, current bool) ui.Node {
+	if !current {
+		return nil
+	}
+	return html.Span(html.Props{
+		Aria: map[string]string{"hidden": "true"},
+		Data: map[string]string{"component": "run-monitor-stage-current"},
+		Class: css.New(
+			css.FontSize(css.Px(tokens.Typography.Metadata.Size)),
+			css.FontWeight.Medium,
+			css.TextColor(css.Hex(string(tokens.Colors.Active))),
+			css.Raw("text-transform", "uppercase"),
+			css.Raw("letter-spacing", "0.06em"),
+			css.FlexShrink(css.Num(0)),
+		).String(),
+		Text: "current",
+	})
 }
 
 func elapsedText(tokens design.Tokens, elapsed string) ui.Node {
@@ -1620,6 +1664,8 @@ func transitionText(t Transition) string {
 		return fmt.Sprintf("attempt %d stopped at %s / gate %s: %s", t.Attempt, t.Phase, gate, t.Cause)
 	case TransitionTaskState:
 		return fmt.Sprintf("task state %s -> %s", t.FromTo[0], t.FromTo[1])
+	case TransitionRung:
+		return "rung " + rungTransitionSentence(t.Rung)
 	default:
 		return ""
 	}

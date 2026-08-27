@@ -41,6 +41,150 @@ type StageView struct {
 	ElapsedMeasured bool
 	Elapsed         time.Duration
 	History         StageHistory
+	// Evidence is the typed stage-evidence envelope for this stage's newest
+	// row, parsed upstream by pipeline.ParseStageEvidence. It is carried, not
+	// re-derived: this package never re-parses a raw evidence map, because a
+	// second parser is a second vocabulary that drifts from the first.
+	Evidence StageEvidenceView
+	// Disclosure says which per-stage records CAN be opened, and carries none
+	// of their text.
+	Disclosure StageDisclosure
+}
+
+// StageEvidenceView is one stage's evidence envelope, flattened for
+// rendering from pipeline.StageEvidence. Parsed distinguishes "this stage
+// recorded no evidence" from "this watch has not read it", which the surface
+// must not conflate: the first is a fact about the run and the second is a
+// fact about the window onto it.
+//
+// The three facts kept here are the ones an operator currently opens the
+// database for: what population a stage examined, on whose authority it
+// skipped, and which of its claims are measured rather than asserted.
+type StageEvidenceView struct {
+	Parsed               bool
+	PopulationPresent    bool
+	PopulationSubject    string
+	PopulationExamined   int
+	PopulationDerivation string
+	SkipAuthority        string
+	SkipPopulation       string
+	Measured             []string
+	Unmeasured           []string
+	// Violations counts the vocabulary violations ParseStageEvidence
+	// reported. A stage whose evidence does not typecheck is not silently
+	// rendered as clean evidence.
+	Violations int
+}
+
+// StageDisclosure reports availability, never content. A rationale and a
+// stage log are unbounded redacted prose; inlining either onto a surface
+// polled every 750ms would put an unbounded payload on a hot path for a
+// reader who mostly wants to know whether there is anything to read.
+type StageDisclosure struct {
+	RationaleAvailable bool
+	RationaleCode      string
+	RationaleActor     string
+	LogAvailable       bool
+	Ref                string
+}
+
+// RationaleIsAvailable decides whether a recorded rationale is worth
+// offering. The ledger backfilled rationale_code with 'historical-unknown'
+// and decision_actor with 'unknown' for every row written before those
+// columns existed, so a truthiness check on the column reports a placeholder
+// as a readable record and sends an operator to open a row that says nothing.
+func RationaleIsAvailable(code, actor string) bool {
+	switch code {
+	case "", "historical-unknown", "unknown":
+		return false
+	}
+	return actor != ""
+}
+
+// ObligationView is one gate-failure obligation still outstanding. Cause and
+// Identity are the producer's already-redacted short fields; the obligation's
+// detail is reached through Ref rather than carried.
+type ObligationView struct {
+	Identity string
+	Stage    pipeline.Number
+	Attempt  uint32
+	Cause    string
+	RaisedAt time.Time
+	Ref      string
+}
+
+// ObligationLedger is the raised-versus-discharged standing of one run's gate
+// obligations.
+//
+// This exists because rung 6 ended with eighteen obligations raised and none
+// discharged, and nothing said so until the run report was read afterwards.
+// An undischarged obligation is the run telling you a gate accepted something
+// it could not prove; that is worth knowing while there is still an attempt
+// left to spend on it.
+//
+// Read distinguishes an unread ledger from an empty one. Rendering "0
+// undischarged" for a watch that has not looked yet is a false all-clear, and
+// it is the exact failure this ticket is about.
+type ObligationLedger struct {
+	Read        bool
+	Raised      int
+	Discharged  int
+	Outstanding []ObligationView
+}
+
+// Undischarged is the backlog, floored at zero.
+//
+// Raised and Discharged are two counts over the same table taken through one
+// read, and a run that discharged an obligation raised before this database
+// was retained can report more discharges than raises. That is a fact about
+// the window, not a negative backlog, and rendering "-3 undischarged" would
+// read as a defect in the run.
+func (ledger ObligationLedger) Undischarged() int {
+	if ledger.Raised <= ledger.Discharged {
+		return 0
+	}
+	return ledger.Raised - ledger.Discharged
+}
+
+// PlanningRejectionStreak is the identical-planning-rejection breaker's state
+// as a set of counts.
+//
+// Streak is the longest run of consecutive rejections that normalize to the
+// same text under the breaker's own digit-removal rule, so it is the number
+// the breaker is actually counting toward its threshold. Distinct is how many
+// different rejections the run has seen at all, which is what separates "the
+// planner is stuck saying one thing" from "the planner is failing in varied
+// ways".
+//
+// There is deliberately nowhere in this type to put rejection text. The
+// counts are the operator's signal; the bytes stay in the database behind the
+// redaction the producer already applied.
+type PlanningRejectionStreak struct {
+	Read       bool
+	Rejections int
+	Streak     int
+	Distinct   int
+}
+
+// Repeating reports whether the planner is repeating itself, which is the
+// condition the breaker exists for. One rejection is a rejection; two
+// identical ones in a row are a loop.
+func (streak PlanningRejectionStreak) Repeating() bool { return streak.Streak >= 2 }
+
+// VirtualOutputView is one virtual output the observed run produced.
+//
+// PIPE-169's whole point is that generated content lives as a row and becomes
+// a file only when somebody asks, so this type lists and never materializes.
+// Materialized is set only after an explicit request succeeded, and the
+// monitor never sets it on its own.
+type VirtualOutputView struct {
+	Ref              string
+	Kind             string
+	Name             string
+	SizeBytes        int64
+	CreatedAt        time.Time
+	Materialized     bool
+	MaterializedPath string
 }
 
 // CostSummary carries an exact priced subtotal plus calls whose price is
@@ -164,7 +308,53 @@ const (
 	TransitionAttemptDeath TransitionKind = "attempt-death"
 	// TransitionTaskState records the monitored task changing state.
 	TransitionTaskState TransitionKind = "task-state"
+	// TransitionRung records the harness moving between ladder rungs
+	// (PIPE-160c). It reads From/To like a task-state change, plus the
+	// routing detail in Rung.
+	TransitionRung TransitionKind = "rung"
 )
+
+// RungTransition is one movement of the ladder: the harness deciding, after a
+// gate rejected an attempt, whether to send the work back to the same rung or
+// escalate it to a stronger one.
+//
+// Every field here is already durable in episode_attempt_transitions -- the
+// ticket allows "an event kind OR ledger field", and the ledger field exists,
+// so nothing new has to be written to make escalation visible. From/To are
+// the rung the attempt ran on and the rung the next attempt will run on;
+// Outcome is the harness's own closed vocabulary (sent-back, escalated,
+// converged, decomposed, awaiting-approval) rather than a re-derivation.
+//
+// ShadowKnown exists because the shadow router is not consulted on every
+// transition. Without it an absent observation and a recorded agreement are
+// the same zero value, and rendering the first as the second manufactures
+// evidence that the live routing policy was independently confirmed.
+type RungTransition struct {
+	At                   time.Time
+	Attempt              uint32
+	Gate                 string
+	From                 string
+	To                   string
+	Outcome              string
+	RepeatCount          int
+	EscalationThreshold  int
+	RoutingActor         string
+	ShadowKnown          bool
+	ShadowAgreed         bool
+	ShadowRecommendation string
+	// Ref is the durable row this movement was read from, in the
+	// table#rowid convention the rest of the monitor uses. It is also the
+	// dedup identity: these carry no sequence number, because they do not
+	// arrive on the session stream.
+	Ref string
+}
+
+// Escalated reports whether this movement actually climbed the ladder. A
+// sent-back attempt stays on its rung, and counting it as an escalation would
+// report a run as climbing when it is looping in place.
+func (transition RungTransition) Escalated() bool {
+	return transition.To != "" && transition.To != transition.From
+}
 
 // Transition is one observable movement of the run, newest-last in
 // Monitor.Transitions. Seq is the session event's sequence number when the
@@ -180,6 +370,10 @@ type Transition struct {
 	Gate    string
 	Cause   string
 	FromTo  [2]string
+	// Rung carries the routing detail when Kind is TransitionRung, and is
+	// the zero value otherwise -- the same discipline the other kinds
+	// follow, where the kind decides which fields mean something.
+	Rung RungTransition
 }
 
 // Monitor is the reducible state of one run-monitor view. It is a value:
@@ -206,11 +400,29 @@ type Monitor struct {
 	// an absent section that reads as a page still loading.
 	Metadata []MetadataFact
 	Metrics  RunMetrics
+	// Obligations is the run's gate-obligation standing (PIPE-160d).
+	Obligations ObligationLedger
+	// Planning is the identical-planning-rejection breaker's counts.
+	Planning PlanningRejectionStreak
+	// VirtualOutputs is what the run has produced as rows rather than files,
+	// newest first. VirtualOutputsRead separates "this run produced none"
+	// from "this watch has not read them", exactly as ObligationLedger.Read
+	// does, and for the same reason.
+	VirtualOutputs     []VirtualOutputView
+	VirtualOutputsRead bool
+	// CurrentRung is the rung the newest transition moved the run TO, empty
+	// until the run has moved at all. Escalations counts only the movements
+	// that changed rung.
+	CurrentRung string
+	Escalations int
+	// rungRefs is the dedup set for durable rung transitions, which carry a
+	// row handle instead of a sequence number.
+	rungRefs map[string]struct{}
 }
 
 // NewMonitor returns an empty monitor ready to reduce updates.
 func NewMonitor() Monitor {
-	return Monitor{Stages: map[string]StageView{}}
+	return Monitor{Stages: map[string]StageView{}, rungRefs: map[string]struct{}{}}
 }
 
 // UpdateKind closes the set of inputs Reduce accepts, mirroring the session
@@ -233,19 +445,34 @@ const (
 	// what the run recorded, and merging would let a key survive a re-read
 	// that no longer contains it.
 	UpdateMetadata UpdateKind = "metadata"
+	// UpdateObligations replaces the gate-obligation standing wholesale, on
+	// the same reasoning as UpdateLedger: the table read is the authority.
+	UpdateObligations UpdateKind = "obligations"
+	// UpdatePlanningRejections replaces the identical-rejection counts.
+	UpdatePlanningRejections UpdateKind = "planning-rejections"
+	// UpdateVirtualOutputs replaces the run's virtual-output listing. It is a
+	// listing only; nothing here writes a file.
+	UpdateVirtualOutputs UpdateKind = "virtual-outputs"
+	// UpdateRungTransition applies one durable rung movement (PIPE-160c),
+	// deduplicated by its row handle.
+	UpdateRungTransition UpdateKind = "rung-transition"
 )
 
 // Update is one input to Reduce. Exactly the field selected by Kind carries
 // payload; Seq is the event sequence where the input came from the stream
 // and is ignored for ledger refreshes.
 type Update struct {
-	Kind      UpdateKind
-	Seq       uint64
-	Ledger    LedgerUpdate
-	Attempt   events.AttemptDeath
-	AT        time.Time
-	TaskState TaskStateChanged
-	Metadata  []MetadataFact
+	Kind           UpdateKind
+	Seq            uint64
+	Ledger         LedgerUpdate
+	Attempt        events.AttemptDeath
+	AT             time.Time
+	TaskState      TaskStateChanged
+	Metadata       []MetadataFact
+	Obligations    ObligationLedger
+	Planning       PlanningRejectionStreak
+	VirtualOutputs []VirtualOutputView
+	Rung           RungTransition
 }
 
 // LedgerUpdate is one wholesale stage-row read.
@@ -254,6 +481,11 @@ type LedgerUpdate struct {
 	Rows    []pipelineledger.StageRow
 	History map[string]StageHistory
 	Metrics RunMetrics
+	// Evidence and Disclosure are keyed by stable stage name, like Rows, and
+	// are read in the same pass. A stage absent from either map simply has
+	// none, which the surface says rather than inventing an empty envelope.
+	Evidence   map[string]StageEvidenceView
+	Disclosure map[string]StageDisclosure
 }
 
 // TaskStateChanged mirrors the session event's own payload shape.
@@ -283,7 +515,41 @@ func Reduce(m Monitor, u Update) Monitor {
 				ElapsedMeasured: row.ElapsedMeasured,
 				Elapsed:         row.Elapsed,
 				History:         u.Ledger.History[row.Name],
+				Evidence:        u.Ledger.Evidence[row.Name].clone(),
+				Disclosure:      u.Ledger.Disclosure[row.Name],
 			}
+		}
+	case UpdateObligations:
+		next.Obligations = u.Obligations.clone()
+		next.Obligations.Read = true
+	case UpdatePlanningRejections:
+		next.Planning = u.Planning
+		next.Planning.Read = true
+	case UpdateVirtualOutputs:
+		next.VirtualOutputs = append([]VirtualOutputView(nil), u.VirtualOutputs...)
+		next.VirtualOutputsRead = true
+	case UpdateRungTransition:
+		if u.Rung.Ref != "" {
+			if _, seen := m.rungRefs[u.Rung.Ref]; seen {
+				return m
+			}
+			next.rungRefs[u.Rung.Ref] = struct{}{}
+		}
+		next.Transitions = append(next.Transitions, Transition{
+			Kind:    TransitionRung,
+			At:      u.Rung.At,
+			Attempt: u.Rung.Attempt,
+			Gate:    u.Rung.Gate,
+			FromTo:  [2]string{u.Rung.From, u.Rung.To},
+			Rung:    u.Rung,
+		})
+		if u.Rung.To != "" {
+			next.CurrentRung = u.Rung.To
+		} else if u.Rung.From != "" {
+			next.CurrentRung = u.Rung.From
+		}
+		if u.Rung.Escalated() {
+			next.Escalations++
 		}
 	case UpdateAttemptDeath:
 		if u.Seq != 0 && u.Seq <= m.LastSeq {
@@ -391,9 +657,34 @@ func (m Monitor) clone() Monitor {
 		Transitions: append([]Transition(nil), m.Transitions...),
 		Metadata:    append([]MetadataFact(nil), m.Metadata...),
 		Metrics:     m.Metrics,
+
+		Obligations:        m.Obligations.clone(),
+		Planning:           m.Planning,
+		VirtualOutputs:     append([]VirtualOutputView(nil), m.VirtualOutputs...),
+		VirtualOutputsRead: m.VirtualOutputsRead,
+		CurrentRung:        m.CurrentRung,
+		Escalations:        m.Escalations,
+		rungRefs:           make(map[string]struct{}, len(m.rungRefs)),
 	}
 	for name, stage := range m.Stages {
 		next.Stages[name] = stage
 	}
+	for ref := range m.rungRefs {
+		next.rungRefs[ref] = struct{}{}
+	}
 	return next
+}
+
+// clone deep-copies the claim slices so a monitor cannot reach a buffer its
+// producer still owns. The watch reuses its scan buffers between polls, and a
+// shared backing array would let the next poll rewrite what is on screen.
+func (view StageEvidenceView) clone() StageEvidenceView {
+	view.Measured = append([]string(nil), view.Measured...)
+	view.Unmeasured = append([]string(nil), view.Unmeasured...)
+	return view
+}
+
+func (ledger ObligationLedger) clone() ObligationLedger {
+	ledger.Outstanding = append([]ObligationView(nil), ledger.Outstanding...)
+	return ledger
 }

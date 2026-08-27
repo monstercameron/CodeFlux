@@ -51,6 +51,42 @@ type watchScan struct {
 	artifactView    string
 	activeTools     map[string]string
 	dbPath          string
+
+	// PIPE-160d. Last-emitted values, so each structure is published only
+	// when it actually changed rather than on every poll.
+	lastRungRowID uint64
+	obligations   runmonitor.ObligationLedger
+	planning      runmonitor.PlanningRejectionStreak
+	lastOutputs   []runmonitor.VirtualOutputView
+}
+
+// obligationsDiffer compares the counts and the listed roster. Comparing only
+// the counts would miss one obligation being discharged as another is raised,
+// which leaves the backlog identical and the roster wrong.
+func obligationsDiffer(previous, current runmonitor.ObligationLedger) bool {
+	if previous.Raised != current.Raised ||
+		previous.Discharged != current.Discharged ||
+		len(previous.Outstanding) != len(current.Outstanding) {
+		return true
+	}
+	for i := range current.Outstanding {
+		if previous.Outstanding[i] != current.Outstanding[i] {
+			return true
+		}
+	}
+	return false
+}
+
+func virtualOutputsDiffer(previous, current []runmonitor.VirtualOutputView) bool {
+	if len(previous) != len(current) {
+		return true
+	}
+	for i := range current {
+		if previous[i] != current[i] {
+			return true
+		}
+	}
+	return false
 }
 
 func openWatch(dbPath string) (*watchScan, error) {
@@ -162,9 +198,22 @@ func (w *watchScan) poll(monitor runmonitor.Monitor) ([]runmonitor.Update, bool,
 		return nil, false, err
 	}
 	if changed {
+		// PIPE-160d. The evidence envelope and the disclosure availability
+		// are per-stage facts from the same rows, so they ride the same
+		// wholesale ledger update rather than racing it as a second one.
+		// An unreadable envelope degrades this section only: the ledger is
+		// what the surface is for, and losing the whole tracker over an
+		// evidence column would be the wrong trade.
+		evidence, disclosure, envelopeErr := w.stageEnvelopes()
+		if envelopeErr != nil {
+			log.Printf("stage evidence unreadable (the ledger is unaffected): %v", envelopeErr)
+		}
 		updates = append(updates, runmonitor.Update{
-			Kind:   runmonitor.UpdateLedger,
-			Ledger: runmonitor.LedgerUpdate{Attempt: attempt, Rows: stageRows, History: history, Metrics: metrics},
+			Kind: runmonitor.UpdateLedger,
+			Ledger: runmonitor.LedgerUpdate{
+				Attempt: attempt, Rows: stageRows, History: history, Metrics: metrics,
+				Evidence: evidence, Disclosure: disclosure,
+			},
 		})
 	}
 
@@ -200,6 +249,47 @@ func (w *watchScan) poll(monitor runmonitor.Monitor) ([]runmonitor.Update, bool,
 		w.artifactView = string(encoded)
 		w.artifacts = artifacts
 		artifactChanged = true
+	}
+
+	// PIPE-160d structures. Each is read every poll and emitted only when it
+	// changed, on the same reasoning as the metadata read above: they are
+	// cheap counted reads, and a surface that only refreshed them on a
+	// ledger change would go stale exactly when a run stops recording stages
+	// and starts accumulating unproven obligations.
+	if ledger, err := w.gateObligations(); err != nil {
+		log.Printf("gate obligations unreadable (the rest of the monitor is unaffected): %v", err)
+	} else if ledger.Read && obligationsDiffer(w.obligations, ledger) {
+		w.obligations = ledger
+		updates = append(updates, runmonitor.Update{
+			Kind: runmonitor.UpdateObligations, Obligations: ledger,
+		})
+	}
+	if streak, err := w.planningRejectionStreak(); err != nil {
+		log.Printf("planning rejections unreadable (the rest of the monitor is unaffected): %v", err)
+	} else if streak.Read && streak != w.planning {
+		w.planning = streak
+		updates = append(updates, runmonitor.Update{
+			Kind: runmonitor.UpdatePlanningRejections, Planning: streak,
+		})
+	}
+	// PIPE-160c. Rung movements are durable rows, not stream events, so they
+	// are read on the same poll and deduped in the reducer by row handle.
+	if moves, err := w.rungTransitions(); err != nil {
+		log.Printf("rung transitions unreadable (the rest of the monitor is unaffected): %v", err)
+	} else {
+		for _, move := range moves {
+			updates = append(updates, runmonitor.Update{
+				Kind: runmonitor.UpdateRungTransition, Rung: move,
+			})
+		}
+	}
+	if outputs, read, err := w.virtualOutputs(); err != nil {
+		log.Printf("virtual outputs unreadable (the rest of the monitor is unaffected): %v", err)
+	} else if read && virtualOutputsDiffer(w.lastOutputs, outputs) {
+		w.lastOutputs = outputs
+		updates = append(updates, runmonitor.Update{
+			Kind: runmonitor.UpdateVirtualOutputs, VirtualOutputs: outputs,
+		})
 	}
 
 	anything := len(updates) > 0 || activityChanged || artifactChanged

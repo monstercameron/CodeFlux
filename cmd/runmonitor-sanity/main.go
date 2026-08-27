@@ -219,7 +219,7 @@ func main() {
 		{"redacted activity", "apply-patch succeeded"},
 		{"vertical stage row", `data-component="run-monitor-stage"`},
 		{"current-stage marker", `data-current="true"`},
-		{"visible current-stage label", "</span>current "},
+		{"visible current-stage label", `data-component="run-monitor-stage-current"`},
 		{"pulsing-stage keyframes", "run-monitor-current-stage"},
 		{"attempt header", "attempt"},
 		{"failed badge", "failed"},
