@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -120,6 +121,27 @@ func (model *scriptedMountedModel) Identity() providers.ModelIdentity {
 func (model *scriptedMountedModel) ObserveThink(
 	_ context.Context, input agentloop.ModelInput,
 ) (agentloop.ModelTurn, error) {
+	// EVERY MACHINERY CALL IS ANSWERED OFF-SCRIPT, exactly as the coordinator
+	// package's scriptedEngineModel does and for the same measured reason:
+	// wiring an escalator so stage 65 has a reviewer also switches on the
+	// structured contract/doc/data-model authoring calls, and a positional
+	// script that hands one of those the turn meant for the implementation
+	// spends its whole budget failing to compile code it never wrote. The
+	// script's own turns are tool calls and never structured, so a structured
+	// request consumes no turn.
+	if input.StructuredOutput != nil {
+		message := "{}"
+		for _, item := range input.RepositoryContext {
+			if item.Path == "independent-review/brief" {
+				// Stage 65 runs a real round through the product's own
+				// driver; finding nothing is the honest answer for a fixture
+				// whose program is correct by construction.
+				message = `{"resolved":[],"raised":[]}`
+				break
+			}
+		}
+		return model.stamp(agentloop.ModelTurn{MessageRedacted: message}), nil
+	}
 	if model.round >= len(model.turns) {
 		return model.stamp(agentloop.ModelTurn{
 			Completion: agentloop.CompletionImplementationComplete,
@@ -236,14 +258,29 @@ func StartMountedThread(
 		runProjectTestsTurn(),
 	}}
 
+	// The mounted fixture is one trivial surface by construction, and the
+	// cascade is not what this harness exercises: without the fast path the
+	// six-phase cascade engages (the factory below enables it) and pauses for
+	// a hostile review nothing here resumes. The audit fixtures set the same
+	// variable for the same reason.
+	if err := os.Setenv("CODEFLUX_PLANNING_FAST_PATH", "1"); err != nil {
+		return nil, fmt.Errorf("route the mounted fixture's planning: %w", err)
+	}
 	application, err := coordinator.StartApplication(ctx, coordinator.ApplicationOptions{
-		DatabasePath:            filepath.Join(options.Root, "coordinator.sqlite3"),
-		BackupDirectory:         filepath.Join(options.Root, "backups"),
-		ListenAddress:           options.ListenAddress,
-		TaskListenAddress:       options.TaskListenAddress,
-		WorktreeRoot:            filepath.Join(options.Root, "worktrees"),
-		WorkerExecutable:        options.WorkerExecutable,
-		AgentModel:              model,
+		DatabasePath:      filepath.Join(options.Root, "coordinator.sqlite3"),
+		BackupDirectory:   filepath.Join(options.Root, "backups"),
+		ListenAddress:     options.ListenAddress,
+		TaskListenAddress: options.TaskListenAddress,
+		WorktreeRoot:      filepath.Join(options.Root, "worktrees"),
+		WorkerExecutable:  options.WorkerExecutable,
+		AgentModel:        model,
+		// The factory returns the SAME scripted model for every rung: it is
+		// what gives stage 65 a reviewer to escalate to. Without it the
+		// evidence bundle refuses completion over an unwired independent
+		// review and the driven task can never reach awaiting-review.
+		AgentModelFactory: func(string) (agentloop.FixedModel, error) {
+			return model, nil
+		},
 		FrontendAssetsDirectory: options.FrontendAssetsDirectory,
 	})
 	if err != nil {

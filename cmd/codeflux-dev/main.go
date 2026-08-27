@@ -545,6 +545,11 @@ func runCoverage(
 		stdout,
 		stderr,
 		"test",
+		// The storage suite alone runs well past go test's default 10m
+		// package timeout (~35 minutes of real SQLite work); without an
+		// explicit bound the gate dies mid-suite and reports a timeout
+		// panic as if the suite were failing.
+		"-timeout=45m",
 		"-coverprofile="+profilePath,
 		"./...",
 	); code != exitSuccess {

@@ -347,7 +347,10 @@ func newAuditReviewFixture(t *testing.T) auditReviewFixture {
 		t.Context(), task.ID,
 	)
 	if err != nil {
-		t.Fatal(err)
+		// The seal is say-and-drop (PIPE-166 stability rule), so the reason a
+		// report is missing lives only in the narration; print it or the
+		// failure is undiagnosable.
+		t.Fatalf("%v\n%s", err, engine.narration())
 	}
 	candidate, err := engine.repositories.GetLatestCompletionCandidateForTask(
 		t.Context(), task.ID,

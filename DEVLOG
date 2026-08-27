@@ -19367,7 +19367,7 @@ Dev-Log: DL-20260827-014
 Date: 2026-08-27
 Status: Complete
 Change-ID: CL-20260827-014
-Commit: pending
+Commit: 754838c
 Request-or-TODO: push-gate failures; PIPE-147u/147v/149aa test debt
 Goal: The measurement audit keeps its teeth where its window exists and
   stops biting machines where it provably does not.
@@ -19387,3 +19387,33 @@ Known-limitations: classifyRetainedRejection's catch-all (noted on
   PIPE-151j) means any future re-measurement must first make the
   classifier refuse what it cannot classify.
 Next-safe-step: fold the classifier honesty fix into PIPE-151j.
+
+Dev-Log: DL-20260827-015
+Date: 2026-08-27
+Status: Complete -- REPO-041 was four bugs wearing one symptom
+Change-ID: CL-20260827-015
+Commit: pending
+Request-or-TODO: REPO-041 push-gate failure
+Goal: The mounted drive reaches a reviewable state for the reasons the
+  product intends, not by loosening any gate.
+Assumptions: The gates were RIGHT every time: the fixture program really
+  did swallow a write error, the requirement really carried no oracle,
+  stage 65 really had no reviewer, and stage 63's read really failed.
+Decisions: Fix the fixture and the harness to satisfy the gates rather
+  than exempting harness runs; take the engine fixture's proven
+  machinery-answer pattern verbatim (structured requests consume no
+  scripted turn); set the fast path inside StartMountedThread because
+  the mounted fixture is one trivial surface by construction and the
+  cascade is not what that harness exercises.
+Files-or-schemas: as in CL-20260827-015.
+Validation: bisected the path-length boundary with a persistent-root
+  diagnostic drive (89 passes / 99 fails / 107 kills worktree add);
+  stage table dumped from the failing run named stage 63 exactly.
+Failures-or-discarded-approaches: none discarded; each fix held on
+  first verification once the cause was measured.
+Known-limitations: worktree ADD itself still dies somewhere past a
+  ~107-character root even with core.longpaths (git's ref internals);
+  nothing routes around that yet -- roots that long now fail loudly at
+  creation rather than silently downstream.
+Next-safe-step: sweep other bare git reads in stage code for the same
+  missing flag if another long-path 128 appears.

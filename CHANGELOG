@@ -50,8 +50,47 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-014
+Change-ID: CL-20260827-015
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- the mounted-thread drive reaches awaiting-review again: the
+  seed fixture satisfies the gates it drives, stage 65 gets a reviewer,
+  base-revision reads survive Windows long paths, and the coverage gate
+  carries a real timeout
+Request-or-TODO: Push-gate REPO-041 failure; operator goal 2026-08-27.
+Outcome: Four defects, found by driving REPO-041 to root cause. (1) The
+  shared "print a report line" fixture (mounted harness, codeflux-dev
+  seed, AUDIT-020) discarded fmt.Println's result and carried no
+  acceptance example, so the failure-handling gate looped its scripted
+  model 15 attempts and stage 1 failed the requirement -- the fixture
+  now holds the exact remedy the gate names and an ACCEPTANCE block the
+  program reproduces. (2) StartMountedThread wired no AgentModelFactory,
+  so stage 65 (independent review) was an unwired hard gate and the
+  evidence bundle refused completion forever; the scripted model now
+  serves as every rung's reviewer, answers structured machinery calls
+  off-script exactly as the engine fixture does, and the trivial fixture
+  routes the planning fast path. (3) baseRevisionAPISurfaceFiles ran git
+  ls-tree/show without core.longpaths, so at a ~100-character root
+  (exactly what t.TempDir gives REPO-041's test name) stage 63 died on
+  "exit status 128" reading a file that exists -- measured: an
+  89-character root passed, 99 failed, and the same read passes at 99
+  with the flag. (4) codeflux-dev test-coverage ran go test with the
+  default 10m package timeout against a storage suite that needs ~35m,
+  so the pre-push gate died mid-suite; it now passes -timeout=45m.
+Affected-behavior: internal/testharness/mounted_thread{,_test}.go,
+  cmd/codeflux-dev/{devtools.go,main.go},
+  internal/coordinator/{agent_stage_appended.go,
+  requirement_to_review_test.go,audit009f2f3f4_fixture_test.go}.
+Compatibility-or-migration: none.
+Verification: TestREPO041 green end to end (awaiting-review with real
+  durable rows); TestAUDIT020 green after its file-wait learned that the
+  acceptance oracle scaffolds the target path first; the audit fixture
+  failure path now prints the narration that says why a report is
+  missing.
+Dev-Log: DL-20260827-015
+
+Change-ID: CL-20260827-014
+Commit: 754838c
 Date: 2026-08-27
 Type: FIX -- the planner's measurement tests bind to their measured
   window instead of failing on retention rotation

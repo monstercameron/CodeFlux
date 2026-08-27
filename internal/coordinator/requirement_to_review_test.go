@@ -44,7 +44,7 @@ func TestAUDIT020_ARequirementReachesAwaitingReviewThroughTheRealApplication(t *
 	// transition fail its durable consistency trigger and left the run
 	// polling forever for a file that could never be written.
 
-	const requirement = "Create cmd/report/main.go so the program prints a report line."
+	const requirement = "Create cmd/report/main.go so the program prints a report line.\n\n<<<ACCEPTANCE\nexpected:\nreport\n>>>"
 	// Both functions carry a doc comment on purpose: the loop's own
 	// completeness gate (agent_stage_completeness.go) refuses to call
 	// implementation complete over an undocumented function, and this
@@ -54,9 +54,20 @@ func TestAUDIT020_ARequirementReachesAwaitingReviewThroughTheRealApplication(t *
 	// agent_convergence_test.go's "1 function has no doc comment: main")
 	// would leave this fixture cycling through its retry ladder forever
 	// instead of reaching awaiting-review.
-	const program = "package main\n\nimport \"fmt\"\n\n" +
-		"// main prints the report line this task was asked for.\n" +
-		"func main() {\n\tfmt.Println(\"report\")\n}\n"
+	// The failure-handling gate (agent_adversarial_review.go,
+	// mainReportsAndExits) mechanically faults a main that discards
+	// fmt.Println's result, and a scripted model cannot respond to that
+	// send-back, so the fixture program arrives already holding the exact
+	// remedy the gate names: check the write, report on os.Stderr, exit 1.
+	const program = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n" +
+		"// main prints the report line this task was asked for, reporting a\n" +
+		"// failed standard-output write on os.Stderr with a non-zero exit\n" +
+		"// rather than claiming success for a line nobody received.\n" +
+		"func main() {\n" +
+		"\tif _, err := fmt.Println(\"report\"); err != nil {\n" +
+		"\t\tfmt.Fprintln(os.Stderr, err)\n" +
+		"\t\tos.Exit(1)\n" +
+		"\t}\n}\n"
 	const programTest = "package main\n\nimport \"testing\"\n\n" +
 		"// TestReport calls main to confirm the program runs without a panic.\n" +
 		"func TestReport(t *testing.T) {\n\tmain()\n}\n"
@@ -120,19 +131,15 @@ func TestAUDIT020_ARequirementReachesAwaitingReviewThroughTheRealApplication(t *
 		t.Fatalf("starting a task must create its worktree: %v", err)
 	}
 
-	// The link the original test stops before: the loop acted.
+	// The link the original test stops before: the loop acted. Existence is
+	// not the signal any more: the acceptance-oracle stage writes a minimal
+	// scaffold at this exact path first, to prove the example fails before
+	// the work exists, so the wait is for the CONTENT the tool was given.
 	written := filepath.Join(binding.WorktreePath, "cmd", "report", "main.go")
 	engine.waitFor(t, "the agent to write the file it was asked for", func() bool {
-		_, statErr := os.Stat(written)
-		return statErr == nil
+		produced, readErr := os.ReadFile(written)
+		return readErr == nil && string(produced) == program
 	})
-	produced, err := os.ReadFile(written)
-	if err != nil {
-		t.Fatalf("the run reported work it did not do: %v", err)
-	}
-	if string(produced) != program {
-		t.Errorf("the file on disk is not what the tool was given:\n%s", produced)
-	}
 
 	// Observe-think-act-result leaves durable evidence of each part: a plan it
 	// followed and the tool results it produced.

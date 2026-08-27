@@ -44,9 +44,20 @@ func TestREPO041_StartMountedThreadProducesRealDurableRows(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	const program = "package main\n\nimport \"fmt\"\n\n" +
-		"// main prints the report line this task was asked for.\n" +
-		"func main() {\n\tfmt.Println(\"report\")\n}\n"
+	// The failure-handling gate (agent_adversarial_review.go,
+	// mainReportsAndExits) mechanically faults a main that discards
+	// fmt.Println's result, and a scripted model cannot respond to that
+	// send-back, so the fixture program arrives already holding the exact
+	// remedy the gate names: check the write, report on os.Stderr, exit 1.
+	const program = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n" +
+		"// main prints the report line this task was asked for, reporting a\n" +
+		"// failed standard-output write on os.Stderr with a non-zero exit\n" +
+		"// rather than claiming success for a line nobody received.\n" +
+		"func main() {\n" +
+		"\tif _, err := fmt.Println(\"report\"); err != nil {\n" +
+		"\t\tfmt.Fprintln(os.Stderr, err)\n" +
+		"\t\tos.Exit(1)\n" +
+		"\t}\n}\n"
 	const programTest = "package main\n\nimport \"testing\"\n\n" +
 		"// TestReport calls main to confirm the program runs without a panic.\n" +
 		"func TestReport(t *testing.T) {\n\tmain()\n}\n"
@@ -56,7 +67,7 @@ func TestREPO041_StartMountedThreadProducesRealDurableRows(t *testing.T) {
 	result, err := StartMountedThread(ctx, MountedThreadOptions{
 		Root:             root,
 		WorkerExecutable: workerPath,
-		Requirement:      "Create cmd/report/main.go so the program prints a report line.",
+		Requirement:      "Create cmd/report/main.go so the program prints a report line.\n\n<<<ACCEPTANCE\nexpected:\nreport\n>>>",
 		AffectedPackages: []string{"cmd/report"},
 		EditPath:         "cmd/report/main.go",
 		EditContent:      program,

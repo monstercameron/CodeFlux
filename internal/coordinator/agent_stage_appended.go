@@ -790,8 +790,14 @@ func baseRevisionAPISurfaceFiles(
 	if baseRevision == "" {
 		return nil, false, nil
 	}
+	// core.longpaths on every read: a task worktree path is already long
+	// (data directory + repository + task identifiers), and a git object
+	// read that fails on the ANSI path limit surfaced here as "exit status
+	// 128" against a file that plainly exists at the base revision --
+	// REPO-041's mounted drive paused on exactly that at a 100-character
+	// root while an 89-character root passed.
 	listing := exec.CommandContext(ctx,
-		"git", "ls-tree", "-r", "--name-only", baseRevision)
+		"git", "-c", "core.longpaths=true", "ls-tree", "-r", "--name-only", baseRevision)
 	listing.Dir = worktree
 	output, err := listing.Output()
 	if err != nil {
@@ -804,7 +810,7 @@ func baseRevisionAPISurfaceFiles(
 		if !strings.HasSuffix(file, ".go") {
 			continue
 		}
-		show := exec.CommandContext(ctx, "git", "show", baseRevision+":"+file)
+		show := exec.CommandContext(ctx, "git", "-c", "core.longpaths=true", "show", baseRevision+":"+file)
 		show.Dir = worktree
 		content, showErr := show.Output()
 		if showErr != nil {
