@@ -75,6 +75,19 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhaseWith(ctx conte
 		if !ok || phase != planning.PhaseExecution {
 			return "", fmt.Errorf("expected execution work, got %q", phase)
 		}
+		// PIPE-174m. The plan compiler refuses outright while an accepted
+		// interface surface carries a blocking-ambiguity or requires-user
+		// entry, so the rejection is answer-independent: no execution reply
+		// can compile, and retrying the execution phase against it is a
+		// category error. Rung 6 paid three identical ~100s turns for one
+		// (2026-08-27) and abandoned its cascade one step from the seal.
+		// Refuse before dispatch, name the owning phase, and degrade the
+		// same way an exhausted retry budget does.
+		if surface, blocked, found := compileBlockingInterfaceUnresolved(frontier); found {
+			return "", &adaptivePlanningRetryExhaustedError{report: fmt.Sprintf(
+				"Adaptive planning execution was not dispatched: interface surface %q carries %s unresolved field %q, which no execution answer can compile away; the defect belongs to the interface phase, so no provider call was made.",
+				surface.ID, blocked.Class, blocked.Field)}
+		}
 	}
 	if execution.escalate == nil {
 		return "", errors.New("no planning model is configured, so execution decomposition cannot run")
@@ -212,6 +225,27 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhaseWith(ctx conte
 		return "", err
 	}
 	return fmt.Sprintf("model-authored execution plan revision %d with %d atomic unit(s) awaiting final hostile review", proposed.Revision, len(answer.Units)), nil
+}
+
+// compileBlockingInterfaceUnresolved reports the first unresolved entry on an
+// accepted interface surface whose class the plan compiler refuses outright
+// (blocking-ambiguity and requires-user; internal/planning/compiler.go). While
+// one exists, execution compilation fails identically no matter what the
+// provider answers.
+func compileBlockingInterfaceUnresolved(frontier planning.Graph) (planning.InterfaceSurface, planning.InterfaceUnresolved, bool) {
+	for _, node := range frontier.Nodes {
+		if node.State != planning.NodeAccepted || node.Interface == nil {
+			continue
+		}
+		for _, surface := range node.Interface.Surfaces {
+			for _, unresolved := range surface.Unresolved {
+				if unresolved.Class == planning.ResolutionBlockingAmbiguity || unresolved.Class == planning.ResolutionRequiresUser {
+					return surface, unresolved, true
+				}
+			}
+		}
+	}
+	return planning.InterfaceSurface{}, planning.InterfaceUnresolved{}, false
 }
 
 func executionChoiceAggregateAuthorized(frontier planning.Graph, artifactIDs []string) bool {

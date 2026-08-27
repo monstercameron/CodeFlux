@@ -1756,6 +1756,9 @@ func implementationChoiceDecision(frontier planning.Graph, choice planning.Inter
 		(strings.Contains(id, "task") || strings.Contains(id, "depend")) {
 		return "accept exactly one ASCII space between the two fields in each complete record"
 	}
+	if strings.Contains(id, "division") && (strings.Contains(id, "rounding") || strings.Contains(id, "semantic")) {
+		return "truncate integer division toward zero, as the implementation language's native integer division does; division by zero is rejected without success output"
+	}
 	if strings.Contains(id, "duration") && (choice.PolicyKind == "range" || choice.PolicyKind == "other") {
 		return "accept nonnegative base-10 signed-64 durations; reject parse overflow and checked critical-path addition overflow"
 	}
@@ -2473,7 +2476,17 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		for unresolvedIndex := range answer.Interfaces[index].Unresolved {
 			unresolved := &answer.Interfaces[index].Unresolved[unresolvedIndex]
 			constraint := strings.ToLower(unresolved.Constraint)
-			if unresolved.Class == "blocking-ambiguity" && ((unresolved.PolicyKind == "other" && strings.Contains(constraint, "acceptance")) || unresolved.PolicyKind == "occurrence") {
+			// The class is DEFINED by whether alternatives change acceptance.
+			// A "blocking" entry whose own constraint bounds the choice by
+			// non-contradiction ("must not contradict", "without
+			// contradicting") concedes in its own words that every
+			// non-contradicting alternative is acceptable -- the
+			// implementation-choice contract verbatim. Rung 6 classified
+			// integer-division rounding this way and the entry survived to
+			// execution compile, where no execution answer can lawfully
+			// resolve it: three identical rejections and a one-step-from-seal
+			// cascade abandonment (2026-08-27).
+			if unresolved.Class == "blocking-ambiguity" && ((unresolved.PolicyKind == "other" && (strings.Contains(constraint, "acceptance") || strings.Contains(constraint, "contradict"))) || unresolved.PolicyKind == "occurrence") {
 				unresolved.Class = "implementation-choice"
 			}
 		}
@@ -3771,8 +3784,29 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 	consumed := []string{inputID}
 	if repairing {
 		// Fresh identities, because the previous ones still exist and must.
+		// FRESH MEANS COLLISION-FREE, not merely revision-suffixed: two
+		// repair rounds in one epoch can build on staged bases carrying the
+		// SAME revision number (the canonical integration renumbers to
+		// base+1, so every round's mint computed the same "-rN"), and the
+		// second round then proposed a graph with two nodes named
+		// if-inventory-r6 -- refused as "duplicate planning node", three
+		// identical refusals, breaker, cascade abandoned (live rung-6,
+		// 2026-08-27, both attempts). The ordinal walks past every identity
+		// the base already holds; determinism is preserved because the walk
+		// depends only on the base graph's contents.
 		nodeID = fmt.Sprintf("if-inventory-r%d", result.Revision)
 		obligationID = fmt.Sprintf("interface-obligation-inventory-r%d", result.Revision)
+		taken := map[string]bool{}
+		for _, node := range result.Nodes {
+			taken[node.ID] = true
+		}
+		for _, obligation := range result.Obligations {
+			taken[obligation.ID] = true
+		}
+		for ordinal := 2; taken[nodeID] || taken[obligationID]; ordinal++ {
+			nodeID = fmt.Sprintf("if-inventory-r%d-c%d", result.Revision, ordinal)
+			obligationID = fmt.Sprintf("interface-obligation-inventory-r%d-c%d", result.Revision, ordinal)
+		}
 		var replaced []string
 		result, replaced = supersedeInterfaceArtifact(result, obligationID)
 		consumed = append(consumed, replaced...)

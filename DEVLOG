@@ -19696,7 +19696,7 @@ Date: 2026-08-27
 Status: Complete -- each live rejection class now costs an annotation,
   not a turn
 Change-ID: CL-20260827-025
-Commit: pending
+Commit: 5868171
 Request-or-TODO: rung-6 live cascade forensics
 Goal: The interface repair loop converges instead of paying ~100s codex
   turns for defects the host can resolve with zero semantic choice.
@@ -19719,3 +19719,38 @@ Known-limitations: the model's underlying impulse -- recording its
   not built.
 Next-safe-step: relaunch rung 6 on the fixed binary; rerun the gate
   (the prior gate ran against a mixed tree and was killed).
+
+Dev-Log: DL-20260827-026
+Date: 2026-08-27
+Status: Complete -- every rejection class observed across rung-6
+  attempts 1-3 now has a host fix and a byte-shaped pin
+Change-ID: CL-20260827-026
+Commit: pending
+Request-or-TODO: rung-6 live cascade forensics, attempts 2 and 3
+Goal: The six-phase cascade seals a CompiledPlan instead of abandoning
+  one step from it.
+Assumptions: Attempt 3's turn ledger is authoritative: 6/6 phases
+  accepted (interface 24s, semantics 13s, architecture 7s, behavior
+  derived, verification 18s), 5/5 hostile reviews cleared, then three
+  identical execution rejections on one unresolved entry the execution
+  phase has no authority to modify.
+Decisions: The demotion extends the EXISTING acceptance-token precedent
+  rather than adding a new normalization site, and stays gated on
+  policy kind "other" -- a range-kind blocker whose constraint happens
+  to say "contradict" is untouched, and a constraint claiming the
+  expected outputs actually differ still blocks. The dispatch guard
+  covers only the non-repair path: repair attempts carry epoch
+  bookkeeping this guard must not bypass.
+Files-or-schemas: as in CL-20260827-026.
+Validation: family runs at this tree; attempt-3 exe and the mixed-tree
+  gate were stopped by PID for a relaunch on the fixed binary.
+Failures-or-discarded-approaches: routing compile-blocking unresolveds
+  into a synthetic interface repair epoch was considered and deferred:
+  it converges where the guard degrades, but it invents a hostile
+  review no reviewer wrote, and the demotion already removes the only
+  observed instance's cause.
+Known-limitations: a GENUINE blocking ambiguity now ends the cascade at
+  zero execution cost but still ends it; the honest next step there is
+  surfacing a clarification question, not a better retry.
+Next-safe-step: rebuild the ladder binary, relaunch rung 6, render the
+  sealed plan for the operator.

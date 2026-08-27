@@ -50,8 +50,44 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-025
+Change-ID: CL-20260827-026
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- the cascade's last three blockers, measured live: the
+  fresh-identity mint collision, the non-contradiction "blocking"
+  ambiguity, and the answer-independent execution retry
+Request-or-TODO: Operator ("run rung 6 through planning and show me the
+  plan"); live rung-6 attempts 2 and 3 forensics, 2026-08-27.
+Outcome: (1) PIPE-174l: the interface-inventory fresh-identity mint
+  walks an ordinal suffix (-c2, -c3, ...) until both the node and
+  obligation identities are unclaimed, so two repair rounds building on
+  same-revision staged bases cannot mint "duplicate planning node
+  if-inventory-r6" (three identical rejections, attempt 2). (2)
+  PIPE-174m demotion: a blocking-ambiguity of policy kind "other" whose
+  own constraint bounds the choice by NON-CONTRADICTION ("without
+  contradicting the required RPN evaluation") concedes in its own words
+  that every non-contradicting alternative is acceptable -- the
+  implementation-choice contract verbatim -- and is demoted where the
+  acceptance-token precedent already lives. Rung 6 classified integer
+  division rounding this way; the compiler refuses the class outright;
+  the cascade died three identical rejections from the seal.
+  implementationChoiceDecision gains a concrete division decision:
+  truncate toward zero, division by zero rejected without success
+  output. (3) PIPE-174m guard: execution refuses to dispatch while an
+  accepted interface surface carries blocking-ambiguity or
+  requires-user, because the compile rejection is answer-independent;
+  it degrades exactly like an exhausted retry budget, before paying for
+  a turn, naming the owning phase.
+Affected-behavior: internal/coordinator/{adaptive_planning.go,
+  adaptive_planning_execution.go} + pipe174l/pipe174m pins.
+Compatibility-or-migration: none.
+Verification: pipe174l + pipe174m pins green; PIPE174/149/151,
+  interface-normalization, execution, and planning package families
+  green at this tree.
+Dev-Log: DL-20260827-026
+
+Change-ID: CL-20260827-025
+Commit: 5868171
 Date: 2026-08-27
 Type: FIX -- three more repair-turn waste classes, measured live on the
   rung-6 cascade: the advisory evidence field, the mutated-inherited
