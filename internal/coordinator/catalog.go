@@ -350,6 +350,38 @@ var rpcContracts = []RPCContract{
 		"memory-artifacts", "memory-artifact-revisions"),
 	rpcQuery("MemoryService/GetMemoryArtifact", "MemoryService.GetMemoryArtifact",
 		"memory-artifacts", "memory-artifact-revisions", "memory-artifact-lineage"),
+	// MEM-060 curation: every mutation demands a named human approval and a
+	// stated reason (curationCommand refuses without both), and none touches
+	// anything outside the database -- quarantine, retire, and correct write
+	// lineage-preserving revisions; delete is the one that removes, and its
+	// preview below is the read that shows what a delete would take with it.
+	rpcMutation("MemoryService/QuarantineMemoryArtifact",
+		"MemoryService.QuarantineMemoryArtifact",
+		"operator-approval", "authority/idempotency-key", "none",
+		"memory curation transaction",
+		[]string{"memory-artifacts", "memory-artifact-revisions", "memory-artifact-lineage"},
+		[]string{}, "none"),
+	rpcMutation("MemoryService/RetireMemoryArtifact",
+		"MemoryService.RetireMemoryArtifact",
+		"operator-approval", "authority/idempotency-key", "none",
+		"memory curation transaction",
+		[]string{"memory-artifacts", "memory-artifact-revisions", "memory-artifact-lineage"},
+		[]string{}, "none"),
+	rpcMutation("MemoryService/CorrectMemoryArtifact",
+		"MemoryService.CorrectMemoryArtifact",
+		"operator-approval", "authority/idempotency-key", "none",
+		"memory curation transaction",
+		[]string{"memory-artifacts", "memory-artifact-revisions", "memory-artifact-lineage"},
+		[]string{}, "none"),
+	rpcQuery("MemoryService/PreviewMemoryArtifactDeletion",
+		"MemoryService.PreviewMemoryArtifactDeletion",
+		"memory-artifacts", "memory-artifact-revisions", "memory-artifact-lineage"),
+	rpcMutation("MemoryService/DeleteMemoryArtifact",
+		"MemoryService.DeleteMemoryArtifact",
+		"operator-approval", "authority/idempotency-key", "none",
+		"memory curation transaction",
+		[]string{"memory-artifacts", "memory-artifact-revisions", "memory-artifact-lineage"},
+		[]string{}, "none"),
 
 	rpcQuery("SettingsService/GetModels", "ProviderService.GetModelCatalog", "provider-configurations"),
 	// What the provider calls in a window cost. It reads the per-call ledger

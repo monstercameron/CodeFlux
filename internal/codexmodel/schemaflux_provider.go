@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	schemaflux "github.com/monstercameron/schemaflux"
@@ -55,6 +56,15 @@ import (
 // turn and a direct turn byte-identical in evidence.
 type CodexExecProvider struct {
 	model *Model
+	// mu guards lastEvents. The schemaflux.Provider Complete signature has
+	// nowhere to carry the codex CLI's event stream, and that stream is the
+	// turn's durable provider evidence (adaptive planning REFUSES a turn
+	// without it: "response omitted provider events" -- which is exactly how
+	// the first live cascade on this transport died on its first phase,
+	// 2026-08-27). Complete stores the engine's events here and the dispatch
+	// takes them immediately after the call returns, on the same goroutine.
+	mu         sync.Mutex
+	lastEvents []byte
 }
 
 // NewCodexExecProvider wraps a model as a SchemaFlux provider.
@@ -99,8 +109,11 @@ func (provider *CodexExecProvider) Complete(
 	// The ENGINE, never model.dispatch: the dispatch is the SchemaFlux
 	// chain whose bottom is this method, so resolving a transport here
 	// would call Complete from inside Complete (PIPE-165e).
-	reply, _, usage, err := provider.model.codexEngine()(
+	reply, events, usage, err := provider.model.codexEngine()(
 		ctx, []byte(request.UserPrompt), schemaJSON(request), true)
+	provider.mu.Lock()
+	provider.lastEvents = append([]byte(nil), events...)
+	provider.mu.Unlock()
 	if err != nil {
 		return schemaflux.CompletionResponse{}, redactedProviderError(err)
 	}
@@ -111,6 +124,18 @@ func (provider *CodexExecProvider) Complete(
 		Provider:     provider.Name(),
 		FinishReason: "stop",
 	}, nil
+}
+
+// TakeLastEvents hands over the event stream the most recent Complete call
+// captured, clearing it so a later turn can never be attested with an earlier
+// turn's events. Take-and-clear rather than read: stale evidence attached to
+// the wrong turn is worse than absent evidence, which at least refuses loudly.
+func (provider *CodexExecProvider) TakeLastEvents() []byte {
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	events := provider.lastEvents
+	provider.lastEvents = nil
+	return events
 }
 
 // rawSchemaKey carries the exact output-schema bytes across SchemaFlux's

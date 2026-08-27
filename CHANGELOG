@@ -50,8 +50,54 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260827-022
+Change-ID: CL-20260827-023
 Commit: pending
+Date: 2026-08-27
+Type: FIX -- what the first live codex cascades and the first complete
+  gate found: the SchemaFlux transport dropped provider events, the
+  newly-real checkpoint port sent unshaped attribution, whole-document
+  stream framing was unwinnable, a masked diagnosis, and five
+  uncatalogued RPCs
+Request-or-TODO: Operator goal 2026-08-27 (plan outputs requested);
+  live rung-5 cascade runs 1-3; the complete-gate failures.
+Outcome: (1) PIPE-165g: schemaFluxDispatch discarded the codex CLI's
+  event stream, so every planning turn arrived without its durable
+  provider evidence and adaptive planning refused the first live
+  cascade's first phase ("response omitted provider events"). The
+  provider retains each call's events under a take-and-clear handoff;
+  the dispatch returns them on the success and failure arms alike;
+  three pins including never-leaks-onto-a-later-turn. (2) The loop's
+  now-real checkpoint port forwarded the loop's full attribution, and
+  the schema rightly refuses a before-risky capture carrying a tool id
+  -- every scripted-fixture run with a risky tool call died on it; the
+  adapter now owes each trigger exactly the attribution it admits.
+  (3) PIPE-174k: for a grammar's sole exactly-once stdin segment,
+  "eof" is the record delimiter STRUCTURE forces; demanding the
+  requirement prose spell it made the interface phase unwinnable for
+  every read-one-JSON-document task (live run 2: five straight
+  rejections, breaker fired correctly). Narrow structural ground,
+  negative pins keep every other shape refused; live run 3's interface
+  phase ACCEPTED on attempt 4 and its hostile review and atomic repair
+  epochs are exercising for the first time. (4) The acceptance
+  compatibility diagnosis reported a grammar parse failure as an
+  argv/stdin alignment problem; it now names the parse error. (5) The
+  RPC contract catalog gains the five MEM-060 memory-curation
+  mutations/preview the descriptor already carried.
+Affected-behavior: internal/codexmodel/{schemaflux_provider.go,
+  schemaflux_model.go}; internal/coordinator/
+  {task_control_checkpoint_adapter.go, adaptive_planning.go,
+  pipe151bd_interface_acceptance_fallback.go, catalog.go};
+  internal/transport/boundary_test.go's journey carries the
+  project-scoped OpenWorkspace identity.
+Compatibility-or-migration: none.
+Verification: codexmodel suite + pipe165g pins; graph-classes engine
+  test green end to end under the real checkpoint port; pipe174k pins;
+  catalog test green at 75/75; live cascade run 3 past interface into
+  hostile review + repair.
+Dev-Log: DL-20260827-023
+
+Change-ID: CL-20260827-022
+Commit: b32046b
 Date: 2026-08-27
 Type: GOVERNANCE -- backfill the planner-perfection sweep into TODOS
   (PIPE-174 section) and track the effort as one DEVLOG record

@@ -170,17 +170,28 @@ func (adapter *LaneACheckpointAdapter) CreateCheckpoint(
 	default:
 		return errors.New("agent checkpoint trigger is unsupported")
 	}
+	// Attribution is trigger-shaped, and the schema refuses any extra fact:
+	// a material edit is attributed to the TOOL REQUEST that applied it, a
+	// risky action to the PERMISSION DECISION and the exact action digest it
+	// authorized -- never both. The loop hands everything it knows; this
+	// adapter owes the schema exactly what each trigger admits
+	// (checkpoint.validateTrigger). Forwarding the whole struct refused
+	// every before-risky capture the moment the port stopped being a no-op.
+	attribution := checkpoint.TriggerAttribution{}
+	switch trigger {
+	case checkpoint.TriggerMaterialEditApplied:
+		attribution.ToolRequestID = request.ToolRequestID
+	case checkpoint.TriggerBeforeRiskyAction:
+		attribution.PermissionDecisionID = request.PermissionID
+		attribution.ActionSHA256 = request.ActionSHA256
+	}
 	_, err := adapter.capture(
 		ctx,
 		request.TaskID,
 		request.RunID,
 		request.PlanRevision,
 		trigger,
-		checkpoint.TriggerAttribution{
-			ToolRequestID:        request.ToolRequestID,
-			PermissionDecisionID: request.PermissionID,
-			ActionSHA256:         request.ActionSHA256,
-		},
+		attribution,
 		checkpointIdempotencyKey(request),
 	)
 	return err

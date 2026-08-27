@@ -131,10 +131,19 @@ func schemaFluxDispatch(
 			SchemaName:     schemaNameFor(structured),
 			JSONSchema:     map[string]any{rawSchemaKey: string(schema)},
 		})
+		// The event stream rides beside the response, not inside it:
+		// schemaflux.CompletionResponse has no field for it, and dropping it
+		// here left every planning turn without its durable provider
+		// evidence -- adaptive planning refused the very first live cascade
+		// phase on this transport with "response omitted provider events"
+		// (2026-08-27). The provider captured them during Complete; they are
+		// taken on the same goroutine, failure arms included, because a
+		// failed turn's events are exactly the evidence a reader needs.
+		events = provider.TakeLastEvents()
 		if completeErr != nil {
-			return nil, nil, providers.Usage{}, completeErr
+			return nil, events, providers.Usage{}, completeErr
 		}
-		return []byte(response.Content), nil, usageFromResponse(response), nil
+		return []byte(response.Content), events, usageFromResponse(response), nil
 	}
 }
 

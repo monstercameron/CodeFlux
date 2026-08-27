@@ -121,6 +121,16 @@ func acceptanceSurfaceExclusion(example acceptanceExample, item interfaceAnswer)
 		return "matches; if another surface also matches, exactly one must remain compatible with this example"
 	}
 	if !acceptanceInputCompatible(example, item) {
+		// The compatibility probe ends by parsing the example's stdin under
+		// the declared grammar, so a grammar-level parse failure used to be
+		// reported as an argv/stdin ALIGNMENT problem -- run 2 of the first
+		// live rung-5 cascade (2026-08-27) alternated on exactly that masked
+		// message. When the stdin half is present, name the parse error.
+		if example.Stdin != "" && len(item.Grammars) == 1 {
+			if _, err := parseStdinAcceptance(example.Stdin, item); err != nil {
+				return "the example's stdin does not parse under the declared grammar: " + err.Error()
+			}
+		}
 		return fmt.Sprintf(
 			"its declared inputs are incompatible with the example (%d argv argument(s), stdin present: %v); align argv positions and stdin declarations with how the example invokes the program",
 			len(example.Arguments), example.Stdin != "")

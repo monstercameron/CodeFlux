@@ -332,16 +332,6 @@ func preventiveLessonStatements() map[string]bool {
 	return statements
 }
 
-func (flight preventiveLessonPreflight) contextItems() []agentloop.RepositoryContextItem {
-	items := flight.contextItemsForSurface(memorySurfaceImplementation, "")
-	if len(items) == 1 {
-		// Retain the historical generic path for callers that have not selected
-		// an LLM surface. Production prompt construction always selects one.
-		items[0].Path = "verified-preventive-constraints"
-	}
-	return items
-}
-
 // contextItemsForSurface selects memory at the point of use. In particular,
 // repair rounds are not stuck with the four lessons selected for the original
 // requirement: the failing gate and its exact instruction become the ranking

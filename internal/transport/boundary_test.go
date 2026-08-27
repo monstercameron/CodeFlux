@@ -105,7 +105,10 @@ func TestGeneratedClientsExecuteSyntheticJourney(t *testing.T) {
 
 	workspace := codefluxv1.NewWorkspaceServiceClient(connection)
 	if _, err := workspace.OpenWorkspace(ctx, &codefluxv1.OpenWorkspaceRequest{
-		Control: control, SelectedPath: "C:/synthetic/repository",
+		// Project-scoped since the FE-004 hierarchy work: an open names the
+		// project it opens under, and the service refuses a request that
+		// does not say whose workspace it is claiming.
+		Control: control, ProjectId: projectID, SelectedPath: "C:/synthetic/repository",
 	}); err != nil {
 		t.Fatal(err)
 	}

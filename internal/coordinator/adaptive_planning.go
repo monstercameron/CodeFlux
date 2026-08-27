@@ -2880,7 +2880,35 @@ func validateInterfaceEvidenceWithAnnotations(requirement string, answer interfa
 				if segment.FieldDelimiter != "unspecified" && !delimiterGrounded(segment.FieldDelimiter, structuralEvidence) {
 					return nil, fmt.Errorf("grammar segment %q invents field delimiter %q", segment.ID, segment.FieldDelimiter)
 				}
-				if segment.RecordDelimiter != "unspecified" && !recordDelimiterGrounded(segment.RecordDelimiter, structuralEvidence) {
+				// A whole-document stream segment has DETERMINED framing: when
+				// this is the grammar's only segment, it occurs exactly once,
+				// and every input it consumes arrives on stdin, there is one
+				// record and it ends at end of input -- "eof" is the sole
+				// truthful record delimiter, forced by structure rather than
+				// prose. Demanding the requirement TEXT spell "eof" made the
+				// interface phase unwinnable for every read-one-JSON-document
+				// task: the first live rung-5 cascade (2026-08-27) was
+				// rejected five straight times alternating between this rule
+				// and the compatibility probe, and the identical-rejection
+				// breaker rightly refused to pay a fourth turn for it.
+				wholeStreamDocument := len(grammar.Segments) == 1 &&
+					segment.OccurrencePolicy == "exactly-one"
+				if wholeStreamDocument {
+					for _, inputID := range segment.InputIDs {
+						consumed := false
+						for _, input := range surface.Inputs {
+							if input.ID == inputID && input.Transport == "stdin" {
+								consumed = true
+							}
+						}
+						if !consumed {
+							wholeStreamDocument = false
+						}
+					}
+				}
+				if segment.RecordDelimiter != "unspecified" &&
+					!(segment.RecordDelimiter == "eof" && wholeStreamDocument) &&
+					!recordDelimiterGrounded(segment.RecordDelimiter, structuralEvidence) {
 					return nil, fmt.Errorf("grammar segment %q invents record delimiter %q", segment.ID, segment.RecordDelimiter)
 				}
 				if segment.Termination == "before-literal-input" {

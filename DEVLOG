@@ -19590,7 +19590,7 @@ Dev-Log: DL-20260827-022
 Date: 2026-08-27
 Status: Tracking record -- the planner-perfection sweep as one effort
 Change-ID: CL-20260827-022
-Commit: pending
+Commit: b32046b
 Request-or-TODO: operator goal 2026-08-27 ("cascaded planner +
   schemaflux + otel + revised logging perfected and bug free ... codex
   auth ... high quality plans, low cost, shortest viable wall clock")
@@ -19635,3 +19635,33 @@ Known-limitations: cost enforcement (PIPE-173a) is designed, not
   (PIPE-147k, operator-gated ladder credits); PIPE-174h/i/j as opened.
 Next-safe-step: push on gate green; implement PIPE-173a from the
   settled design; then PIPE-147k when the operator authorizes a run.
+
+Dev-Log: DL-20260827-023
+Date: 2026-08-27
+Status: Complete -- the first live cascades earned their cost
+Change-ID: CL-20260827-023
+Commit: pending
+Request-or-TODO: live plan-output runs; complete-gate failures
+Goal: Every defect the first live codex cascades exposed is fixed at
+  its own layer, and the cascade demonstrably advances further on each
+  relaunch.
+Assumptions: Live forensics over retained run DBs are authoritative --
+  run 1 died on absent events, run 2 on five alternating interface
+  rejections whose breaker verdict was correct, run 3 accepted
+  interface on attempt 4 under the structural ground and entered
+  hostile review + canonical repair.
+Decisions: events ride a take-and-clear side channel because
+  schemaflux.CompletionResponse has no field for them and stale
+  evidence on the wrong turn is worse than absence; attribution is
+  shaped in the ADAPTER because the schema's per-trigger vocabulary is
+  the contract and the loop rightly hands everything it knows; the
+  "eof" ground is deliberately narrow (sole segment, exactly-once,
+  stdin-only inputs) with negative pins holding every other shape.
+Files-or-schemas: as in CL-20260827-023.
+Validation: per-fix pins plus the live relaunch ladder.
+Failures-or-discarded-approaches: grounding "eof" on prose keywords
+  ("standard input" alone) -- rejected as laundering; the structural
+  predicate is checkable and no looser than the fact it states.
+Known-limitations: run 3's cascade is mid-flight at this entry; its
+  compiled plan lands separately.
+Next-safe-step: full gate; push; deliver the plan outputs.
