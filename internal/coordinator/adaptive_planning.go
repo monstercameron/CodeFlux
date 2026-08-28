@@ -4815,29 +4815,56 @@ func acceptanceCandidate(example acceptanceExample, item interfaceAnswer) (plann
 		if !ok {
 			return planning.InterfaceAcceptanceVector{}, false
 		}
-		for index, output := range outputs {
-			if lineRecords {
-				owners := 0
-				for _, candidate := range outputs {
-					if acceptanceOutputRecordGrounded(records[index], candidate) {
-						owners++
+		if lineRecords {
+			// Bind each record to the output that OWNS it, in acceptance-record
+			// order -- never by declaration position. Rung 150 r10 declared its
+			// shutdown output first and its seven per-record outputs after (a
+			// repair appends), so positional pairing failed here, the vector
+			// fell back to the raw-stdout form, and the acceptance oracle's
+			// related list inherited declaration order with shutdown first.
+			// The oracle rule then forced the model to reproduce exactly that
+			// order while hostile review correctly demanded the requirement's
+			// record order, and the unwinnable repair aborted the run. Each
+			// output already binds its own record's line as evidence; that
+			// ownership, required to be a bijection, IS the record order.
+			used := map[string]bool{}
+			for recordIndex, record := range records {
+				ownerIndex := -1
+				for candidateIndex, candidate := range outputs {
+					if acceptanceOutputRecordGrounded(record, candidate) {
+						if ownerIndex >= 0 {
+							return planning.InterfaceAcceptanceVector{}, false
+						}
+						ownerIndex = candidateIndex
 					}
 				}
-				if owners != 1 {
+				if ownerIndex < 0 || used[outputs[ownerIndex].ID] {
 					return planning.InterfaceAcceptanceVector{}, false
 				}
-			} else {
-				framing := strings.ToLower(output.Framing)
-				ordinal := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"}
-				if index >= len(ordinal) || !strings.Contains(framing, ordinal[index]) {
+				// Array position is arbitrary, but an EXPLICIT ordinal in the
+				// owner's framing is a semantic order claim, and a transcript
+				// contradicting it stays rejected.
+				if ordinal := acceptanceOrdinalFramingIndex(outputs[ownerIndex].Framing); ordinal >= 0 && ordinal != recordIndex {
 					return planning.InterfaceAcceptanceVector{}, false
 				}
+				used[outputs[ownerIndex].ID] = true
+				value, ok := acceptanceOutputRecordValue(record, outputs[ownerIndex], true)
+				if !ok {
+					return planning.InterfaceAcceptanceVector{}, false
+				}
+				vector.OutputBindings = append(vector.OutputBindings, planning.InterfaceAcceptanceOutput{OutputID: outputs[ownerIndex].ID, Value: value})
 			}
-			value, ok := acceptanceOutputRecordValue(records[index], output, lineRecords)
-			if !ok {
-				return planning.InterfaceAcceptanceVector{}, false
+		} else {
+			for index, output := range outputs {
+				if acceptanceOrdinalFramingIndex(output.Framing) != index {
+					return planning.InterfaceAcceptanceVector{}, false
+				}
+				value, ok := acceptanceOutputRecordValue(records[index], output, false)
+				if !ok {
+					return planning.InterfaceAcceptanceVector{}, false
+				}
+				vector.OutputBindings = append(vector.OutputBindings, planning.InterfaceAcceptanceOutput{OutputID: output.ID, Value: value})
 			}
-			vector.OutputBindings = append(vector.OutputBindings, planning.InterfaceAcceptanceOutput{OutputID: output.ID, Value: value})
 		}
 	}
 	return vector, true
@@ -4889,6 +4916,21 @@ func acceptanceOutputRecordValue(record string, output interfaceOutputAnswer, re
 		value = field
 	}
 	return value, value != ""
+}
+
+var acceptanceOrdinalWords = []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"}
+
+// acceptanceOrdinalFramingIndex reports the zero-based order an output's
+// framing explicitly claims ("first", "second", ...), or -1 when the framing
+// makes no ordinal claim.
+func acceptanceOrdinalFramingIndex(framing string) int {
+	lower := strings.ToLower(framing)
+	for index, word := range acceptanceOrdinalWords {
+		if strings.Contains(lower, word) {
+			return index
+		}
+	}
+	return -1
 }
 
 func acceptanceOutputRecordGrounded(record string, output interfaceOutputAnswer) bool {

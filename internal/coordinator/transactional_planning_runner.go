@@ -495,6 +495,25 @@ func (execution *AgentExecution) finishCanonicalPlanningRepairTurn(
 					"active_group names; every other artifact is immutable in this group.",
 				phase, binding.GroupID, err)}
 		}
+		// A repair that returns its base unchanged is the same bounded failure
+		// shape as a lease breach: the patch is refused, nothing is staged, and
+		// the next attempt is told what went wrong. Rung 150 r10 hit this on a
+		// semantics repair -- the model echoed the accepted base because the
+		// finding targeted a host-derived ordering it could not rewrite -- and
+		// the raw error aborted the whole run without even recording an ending.
+		// The interface branch already converts this to a rejection before
+		// staging; the other phases arrive here.
+		if errors.Is(err, errPlanningRepairNoObservableChange) {
+			if failErr := execution.failCanonicalPlanningRepairAttempt(
+				ctx, scope, &binding, domain.RepairFailureSemantic, err); failErr != nil {
+				return "", failErr
+			}
+			return "", &adaptivePlanningRetryError{report: fmt.Sprintf(
+				"Canonical %s repair group %s returned its base unchanged and was durably "+
+					"released for a bounded retry: %s. Apply the confirmed findings' exact "+
+					"changes to the scheduled artifacts; echoing the base back is not a repair.",
+				phase, binding.GroupID, err)}
+		}
 		return "", err
 	}
 	groups, err := execution.repositories.ListRepairGroups(ctx, scope.projectID, binding.EpochID)

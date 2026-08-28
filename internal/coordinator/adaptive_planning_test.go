@@ -1010,17 +1010,29 @@ func TestAcceptanceCandidateRejectsMissingOrAmbiguousMultilineEvidence(t *testin
 	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, ambiguous); ok {
 		t.Fatal("multiline record claimed by multiple outputs was accepted")
 	}
+	// Since rung 150 r10, declaration order is not identity: repairs append
+	// outputs, so the array position an output happens to hold is an accident
+	// of edit history, and binding by it made the acceptance oracle's
+	// definitional source order contradict the requirement unwinnably. The
+	// per-record evidence each output is required to quote is the
+	// authenticated identity anchor -- as everywhere else, authority comes
+	// from evidence, prose labels are navigation -- so both swapped forms now
+	// bind by ownership, in acceptance-record order.
 	swapped := base
 	swapped.Outputs = []interfaceOutputAnswer{base.Outputs[1], base.Outputs[0]}
-	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, swapped); ok {
-		t.Fatal("multiline output objects could be swapped without invalidating identity")
+	vector, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, swapped)
+	if !ok || len(vector.OutputBindings) != 2 ||
+		vector.OutputBindings[0].OutputID != "out-a" || vector.OutputBindings[1].OutputID != "out-b" {
+		t.Fatalf("declaration-swapped outputs did not bind by record ownership: %+v ok=%t", vector, ok)
 	}
 	swappedEvidence := base
 	swappedEvidence.Outputs = append([]interfaceOutputAnswer(nil), base.Outputs...)
 	swappedEvidence.Outputs[0].Evidence, swappedEvidence.Outputs[1].Evidence =
 		swappedEvidence.Outputs[1].Evidence, swappedEvidence.Outputs[0].Evidence
-	if _, ok := acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, swappedEvidence); ok {
-		t.Fatal("multiline output evidence could be swapped without invalidating identity")
+	vector, ok = acceptanceCandidate(acceptanceExample{Expected: "a 1\nb 2"}, swappedEvidence)
+	if !ok || len(vector.OutputBindings) != 2 ||
+		vector.OutputBindings[0].OutputID != "out-b" || vector.OutputBindings[1].OutputID != "out-a" {
+		t.Fatalf("evidence ownership did not decide the crossed bindings: %+v ok=%t", vector, ok)
 	}
 	twoScalars := base
 	twoScalars.Outputs = append([]interfaceOutputAnswer(nil), base.Outputs...)

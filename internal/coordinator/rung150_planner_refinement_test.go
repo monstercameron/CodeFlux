@@ -1,6 +1,9 @@
 package coordinator
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
 	"strings"
 	"testing"
@@ -218,5 +221,76 @@ func TestRung150InitialDeferredSpliceEvidenceIsHostBound(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(requirement), strings.ToLower(got[0])) {
 		t.Fatalf("bound deferred evidence is not an exact requirement fragment: %q", got[0])
+	}
+}
+
+func TestRung150AcceptanceBindingsFollowRecordOrderNotDeclarationOrder(t *testing.T) {
+	// The exact r10 shape: the shutdown output was declared first and the
+	// seven per-record outputs were appended after it by a repair, while the
+	// acceptance transcript ends with shutdown. Bindings must follow the
+	// record order through per-record evidence ownership, or the acceptance
+	// oracle's definitional source order contradicts the requirement and the
+	// repair that hostile review then demands cannot change anything.
+	item := interfaceAnswer{ID: "if-command", Kind: "cli", Outputs: []interfaceOutputAnswer{
+		{ID: "out-shutdown", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"shutdown complete"}},
+		{ID: "out-refused-get", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"401 missing token"}},
+		{ID: "out-create-note", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"201 1"}},
+		{ID: "out-get-note", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"200 ann"}},
+		{ID: "out-stale-update", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"409 conflict"}},
+		{ID: "out-current-update", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"200 2"}},
+		{ID: "out-rate-limit", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"429"}},
+		{ID: "out-gzip-get", Channel: "stdout", Domain: "opaque-string", Framing: "single-line", Evidence: []string{"gzip 200"}},
+	}}
+	expected := "401 missing token\n201 1\n200 ann\n409 conflict\n200 2\n429\ngzip 200\nshutdown complete"
+	vector, ok := acceptanceCandidate(acceptanceExample{Expected: expected}, item)
+	if !ok || len(vector.OutputBindings) != 8 {
+		t.Fatalf("declaration-shuffled per-record outputs did not bind: %+v ok=%t", vector, ok)
+	}
+	order := []string{}
+	for _, binding := range vector.OutputBindings {
+		order = append(order, binding.OutputID)
+	}
+	want := []string{"out-refused-get", "out-create-note", "out-get-note", "out-stale-update", "out-current-update", "out-rate-limit", "out-gzip-get", "out-shutdown"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("bindings follow declaration order, not acceptance record order: %v", order)
+	}
+}
+
+// The runner must classify a repair that returns its base unchanged as a
+// bounded retry rather than a hard phase error: r10's semantics repair echoed
+// its accepted base and the raw error aborted the run without recording an
+// ending.
+func TestRung150TheRunnerRetriesTheUnchangedRepairBase(t *testing.T) {
+	source, err := parser.ParseFile(token.NewFileSet(),
+		"transactional_planning_runner.go", nil, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded, retried := false, false
+	ast.Inspect(source, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			if selector, isSelector := call.Fun.(*ast.SelectorExpr); isSelector &&
+				selector.Sel.Name == "Is" && len(call.Args) == 2 {
+				if identifier, isIdent := call.Args[1].(*ast.Ident); isIdent &&
+					identifier.Name == "errPlanningRepairNoObservableChange" {
+					guarded = true
+				}
+			}
+		}
+		if composite, isComposite := node.(*ast.CompositeLit); isComposite && guarded && !retried {
+			if identifier, isIdent := composite.Type.(*ast.Ident); isIdent &&
+				identifier.Name == "adaptivePlanningRetryError" {
+				retried = true
+			}
+		}
+		return true
+	})
+	if !guarded {
+		t.Fatal("finishCanonicalPlanningRepairTurn does not test for the unchanged base, " +
+			"so it still travels as an anonymous hard error and ends the cascade")
+	}
+	if !retried {
+		t.Fatal("the unchanged base is recognised but not converted into an " +
+			"adaptivePlanningRetryError, so the cascade still stops on it")
 	}
 }

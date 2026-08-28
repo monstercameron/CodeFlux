@@ -50,6 +50,38 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-005
+Commit: pending
+Date: 2026-08-28
+Type: Acceptance binding by record ownership and survivable no-change repairs
+Request-or-TODO: Diagnose the Rung 150 r10 cold run and refine the planner
+  against what it exposed
+Outcome: r10 validated the r9 fixes -- semantics revision 5 accepted with 27
+  typed relationships -- then died in an unwinnable hostile-review repair:
+  the acceptance oracle's host-derived source order followed output
+  DECLARATION order (a repair had appended seven per-record outputs after the
+  pre-existing shutdown output), the oracle rule forced the model to
+  reproduce exactly that order, hostile review correctly demanded the
+  requirement's record order, and the no-change repair aborted the run
+  without recording an ending. Acceptance output bindings now bind each
+  record to the output that OWNS it through per-record evidence, in
+  acceptance-record order, with explicit ordinal framing still honored as a
+  semantic order claim; and a repair returning its base unchanged is now the
+  same bounded retryable failure as a lease breach instead of a run abort
+Affected-behavior: Declaration-array position is no longer identity for
+  multi-record acceptance binding -- evidence ownership is, consistent with
+  evidence-over-prose authority everywhere else; missing, ambiguous and
+  arity-mismatched records still reject, and ordinal-framed transcripts
+  contradicting their declared order still reject
+Compatibility-or-migration: None; no schema change
+Verification: New regressions cover the exact r10 declaration-shuffled
+  transcript and the runner's retry conversion; the two swapped identity
+  expectations are updated to ownership semantics with the rationale
+  recorded; acceptance, rung 150, interface-gate, repair, PIPE-149g/151b and
+  full planning suites pass. The known-red sibling-merge integration test
+  predates this change and stays red
+Dev-Log: DL-20260828-041
+
 Change-ID: CL-20260828-004
 Commit: pending
 Date: 2026-08-28

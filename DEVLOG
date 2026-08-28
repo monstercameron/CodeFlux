@@ -20466,3 +20466,73 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted accepted-lineage
   economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-041
+Date: 2026-08-28
+Status: Complete -- r10 diagnosed; acceptance record-ownership binding and
+  survivable no-change repairs implemented; r11 authorized next
+Change-ID: CL-20260828-005
+Commit: pending
+Request-or-TODO: Diagnose the fresh isolated Rung 150 r10 cold run launched
+  per DL-20260828-040 and refine the planner against its findings.
+Goal: Make the acceptance oracle's definitional source order agree with the
+  requirement's record order regardless of output declaration history, and
+  stop a no-change repair from aborting a run.
+Assumptions: Cold, Codex-authenticated, planner-only, 30m planning wall
+  clock, 45m test timeout, no coding stage.
+Decisions: r10 root
+  .artifacts/ladder/20260828T224116Z-isolated-rung-150-ru-2728940229 ended
+  recovery-required at 5m01s. Both r9 fixes held: no state-flow rejections,
+  no evidence-splice rejections, and semantics revision 5 was ACCEPTED with
+  27 typed relationships -- the first Rung 150 semantics acceptance across
+  ten roots. Hostile review then returned four findings; the fatal one,
+  acceptance-output-order, targeted the acceptance oracle's related source
+  list, which the host had derived in output DECLARATION order (shutdown
+  first, because the interface repair appended its seven per-record outputs
+  after the pre-existing transcript output). The oracle rule requires
+  source_ids to equal that list exactly, so the model could not express the
+  fix; its echo-back repair tripped errPlanningRepairNoObservableChange in
+  StagePatch, which finishCanonicalPlanningRepairTurn treated as an anonymous
+  hard error -- "Adaptive planning stopped" -- and the run returned without
+  recording an ending. Two fixes. First, acceptanceCandidate's line-records
+  branch binds each acceptance record to the output that OWNS it through
+  per-record evidence grounding, required to be a bijection, in
+  acceptance-record order; an explicit ordinal in the owner's framing is
+  still honored as a semantic order claim and a contradicting transcript
+  still rejects. Declaration position stops being identity, consistent with
+  evidence-over-prose authority everywhere else, and the two retained
+  swapped-identity test expectations are updated to ownership semantics with
+  the rationale recorded in place. Second, the runner converts
+  errPlanningRepairNoObservableChange into the same bounded retryable
+  attempt failure as the PIPE-149g lease breach, telling the next attempt
+  that echoing the base back is not a repair.
+Files-or-schemas: internal/coordinator/adaptive_planning.go
+  (acceptanceCandidate ownership binding, acceptanceOrdinalFramingIndex);
+  internal/coordinator/transactional_planning_runner.go (retry conversion);
+  regressions in internal/coordinator/rung150_planner_refinement_test.go and
+  updated expectations in internal/coordinator/adaptive_planning_test.go. No
+  schema change.
+Validation: TestRung150AcceptanceBindingsFollowRecordOrderNotDeclarationOrder
+  reproduces the exact r10 declaration-shuffled transcript and asserts
+  record-order bindings; TestRung150TheRunnerRetriesTheUnchangedRepairBase
+  asserts the runner conversion the way the PIPE-149g meta-test does.
+  Acceptance, rung 150, interface-gate, atomic-repair, PIPE-149g/151b,
+  semantics and full internal/planning suites pass; gofmt clean. The
+  known-red TestPlanningRepairIntegrationBaseMergesDisjointSiblingSuccessorWrites
+  predates this change and stays red.
+Failures-or-discarded-approaches: Honoring declaration order and asking the
+  repair to reorder outputs instead was rejected: the oracle's related list
+  is host-derived from the accepted interface artifact, so no model response
+  can change it inside a semantics repair lease -- exactly the unwinnable
+  loop r10 recorded. r10's root is retained as diagnostic evidence.
+Known-limitations: A run that stops on a hard cascade error can still return
+  without recording an ending; the retry conversion removes the observed
+  trigger but the lifecycle gap itself is unfixed and belongs to the
+  operator's audit backlog. Crossed per-record evidence now binds by
+  ownership and its label-vs-record coherence is hostile review's question.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r11 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted
+  accepted-lineage economics and the Rung 6/50/150 comparison.
