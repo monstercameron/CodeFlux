@@ -294,3 +294,29 @@ func TestRung150TheRunnerRetriesTheUnchangedRepairBase(t *testing.T) {
 			"adaptivePlanningRetryError, so the cascade still stops on it")
 	}
 }
+
+// The exact r12 loop: an atomic interface repair re-added an input whose ID
+// the surface already held, the graph validator refused the merged duplicate
+// three identical times, and the cascade was abandoned. An add-child
+// addressing an existing member ID is a rewrite of that member -- the
+// per-surface uniqueness invariant makes a second copy unrepresentable -- so
+// the host applies the addressed end state and records the correction.
+func TestRung150AtomicAddChildOnExistingIDAppliesAsReplacement(t *testing.T) {
+	frontier := planningScopeGraph(t)
+	child := `{\"id\":\"input-a\",\"name\":\"a-updated\",\"transport\":\"argv\",\"position\":0,\"key\":\"\",\"cardinality\":\"required-one\",\"domain\":\"opaque-string\",\"constraints\":[],\"literal\":\"\",\"missing_policy\":\"unspecified\",\"malformed_policy\":\"unspecified\",\"evidence\":[\"x\"]}`
+	answer, corrections, err := applyAtomicInterfaceRepair(frontier,
+		`{"operations":[{"op":"add-child","artifact_id":"surface-a","field":"inputs","value_json":"`+child+`"}]}`)
+	if err != nil {
+		t.Fatalf("add-child on an existing member id was refused instead of applied: %v", err)
+	}
+	if len(answer.Interfaces) != 1 || len(answer.Interfaces[0].Inputs) != 2 {
+		t.Fatalf("the addressed member was duplicated instead of replaced: %#v", answer.Interfaces)
+	}
+	index := slices.IndexFunc(answer.Interfaces[0].Inputs, func(input interfaceInputAnswer) bool { return input.ID == "input-a" })
+	if index < 0 || answer.Interfaces[0].Inputs[index].Name != "a-updated" {
+		t.Fatalf("the addressed member did not carry the repair's content: %#v", answer.Interfaces[0].Inputs)
+	}
+	if len(corrections) != 1 || !strings.Contains(corrections[0], "existing member id") {
+		t.Fatalf("the replacement was not recorded as a host correction: %#v", corrections)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -706,7 +707,33 @@ func applyAtomicInterfaceRepair(frontier planning.Graph, raw string) (interfaceP
 			if !ok || strings.TrimSpace(fmt.Sprint(childObject["id"])) == "" {
 				return interfacePhaseAnswer{}, corrections, errors.New("atomic interface repair child requires an ID")
 			}
-			location.object[operation.Field] = append(children, child)
+			childID := strings.TrimSpace(fmt.Sprint(childObject["id"]))
+			existingIndex := slices.IndexFunc(children, func(member any) bool {
+				object, isObject := member.(map[string]any)
+				return isObject && strings.TrimSpace(fmt.Sprint(object["id"])) == childID
+			})
+			if existingIndex >= 0 {
+				// A child addressed by an ID the container already holds is a
+				// replay or a rewrite of that member, never a second copy: the
+				// per-surface uniqueness invariant makes the duplicate
+				// unrepresentable, and rung 150 r12 burned its interface
+				// budget re-adding an existing Accept-Encoding input into
+				// exactly that refusal, three identical rejections in a row.
+				// Same doctrine as the idempotent semantics member operations:
+				// apply the addressed end state, record what the host did, and
+				// let the fresh L9 review judge the meaning.
+				if reflect.DeepEqual(children[existingIndex], child) {
+					corrections = append(corrections, fmt.Sprintf(
+						"add-child %q on %q replays an identical existing member; no change was needed", childID, operation.ArtifactID))
+				} else {
+					corrections = append(corrections, fmt.Sprintf(
+						"add-child %q on %q addresses an existing member id and was applied as a replacement of that member", childID, operation.ArtifactID))
+					children[existingIndex] = child
+					location.object[operation.Field] = children
+				}
+			} else {
+				location.object[operation.Field] = append(children, child)
+			}
 		}
 	}
 	encoded, err := json.Marshal(document)

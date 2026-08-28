@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-007
+Commit: pending
+Date: 2026-08-28
+Type: Idempotent interface member addition
+Request-or-TODO: Diagnose the Rung 150 r12 cold run under the family
+  resilience directive
+Outcome: r12 died at 3m31s in the interface phase: an atomic repair re-added
+  an Accept-Encoding input whose ID the surface already held, the merged
+  duplicate was refused three identical times by the per-surface uniqueness
+  validator, and the cascade was abandoned. add-child addressing an existing
+  member ID now applies as a replacement of that member (or a recorded no-op
+  when byte-identical), the same doctrine as the idempotent semantics member
+  operations and r11's idempotent removes: apply the addressed end state,
+  record the host correction, let the fresh L9 review judge the meaning
+Affected-behavior: Only add-child operations whose child ID already exists in
+  the target container; a genuinely new child appends exactly as before
+Compatibility-or-migration: None; no schema change
+Verification: New regression applies the exact r12 shape and asserts
+  replacement without duplication plus the recorded correction; repair,
+  interface-gate, rung 150, acceptance, PIPE-149g/151b/174p, semantics,
+  family-sweep and full planning suites pass
+Dev-Log: DL-20260828-043
+
 Change-ID: CL-20260828-006
 Commit: pending
 Date: 2026-08-28

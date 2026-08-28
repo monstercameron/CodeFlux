@@ -20607,3 +20607,52 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-043
+Date: 2026-08-28
+Status: Complete -- idempotent interface member addition; r13 authorized
+Change-ID: CL-20260828-007
+Commit: pending
+Request-or-TODO: Diagnose the fresh isolated Rung 150 r12 cold run launched
+  per DL-20260828-042.
+Goal: Remove the interface-repair duplicate-member loop class.
+Assumptions: Cold, Codex-authenticated, planner-only, 30m planning wall
+  clock, 45m test timeout, no coding stage; first run carrying the full
+  feasibility layer.
+Decisions: r12 (root 20260828T232654Z-isolated-rung-150-ru-1409780272,
+  3m31s, recovery-required) never left interface. An atomic repair re-added
+  an input whose ID the surface already held ("in-accept-encoding"); the
+  graph validator's per-surface uniqueness rule refused the merged duplicate
+  with "declares member id more than once" three identical times and the
+  identical-rejection detector abandoned the cascade. One attempt also
+  produced pure invented evidence ("A protected GET is sent with
+  `Accept-Encoding: gzip`.") which the exact-fragment gate correctly refused
+  and the evidence binder correctly declined to launder -- fail-closed
+  behavior working as designed. Fix: applyAtomicInterfaceRepair's add-child
+  now detects an existing member with the addressed ID inside the target
+  container; a byte-identical child is a recorded no-op replay, a different
+  child replaces that member, both surfacing as host shape corrections. The
+  per-surface uniqueness invariant makes a second copy unrepresentable, so
+  an add addressing an existing ID can only mean that member's end state.
+Files-or-schemas: internal/coordinator/transactional_planning_atomic_delta.go;
+  regression in internal/coordinator/rung150_planner_refinement_test.go. No
+  schema change.
+Validation: TestRung150AtomicAddChildOnExistingIDAppliesAsReplacement
+  reproduces the exact r12 operation shape and asserts replacement without
+  duplication plus the recorded correction. Repair, interface-gate, rung
+  150, acceptance, PIPE-149g/151b/174p, semantics, the 250-rung family
+  sweep and the full planning suite pass; gofmt clean.
+Failures-or-discarded-approaches: A diagnostic-only fix (naming the
+  collision and the existing member) was rejected: the model repeated the
+  identical operation three times against a diagnostic, and the host knows
+  the exact corrected value, which is the mechanical-correctable criterion.
+  Cross-container ID collisions (an input colliding with a status) remain
+  validator-refused; no observed loop there yet.
+Known-limitations: The idempotency is per-container; the run-ending
+  lifecycle gap from DL-20260828-041 remains open.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r13 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted
+  accepted-lineage economics and the Rung 6/50/150 comparison.
