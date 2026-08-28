@@ -50,6 +50,36 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-004
+Commit: pending
+Date: 2026-08-28
+Type: Semantics satisfiability and wider evidence binding
+Request-or-TODO: Diagnose the fresh Rung 150 r9 cold run (DL-20260828-039
+  next-safe-step) and refine the planner against what it exposed
+Outcome: r9 ran further than every prior root -- interface revisions 3
+  through 6 accepted, canonical repair epochs promoted -- then burned all
+  eight semantics attempts wedged between the completeness rule demanding a
+  state-flow for the httptest surface's internal-value and the state-flow
+  rule refusing every composition, because that surface has no input and no
+  deferred source of its own. The state-flow rule gains a third rung: only
+  when the subject surface has nothing local of either kind, authenticated
+  deferred sources from another surface of the same interface node are
+  admissible, and the mismatch diagnostic names the eligible set. The
+  synthesized-evidence binding now also covers deferred-semantics evidence
+  and runs on the initial interface path, where r9 paid an attempt for the
+  same splice shape the repair branch already bound
+Affected-behavior: State-flow validation for surfaces with any local input
+  or deferred source is unchanged; the escalation admits deferred roles only
+  and never crosses interface nodes. Evidence binding still touches only
+  fragments the exact-fragment gate would refuse; deferred semantics never
+  receive the quoted acceptance-record extraction
+Compatibility-or-migration: None; no schema change
+Verification: New planning regression covering the exact r9 starved-surface
+  trap and new coordinator regression covering the exact r9 deferred splice
+  pass; full internal/planning suite and focused coordinator Rung 50/150,
+  interface-gate, atomic repair and semantics suites pass
+Dev-Log: DL-20260828-040
+
 Change-ID: CL-20260828-003
 Commit: pending
 Date: 2026-08-28

@@ -20396,3 +20396,73 @@ Next-safe-step: Launch fresh isolated r9 with CODEFLUX_LADDER=isolated,
   timeout; do not enable coding and do not resume r8. On promotion,
   materialize the full and readable plan, trusted accepted-lineage economics
   and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-040
+Date: 2026-08-28
+Status: Complete -- r9 diagnosed; state-flow satisfiability and initial-path
+  evidence binding fixed; r10 authorized next
+Change-ID: CL-20260828-004
+Commit: pending
+Request-or-TODO: Diagnose the fresh isolated Rung 150 r9 cold run launched
+  per DL-20260828-039 and refine the planner against its findings.
+Goal: Keep the semantics phase satisfiable for a requirement-mandated
+  exercising surface, and stop paying initial-generation attempts for the
+  near-quote splices the repair branch already binds.
+Assumptions: The run was cold, Codex-authenticated, planner-only, 30m
+  planning wall clock, 45m test timeout, no coding stage.
+Decisions: r9 root
+  .artifacts/ladder/20260828T221913Z-isolated-rung-150-ru-2743728999 ended
+  recovery-required at 11m33s with no compiled graph. Interface: 6 accepted
+  and 3 rejected turns; two canonical repair epochs promoted atomically with
+  host shape corrections. Semantics: 8 attempts, all rejected, alternating
+  between "source-...-if-httpapi-test-internal-value-out-route-test needs a
+  state-flow" (completeness) and the state-flow same-surface rule refusing
+  relation-state-route-test for citing if-command's deferred drive fact,
+  because if-httpapi-test has no input source and no deferred source of its
+  own. The two validators jointly made the frontier unsatisfiable -- the r6
+  inputless-command trap one surface over. Fix: the state-flow rule's
+  escalation gains a third rung in stateFlowDirectSourcesSatisfied -- only
+  when the subject surface has no local input AND no local deferred source,
+  authenticated deferred sources from another surface of the same interface
+  node are admissible; deferred role only, same node only, and any local
+  source closes the escalation. semanticRelationRule, the semantics prompt
+  and describeStateFlowSurfaceMismatch now state the full ladder, and the
+  mismatch detail names eligible same-surface deferred plus, only when the
+  surface is starved, the eligible same-node deferred set. Separately, r9's
+  interface attempt 2 was rejected for a 310-character splice inside
+  deferred-semantic evidence on the INITIAL path (the drive sentence glued
+  to "Then shut down gracefully" with the Print sentence dropped), which
+  DL-20260828-039's repair-only, outputs-only binding could not reach. The
+  pass is renamed normalizeSynthesizedInterfaceEvidence, covers outputs,
+  statuses and deferred semantics, runs on both the initial and atomic-repair
+  branches, and withholds the quoted acceptance-record extraction from
+  deferred semantics so coordinator-owned acceptance authority cannot
+  migrate there.
+Files-or-schemas: internal/planning/graph.go (stateFlowDirectSourcesSatisfied,
+  semanticRelationRule, describeStateFlowSurfaceMismatch);
+  internal/coordinator/adaptive_planning.go (semantics prompt, evidence
+  binding, both call sites); regressions in internal/planning/graph_test.go
+  and internal/coordinator/rung150_planner_refinement_test.go. No schema
+  change.
+Validation: TestExercisingSurfaceStateFlowEscalatesToSameNodeDeferredSources
+  covers the exact r9 trap including the closures (cross-surface input
+  refused, cross-node deferred refused, escalation closes once a
+  same-surface deferred exists);
+  TestRung150InitialDeferredSpliceEvidenceIsHostBound covers the exact r9
+  splice. Full internal/planning suite passes; focused coordinator
+  Rung 50/150, interface-gate, atomic-repair and semantics suites pass;
+  gofmt clean.
+Failures-or-discarded-approaches: Relaxing the completeness rule instead was
+  rejected: the internal-value's state-flow anchors the output-binding chain,
+  so dropping the demand only moves the trap to output-binding. r9's root is
+  retained as diagnostic evidence; its interrupted state must not be resumed.
+Known-limitations: Whether the model cites the RIGHT same-node deferred facts
+  stays hostile review's question, as for every shape rule. No live run has
+  exercised either fix yet. The 400-byte splice window remains a policy
+  constant.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r10 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted accepted-lineage
+  economics and the Rung 6/50/150 comparison.

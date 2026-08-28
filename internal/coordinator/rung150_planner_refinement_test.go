@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/planning"
@@ -155,7 +156,7 @@ func TestRung150RepairSynthesizedOutputEvidenceIsHostBound(t *testing.T) {
 			{ID: "out-stderr", Channel: "stderr", Domain: "opaque-string", Cardinality: "required-one", Framing: "prohibited", Condition: "never", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"Nothing may be written to standard error"}},
 		},
 	}}}
-	answer, annotations := normalizeRepairBoundOutputEvidence(requirement, answer)
+	answer, annotations := normalizeSynthesizedInterfaceEvidence(requirement, answer)
 	outputs := answer.Interfaces[0].Outputs
 	if outputs[0].Evidence[0] != "GET without a token" || !slices.Contains(outputs[0].Evidence, driveClause) {
 		t.Fatalf("invented outcome prose was not cut at its exact span and bound to the enumerating clause: %#v", outputs[0].Evidence)
@@ -193,11 +194,29 @@ func TestRung150RepairEvidenceWithNoRequirementSpanStaysRefused(t *testing.T) {
 	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
 		Outputs: []interfaceOutputAnswer{{ID: "out-invented", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "single-line", Condition: "invented", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"The service must be resilient and observable."}}},
 	}}}
-	answer, annotations := normalizeRepairBoundOutputEvidence(requirement, answer)
+	answer, annotations := normalizeSynthesizedInterfaceEvidence(requirement, answer)
 	if len(annotations) != 0 || answer.Interfaces[0].Outputs[0].Evidence[0] != "The service must be resilient and observable." {
 		t.Fatalf("pure invention was laundered instead of left for the exact-fragment gate: %#v", answer.Interfaces[0].Outputs[0].Evidence)
 	}
 	if err := validateInterfaceEvidence(requirement, answer); err == nil {
 		t.Fatal("evidence with no requirement span must still be refused")
+	}
+}
+
+func TestRung150InitialDeferredSpliceEvidenceIsHostBound(t *testing.T) {
+	requirement := "The command starts the server on 127.0.0.1 on a port the operating system chooses and drives it: a GET without a token, a POST creating the note ann with a token, a GET of that note, a PUT with a stale If-Match, a PUT with the current one, enough further requests to be rate-limited, and a GET accepting gzip. Print for them in that order the status and body of the refused GET, the status and new id, the status and name, the status and the word conflict, the status and the new version, the status alone for the refusal, and the content encoding with the status. Then shut down gracefully and print 'shutdown complete'. Nothing may be written to standard error."
+	// The exact r9 initial-generation splice: the drive sentence glued
+	// straight to the shutdown sentence with the Print sentence dropped.
+	splice := "The command starts the server on 127.0.0.1 on a port the operating system chooses and drives it: a GET without a token, a POST creating the note ann with a token, a GET of that note, a PUT with a stale If-Match, a PUT with the current one, enough further requests to be rate-limited, and a GET accepting gzip. Then shut down gracefully"
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		DeferredSemantics: []interfaceDeferredSemanticAnswer{{ID: "semantic-command-sequence", Statement: "drive sequence", Evidence: []string{splice}}},
+	}}}
+	answer, annotations := normalizeSynthesizedInterfaceEvidence(requirement, answer)
+	got := answer.Interfaces[0].DeferredSemantics[0].Evidence
+	if len(annotations) != 1 || len(got) != 1 || !strings.Contains(got[0], "Print for them in that order") || !strings.HasSuffix(got[0], "Then shut down gracefully") {
+		t.Fatalf("deferred splice was not widened to its contiguous covering span: %#v (%d annotation(s))", got, len(annotations))
+	}
+	if !strings.Contains(strings.ToLower(requirement), strings.ToLower(got[0])) {
+		t.Fatalf("bound deferred evidence is not an exact requirement fragment: %q", got[0])
 	}
 }

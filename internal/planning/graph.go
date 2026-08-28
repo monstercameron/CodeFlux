@@ -1639,25 +1639,60 @@ func allSemanticSourcesShareSurface(subject SemanticSource, sourceIDs []string, 
 // authenticated deferred requirements are the only honest direct inputs to
 // the internal result. Requiring an interface input that cannot exist made the
 // semantic phase unsatisfiable at rung 150.
+//
+// The escalation has one more rung (rung 150 r9): an exercising surface --
+// the httptest boundary the requirement itself demands -- can have no input
+// source AND no deferred source of its own, because its whole meaning is
+// that it drives ANOTHER surface's contract. Its minted internal-value still
+// requires a state-flow by the completeness rule, so demanding a same-surface
+// source that cannot exist wedged r9 between the two validators for all
+// eight semantics attempts. Only when the subject surface has nothing local
+// of either kind may the relation cite authenticated deferred sources from
+// another surface of the SAME interface node; any local source, and the
+// same-surface rule stands untouched. Whether the cited cross-surface facts
+// are the RIGHT ones stays hostile review's question, as it is for every
+// shape rule here.
 func stateFlowDirectSourcesSatisfied(subject SemanticSource, sourceIDs []string, catalog map[string]SemanticSource) bool {
-	if len(sourceIDs) == 0 || !allSemanticSourcesShareSurface(subject, sourceIDs, catalog) {
+	if len(sourceIDs) == 0 {
 		return false
 	}
-	directInputs, directDeferred, availableInputs := 0, 0, 0
-	for _, sourceID := range sourceIDs {
-		switch catalog[sourceID].Role {
-		case "input":
-			directInputs++
-		case "deferred":
-			directDeferred++
-		}
-	}
+	availableInputs, availableDeferred := 0, 0
 	for _, source := range catalog {
-		if source.Role == "input" && source.InterfaceNodeID == subject.InterfaceNodeID && source.SurfaceID == subject.SurfaceID {
+		if source.InterfaceNodeID != subject.InterfaceNodeID || source.SurfaceID != subject.SurfaceID {
+			continue
+		}
+		switch source.Role {
+		case "input":
 			availableInputs++
+		case "deferred":
+			availableDeferred++
 		}
 	}
-	return directInputs > 0 || availableInputs == 0 && directDeferred > 0
+	if availableInputs > 0 || availableDeferred > 0 {
+		if !allSemanticSourcesShareSurface(subject, sourceIDs, catalog) {
+			return false
+		}
+		directInputs, directDeferred := 0, 0
+		for _, sourceID := range sourceIDs {
+			switch catalog[sourceID].Role {
+			case "input":
+				directInputs++
+			case "deferred":
+				directDeferred++
+			}
+		}
+		return directInputs > 0 || availableInputs == 0 && directDeferred > 0
+	}
+	if subject.InterfaceNodeID == "" {
+		return false
+	}
+	for _, sourceID := range sourceIDs {
+		source, ok := catalog[sourceID]
+		if !ok || source.Role != "deferred" || source.InterfaceNodeID != subject.InterfaceNodeID {
+			return false
+		}
+	}
+	return true
 }
 
 // describeStateFlowSurfaceMismatch turns a failed containment predicate into
@@ -1675,26 +1710,55 @@ func describeStateFlowSurfaceMismatch(subject SemanticSource, sourceIDs []string
 				sourceID, source.InterfaceNodeID, source.SurfaceID))
 		}
 	}
-	eligible := []string{}
+	eligible, eligibleDeferred, eligibleNodeDeferred := []string{}, []string{}, []string{}
 	for sourceID, source := range catalog {
-		if source.Role == "input" && source.InterfaceNodeID == subject.InterfaceNodeID &&
-			source.SurfaceID == subject.SurfaceID {
-			eligible = append(eligible, fmt.Sprintf("%q", sourceID))
+		if source.InterfaceNodeID != subject.InterfaceNodeID {
+			continue
+		}
+		if source.SurfaceID == subject.SurfaceID {
+			switch source.Role {
+			case "input":
+				eligible = append(eligible, fmt.Sprintf("%q", sourceID))
+			case "deferred":
+				eligibleDeferred = append(eligibleDeferred, fmt.Sprintf("%q", sourceID))
+			}
+		} else if source.Role == "deferred" {
+			eligibleNodeDeferred = append(eligibleNodeDeferred, fmt.Sprintf("%q", sourceID))
 		}
 	}
 	sort.Strings(foreign)
 	sort.Strings(eligible)
+	sort.Strings(eligibleDeferred)
+	sort.Strings(eligibleNodeDeferred)
 	if len(foreign) == 0 {
 		foreign = append(foreign, "none")
 	}
 	if len(eligible) == 0 {
 		eligible = append(eligible, "none")
 	}
-	return fmt.Sprintf(
+	if len(eligibleDeferred) == 0 {
+		eligibleDeferred = append(eligibleDeferred, "none")
+	}
+	detail := fmt.Sprintf(
 		"Surface detail: subject surface is interface_node_id=%q surface_id=%q; "+
-			"foreign source_ids: %s; eligible same-surface input source_ids: %s.",
+			"foreign source_ids: %s; eligible same-surface input source_ids: %s; "+
+			"eligible same-surface deferred source_ids: %s.",
 		subject.InterfaceNodeID, subject.SurfaceID,
-		strings.Join(foreign, ", "), strings.Join(eligible, ", "))
+		strings.Join(foreign, ", "), strings.Join(eligible, ", "),
+		strings.Join(eligibleDeferred, ", "))
+	// Only when the surface has nothing local is the same-node escalation
+	// available, so the eligible list is only named then -- printing it while
+	// local sources exist would read as permission to use it.
+	if eligible[0] == "none" && eligibleDeferred[0] == "none" {
+		if len(eligibleNodeDeferred) == 0 {
+			eligibleNodeDeferred = append(eligibleNodeDeferred, "none")
+		}
+		detail += fmt.Sprintf(
+			" This surface has no local input or deferred source, so eligible "+
+				"same-interface-node deferred source_ids are: %s.",
+			strings.Join(eligibleNodeDeferred, ", "))
+	}
+	return detail
 }
 func semanticRelationCycle(relations []SemanticRelation) bool {
 	deps := map[string][]string{}
@@ -3630,8 +3694,11 @@ func semanticRelationRule(kind string) string {
 		return `subject_source_id must be a source with role "internal-value", ` +
 			`source_ids must include at least one source with role "input"; only ` +
 			`when the subject surface has no input source at all, one or more ` +
-			`authenticated "deferred" sources are used instead; and ` +
-			`every source must belong to the same interface surface as the subject`
+			`authenticated "deferred" sources are used instead; every source must ` +
+			`belong to the same interface surface as the subject; and only when ` +
+			`the subject surface has no input source AND no deferred source of ` +
+			`its own, "deferred" sources from another surface of the same ` +
+			`interface node are used instead`
 	case "supported-operators":
 		return `subject_source_id must be a source with role "input", ` +
 			`source_ids and relation_ids must be EMPTY, and operators must ` +

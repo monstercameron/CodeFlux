@@ -24,6 +24,40 @@ func TestInputlessSurfaceStateFlowUsesAuthenticatedDeferredSources(t *testing.T)
 	}
 }
 
+// The rung 150 r9 trap: an exercising surface -- the required httptest
+// boundary -- owns an internal-value but has no input source AND no deferred
+// source of its own, so the completeness rule's mandatory state-flow had no
+// legal composition and the run burned all eight semantics attempts between
+// the two validators. Only in exactly that starved state may the relation
+// cite authenticated deferred sources from another surface of the same
+// interface node.
+func TestExercisingSurfaceStateFlowEscalatesToSameNodeDeferredSources(t *testing.T) {
+	subject := SemanticSource{ID: "source-test-result", Role: "internal-value", InterfaceNodeID: "if-inventory", SurfaceID: "if-httpapi-test"}
+	commandDeferred := SemanticSource{ID: "source-command-drive", Role: "deferred", InterfaceNodeID: "if-inventory", SurfaceID: "if-command"}
+	commandInput := SemanticSource{ID: "source-command-token", Role: "input", InterfaceNodeID: "if-inventory", SurfaceID: "if-command"}
+	foreignDeferred := SemanticSource{ID: "source-other-node", Role: "deferred", InterfaceNodeID: "if-other", SurfaceID: "if-command"}
+	catalog := map[string]SemanticSource{
+		subject.ID: subject, commandDeferred.ID: commandDeferred,
+		commandInput.ID: commandInput, foreignDeferred.ID: foreignDeferred,
+	}
+	if !stateFlowDirectSourcesSatisfied(subject, []string{commandDeferred.ID}, catalog) {
+		t.Fatal("a starved exercising surface rejected same-node deferred sources")
+	}
+	if stateFlowDirectSourcesSatisfied(subject, []string{commandInput.ID}, catalog) {
+		t.Fatal("the escalation admitted a cross-surface INPUT source; only deferred is honest")
+	}
+	if stateFlowDirectSourcesSatisfied(subject, []string{foreignDeferred.ID}, catalog) {
+		t.Fatal("the escalation crossed interface nodes")
+	}
+	catalog["source-test-clause"] = SemanticSource{ID: "source-test-clause", Role: "deferred", InterfaceNodeID: "if-inventory", SurfaceID: "if-httpapi-test"}
+	if stateFlowDirectSourcesSatisfied(subject, []string{commandDeferred.ID}, catalog) {
+		t.Fatal("same-node escalation stayed open although a same-surface deferred source exists")
+	}
+	if !stateFlowDirectSourcesSatisfied(subject, []string{"source-test-clause"}, catalog) {
+		t.Fatal("the same-surface deferred source was rejected")
+	}
+}
+
 func validPlanningGraph() Graph {
 	profile, _ := ConservativePlanningProfile("fixture", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	return Graph{

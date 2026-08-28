@@ -520,7 +520,7 @@ The closed role matrix is authoritative:
 - objective: subject role=deferred; direct sources contain at least one input and exactly one output; every dependency kind is feasibility.
 - output-binding: subject role=output; source_ids empty; every dependency kind is objective or state-flow. Observable stdout/stderr/status belongs here and consumes the applicable internal state-flow.
 - acceptance-oracle: subject role=acceptance; source_ids exactly equal its related output IDs; every dependency kind is output-binding.
-- state-flow: subject role=internal-value; direct sources contain at least one input from the same surface. Only when that surface has no input source at all, use one or more authenticated deferred sources from the same surface instead. Dependencies, when useful, name applicable constraint, coupled-record, or supported-operators relations. Do not use an observable output, grammar, or segment as the subject. The internal-value is typed as result<output-domain,eval-failure> and is the reusable evaluator result.
+- state-flow: subject role=internal-value; direct sources contain at least one input from the same surface. Only when that surface has no input source at all, use one or more authenticated deferred sources from the same surface instead; only when it also has no deferred source of its own — an exercising surface such as a required test boundary — use authenticated deferred sources from another surface of the same interface node. Dependencies, when useful, name applicable constraint, coupled-record, or supported-operators relations. Do not use an observable output, grammar, or segment as the subject. The internal-value is typed as result<output-domain,eval-failure> and is the reusable evaluator result.
 All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
 }
 
@@ -1246,6 +1246,13 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			var applied []interfaceGateAnnotation
 			answer, applied = applyMechanicalInterfaceCorrections(scope.requirement, answer)
 			gateAnnotations = append(gateAnnotations, applied...)
+			// r9 paid an initial-generation attempt for the same near-quote
+			// splice the repair branch already binds host-side; the exact
+			// evidence gate refuses either way, so the binding is admission-
+			// safe here too.
+			var boundInitial []interfaceGateAnnotation
+			answer, boundInitial = normalizeSynthesizedInterfaceEvidence(scope.requirement, answer)
+			gateAnnotations = append(gateAnnotations, boundInitial...)
 		} else {
 			answer = normalizeAtomicInterfaceEvidence(scope.requirement, answer)
 			// Explicit negative output authority is not an implementation choice
@@ -1254,11 +1261,11 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			// normalizer remains forbidden here so unrelated repair leases stay
 			// immutable.
 			answer = enforceExplicitNoStderrBoundary(scope.requirement, answer)
-			// Repair-authored output evidence that near-quotes the requirement
-			// is bound host-side to the exact span it matched; r8 spent its
+			// Repair-authored evidence that near-quotes the requirement is
+			// bound host-side to the exact span it matched; r8 spent its
 			// whole interface budget asking the provider to transcribe that.
 			var bound []interfaceGateAnnotation
-			answer, bound = normalizeRepairBoundOutputEvidence(scope.requirement, answer)
+			answer, bound = normalizeSynthesizedInterfaceEvidence(scope.requirement, answer)
 			gateAnnotations = append(gateAnnotations, bound...)
 			// PIPE-149h: only the unresolved entries this repair ADDED. The
 			// ones it inherited belong to artifacts nobody scheduled, and
@@ -3063,16 +3070,21 @@ func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseA
 	return answer
 }
 
-// normalizeRepairBoundOutputEvidence makes repair-added output and status
-// evidence deterministic instead of letting the exact-fragment gate spend
-// bounded provider turns on it. Rung 150's stopped r8 run burned its whole
-// interface budget re-inventing near-quotes for acceptance-owned HTTP
-// outcomes: a splice of the enumerating clause's prefix onto one later list
-// member ("Print for them in that order the status and name"), and an exact
-// span extended with invented outcome prose ("GET without a token produces
-// `401 missing token`."). Both failures carry their own diagnosis -- the
-// longest matching span IS the citation the model was reaching for -- so the
-// host binds it rather than asking the provider to transcribe it:
+// normalizeSynthesizedInterfaceEvidence makes near-quoted interface evidence
+// deterministic instead of letting the exact-fragment gate spend bounded
+// provider turns on it. Rung 150's stopped r8 run burned its whole interface
+// repair budget re-inventing near-quotes for acceptance-owned HTTP outcomes:
+// a splice of the enumerating clause's prefix onto one later list member
+// ("Print for them in that order the status and name"), and an exact span
+// extended with invented outcome prose ("GET without a token produces `401
+// missing token`."). r9 then paid an initial-generation attempt for the same
+// splice shape inside a deferred semantic's evidence -- the drive sentence
+// glued straight to "Then shut down gracefully" with the Print sentence
+// dropped -- so the pass runs on both the initial and the atomic-repair
+// branch, and covers outputs, statuses and deferred semantics. Each failure
+// carries its own diagnosis -- the longest matching span IS the citation the
+// model was reaching for -- so the host binds it rather than asking the
+// provider to transcribe it:
 //
 //   - A splice whose divergent remainder reappears after the matched span
 //     becomes the complete contiguous requirement span from that prefix
@@ -3080,17 +3092,22 @@ func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseA
 //     one whole-block fragment never falsely grounds every record.
 //   - Invented prose after an exact span is cut at the span, and the complete
 //     containing requirement sentence -- the enumerating clause -- is bound
-//     alongside it so the owning record stays attached to its authority.
+//     alongside it so the owning record stays attached to its authority. For
+//     outputs and statuses, delimiter-quoted sub-spans of the discarded prose
+//     that are exact requirement fragments re-bind the owning acceptance
+//     record; deferred semantics never receive that extraction, because
+//     acceptance vectors are coordinator-owned and must not migrate into
+//     deferred authority.
 //
-// Fragments the exact gate already accepts are untouched, which keeps every
-// inherited base fragment outside this pass: only repair-authored synthesis
-// can fail the gate, because the accepted base already passed it. A fragment
-// with no recognisable requirement span keeps its original text and the gate
-// refuses it as before; the host never launders pure invention.
-func normalizeRepairBoundOutputEvidence(requirement string, answer interfacePhaseAnswer) (interfacePhaseAnswer, []interfaceGateAnnotation) {
+// Fragments the exact gate already accepts are untouched, so an atomic
+// repair's inherited base fragments never qualify: the accepted base already
+// passed the gate. A fragment with no recognisable requirement span keeps its
+// original text and the gate refuses it as before; the host never launders
+// pure invention.
+func normalizeSynthesizedInterfaceEvidence(requirement string, answer interfacePhaseAnswer) (interfacePhaseAnswer, []interfaceGateAnnotation) {
 	var annotations []interfaceGateAnnotation
 	lower := strings.ToLower(requirement)
-	rebind := func(targetID string, evidence []string) []string {
+	rebind := func(targetID string, evidence []string, quotedRecords bool) []string {
 		for index, fragment := range evidence {
 			trimmed := trimEvidenceQuotes(strings.TrimSpace(fragment))
 			if strings.Contains(trimmed, `\n`) {
@@ -3101,7 +3118,7 @@ func normalizeRepairBoundOutputEvidence(requirement string, answer interfacePhas
 			if trimmed == "" || strings.Contains(lower, strings.ToLower(trimmed)) {
 				continue
 			}
-			bound, ok := bindSynthesizedEvidenceFragment(requirement, trimmed)
+			bound, ok := bindSynthesizedEvidenceFragment(requirement, trimmed, quotedRecords)
 			if !ok {
 				continue
 			}
@@ -3118,7 +3135,7 @@ func normalizeRepairBoundOutputEvidence(requirement string, answer interfacePhas
 				Field:    "evidence",
 				Before:   fragment,
 				After:    strings.Join(bound, " | "),
-				Note:     "synthesized repair evidence was bound to the exact requirement span it matched",
+				Note:     "synthesized evidence was bound to the exact requirement span it matched",
 			})
 		}
 		return evidence
@@ -3126,10 +3143,13 @@ func normalizeRepairBoundOutputEvidence(requirement string, answer interfacePhas
 	for surfaceIndex := range answer.Interfaces {
 		surface := &answer.Interfaces[surfaceIndex]
 		for outputIndex := range surface.Outputs {
-			surface.Outputs[outputIndex].Evidence = rebind(surface.Outputs[outputIndex].ID, surface.Outputs[outputIndex].Evidence)
+			surface.Outputs[outputIndex].Evidence = rebind(surface.Outputs[outputIndex].ID, surface.Outputs[outputIndex].Evidence, true)
 		}
 		for statusIndex := range surface.Statuses {
-			surface.Statuses[statusIndex].Evidence = rebind(surface.Statuses[statusIndex].ID, surface.Statuses[statusIndex].Evidence)
+			surface.Statuses[statusIndex].Evidence = rebind(surface.Statuses[statusIndex].ID, surface.Statuses[statusIndex].Evidence, true)
+		}
+		for deferredIndex := range surface.DeferredSemantics {
+			surface.DeferredSemantics[deferredIndex].Evidence = rebind(surface.DeferredSemantics[deferredIndex].ID, surface.DeferredSemantics[deferredIndex].Evidence, false)
 		}
 	}
 	return answer, annotations
@@ -3138,8 +3158,10 @@ func normalizeRepairBoundOutputEvidence(requirement string, answer interfacePhas
 // bindSynthesizedEvidenceFragment computes the deterministic exact binding for
 // one rejected evidence fragment, or reports that no honest binding exists and
 // the exact-fragment gate should refuse as before. The result fragments are
-// verbatim requirement substrings by construction.
-func bindSynthesizedEvidenceFragment(requirement, fragment string) ([]string, bool) {
+// verbatim requirement substrings by construction. quotedRecords enables the
+// acceptance-record extraction from discarded prose; it is off for deferred
+// semantics.
+func bindSynthesizedEvidenceFragment(requirement, fragment string, quotedRecords bool) ([]string, bool) {
 	lowerRequirement := strings.ToLower(requirement)
 	lowerFragment := strings.ToLower(fragment)
 	matchedLength, at := 0, -1
@@ -3176,9 +3198,11 @@ func bindSynthesizedEvidenceFragment(requirement, fragment string) ([]string, bo
 		return nil, false
 	}
 	bound := []string{matched}
-	for _, quoted := range quotedExactSubSpans(requirement, remainder) {
-		if !slices.Contains(bound, quoted) {
-			bound = append(bound, quoted)
+	if quotedRecords {
+		for _, quoted := range quotedExactSubSpans(requirement, remainder) {
+			if !slices.Contains(bound, quoted) {
+				bound = append(bound, quoted)
+			}
 		}
 	}
 	if sentence := containingRequirementSentence(requirement, at); !slices.Contains(bound, sentence) {
