@@ -13,8 +13,8 @@ import (
 // what makes the shortfall reportable. Only the graph validator's decision
 // about which half of that diagnostic is fatal has moved.
 
-func coverageFixture(covered []string) []VerificationRequirementAssertion {
-	return []VerificationRequirementAssertion{{
+func coverageFixture(covered []string) []VerificationContractAssertion {
+	return []VerificationContractAssertion{{
 		ID: "verify-storage", Kind: "persistence",
 		Statement: "state persists", TestMethod: "restart the process",
 		ObligationIDs: covered,
@@ -102,7 +102,7 @@ func TestPIPE149d_AShortfallDoesNotMaskAnOverClaim(t *testing.T) {
 
 func TestPIPE149d_StructuralDefectsStillBlock(t *testing.T) {
 	owed := []string{"architecture-obligation-program"}
-	for name, assertions := range map[string][]VerificationRequirementAssertion{
+	for name, assertions := range map[string][]VerificationContractAssertion{
 		"unknown artifact": coverageFixture(owed),
 		"empty statement": {{
 			ID: "verify-a", Kind: "persistence", Statement: " ", TestMethod: "inspect",

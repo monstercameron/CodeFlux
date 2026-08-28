@@ -2,10 +2,62 @@ package coordinator
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/planning"
 )
+
+// This matrix names the five transactional behaviors hostile repair must keep
+// distinct. The graph-level stale-CAS case is covered beside execution repair;
+// these document integration cases exercise coalescing and deterministic merge
+// without permitting overlapping semantic writers.
+func TestTransactionalPlanningRepairAdversarialIntegrationMatrix(t *testing.T) {
+	base := `{"Nodes":[{"ID":"node","A":"old-a","B":"old-b"}]}`
+	tests := []struct {
+		name       string
+		candidates []string
+		wantA      string
+		wantB      string
+		wantError  string
+	}{
+		{name: "identical writes coalesce", candidates: []string{
+			`{"Nodes":[{"ID":"node","A":"new-a","B":"old-b"}]}`,
+			`{"Nodes":[{"ID":"node","A":"new-a","B":"old-b"}]}`,
+		}, wantA: "new-a", wantB: "old-b"},
+		{name: "compatible writes merge", candidates: []string{
+			`{"Nodes":[{"ID":"node","A":"new-a","B":"old-b"}]}`,
+			`{"Nodes":[{"ID":"node","A":"old-a","B":"new-b"}]}`,
+		}, wantA: "new-a", wantB: "new-b"},
+		{name: "contradictory writes conflict", candidates: []string{
+			`{"Nodes":[{"ID":"node","A":"left","B":"old-b"}]}`,
+			`{"Nodes":[{"ID":"node","A":"right","B":"old-b"}]}`,
+		}, wantError: "overlapping"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			merged, err := mergePlanningDocuments(base, test.candidates)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("conflict result = %q, %v", merged, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var document struct {
+				Nodes []struct{ A, B string }
+			}
+			if err := json.Unmarshal([]byte(merged), &document); err != nil {
+				t.Fatal(err)
+			}
+			if len(document.Nodes) != 1 || document.Nodes[0].A != test.wantA || document.Nodes[0].B != test.wantB {
+				t.Fatalf("merged document = %s", merged)
+			}
+		})
+	}
+}
 
 func TestMergePlanningDocumentsCombinesDisjointIdentifiedWrites(t *testing.T) {
 	base := `{"Revision":4,"Nodes":[{"ID":"node","Items":[{"ID":"a","Value":"old-a"},{"ID":"b","Value":"old-b"}]}]}`

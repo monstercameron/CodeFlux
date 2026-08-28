@@ -1758,19 +1758,26 @@ normalization, acceptance-grounded canned terminator decision,
 blocked-ruling projection into execution dispatch, execution-instruction
 authority/test-concreteness hardening. Open remainder:
 
-- [ ] `PIPE-175a P1` "Sealed" is a snapshot, not a state: the compile
+- [x] `PIPE-175a P1` "Sealed" is a snapshot, not a state: the compile
   happens at execution acceptance, BEFORE the final hostile review, so a
   plan can be "sealed" and then blocked (rung 6 was). Either compile
   only after the final review clears, or rename the pre-review compile
-  to candidate and reserve sealed for review-cleared plans.
+  to candidate and reserve sealed for review-cleared plans. The lifecycle now
+  uses compiled candidate / awaiting-final-review / compiled-promoted states;
+  migration 108 keeps semantic frontier bytes immutable while canonical
+  execution repair records its compiled projection atomically. Live Rung 6
+  revision 12 cleared canonical L9 plus ordinary final hostile review and then
+  promoted the exact reviewed IR in planner-only mode (DL-20260827-034).
 - [ ] `PIPE-175b P1` Fallback discards the reviewed prefix: an abandoned
   cascade falls back to the requirement parser even when interface
   through verification were accepted and cleared. Compile the fallback
   plan FROM the accepted cascade prefix (carrying its obligations and
   decisions) so the paid, reviewed artifacts constrain synthesis;
   PIPE-151f's findings-carry is necessary but not sufficient.
-- [ ] `PIPE-175c P1` Planning economy audit: rung 6 planning consumed
-  ~396k input tokens and 215s to seal a two-file plan, measured WITH
+- [ ] `PIPE-175c P1` Planning economy audit: the authority-correct Rung 6
+  accepted-plan lineage consumed 20 calls, 487,748 input tokens, 20,192 output,
+  11,691 reasoning, and 8m49.722s of provider windows for a three-unit plan.
+  The successful final rerun alone used 5 calls / 159,141 input. Measured WITH
   CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=full and CODEFLUX_TRACE=1.
   Measure a clean run without debug modes, attribute tokens per phase
   projection, and cut the largest projections (the whole reviewed graph
@@ -1798,6 +1805,33 @@ authority/test-concreteness hardening. Open remainder:
   verification dispatch as well (execution done under PIPE-174n), and
   consider the semantics/architecture dispatches once projection cost
   is measured (PIPE-175c).
+- [x] `PIPE-175i P0` Bind implementation-choice decisions to an explicit
+  semantic provenance class, refuse acceptance-observation amplification,
+  bind each replacement to the exact prior semantic-field hash, expose choice
+  assertions/resolutions as exact repair surfaces, and merge every finding in
+  one choice's production/test closure into one repair group before dispatch.
+  A structured signed-integer contract now compiles its parse/add/subtract/
+  multiply/divide boundary obligations deterministically into the owning test
+  unit. Evidence: `TestInterfaceChoiceResolutionRefusesAuthorityAmplification`,
+  `TestInterfaceChoiceResolutionStateHashChangesWithSemanticField`,
+  `TestCompileNumericContractTestsDerivesSigned64BoundaryClosure`,
+  `TestModelExecutionDerivesNumericTestsFromStructuredContract`, and
+  `TestModelExecutionRefusesSelectedNumericDomainWithoutContract`,
+  `TestModelExecutionRepairUsesPerChoiceCompareAndSwap`, and
+  `TestTransactionalPlanningRepairManagerCoalescesChoiceWriteClosure`.
+  This closes the observed rung-6 choice-repair defect; PIPE-175g remains open
+  for provenance typing across every non-choice planning claim.
+- [x] `PIPE-175j P0` Canonical execution repair must promote a handoff-complete
+  compiled candidate, not a clean semantic graph stranded in `planning`.
+  Added immutable `planning_frontier_compilations`, atomic canonical compile
+  attachment, exact review/turn/blocker predicates, compiled-handoff recovery,
+  and planner-only retained-frontier proof at Rung 6 revision 12.
+- [ ] `PIPE-175k P1` Version and correct pricing units before dollar cost is a
+  planner KPI. DL-20260827-034 measured 3.395230 stored USD minor units for the
+  accepted lineage: the current schema displays $0.03395230, while the known
+  possible 100x scaling defect implies about $3.395230. Codex/ChatGPT auth does
+  not expose actual invoice cost, so calls/tokens/provider windows remain the
+  authoritative measures until pricing revision evidence is fixed.
 
 ## Enforcement & Consistency Defects (PIPE-173, opened 2026-08-27)
 
@@ -12378,3 +12412,39 @@ agent's report would have wrongly closed eight tickets.
   early-return-on-first-failure plus a flaky-worker retry a hasty parallel rewrite would break.
 - Adding a Fuzz target makes atom-fuzz really run -fuzztime=20s ONCE PER REPAIR ATTEMPT; a churning
   repair loop multiplies that and orphans fuzz-worker trees on timeout.
+# Rung 6 cascaded-planner refinement (2026-08-28)
+
+- [x] P0 compile typed evaluator-result -> result-interaction value flow; never feed the result unit the original argv contract.
+- [x] P0 make behavior dependency direction canonical and mechanically cross-check `BehaviorDependency` against `UnitContract.DependsOn`.
+- [x] P0/P1 retain one architecture-authored `UnitKind` through behavior and compiled unit contracts.
+- [x] P1 represent variadic argv acceptance as token-level values, not one space-joined scalar.
+- [x] P1 remove stale "pending independent review" obligation prose and expose reviewed-active proof state in the promoted report.
+- [x] P1 keep numeric range, diagnostic channel, and process status choices orthogonal; refuse cross-policy decision text.
+- [x] P1 canonicalize repeated numeric choices onto one numeric-domain contract and referenced test obligations.
+- [x] P1 compile a Cartesian signed multiplication boundary matrix, including every sign quadrant and zero.
+- [x] P1 type architecture-conformance checks separately from requirement-semantic verification.
+- [x] P1 compile typed behavior ports/data edges from semantic relations.
+- [x] P1 bind every choice assertion to affected sources, semantic relations, and behavior units.
+- [x] P1 carry the active obligation closure on the execution test unit without creating a second implementation owner.
+- [x] P1 add deterministic negative-evidence screening so unexamined dimensions do not masquerade as evidence of complexity.
+- [x] P2 enable safe adaptive cascade collapse only after the cold-start full-cascade proof remains green.
+- [ ] P2 replace promoted verification-node cloning with immutable evidence references.
+- [x] P2 expose a canonical accepted/live graph view for execution and reporting consumers.
+- [x] P2 retain actor authority plus typed claim provenance (`PROPOSED/REVIEWED/DERIVED/USER/ACCEPTANCE/IMPLEMENTATION_CHOICE`) in reports.
+- [x] P2 replace generic disposition prose with source IDs, hashes, and derivation-rule identities.
+- [x] P2 require `ChoiceID -> TestObligationID[] -> execution test unit` closure before compilation/promotion.
+- [x] P2 report cold planning, incremental repair, and reused-frontier costs separately; keep dollar estimates explicitly untrusted until pricing scale is verified.
+
+## Reader-review refinement pass
+
+- [x] P1 make the domain atom expose only its typed integer result; keep stdout solely on the result-interaction atom.
+- [x] P1 remove the inapplicable variadic `extra-arguments` choice and canonicalize it as `final-stack-cardinality`, subsuming incomplete-expression overlap.
+- [x] P1 store exact acceptance bytes and their terminator in the canonical oracle.
+- [x] P1 represent signed-64 integer range as a standalone `integer-domain` implementation choice.
+- [x] P1 replace the misleading `RequirementAssertions` schema container with authority-typed `ContractAssertions`.
+- [x] P1 restrict implementation-choice ownership to the directly affected atom, semantic relations, and source evidence.
+- [x] P1/P2 bind every behavior unit to one execution source path, declaration marker, and compiled contract digest.
+- [x] P2 preserve `+ - * /` as a first-class supported-operators semantic relation.
+- [x] P2 keep the 63-case numeric matrix as deterministic generated data identified by generator version, case count, and digest instead of prompt prose.
+- [x] P2 move missing-overflow, disconnected-semantics, terminator-authority, and unresolved-choice detection into deterministic host invariants.
+- [x] Re-run Rung 6 cold with Codex auth at the planner-only boundary and publish its reader-friendly plan and trustworthy run costs.

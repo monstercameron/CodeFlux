@@ -50,6 +50,26 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-001
+Commit: pending
+Date: 2026-08-28
+Type: Cascaded planner authority and compilation hardening
+Request-or-TODO: Operator-directed Rung 6 planner refinements; PIPE-175a,
+  PIPE-175i, PIPE-175j, and the 2026-08-28 cascaded-planner refinement list
+Outcome: Preserved the accepted authority-typed and transactional-repair
+  design while compiling canonical typed value flow, numeric-contract-derived
+  verification, exact acceptance oracles, live-graph selection, review
+  provenance, and handoff-complete promoted planner artifacts
+Affected-behavior: A strict cold Rung 6 cascade reached reviewed revision 13
+  and compiled the exact reviewed graph in planner-only mode; no coding loop
+  or source generation was started
+Compatibility-or-migration: Adds migrations 108 and 109 for immutable
+  planning-frontier compilations and review-context provenance
+Verification: Targeted planning, coordinator, and storage regressions passed;
+  compile-only checks for all three packages and `git diff --check` passed;
+  the retained cold run used 25 model calls and 8m09.381s wall time
+Dev-Log: DL-20260828-036
+
 Change-ID: CL-20260827-032
 Commit: pending
 Date: 2026-08-27

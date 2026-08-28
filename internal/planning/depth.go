@@ -260,3 +260,30 @@ func insertPhase(phases []PhaseKind, added PhaseKind) []PhaseKind {
 	slices.SortFunc(result, func(left, right PhaseKind) int { return phaseRank(left) - phaseRank(right) })
 	return result
 }
+
+// RequireFullCascadeAudit strengthens an already-screened profile for an
+// explicit audit run. Routine production profiles may omit architecture, but
+// CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=full promises that every phase is
+// exercised; silently skipping architecture makes that label false and leaves
+// the deterministic behavior projection without its declared predecessor.
+func RequireFullCascadeAudit(graph Graph) (Graph, error) {
+	if err := graph.Validate(); err != nil {
+		return Graph{}, err
+	}
+	if slices.Contains(graph.Profile.RequiredPhases, PhaseArchitecture) {
+		return graph, nil
+	}
+	result := graph
+	result.Revision++
+	profile := *graph.Profile
+	profile.RequiredPhases = insertPhase(append([]PhaseKind(nil), graph.Profile.RequiredPhases...), PhaseArchitecture)
+	profile.Features = append([]FeatureEvidence(nil), graph.Profile.Features...)
+	profile.Screenings = append([]RiskDimension(nil), graph.Profile.Screenings...)
+	minimumBudget := len(profile.RequiredPhases) + len(profile.Screenings) + 4
+	if minimumBudget > int(profile.PhaseNodeBudget) {
+		profile.PhaseNodeBudget = uint32(minimumBudget)
+		result.MaxPhaseNodes = profile.PhaseNodeBudget
+	}
+	result.Profile = &profile
+	return result, result.Validate()
+}

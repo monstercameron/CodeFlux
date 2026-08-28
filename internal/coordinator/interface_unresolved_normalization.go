@@ -52,7 +52,9 @@ var unresolvedPolicyKinds = []string{
 	"missing", "malformed", "range", "occurrence", "field-delimiter",
 	"record-delimiter", "final-terminator", "output-terminator",
 	"error-channel", "exit-status", "extra-input", "eof", "blank-line",
-	"trailing-data", "incomplete-record", "other",
+	"trailing-data", "incomplete-record", "arithmetic-overflow",
+	"division-rounding", "division-by-zero", "integer-domain",
+	"final-stack-cardinality", "other",
 }
 
 var unresolvedClasses = []string{
@@ -230,6 +232,9 @@ func unresolvedScopeUniverse(surface interfaceAnswer) map[string]bool {
 	for _, status := range surface.Statuses {
 		scopeIDs[status.ID] = true
 	}
+	for _, deferred := range surface.DeferredSemantics {
+		scopeIDs[deferred.ID] = true
+	}
 	for _, grammar := range surface.Grammars {
 		scopeIDs[grammar.ID] = true
 		for _, segment := range grammar.Segments {
@@ -317,6 +322,39 @@ func normalizeRepairAddedUnresolved(
 		surface.Unresolved = kept
 	}
 	return answer, annotations
+}
+
+// refusedDroppedInterfaceRepairLeaf turns a lossy "mechanical correction"
+// into an actionable repair rejection. Dropping an initial proposal's
+// duplicate bookkeeping is safe; dropping a repair-authored leaf can erase
+// the very finding the active group was dispatched to close while some sibling
+// edit makes the overall candidate look changed. The fresh review then finds
+// the same missing policy and pays for another epoch. Refuse only the gates
+// whose result is removal; harmless scalar retyping remains mechanical.
+func refusedDroppedInterfaceRepairLeaf(annotations []interfaceGateAnnotation) error {
+	for _, annotation := range annotations {
+		switch annotation.Gate {
+		case "unresolved-empty-content", "unresolved-unknown-scope", "unresolved-duplicate-id", "unresolved-duplicate-policy":
+			return fmt.Errorf(
+				"atomic interface repair would drop unresolved artifact %q at %s: %s; choose a unique canonical scope_id/policy_kind pair from active_group_base_candidate",
+				annotation.TargetID, annotation.Gate, annotation.Note)
+		}
+	}
+	return nil
+}
+
+func interfaceGateAnnotationSummary(annotations []interfaceGateAnnotation) string {
+	if len(annotations) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, min(len(annotations), 3))
+	for _, annotation := range annotations {
+		parts = append(parts, fmt.Sprintf("%s target=%q: %s", annotation.Gate, annotation.TargetID, annotation.Note))
+		if len(parts) == 3 {
+			break
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // baseUnresolvedIdentities is every (surface, unresolved) identity the repair

@@ -86,7 +86,7 @@ func validZeroInputCLIInventory() InterfaceSpecification {
 		AcceptanceVectors: []InterfaceAcceptanceVector{{
 			ID: "acceptance-1", SurfaceID: "if-cli",
 			OutputBindings: []InterfaceAcceptanceOutput{{OutputID: "out-delivered", Value: "3"}},
-			RawOutput:      &InterfaceAcceptanceRawOutput{Channel: "stdout", Value: "delivered 3", ExactOracle: true},
+			RawOutput:      &InterfaceAcceptanceRawOutput{Channel: "stdout", Value: "delivered 3", Bytes: "delivered 3", Terminator: "none", ExactOracle: true},
 		}},
 	}
 }
@@ -160,6 +160,17 @@ func TestInterfaceUnresolvedDiagnosticNamesInvalidFieldAndDuplicatePolicy(t *tes
 	}
 }
 
+func TestArithmeticPoliciesAreDistinctCanonicalLeavesOnOneOutput(t *testing.T) {
+	values := []InterfaceUnresolved{
+		{ID: "unresolved-overflow", ScopeID: "out-delivered", PolicyKind: "arithmetic-overflow", Field: "result overflow", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
+		{ID: "unresolved-rounding", ScopeID: "out-delivered", PolicyKind: "division-rounding", Field: "quotient convention", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
+		{ID: "unresolved-zero", ScopeID: "out-delivered", PolicyKind: "division-by-zero", Field: "zero divisor", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
+	}
+	if defect := interfaceUnresolvedDefect(values); defect != "" {
+		t.Fatalf("distinct arithmetic policies collided on one output: %s", defect)
+	}
+}
+
 func TestInterfaceOutputDiagnosticNamesInvalidTypedEnum(t *testing.T) {
 	specification := validZeroInputCLIInventory()
 	specification.Surfaces[0].Outputs[0].Domain = "session cookie"
@@ -202,7 +213,7 @@ func TestInterfaceOutputDiagnosticNamesPolicyTerminatorAndEvidenceDefects(t *tes
 }
 
 func TestVerificationRequirementAssertionDiagnosticNamesMissingObligations(t *testing.T) {
-	assertions := []VerificationRequirementAssertion{{
+	assertions := []VerificationContractAssertion{{
 		ID: "verify-storage", Kind: "persistence", Statement: "state persists", TestMethod: "restart the process",
 		ObligationIDs: []string{"architecture-obligation-program", "interface-obligation-inventory"},
 		ArtifactIDs:   []string{"component-storage"},

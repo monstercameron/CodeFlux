@@ -3188,6 +3188,10 @@ type PromoteCanonicalRepairEpoch struct {
 	FindingsHash               domain.ContentHash
 	RepairPlanningTurnIDs      []string
 	CandidateGraphRedactedJSON string
+	CompiledPlanSHA256         string
+	CompiledPlanRedactedJSON   string
+	CompilePolicyID            string
+	CompilePolicySHA256        string
 }
 
 func (repositories *Repositories) ListRepairPlanningTurnIDs(ctx context.Context, projectID domain.ProjectID, epochID domain.RepairEpochID) ([]string, error) {
@@ -3267,7 +3271,9 @@ func (repositories *Repositories) PromoteOrLoadCanonicalRepairEpoch(ctx context.
 // review, and frontier predicate is re-read under the same write transaction.
 func (repositories *Repositories) PromoteCanonicalRepairEpoch(ctx context.Context, input PromoteCanonicalRepairEpoch) error {
 	promotion, err := domain.NewPromotion(input.Promotion)
-	if err != nil || input.ProjectID.IsZero() || input.FinalRevisionID.IsZero() || strings.TrimSpace(input.SealedReviewID) == "" || invalidStorageHashes(input.AuthorityManifestHash, input.EnvironmentHash, input.ReviewerConfigurationHash, input.FindingsHash) || len(input.RepairPlanningTurnIDs) == 0 || promotion.Status != domain.PromotionStatusPromoted || (input.CandidateGraphRedactedJSON != "" && planningBodySHA(input.CandidateGraphRedactedJSON) != promotion.CandidateHash.String()) {
+	compilationSpecified := input.CompiledPlanSHA256 != "" || input.CompiledPlanRedactedJSON != "" || input.CompilePolicyID != "" || input.CompilePolicySHA256 != ""
+	compilationComplete := validPlanningSHA(input.CompiledPlanSHA256) && json.Valid([]byte(input.CompiledPlanRedactedJSON)) && cleanStorageID(input.CompilePolicyID) != "" && validPlanningSHA(input.CompilePolicySHA256)
+	if err != nil || input.ProjectID.IsZero() || input.FinalRevisionID.IsZero() || strings.TrimSpace(input.SealedReviewID) == "" || invalidStorageHashes(input.AuthorityManifestHash, input.EnvironmentHash, input.ReviewerConfigurationHash, input.FindingsHash) || len(input.RepairPlanningTurnIDs) == 0 || promotion.Status != domain.PromotionStatusPromoted || (input.CandidateGraphRedactedJSON != "" && planningBodySHA(input.CandidateGraphRedactedJSON) != promotion.CandidateHash.String()) || (compilationSpecified && !compilationComplete) {
 		return domain.ErrInvalidRepairRecord
 	}
 	_, micros := repositories.timestamp()
@@ -3291,6 +3297,18 @@ func (repositories *Repositories) PromoteCanonicalRepairEpoch(ctx context.Contex
 					return fmt.Errorf("authenticate canonical promotion changed turn: %w", ErrConflict)
 				}
 			}
+			if compilationSpecified {
+				var matched int
+				if err := tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_frontier_compilations compilation
+					JOIN repair_epochs epoch ON epoch.graph_id=compilation.graph_id
+					JOIN repair_promotions promotion ON promotion.epoch_id=epoch.id
+					WHERE promotion.id=? AND compilation.frontier_revision=(SELECT current_revision FROM planning_graphs WHERE id=epoch.graph_id)
+					  AND compilation.compiled_plan_sha256=? AND compilation.compiled_plan_redacted_json=?
+					  AND compilation.compile_policy_id=? AND compilation.compile_policy_sha256=?`, promotion.ID,
+					input.CompiledPlanSHA256, input.CompiledPlanRedactedJSON, input.CompilePolicyID, input.CompilePolicySHA256).Scan(&matched); err != nil || matched != 1 {
+					return fmt.Errorf("authenticate canonical promotion compilation replay: %w", ErrConflict)
+				}
+			}
 			return nil
 		}
 		var previousPayload string
@@ -3300,6 +3318,16 @@ func (repositories *Repositories) PromoteCanonicalRepairEpoch(ctx context.Contex
 		var candidateGraph planning.Graph
 		if !json.Valid([]byte(previousPayload)) || json.Unmarshal([]byte(candidatePayload), &candidateGraph) != nil || candidateGraph.Validate() != nil {
 			return fmt.Errorf("decode canonical planning transition: %w", ErrConflict)
+		}
+		if compilationSpecified {
+			var compiled planning.CompiledPlan
+			if json.Unmarshal([]byte(input.CompiledPlanRedactedJSON), &compiled) != nil {
+				return fmt.Errorf("decode canonical planning compilation: %w", ErrConflict)
+			}
+			compiled.CanonicalJSON = []byte(input.CompiledPlanRedactedJSON)
+			if compiled.PlanSHA256 != input.CompiledPlanSHA256 || compiled.CompilePolicyID != input.CompilePolicyID || compiled.CompilePolicySHA256 != input.CompilePolicySHA256 || compiled.GraphID != candidateGraph.ID || compiled.GraphRevision != candidateGraph.Revision || compiled.RepositoryRevision != candidateGraph.RepositoryRevision || planning.ValidateCompiledPlanEncoding(compiled) != nil {
+				return fmt.Errorf("authenticate canonical planning compilation: %w", ErrConflict)
+			}
 		}
 		seenTurns := map[string]struct{}{}
 		for _, turnID := range input.RepairPlanningTurnIDs {
@@ -3385,7 +3413,18 @@ func (repositories *Repositories) PromoteCanonicalRepairEpoch(ctx context.Contex
 		if _, err := tx.sql.ExecContext(ctx, `INSERT INTO planning_frontier_revisions(graph_id,revision,predecessor_revision,graph_sha256,graph_redacted_json,created_at_unix_micros) VALUES(?,?,?,?,?,?)`, graphID, candidateRevision, frontier, promotion.CandidateHash, candidatePayload, micros); err != nil {
 			return repositoryWriteError("record canonical promoted frontier", err)
 		}
-		result, err := tx.sql.ExecContext(ctx, `UPDATE planning_graphs SET current_revision=?,updated_at_unix_micros=? WHERE id=? AND current_revision=? AND EXISTS(SELECT 1 FROM planning_frontier_revisions WHERE graph_id=? AND revision=? AND graph_sha256=?)`, candidateRevision, micros, graphID, frontier, graphID, frontier, promotion.ExpectedFrontierHash)
+		if compilationSpecified {
+			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO planning_frontier_compilations(
+				graph_id,frontier_revision,compiled_plan_sha256,compiled_plan_redacted_json,compile_policy_id,compile_policy_sha256,created_at_unix_micros
+			) VALUES(?,?,?,?,?,?,?)`, graphID, candidateRevision, input.CompiledPlanSHA256, input.CompiledPlanRedactedJSON, input.CompilePolicyID, input.CompilePolicySHA256, micros); err != nil {
+				return repositoryWriteError("record canonical promoted compilation", err)
+			}
+		}
+		nextState := "planning"
+		if compilationSpecified {
+			nextState = "awaiting-final-review"
+		}
+		result, err := tx.sql.ExecContext(ctx, `UPDATE planning_graphs SET current_revision=?,state=?,updated_at_unix_micros=? WHERE id=? AND current_revision=? AND EXISTS(SELECT 1 FROM planning_frontier_revisions WHERE graph_id=? AND revision=? AND graph_sha256=?)`, candidateRevision, nextState, micros, graphID, frontier, graphID, frontier, promotion.ExpectedFrontierHash)
 		if err != nil {
 			return repositoryWriteError("promote canonical frontier CAS", err)
 		}

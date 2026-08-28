@@ -127,3 +127,29 @@ func TestDepthProfileCanonicalizesInputAndRejectsMalformedSchedules(t *testing.T
 		t.Fatal("known risk received a spurious screening")
 	}
 }
+
+func TestFullCascadeAuditAddsArchitectureWithoutInventingRisk(t *testing.T) {
+	body := "print one fixed line"
+	graph, err := NewSeed(SeedInput{GraphID: "full-audit", RepositoryRevision: "repo", RequirementRevision: 1,
+		RequirementBody: body, RequirementSHA256: evidenceSHA(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := BuildPlanningProfile(featureVector(EvidenceAbsent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph.Profile, graph.MaxPhaseNodes = &profile, profile.PhaseNodeBudget
+	if slices.Contains(graph.Profile.RequiredPhases, PhaseArchitecture) {
+		t.Fatal("routine profile unexpectedly required architecture before audit strengthening")
+	}
+	audited, err := RequireFullCascadeAudit(graph)
+	if err != nil || !slices.Contains(audited.Profile.RequiredPhases, PhaseArchitecture) || audited.Revision != graph.Revision+1 {
+		t.Fatalf("full audit profile=%#v err=%v", audited.Profile, err)
+	}
+	for _, feature := range audited.Profile.Features {
+		if feature.State != EvidenceAbsent {
+			t.Fatalf("audit strengthening invented risk evidence: %#v", feature)
+		}
+	}
+}

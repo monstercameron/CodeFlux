@@ -25,9 +25,11 @@ import (
 // supplied by the person asking is the one fact none of that can talk itself
 // out of.
 type acceptanceExample struct {
-	Arguments []string
-	Stdin     string
-	Expected  string
+	Arguments          []string
+	Stdin              string
+	Expected           string
+	ExpectedBytes      string
+	ExpectedTerminator string
 	// Tags is the go build -tags value the produced program needs to build or
 	// run under, when the requirement states one (PIPE-123). Empty means the
 	// default build constraints.
@@ -100,6 +102,15 @@ func acceptanceBlocksPresent(requirement string) int {
 // parseOneExample reads a single block's fields.
 func parseOneExample(body string) (acceptanceExample, bool) {
 	var example acceptanceExample
+	example.ExpectedBytes = exactAcceptanceExpectedBytes(body)
+	switch {
+	case strings.HasSuffix(example.ExpectedBytes, "\r\n"):
+		example.ExpectedTerminator = "crlf"
+	case strings.HasSuffix(example.ExpectedBytes, "\n"):
+		example.ExpectedTerminator = "lf"
+	default:
+		example.ExpectedTerminator = "none"
+	}
 	var expected []string
 	collecting := false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
@@ -134,6 +145,48 @@ func parseOneExample(body string) (acceptanceExample, bool) {
 	}
 	example.Expected = strings.TrimSpace(strings.Join(expected, "\n"))
 	return example, example.Expected != ""
+}
+
+// exactAcceptanceExpectedBytes retains the process-boundary transcript as it
+// appears in the acceptance block. Expected remains the normalized semantic
+// value used by legacy acceptance execution; this field is the byte oracle
+// consumed by planning and prevents a later report from reconstructing a
+// terminator that the stored graph never carried.
+func exactAcceptanceExpectedBytes(body string) string {
+	start := -1
+	if strings.HasPrefix(body, "expected:") {
+		start = 0
+	}
+	for _, marker := range []string{"\nexpected:", "\r\nexpected:"} {
+		if index := strings.Index(body, marker); index >= 0 {
+			candidate := index + len(marker) - len("expected:")
+			if start < 0 || candidate < start {
+				start = candidate
+			}
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	tail := body[start+len("expected:"):]
+	switch {
+	case strings.HasPrefix(tail, "\r\n"):
+		tail = tail[2:]
+	case strings.HasPrefix(tail, "\n"):
+		tail = tail[1:]
+	default:
+		tail = strings.TrimLeft(tail, " \t")
+	}
+	return unescapeExample(tail)
+}
+
+func acceptanceExpectedBytes(example acceptanceExample) (string, string) {
+	if example.ExpectedBytes != "" {
+		return example.ExpectedBytes, example.ExpectedTerminator
+	}
+	// Compatibility for tests and retained pre-byte-oracle examples. New parsed
+	// blocks always take the branch above and therefore never reconstruct bytes.
+	return example.Expected, "none"
 }
 
 // unescapeExample turns the escaped forms back into the bytes they stand for.

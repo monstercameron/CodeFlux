@@ -354,7 +354,7 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 				continue
 			}
 			verificationAggregateScheduled = verificationAggregateScheduled || allowed[node.ID]
-			for _, assertion := range node.Verification.RequirementAssertions {
+			for _, assertion := range node.Verification.ContractAssertions {
 				if verificationAggregateScheduled || allowed[node.ID] || allowed[assertion.ID] || assertionBoundToScheduledSurface(assertion, allowed) {
 					allowedRequirementAssertions[assertion.ID] = true
 				}
@@ -468,7 +468,7 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 		// of them from a semantic relation -- the ID is literally
 		// "assert-"+relationID, and the kind, operands and dependencies are all
 		// computed from that relation. The verification repair schema returns
-		// `requirement_assertions`, whose IDs are `verify-*`. A model CANNOT
+		// `contract_assertions`, whose IDs are `verify-*`. A model CANNOT
 		// author, name or edit an `assert-relation-*` artifact, so a change in
 		// one is always the host re-deriving after a relation moved, and never
 		// a breach of the model's lease.
@@ -519,11 +519,13 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 
 // scheduledExecutionRepairArtifactIDs carries exact reviewer authority across
 // the revisioned IDs of two execution aggregates. A finding on an execution
-// unit authorizes replacement of the model-authored file DAG; a finding on the
-// implementation-choice verification node authorizes replacement of that
-// node's choice assertions. The closures are independent, so neither grants
-// authority over upstream interface, semantic, architecture, oracles, or the
-// other execution aggregate.
+// unit authorizes replacement of the model-authored file DAG. That replacement
+// necessarily rebinds the coordinator-owned implementation-choice verifier to
+// the successor unit IDs, so its assertion envelope is included as a derived
+// write. A finding on the choice verifier also reaches the units that implement
+// and test those choices. Neither direction grants authority over upstream
+// interface, semantic, architecture, or oracle artifacts; unauthorized choice
+// decisions are restored before this scope check runs.
 func scheduledExecutionRepairArtifactIDs(before, after planning.Graph, allowed map[string]bool) map[string]bool {
 	unitAggregate, choiceAggregate := false, false
 	for _, node := range before.Nodes {
@@ -547,7 +549,7 @@ func scheduledExecutionRepairArtifactIDs(before, after planning.Graph, allowed m
 				result[node.ID] = true
 				result[node.Execution.ID] = true
 			}
-			if choiceAggregate && node.Verification != nil && strings.Contains(node.Verification.Strategy, "implementation-choice") {
+			if (choiceAggregate || unitAggregate) && node.Verification != nil && strings.Contains(node.Verification.Strategy, "implementation-choice") {
 				result[node.ID] = true
 				for _, assertion := range node.Verification.ChoiceAssertions {
 					result[assertion.ID] = true

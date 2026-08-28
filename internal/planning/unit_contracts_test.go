@@ -16,7 +16,7 @@ func unitContractFixtureContext() ImplementationContext {
 			{ID: "relation-create", Kind: "objective", SubjectSourceID: "source-acceptance",
 				SourceIDs: []string{"source-in-key", "source-out-created"}},
 			{ID: "relation-rotate", Kind: "coupled-record", SubjectSourceID: "source-seg-rotate",
-				SourceIDs: []string{"source-out-created"}},
+				SourceIDs: []string{"source-out-created"}, RelationIDs: []string{"relation-create"}},
 		},
 		BehaviorUnits: []BehaviorUnit{
 			{ID: "unit-create-key", ComponentID: "component-api", Class: "state-transition",
@@ -25,7 +25,7 @@ func unitContractFixtureContext() ImplementationContext {
 				SemanticRelationIDs: []string{"relation-rotate"}},
 		},
 		BehaviorDependencies: []BehaviorDependency{
-			{FromUnitID: "unit-rotate-key", ToUnitID: "unit-create-key"},
+			{FromUnitID: "unit-create-key", ToUnitID: "unit-rotate-key"},
 		},
 		OracleAttachments: []BehaviorVerificationAttachment{
 			{RelationID: "relation-create", UnitID: "unit-create-key"},
@@ -55,6 +55,10 @@ func TestPIPE151g_ContractsProjectTheGraphByRole(t *testing.T) {
 	if len(rotate.DependsOn) != 1 || rotate.DependsOn[0] != "unit-create-key" {
 		t.Fatalf("composition edge not carried: %v", rotate.DependsOn)
 	}
+	if len(create.OutputPorts) != 1 || create.OutputPorts[0].PeerUnitID != "unit-rotate-key" ||
+		len(rotate.InputPorts) != 1 || rotate.InputPorts[0].PeerUnitID != "unit-create-key" {
+		t.Fatalf("typed value edge was not compiled producer -> consumer: create=%#v rotate=%#v", create.OutputPorts, rotate.InputPorts)
+	}
 	if len(rotate.Transitions) != 1 {
 		t.Fatalf("the segment text must project into transitions: %v", rotate.Transitions)
 	}
@@ -72,6 +76,54 @@ func TestPIPE151g_CompilationIsDeterministic(t *testing.T) {
 			t.Fatalf("digest drift on %s: same graph must mint identical contracts",
 				first[index].UnitID)
 		}
+	}
+}
+
+func TestResultInteractionConsumesComputedIntegerRatherThanArgv(t *testing.T) {
+	context := ImplementationContext{
+		SemanticSources: []SemanticSource{
+			{ID: "source-argv", Role: "input", Text: `{"ID":"expression","Transport":"argv","Cardinality":"variadic","Domain":"opaque-string"}`},
+			{ID: "source-result", Role: "output", Text: `{"ID":"result","Channel":"stdout","Cardinality":"required-one","Domain":"integer"}`},
+		},
+		SemanticRelations: []SemanticRelation{
+			{ID: "relation-evaluate", Kind: "state-flow", SubjectSourceID: "source-result", SourceIDs: []string{"source-argv"}},
+			{ID: "relation-output", Kind: "output-binding", SubjectSourceID: "source-result", RelationIDs: []string{"relation-evaluate"}},
+		},
+		BehaviorUnits: []BehaviorUnit{
+			{ID: "unit-rpn-domain", ComponentID: "component-rpn-domain", Class: "atom", UnitKind: "atom", SemanticRelationIDs: []string{"relation-evaluate"}},
+			{ID: "unit-result-interaction", ComponentID: "component-result-interaction", Class: "atom", UnitKind: "atom", SemanticRelationIDs: []string{"relation-output"}},
+		},
+		BehaviorDependencies: []BehaviorDependency{{FromUnitID: "unit-rpn-domain", ToUnitID: "unit-result-interaction"}},
+	}
+	contracts := CompileUnitContracts(context)
+	if len(contracts) != 2 {
+		t.Fatalf("contracts=%#v", contracts)
+	}
+	var domain, result UnitContract
+	for _, contract := range contracts {
+		switch contract.UnitID {
+		case "unit-rpn-domain":
+			domain = contract
+		case "unit-result-interaction":
+			result = contract
+		}
+	}
+	if len(result.Inputs) != 0 {
+		t.Fatalf("result interaction inherited original argv inputs: %#v", result.Inputs)
+	}
+	if len(result.DependsOn) != 1 || result.DependsOn[0] != domain.UnitID {
+		t.Fatalf("dependency direction is not domain -> result: domain=%#v result=%#v", domain, result)
+	}
+	if len(domain.OutputPorts) != 1 || len(result.InputPorts) != 1 ||
+		domain.OutputPorts[0].Domain != DomainInteger || result.InputPorts[0].Domain != DomainInteger ||
+		domain.OutputPorts[0].ID != result.InputPorts[0].ID {
+		t.Fatalf("typed computed-result value flow missing: domain=%#v result=%#v", domain.OutputPorts, result.InputPorts)
+	}
+	if len(domain.Outputs) != 0 {
+		t.Fatalf("domain atom leaked the external stdout contract through outputs: %#v", domain.Outputs)
+	}
+	if len(result.Outputs) != 1 || result.Outputs[0] != context.SemanticSources[1].Text {
+		t.Fatalf("result interaction did not retain the external stdout contract: %#v", result.Outputs)
 	}
 }
 

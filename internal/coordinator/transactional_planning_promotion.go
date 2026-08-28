@@ -25,6 +25,7 @@ func (manager transactionalPlanningRepairManager) ApplyCanonicalReview(
 	phase planning.PhaseKind,
 	review canonicalPlanningReviewResult,
 	repairTurnIDs []string,
+	compileOptions *planning.CompileOptions,
 ) (canonicalPlanningReviewOutcome, error) {
 	if manager.repositories == nil || projectID.IsZero() || prepared.Epoch.Epoch.ID.IsZero() ||
 		!isCanonicalSHA256(review.ResponseHash) || !isCanonicalSHA256(review.DimensionsHash) ||
@@ -96,12 +97,28 @@ func (manager transactionalPlanningRepairManager) ApplyCanonicalReview(
 		return canonicalPlanningReviewOutcome{}, err
 	}
 	promotion := domain.Promotion{ID: promotionID, EpochID: prepared.Epoch.Epoch.ID, ExpectedFrontierHash: prepared.Epoch.Epoch.ExpectedFrontierHash, CandidateHash: prepared.CandidateHash, ClearedReviewHash: responseHash, ProvenanceHash: provenanceHash, Status: domain.PromotionStatusPromoted}
-	if _, err := manager.repositories.PromoteOrLoadCanonicalRepairEpoch(ctx, storage.PromoteCanonicalRepairEpoch{
+	promotionInput := storage.PromoteCanonicalRepairEpoch{
 		ProjectID: projectID, Promotion: promotion, FinalRevisionID: prepared.Revision.ID,
 		SealedReviewID: reviewID, AuthorityManifestHash: prepared.Epoch.Authority.AuthorityHash,
 		EnvironmentHash: prepared.EnvironmentHash, ReviewerConfigurationHash: reviewerConfigurationHash,
 		FindingsHash: findingsHash, RepairPlanningTurnIDs: repairTurnIDs, CandidateGraphRedactedJSON: prepared.GraphJSON,
-	}); err != nil {
+	}
+	if phase == planning.PhaseExecution {
+		if compileOptions == nil {
+			return canonicalPlanningReviewOutcome{}, fmt.Errorf("apply canonical planning review: execution promotion omitted compile policy")
+		}
+		compiled, err := planning.Compile(prepared.Graph, *compileOptions)
+		if err != nil {
+			return canonicalPlanningReviewOutcome{}, fmt.Errorf("apply canonical planning review: deterministic compilation: %w", err)
+		}
+		promotionInput.CompiledPlanSHA256 = compiled.PlanSHA256
+		promotionInput.CompiledPlanRedactedJSON = string(compiled.CanonicalJSON)
+		promotionInput.CompilePolicyID = compiled.CompilePolicyID
+		promotionInput.CompilePolicySHA256 = compiled.CompilePolicySHA256
+	} else if compileOptions != nil {
+		return canonicalPlanningReviewOutcome{}, fmt.Errorf("apply canonical planning review: non-execution promotion supplied compile policy")
+	}
+	if _, err := manager.repositories.PromoteOrLoadCanonicalRepairEpoch(ctx, promotionInput); err != nil {
 		return canonicalPlanningReviewOutcome{}, err
 	}
 	return canonicalPlanningReviewOutcome{Promoted: true}, nil

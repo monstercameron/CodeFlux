@@ -26,6 +26,22 @@ func ValidateTransition(previous, proposed Graph, phase PhaseKind) error {
 	if phase != PhaseExecution && !reflect.DeepEqual(previous.InterfaceResolutions, proposed.InterfaceResolutions) {
 		return fmt.Errorf("model planning transition changes coordinator-owned interface resolutions")
 	}
+	if phase == PhaseExecution {
+		priorByChoice := map[string]InterfaceChoiceResolution{}
+		for _, resolution := range previous.InterfaceResolutions {
+			priorByChoice[resolution.UnresolvedID] = resolution
+		}
+		for _, resolution := range proposed.InterfaceResolutions {
+			prior, exists := priorByChoice[resolution.UnresolvedID]
+			var expected *InterfaceChoiceResolution
+			if exists {
+				expected = &prior
+			}
+			if resolution.ExpectedPriorSHA256 != InterfaceChoiceResolutionStateSHA256(expected) {
+				return fmt.Errorf("execution transition has stale interface choice write %q", resolution.UnresolvedID)
+			}
+		}
+	}
 	if phase == PhaseExecution && len(previous.InterfaceResolutions) > 0 && !reflect.DeepEqual(previous.InterfaceResolutions, proposed.InterfaceResolutions) {
 		oldChoices, newChoices := map[string]bool{}, map[string]bool{}
 		for _, resolution := range previous.InterfaceResolutions {

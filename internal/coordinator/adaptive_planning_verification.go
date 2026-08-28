@@ -17,10 +17,10 @@ import (
 )
 
 type verificationPhaseAnswer struct {
-	RequirementAssertions []verificationRequirementAssertionAnswer `json:"requirement_assertions"`
+	ContractAssertions []verificationContractAssertionAnswer `json:"contract_assertions"`
 }
 
-type verificationRequirementAssertionAnswer struct {
+type verificationContractAssertionAnswer struct {
 	ID            string   `json:"id"`
 	Kind          string   `json:"kind"`
 	Statement     string   `json:"statement"`
@@ -32,17 +32,17 @@ type verificationRequirementAssertionAnswer struct {
 func verificationPhaseSchema() *providers.StructuredOutputRequirement {
 	return &providers.StructuredOutputRequirement{
 		Name: "codeflux_verification_plan", Strict: true,
-		Description: "requirement and architecture bound implementation verification assertions",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"requirement_assertions":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^verify-[a-z0-9-]+$","maxLength":120},"kind":{"type":"string","enum":["package-boundary","dependency","persistence","migration","query-safety","schema-constraint","runtime-configuration","integration","other"]},"statement":{"type":"string","minLength":1,"maxLength":1200},"test_method":{"type":"string","minLength":1,"maxLength":1200},"obligation_ids":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":160}},"artifact_ids":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":160}}},"required":["id","kind","statement","test_method","obligation_ids","artifact_ids"],"additionalProperties":false}}},"required":["requirement_assertions"],"additionalProperties":false}`),
+		Description: "authority-layered contract and architecture implementation verification assertions",
+		Schema:      json.RawMessage(`{"type":"object","properties":{"contract_assertions":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^verify-[a-z0-9-]+$","maxLength":120},"kind":{"type":"string","enum":["package-boundary","dependency","persistence","migration","query-safety","schema-constraint","runtime-configuration","integration","other"]},"statement":{"type":"string","minLength":1,"maxLength":1200},"test_method":{"type":"string","minLength":1,"maxLength":1200},"obligation_ids":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":160}},"artifact_ids":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":160}}},"required":["id","kind","statement","test_method","obligation_ids","artifact_ids"],"additionalProperties":false}}},"required":["contract_assertions"],"additionalProperties":false}`),
 	}
 }
 
 func verificationPhaseInstruction() string {
-	return `Design the implementation verification plan. The host already derives exact transcript oracles and typed semantic relation assertions; do not repeat them. The LLM must author the checks that prove every supplied active non-acceptance obligation and mandatory architecture constraint.
+	return `Design the implementation verification plan. The host already derives exact transcript oracles and typed semantic relation assertions; do not repeat them. The LLM must author the checks that prove every supplied active non-acceptance obligation and mandatory architecture constraint. Requirement-semantic checks and architecture-conformance checks are different authority layers: do not describe a selected component partition as though the user required that exact implementation shape. The host types each returned assertion from its obligation authority.
 
 Each assertion must bind only exact obligation_ids and artifact_ids present in the sealed input. Split independently testable properties into separate assertions. Cover package purity and import boundaries, required package placement, dependency/driver selection, persistent storage, startup migration, parameterized queries, database uniqueness, foreign keys/cascade/configuration, integration topology, and any other explicit MUST when applicable. test_method must state a concrete observable test or static inspection capable of rejecting a superficially transcript-compatible implementation. Do not claim that a runtime transcript proves package, SQL, schema, migration, or dependency structure.
 
-Return the complete current requirement_assertions list. During repair, preserve every existing assertion byte-for-byte unless its exact ID or one of its bound artifacts appears in active_group.scheduled_surfaces. Add only checks needed by the active confirmed findings. Never delete GOOD checks merely to simplify the plan. The host owns exact acceptance bindings, semantic coverage, graph lifecycle, authority, and promotion.`
+Return the complete current contract_assertions list. During repair, preserve every existing assertion byte-for-byte unless its exact ID or one of its bound artifacts appears in active_group.scheduled_surfaces. Add only checks needed by the active confirmed findings. Never delete GOOD checks merely to simplify the plan. The host owns exact acceptance bindings, semantic coverage, graph lifecycle, authority, and promotion.`
 }
 
 type verificationRunOptions struct {
@@ -157,6 +157,9 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhaseWith(ctx co
 		if options.RepairBinding == nil {
 			obligations, artifacts := planning.VerificationScopeUniverse(frontier)
 			answer, gateAnnotations = normalizeVerificationAssertions(answer, obligations, artifacts)
+			var authorityAnnotations []interfaceGateAnnotation
+			answer, authorityAnnotations = normalizeVerificationAssertionAuthority(frontier, answer)
+			gateAnnotations = append(gateAnnotations, authorityAnnotations...)
 		}
 		proposed, semanticErr = applyModelVerificationPhase(frontier, answer, options.RepairBinding)
 	}
@@ -202,7 +205,7 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhaseWith(ctx co
 			continue
 		}
 		gateAnnotations = append(gateAnnotations, annotateVerificationCoverageShortfall(
-			node.ID, node.Verification.RequirementAssertions, node.InputObligationIDs)...)
+			node.ID, node.Verification.ContractAssertions, node.InputObligationIDs)...)
 	}
 	if err := execution.repositories.AcceptPlanningPhaseWithAnnotations(
 		ctx, turnID, frontier.Revision, proposed, nil,
@@ -210,7 +213,7 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhaseWith(ctx co
 	); err != nil {
 		return "", err
 	}
-	report := fmt.Sprintf("model-authored verification revision %d with %d requirement assertion(s) awaiting hostile review", proposed.Revision, len(answer.RequirementAssertions))
+	report := fmt.Sprintf("model-authored verification revision %d with %d authority-layered contract assertion(s) awaiting hostile review", proposed.Revision, len(answer.ContractAssertions))
 	if summary := summarizeInterfaceGateAnnotations(gateAnnotations); summary != "" {
 		report += " " + summary
 	}
@@ -224,8 +227,8 @@ func decodeVerificationPhaseAnswer(raw string) (verificationPhaseAnswer, error) 
 	if err := decoder.Decode(&answer); err != nil {
 		return answer, err
 	}
-	if len(answer.RequirementAssertions) == 0 || len(answer.RequirementAssertions) > 64 {
-		return answer, errors.New("verification plan requires 1..64 requirement assertions")
+	if len(answer.ContractAssertions) == 0 || len(answer.ContractAssertions) > 64 {
+		return answer, errors.New("verification plan requires 1..64 contract assertions")
 	}
 	return answer, nil
 }
@@ -235,7 +238,7 @@ func verificationPlanningProjection(graph planning.Graph) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	current := []planning.VerificationRequirementAssertion{}
+	current := []planning.VerificationContractAssertion{}
 	propertyObligations := []planning.Obligation{}
 	for _, obligation := range graph.Obligations {
 		if obligation.State == planning.ObligationActive && obligation.Authority != planning.AuthorityUser {
@@ -251,42 +254,58 @@ func verificationPlanningProjection(graph planning.Graph) ([]byte, error) {
 	artifactIDs = slices.Compact(artifactIDs)
 	for _, node := range graph.Nodes {
 		if node.State == planning.NodeAccepted && node.Phase == planning.PhaseVerification && node.Verification != nil && node.Verification.Strategy == "property-feasibility-optimality" {
-			current = append([]planning.VerificationRequirementAssertion(nil), node.Verification.RequirementAssertions...)
+			current = append([]planning.VerificationContractAssertion(nil), node.Verification.ContractAssertions...)
 		}
 	}
 	return json.Marshal(struct {
-		Frontier                 json.RawMessage                             `json:"accepted_frontier_through_behavior"`
-		PropertyObligations      []planning.Obligation                       `json:"required_property_obligations"`
-		ArtifactIDs              []string                                    `json:"allowed_artifact_ids"`
-		CurrentRequirementChecks []planning.VerificationRequirementAssertion `json:"current_requirement_assertions"`
-	}{Frontier: json.RawMessage(frontier), PropertyObligations: propertyObligations, ArtifactIDs: artifactIDs, CurrentRequirementChecks: current})
+		Frontier              json.RawMessage                          `json:"accepted_frontier_through_behavior"`
+		PropertyObligations   []planning.Obligation                    `json:"required_property_obligations"`
+		ArtifactIDs           []string                                 `json:"allowed_artifact_ids"`
+		CurrentContractChecks []planning.VerificationContractAssertion `json:"current_contract_assertions"`
+	}{Frontier: json.RawMessage(frontier), PropertyObligations: propertyObligations, ArtifactIDs: artifactIDs, CurrentContractChecks: current})
 }
 
 func applyModelVerificationPhase(frontier planning.Graph, answer verificationPhaseAnswer, binding *planningRepairDispatchBinding) (planning.Graph, error) {
-	assertions := make([]planning.VerificationRequirementAssertion, 0, len(answer.RequirementAssertions))
+	obligationByID := map[string]planning.Obligation{}
+	for _, obligation := range frontier.Obligations {
+		obligationByID[obligation.ID] = obligation
+	}
+	assertions := make([]planning.VerificationContractAssertion, 0, len(answer.ContractAssertions))
 	seen := map[string]bool{}
-	for _, source := range answer.RequirementAssertions {
-		assertion := planning.VerificationRequirementAssertion{ID: strings.TrimSpace(source.ID), Kind: strings.TrimSpace(source.Kind), Statement: strings.TrimSpace(source.Statement), TestMethod: strings.TrimSpace(source.TestMethod), ObligationIDs: append([]string(nil), source.ObligationIDs...), ArtifactIDs: append([]string(nil), source.ArtifactIDs...)}
+	for _, source := range answer.ContractAssertions {
+		assertion := planning.VerificationContractAssertion{ID: strings.TrimSpace(source.ID), Kind: strings.TrimSpace(source.Kind), Statement: strings.TrimSpace(source.Statement), TestMethod: strings.TrimSpace(source.TestMethod), ObligationIDs: append([]string(nil), source.ObligationIDs...), ArtifactIDs: append([]string(nil), source.ArtifactIDs...)}
 		slices.Sort(assertion.ObligationIDs)
 		assertion.ObligationIDs = slices.Compact(assertion.ObligationIDs)
 		slices.Sort(assertion.ArtifactIDs)
 		assertion.ArtifactIDs = slices.Compact(assertion.ArtifactIDs)
+		var authorityErr error
+		assertion.VerificationLayer, assertion.Provenance, authorityErr = verificationAssertionAuthority(assertion.ObligationIDs, obligationByID)
+		if authorityErr != nil {
+			return planning.Graph{}, fmt.Errorf("verification assertion %q: %w", assertion.ID, authorityErr)
+		}
 		if assertion.ID == "" || seen[assertion.ID] {
 			return planning.Graph{}, fmt.Errorf("verification assertion ID %q is empty or duplicated", assertion.ID)
 		}
 		seen[assertion.ID] = true
 		assertions = append(assertions, assertion)
 	}
-	slices.SortFunc(assertions, func(a, b planning.VerificationRequirementAssertion) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(assertions, func(a, b planning.VerificationContractAssertion) int { return strings.Compare(a.ID, b.ID) })
 
+	// A Graph value copy still aliases the Nodes backing array. Repair invalidates
+	// the reviewed verification predecessor before deriving its successor, so a
+	// shallow copy would also invalidate binding.BaseGraph. The transaction's
+	// later scope comparison would then see every retained sibling assertion as
+	// newly added and falsely report an out-of-lease write. Copy the node envelope
+	// before changing lifecycle state; nested specifications remain immutable.
 	base := frontier
-	prior := map[string]planning.VerificationRequirementAssertion{}
+	base.Nodes = append([]planning.Node(nil), frontier.Nodes...)
+	prior := map[string]planning.VerificationContractAssertion{}
 	priorPropertyID := ""
 	for index := range base.Nodes {
 		if base.Nodes[index].Phase == planning.PhaseVerification && base.Nodes[index].State == planning.NodeAccepted {
 			if base.Nodes[index].Verification != nil && base.Nodes[index].Verification.Strategy == "property-feasibility-optimality" {
 				priorPropertyID = base.Nodes[index].ID
-				for _, assertion := range base.Nodes[index].Verification.RequirementAssertions {
+				for _, assertion := range base.Nodes[index].Verification.ContractAssertions {
 					prior[assertion.ID] = assertion
 				}
 			}
@@ -303,7 +322,7 @@ func applyModelVerificationPhase(frontier planning.Graph, answer verificationPha
 		for _, artifactID := range binding.AuthorizedArtifactIDs {
 			allowed[artifactID] = true
 		}
-		next := map[string]planning.VerificationRequirementAssertion{}
+		next := map[string]planning.VerificationContractAssertion{}
 		for index, assertion := range assertions {
 			previous, exists := prior[assertion.ID]
 			if exists && !reflect.DeepEqual(previous, assertion) && !allowed[assertion.ID] && !assertionBoundToScheduledSurface(assertion, allowed) {
@@ -325,7 +344,7 @@ func applyModelVerificationPhase(frontier planning.Graph, answer verificationPha
 				assertions = append(assertions, previous)
 			}
 		}
-		slices.SortFunc(assertions, func(a, b planning.VerificationRequirementAssertion) int { return strings.Compare(a.ID, b.ID) })
+		slices.SortFunc(assertions, func(a, b planning.VerificationContractAssertion) int { return strings.Compare(a.ID, b.ID) })
 	}
 
 	result, err := applyDeterministicVerificationPhase(base)
@@ -342,7 +361,7 @@ func applyModelVerificationPhase(frontier planning.Graph, answer verificationPha
 		if node.Phase == planning.PhaseVerification && node.State == planning.NodeAccepted && node.Verification != nil && node.Verification.Strategy == "property-feasibility-optimality" && !slices.ContainsFunc(frontier.Nodes, func(old planning.Node) bool { return old.ID == node.ID }) {
 			node.Authority = planning.AuthorityModel
 			node.Verification.SchemaVersion = 6
-			node.Verification.RequirementAssertions = assertions
+			node.Verification.ContractAssertions = assertions
 			grounding := map[string]bool{}
 			for _, obligationID := range node.InputObligationIDs {
 				sourceID, sourceErr := executionGroundingSource(result, obligationSources[obligationID])
@@ -366,7 +385,30 @@ func applyModelVerificationPhase(frontier planning.Graph, answer verificationPha
 	return result, nil
 }
 
-func assertionBoundToScheduledSurface(assertion planning.VerificationRequirementAssertion, allowed map[string]bool) bool {
+func verificationAssertionAuthority(obligationIDs []string, obligations map[string]planning.Obligation) (string, planning.ClaimProvenanceClass, error) {
+	requirementSemantic, architectureConformance := false, false
+	for _, id := range obligationIDs {
+		obligation := obligations[id]
+		if obligation.Authority == planning.AuthorityUser || obligation.Claim == planning.ClaimIntent || strings.HasPrefix(id, "semantics-obligation-") {
+			requirementSemantic = true
+		}
+		if obligation.Claim == planning.ClaimArchitecture || strings.HasPrefix(id, "behavior-obligation-") {
+			architectureConformance = true
+		}
+	}
+	if requirementSemantic && architectureConformance {
+		return "", "", errors.New("mixes requirement-semantic and architecture-conformance obligations; split them into separate assertions")
+	}
+	if architectureConformance {
+		return "architecture-conformance", planning.ClaimImplementationChoice, nil
+	}
+	if requirementSemantic {
+		return "requirement-semantic", planning.ClaimRequirementFact, nil
+	}
+	return "derived-contract-conformance", planning.ClaimDerivedConsequence, nil
+}
+
+func assertionBoundToScheduledSurface(assertion planning.VerificationContractAssertion, allowed map[string]bool) bool {
 	for _, artifactID := range assertion.ArtifactIDs {
 		if allowed[artifactID] {
 			return true

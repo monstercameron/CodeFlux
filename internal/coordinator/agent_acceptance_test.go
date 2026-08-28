@@ -37,6 +37,9 @@ func TestAnAcceptanceBlockIsReadBackExactly(t *testing.T) {
 	if example.Expected != "1\n2\nFizz" {
 		t.Errorf("expected = %q", example.Expected)
 	}
+	if example.ExpectedBytes != "1\n2\nFizz\n" || example.ExpectedTerminator != "lf" {
+		t.Errorf("exact expected bytes/terminator = %q / %q", example.ExpectedBytes, example.ExpectedTerminator)
+	}
 }
 
 // TestARequirementWithNoBlockCarriesNoExamples keeps the absence honest.

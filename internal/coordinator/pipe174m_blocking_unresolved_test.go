@@ -109,6 +109,22 @@ func TestPIPE174m_DivisionRoundingDecisionIsConcrete(t *testing.T) {
 	}
 }
 
+func TestPIPE174m_DistinctArithmeticPolicyKindsCompileDistinctDecisions(t *testing.T) {
+	for kind, want := range map[string]string{
+		"division-rounding":   "truncate",
+		"division-by-zero":    "reject division by zero",
+		"arithmetic-overflow": "outside the selected signed integer domain",
+	} {
+		decision := implementationChoiceDecision(planning.Graph{}, planning.InterfaceUnresolved{
+			ID: "unresolved-" + kind, ScopeID: "out-integer-result", PolicyKind: kind,
+			Field: kind, Class: planning.ResolutionImplementationChoice,
+		})
+		if !strings.Contains(decision, want) {
+			t.Fatalf("%s decision %q omitted %q", kind, decision, want)
+		}
+	}
+}
+
 func pipe174mFrontier(state planning.NodeState, class planning.InterfaceResolutionClass) planning.Graph {
 	return planning.Graph{Nodes: []planning.Node{{
 		ID: "if-rpn-cli-r2", Phase: planning.PhaseInterface, State: state,

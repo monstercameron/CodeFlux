@@ -25,6 +25,7 @@ import (
 )
 
 const adaptivePlanningStageAuditEnvironment = "CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT"
+const adaptivePlanningOnlyEnvironment = "CODEFLUX_ADAPTIVE_PLANNER_ONLY"
 
 type adaptivePlanningRetryError struct{ report string }
 
@@ -151,6 +152,54 @@ func (execution *AgentExecution) pauseForAdaptivePlanningReview(ctx context.Cont
 		graphID, recovery.Graph.Revision, recovery.Turn.ID)
 }
 
+// pauseAfterAdaptivePlanningPromotion retains a successful planner-only run at
+// the exact compiled boundary. The final hostile review has already cleared
+// and promoted this revision; the accepted producer turn is still required as
+// the transactional attribution for the task/run pause. No requirement-plan
+// or coding stage has been entered when this function is called.
+func (execution *AgentExecution) pauseAfterAdaptivePlanningPromotion(
+	ctx context.Context,
+	scope agentScope,
+	taskID domain.TaskID,
+	runID domain.RunID,
+	graphID string,
+	revision uint64,
+) error {
+	graphs, err := execution.repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectPlanningGraph, TaskID: taskID.String(), RunID: runID.String(), Limit: 2,
+	})
+	if err != nil || len(graphs.Rows) != 1 || graphs.Rows[0].Fields["id"] != graphID ||
+		graphs.Rows[0].Fields["state"] != "compiled" ||
+		graphs.Rows[0].Fields["current_revision"] != strconv.FormatUint(revision, 10) {
+		if err != nil {
+			return fmt.Errorf("pause promoted adaptive plan: %w", err)
+		}
+		return fmt.Errorf("pause promoted adaptive plan: exact compiled graph revision is unavailable: %w", storage.ErrConflict)
+	}
+	turns, err := execution.repositories.Inspect(ctx, storage.InspectionQuery{
+		Entity: storage.InspectPlanningPhaseTurn, TaskID: taskID.String(), RunID: runID.String(), Limit: 128,
+	})
+	if err != nil {
+		return err
+	}
+	acceptedTurnID := ""
+	for _, row := range turns.Rows {
+		if row.Fields["state"] != "accepted" || row.Fields["accepted_revision"] != strconv.FormatUint(revision, 10) {
+			continue
+		}
+		if acceptedTurnID != "" {
+			return fmt.Errorf("pause promoted adaptive plan: multiple accepted current-frontier turns: %w", storage.ErrConflict)
+		}
+		acceptedTurnID = row.Fields["id"]
+	}
+	if acceptedTurnID == "" {
+		return fmt.Errorf("pause promoted adaptive plan: accepted current-frontier turn is unavailable: %w", storage.ErrConflict)
+	}
+	return execution.pauseForAdaptivePlanning(ctx, scope, taskID, runID,
+		"Planner-only mode completed the full cascade and final hostile review. The exact compiled plan is retained; coding was not started.",
+		graphID, revision, acceptedTurnID)
+}
+
 // adaptivePlanningFrontierSettleDelay is the pause between re-reads while an
 // accepted planning frontier settles. Ten reads bound the wait at about one
 // second, well inside the write path's observed settling window.
@@ -249,6 +298,24 @@ func adaptivePlanningStageAuditMode() (string, bool, error) {
 		return value, true, nil
 	default:
 		return "", false, fmt.Errorf("%s has unsupported phase %q", adaptivePlanningStageAuditEnvironment, value)
+	}
+}
+
+// adaptivePlanningOnlyMode is a hard delivery firewall for paid planner
+// experiments. Unlike a named stage audit, it lets every phase and the final
+// hostile review complete; unlike a full attempt, it durably pauses the exact
+// compiled boundary before requirement planning, coding, or verification can
+// begin. This distinction matters when the experiment is the planner itself:
+// a degraded cascade must stop, not silently spend the remaining run on the
+// fallback coding loop.
+func adaptivePlanningOnlyMode() (bool, error) {
+	switch value := strings.ToLower(strings.TrimSpace(os.Getenv(adaptivePlanningOnlyEnvironment))); value {
+	case "", "0", "false", "no", "off":
+		return false, nil
+	case "1", "true", "yes", "on":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s has unsupported boolean value %q", adaptivePlanningOnlyEnvironment, value)
 	}
 }
 
@@ -356,6 +423,7 @@ type semanticRelationAnswer struct {
 	SubjectSourceID string   `json:"subject_source_id"`
 	SourceIDs       []string `json:"source_ids"`
 	RelationIDs     []string `json:"relation_ids"`
+	Operators       []string `json:"operators,omitempty"`
 }
 type architecturePhaseAnswer struct {
 	Components []architectureComponentAnswer `json:"components"`
@@ -370,7 +438,7 @@ func architecturePhaseSchema() *providers.StructuredOutputRequirement {
 }
 
 func architecturePhaseInstruction() string {
-	return `Perform only semantic component partitioning. Partition every implementation-bearing relation ID offered by the schema into exactly one component. Acceptance-oracle relations are verification evidence: never place them in a component; CodeFlux attaches them to their runtime producer. A component ID is only a stable grouping handle and carries no implementation authority. Relations in one authenticated class must remain co-located along direct dependencies: constraint, feasibility, and objective form domain semantics; coupled-record, output-binding, and state-flow form interaction semantics. A cut is permitted only where a dependency crosses those authenticated classes. The quotient graph must remain acyclic. In an input→domain→output chain, do not co-locate the input-side coupled-record relations with the output-side output-binding when doing so creates interaction→domain and domain→interaction edges between the same two components; use separate input and output interaction components. Use no more than 32 components or 64 cross-component dependency pairs. CodeFlux derives component classes, dependencies, and boundaries mechanically. Do not return roles, descriptions, boundaries, dependencies, packages, files, functions, types, algorithms, data structures, tests, logging, persistence, networking, concurrency, caches, frameworks, error defaults, performance claims, implementation choices, or new product behavior.`
+	return `Perform only semantic component partitioning. Partition every implementation-bearing relation ID offered by the schema into exactly one component. Acceptance-oracle relations are verification evidence: never place them in a component; CodeFlux attaches them to their runtime producer. A component ID is only a stable grouping handle and carries no implementation authority. Relations in one authenticated class must remain co-located along direct dependencies: constraint, feasibility, objective, and state-flow form domain semantics; coupled-record and output-binding form interaction semantics. State-flow owns the computed value; an output-binding that depends on it consumes that typed value and must not be given the original input contract instead. A cut is permitted only where a dependency crosses those authenticated classes. The quotient graph must remain acyclic. In an input→domain→output chain, do not co-locate the input-side coupled-record relations with the output-side output-binding when doing so creates interaction→domain and domain→interaction edges between the same two components; use separate input and output interaction components. Use no more than 32 components or 64 cross-component dependency pairs. CodeFlux derives component classes, dependencies, boundaries, dependency direction, and typed value ports mechanically. Do not return roles, descriptions, boundaries, dependencies, packages, files, functions, types, algorithms, data structures, tests, logging, persistence, networking, concurrency, caches, frameworks, error defaults, performance claims, implementation choices, or new product behavior.`
 }
 
 // THE RELATION CAP MUST EXCEED THE SOURCE CATALOG IT DESCRIBES.
@@ -484,14 +552,14 @@ func interfacePhaseSchema() *providers.StructuredOutputRequirement {
   "statuses":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^status-[a-z0-9-]+$","maxLength":80},"condition":{"type":"string","minLength":1,"maxLength":200},"policy":{"type":"string","minLength":1,"maxLength":200},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","condition","policy","evidence"],"additionalProperties":false}},
   "grammars":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^grammar-[a-z0-9-]+$","maxLength":100},"transport":{"type":"string","enum":["stdin"]},"framing":{"type":"string","enum":["ordered-records"]},"line_ending_policy":{"type":"string","enum":["lf","crlf","either","unspecified"]},"final_terminator_policy":{"type":"string","enum":["required","optional","forbidden","unspecified"]},"segments":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^segment-[a-z0-9-]+$","maxLength":100},"order":{"type":"integer","minimum":0,"maximum":1024},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},"occurrence_policy":{"type":"string","enum":["exactly-one","zero-or-one","zero-or-more","one-or-more","unspecified"]},"packing":{"type":"string","enum":["fields-once","single-record-repeated-field"]},"input_ids":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","pattern":"^in-[a-z0-9-]+$","maxLength":80}},"field_delimiter":{"type":"string","enum":["none","space","whitespace","tab","comma","colon","equals","unspecified"]},"record_delimiter":{"type":"string","enum":["line","eof","unspecified"]},"termination":{"type":"string","enum":["fixed","before-literal-input","eof","unspecified"]},"terminator_input_id":{"type":"string","maxLength":80},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","order","cardinality","occurrence_policy","packing","input_ids","field_delimiter","record_delimiter","termination","terminator_input_id","evidence"],"additionalProperties":false}},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","transport","framing","line_ending_policy","final_terminator_policy","segments","evidence"],"additionalProperties":false}},
   "deferred_semantics":{"type":"array","maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^semantic-[a-z0-9-]+$","maxLength":100},"statement":{"type":"string","minLength":1,"maxLength":1000},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","statement","evidence"],"additionalProperties":false}},
-  "unresolved":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unresolved-[a-z0-9-]+$","maxLength":100},"scope_id":{"type":"string","minLength":1,"maxLength":100},"policy_kind":{"type":"string","enum":["missing","malformed","range","occurrence","field-delimiter","record-delimiter","final-terminator","output-terminator","error-channel","exit-status","extra-input","eof","blank-line","trailing-data","incomplete-record","other"]},"field":{"type":"string","minLength":1,"maxLength":200},"class":{"type":"string","enum":["blocking-ambiguity","implementation-choice","explicitly-unconstrained","requires-user"]},"constraint":{"type":"string","minLength":1,"maxLength":1000}},"required":["id","scope_id","policy_kind","field","class","constraint"],"additionalProperties":false}}
+  "unresolved":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unresolved-[a-z0-9-]+$","maxLength":100},"scope_id":{"type":"string","minLength":1,"maxLength":100},"policy_kind":{"type":"string","enum":["missing","malformed","range","occurrence","field-delimiter","record-delimiter","final-terminator","output-terminator","error-channel","exit-status","extra-input","eof","blank-line","trailing-data","incomplete-record","arithmetic-overflow","division-rounding","division-by-zero","integer-domain","final-stack-cardinality","other"]},"field":{"type":"string","minLength":1,"maxLength":200},"class":{"type":"string","enum":["blocking-ambiguity","implementation-choice","explicitly-unconstrained","requires-user"]},"constraint":{"type":"string","minLength":1,"maxLength":1000}},"required":["id","scope_id","policy_kind","field","class","constraint"],"additionalProperties":false}}
  },"required":["id","kind","inputs","outputs","statuses","grammars","deferred_semantics","unresolved"],"additionalProperties":false}},
 	"evidence":{"type":"string","minLength":1,"maxLength":1000},"inapplicable_reason":{"type":"string","maxLength":500}
 },"required":["interfaces","evidence","inapplicable_reason"],"additionalProperties":false}`)}
 }
 
 func interfacePhaseInstruction() string {
-	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. A package or library boundary the requirement itself demands (for example 'one package, which must be pure') IS such an interface: inventory it with kind library and the callable behavior the requirement assigns it, even though it has no process-level I/O — omitting it lets later phases satisfy the inventory while never creating the required package. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Exact means one contiguous substring: when one clause enumerates several routes, fields, or records, never splice the clause prefix to one later list member as if the intervening members were absent; quote the complete contiguous enumerating clause or another exact contiguous fragment. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Classify it as implementation-choice when an implementation may choose without changing requested/accepted behavior; explicitly-unconstrained only when the user says it is unconstrained; blocking-ambiguity when alternatives change acceptance; requires-user only when authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. A package or library boundary the requirement itself demands (for example 'one package, which must be pure') IS such an interface: inventory it with kind library and the callable behavior the requirement assigns it, even though it has no process-level I/O — omitting it lets later phases satisfy the inventory while never creating the required package. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Exact means one contiguous substring: when one clause enumerates several routes, fields, or records, never splice the clause prefix to one later list member as if the intervening members were absent; quote the complete contiguous enumerating clause or another exact contiguous fragment. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Use arithmetic-overflow for arithmetic result overflow, division-rounding for a non-integral integer quotient convention, and division-by-zero for a zero-divisor policy; these are distinct canonical leaves and must not be collapsed into other. Classify it as implementation-choice when exact requirement and acceptance authority do not distinguish among viable alternatives. Those alternatives may produce observably different results for inputs not bound by acceptance; observability alone does not make them blocking. Use blocking-ambiguity only when exact required or acceptance authority itself imposes incompatible or unselectable outcomes, and cite that distinguishing authority in constraint. Use explicitly-unconstrained only when the user says it is unconstrained and requires-user only when user authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
 }
 
 func interfaceInputPolicyAuthority() string {
@@ -642,6 +710,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 	}
 	createErr := execution.repositories.CreatePlanningGraph(ctx, storage.CreatePlanningGraph{TaskID: scope.taskID, RunID: runID, GraphID: graphID, RepositoryRevision: scope.revision, RequirementRevision: requirementRevision})
 	if errors.Is(createErr, storage.ErrConflict) {
+		if promoted, promoteErr := execution.promoteRetainedReviewedExecutionFrontier(
+			ctx, scope, runID, graphID, requirementRevision); promoteErr != nil {
+			return "", promoteErr
+		} else if promoted {
+			return "retained reviewed execution frontier compiled and promoted without a provider call", nil
+		}
 		if report, resumeErr, handled := execution.resumeCanonicalPlanningRepair(ctx, scope, runID, graphID, requirementRevision, prework); handled {
 			return report, resumeErr
 		}
@@ -739,7 +813,13 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 			case planning.PhaseVerification:
 				return execution.runAdaptivePlanningVerificationPhaseWith(ctx, scope, graphID, repair.Graph, verificationRunOptions{Attempt: repair.Attempt, RepairReviewID: repair.ReviewID, ReviewProjection: string(projection), RejectedProjection: rejectedProjection, Prework: prework, RepairBinding: &binding})
 			case planning.PhaseExecution:
-				return execution.runAdaptivePlanningExecutionRepair(ctx, scope, graphID, repair.Graph, repair.ReviewID, repair.Attempt, binding)
+				// Execution findings concern the model-authored unit DAG, choice
+				// bindings, and required tests. Regenerating the old deterministic
+				// two-file template cannot apply those deltas and, after choice CAS
+				// was introduced, also replays the prior absent-value hashes as stale
+				// writes. Dispatch the same schema-bound execution repair used by the
+				// canonical resume runner against the exact retained base instead.
+				return execution.runAdaptivePlanningExecutionPhaseWith(ctx, scope, graphID, repair.Graph, executionRunOptions{Attempt: repair.Attempt, RepairReviewID: repair.ReviewID, ReviewProjection: string(projection), RejectedProjection: rejectedProjection, Prework: prework, RepairBinding: &binding})
 			default:
 				return "", fmt.Errorf("adaptive planning blocked repair phase %q is not implemented", repair.Phase)
 			}
@@ -873,6 +953,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhase(ctx context.C
 	frontier, err := execution.repositories.ApplyPlanningRequirementScreenings(ctx, graphID, 1, requirementRevision)
 	if err != nil {
 		return "", err
+	}
+	if adaptivePlanningFullAttemptEnabled() && !slices.Contains(frontier.Profile.RequiredPhases, planning.PhaseArchitecture) {
+		frontier, err = execution.repositories.ApplyPlanningFullCascadeAudit(ctx, graphID, frontier.Revision)
+		if err != nil {
+			return "", err
+		}
 	}
 	phase, _, ok := frontier.NextRequiredWork()
 	if !ok || phase != planning.PhaseInterface {
@@ -1156,11 +1242,20 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		gateAnnotations = append(gateAnnotations, recorded...)
 	}
 	proposed, semanticErr := planning.Graph{}, evidenceErr
+	if semanticErr == nil && options.RepairBinding != nil {
+		semanticErr = refusedDroppedInterfaceRepairLeaf(gateAnnotations)
+	}
 	if decodeErr == nil && evidenceErr == nil {
-		proposed, semanticErr = applyInterfacePhaseAnswer(frontier, answer)
+		if semanticErr == nil {
+			proposed, semanticErr = applyInterfacePhaseAnswer(frontier, answer)
+		}
 		if semanticErr == nil && options.RepairBinding != nil {
 			if _, scopeErr := observePlanningRepairScope(frontier, proposed, planningRepairObservedSurfaces(*options.RepairBinding)); errors.Is(scopeErr, errPlanningRepairNoObservableChange) {
-				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base; use the exact candidate field vocabulary and do not encode an HTTP outcome inside missing_policy or malformed_policy")
+				detail := interfaceGateAnnotationSummary(gateAnnotations)
+				if detail != "" {
+					detail = "; normalization evidence: " + detail
+				}
+				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base; use the exact candidate field vocabulary and do not encode an HTTP outcome inside missing_policy or malformed_policy" + detail)
 			}
 		}
 	}
@@ -1527,17 +1622,6 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhase(ctx context.C
 	return execution.persistAdaptivePlanningExecution(ctx, agentScope{}, graphID, frontier, proposed, "", 1, "v2", nil)
 }
 
-func (execution *AgentExecution) runAdaptivePlanningExecutionRepair(ctx context.Context, scope agentScope, graphID string, frontier planning.Graph, reviewID string, attempt uint32, binding planningRepairDispatchBinding) (string, error) {
-	proposed, err := applyDeterministicExecutionRepair(frontier, execution.settings.ModelLadder)
-	if err != nil {
-		if failErr := execution.failCanonicalPlanningRepairAttempt(ctx, scope, &binding, domain.RepairFailurePatchInvalid, err); failErr != nil {
-			return "", failErr
-		}
-		return "", err
-	}
-	return execution.persistAdaptivePlanningExecution(ctx, scope, graphID, frontier, proposed, reviewID, attempt, "v2", &binding)
-}
-
 func (execution *AgentExecution) persistAdaptivePlanningExecution(ctx context.Context, scope agentScope, graphID string, frontier, proposed planning.Graph, reviewID string, attempt uint32, version string, binding *planningRepairDispatchBinding) (string, error) {
 	prompt := "Compile one executable implementation unit from the independently reviewed adaptive planning graph. Own every active obligation, bind every implementation choice to the execution unit and independent verification oracle, and preserve all upstream authority."
 	schema := fmt.Sprintf(`{"kind":"codeflux-deterministic-execution-derivation","version":%q}`, version)
@@ -1655,7 +1739,20 @@ func deriveDeterministicExecutionPhase(frontier planning.Graph, ladder []string)
 	testNodeID := fmt.Sprintf("execution-main-test-r%d", result.Revision)
 	choiceVerificationID := fmt.Sprintf("verification-interface-choices-r%d", result.Revision)
 	choiceAssertions := []planning.VerificationChoiceAssertion{}
+	choiceTests := []string{}
 	resolutions := []planning.InterfaceChoiceResolution{}
+	behaviorUnitIDs := []string{}
+	for _, predecessor := range frontier.Nodes {
+		if predecessor.State == planning.NodeAccepted && predecessor.Behavior != nil {
+			for _, unit := range predecessor.Behavior.Units {
+				behaviorUnitIDs = append(behaviorUnitIDs, unit.ID)
+			}
+		}
+	}
+	slices.Sort(behaviorUnitIDs)
+	canonicalNumeric := planning.NumericContract{ID: "numeric-domain-signed-int64", Domain: planning.NumericSignedInteger,
+		Bits: 64, Overflow: planning.NumericOverflowReject, DivisionRounding: planning.NumericDivisionTowardZero,
+		Operators: []string{"parse", "+", "-", "*", "/"}}
 	for _, predecessor := range frontier.Nodes {
 		if predecessor.Interface == nil || predecessor.State != planning.NodeAccepted {
 			continue
@@ -1666,8 +1763,20 @@ func deriveDeterministicExecutionPhase(frontier planning.Graph, ladder []string)
 					continue
 				}
 				decision := implementationChoiceDecision(frontier, choice)
-				choiceAssertions = append(choiceAssertions, planning.VerificationChoiceAssertion{ID: "assertion-" + choice.ID, UnresolvedID: choice.ID, PolicyKind: choice.PolicyKind, ScopeID: choice.ScopeID, Decision: decision, Constraint: choice.Constraint})
-				resolutions = append(resolutions, planning.InterfaceChoiceResolution{ID: "resolution-" + choice.ID, UnresolvedID: choice.ID, ExecutionNodeID: nodeID, VerificationNodeID: choiceVerificationID, Decision: decision})
+				units, relations, sources := implementationChoiceOwnership(frontier, choice)
+				testMethod := implementationChoiceTestMethod(choice, decision)
+				choiceTests = append(choiceTests, testMethod)
+				numericContractID := ""
+				var numericContract *planning.NumericContract
+				if slices.Contains([]string{"integer-domain", "arithmetic-overflow", "division-rounding", "division-by-zero"}, choice.PolicyKind) {
+					numericContractID = canonicalNumeric.ID
+				}
+				if choice.PolicyKind == "integer-domain" {
+					copy := canonicalNumeric
+					numericContract = &copy
+				}
+				choiceAssertions = append(choiceAssertions, planning.VerificationChoiceAssertion{ID: "assertion-" + choice.ID, UnresolvedID: choice.ID, PolicyKind: choice.PolicyKind, ScopeID: choice.ScopeID, Decision: decision, Constraint: choice.Constraint, Provenance: planning.ClaimImplementationChoice, NumericContract: numericContract, NumericContractID: numericContractID, BehaviorUnitIDs: units, SemanticRelationIDs: relations, SourceIDs: sources, TestObligationID: "test-obligation-" + choice.ID, TestMethod: testMethod})
+				resolutions = append(resolutions, planning.InterfaceChoiceResolution{ID: "resolution-" + choice.ID, UnresolvedID: choice.ID, ExecutionNodeID: nodeID, VerificationNodeID: choiceVerificationID, Decision: decision, Provenance: planning.ClaimImplementationChoice, NumericContract: numericContract, NumericContractID: numericContractID, ExpectedPriorSHA256: interfaceChoiceExpectedPriorSHA256(frontier, choice.ID)})
 			}
 		}
 	}
@@ -1678,17 +1787,22 @@ func deriveDeterministicExecutionPhase(frontier planning.Graph, ladder []string)
 	slices.SortFunc(resolutions, func(a, b planning.InterfaceChoiceResolution) int { return strings.Compare(a.ID, b.ID) })
 	allVerificationIDs := append(append([]string(nil), verificationIDs...), choiceVerificationID)
 	slices.Sort(allVerificationIDs)
-	production := planning.Node{ID: nodeID, Kind: planning.NodeExecution, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimExecution, Subject: "implement reviewed program and explicit interface decisions", RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: obligations, Execution: &planning.ExecutionSpecification{ID: "unit-main", Order: 1, Path: "main.go", Role: planning.FileProductionSource, VerificationNodeIDs: allVerificationIDs, Tools: []string{"apply-patch"}, RouteFloor: ladder[floorIndex]}}
-	requiredTests := executionRequiredTests(frontier)
-	tests := planning.Node{ID: testNodeID, Kind: planning.NodeExecution, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimExecution, Subject: "implement repository tests for acceptance, properties, interface decisions, and hostile counterexamples", RepositoryRevision: frontier.RepositoryRevision, Execution: &planning.ExecutionSpecification{ID: "unit-main-test", Order: 2, Path: "main_test.go", Role: planning.FileTestSource, VerificationNodeIDs: allVerificationIDs, DependencyNodeIDs: []string{nodeID}, Tools: []string{"apply-patch"}, RouteFloor: ladder[floorIndex], RequiredTests: requiredTests}}
-	choiceVerification := planning.Node{ID: choiceVerificationID, Kind: planning.NodeVerification, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimVerification, Subject: "implementation choices awaiting final hostile judgment", RepositoryRevision: frontier.RepositoryRevision, Verification: &planning.VerificationSpecification{SchemaVersion: 5, OracleClass: planning.OracleImplementationCandidate, EvidenceID: fmt.Sprintf("coordinator-choice-proposal-r%d", result.Revision), Positive: true, Strategy: "implementation-choice-review-candidate", ChoiceAssertions: choiceAssertions}}
+	production := planning.Node{ID: nodeID, Kind: planning.NodeExecution, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimExecution, Subject: "implement reviewed program and explicit interface decisions", RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: obligations, Execution: &planning.ExecutionSpecification{ID: "unit-main", Order: 1, Path: "main.go", Role: planning.FileProductionSource, VerificationNodeIDs: allVerificationIDs, Tools: []string{"apply-patch"}, RouteFloor: ladder[floorIndex], BehaviorUnitIDs: behaviorUnitIDs}}
+	requiredTests := append(executionRequiredTests(frontier), choiceTests...)
+	slices.Sort(requiredTests)
+	requiredTests = slices.Compact(requiredTests)
+	tests := planning.Node{ID: testNodeID, Kind: planning.NodeExecution, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimExecution, Subject: "implement repository tests for acceptance, properties, interface decisions, and hostile counterexamples", RepositoryRevision: frontier.RepositoryRevision, Execution: &planning.ExecutionSpecification{ID: "unit-main-test", Order: 2, Path: "main_test.go", Role: planning.FileTestSource, VerificationNodeIDs: allVerificationIDs, DependencyNodeIDs: []string{nodeID}, Tools: []string{"apply-patch"}, RouteFloor: ladder[floorIndex], RequiredTests: requiredTests, VerifiedObligationIDs: append([]string(nil), obligations...)}}
+	choiceUnits, choiceRelations, choiceSources := choiceAssertionScope(choiceAssertions)
+	choiceVerification := planning.Node{ID: choiceVerificationID, Kind: planning.NodeVerification, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimVerification, Subject: "implementation choices awaiting final hostile judgment", RepositoryRevision: frontier.RepositoryRevision, Verification: &planning.VerificationSpecification{SchemaVersion: 5, OracleClass: planning.OracleImplementationCandidate, EvidenceID: fmt.Sprintf("coordinator-choice-proposal-r%d", result.Revision), Positive: true, Strategy: "implementation-choice-review-candidate", BehaviorUnitIDs: choiceUnits, SemanticRelationIDs: choiceRelations, SourceIDs: choiceSources, ChoiceAssertions: choiceAssertions}}
 	result.Nodes = append(result.Nodes, production, tests, choiceVerification)
 	for _, verificationID := range verificationIDs {
 		result.Edges = append(result.Edges, planning.Edge{From: verificationID, To: nodeID, Kind: planning.EdgeCompiledTo}, planning.Edge{From: verificationID, To: testNodeID, Kind: planning.EdgeCompiledTo})
 	}
 	result.Edges = append(result.Edges, planning.Edge{From: choiceVerificationID, To: nodeID, Kind: planning.EdgeCompiledTo}, planning.Edge{From: choiceVerificationID, To: testNodeID, Kind: planning.EdgeCompiledTo})
 	for _, obligationID := range obligations {
-		result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: obligationID, Kind: planning.DispositionPreserved, OutputObligationIDs: []string{obligationID}, Evidence: "compiled from sealed reviewed planning obligations"})
+		result.Dispositions = append(result.Dispositions, planning.DerivedDisposition(nodeID, obligationID,
+			planning.DispositionPreserved, []string{obligationID}, "compiled from sealed reviewed planning obligations",
+			[]string{nodeID, obligationID}, "compile-reviewed-execution-unit-v1"))
 	}
 	result.InterfaceResolutions = append(result.InterfaceResolutions, resolutions...)
 	return result, nil
@@ -1734,6 +1848,15 @@ func applyDeterministicExecutionRepair(frontier planning.Graph, ladder []string)
 	if err != nil {
 		return planning.Graph{}, err
 	}
+	// deriveDeterministicExecutionPhase sees the invalidated repair base, whose
+	// resolution set is intentionally empty, so its initial CAS tokens describe
+	// absent values. The repair transition is validated against frontier, where
+	// those choices are already resolved. Rebind every regenerated write to the
+	// exact semantic value it actually read from that retained frontier.
+	for index := range result.InterfaceResolutions {
+		result.InterfaceResolutions[index].ExpectedPriorSHA256 =
+			interfaceChoiceExpectedPriorSHA256(frontier, result.InterfaceResolutions[index].UnresolvedID)
+	}
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseExecution); err != nil {
 		return planning.Graph{}, err
 	}
@@ -1756,14 +1879,29 @@ func implementationChoiceDecision(frontier planning.Graph, choice planning.Inter
 		(strings.Contains(id, "task") || strings.Contains(id, "depend")) {
 		return "accept exactly one ASCII space between the two fields in each complete record"
 	}
+	if choice.PolicyKind == "division-rounding" {
+		return "truncate integer division toward zero, as the implementation language's native integer division does"
+	}
+	if choice.PolicyKind == "division-by-zero" {
+		return "reject division by zero"
+	}
+	if choice.PolicyKind == "arithmetic-overflow" {
+		return "reject arithmetic results outside the selected signed integer domain"
+	}
+	if choice.PolicyKind == "integer-domain" {
+		return "use signed 64-bit integers for operands and evaluated results"
+	}
+	if choice.PolicyKind == "final-stack-cardinality" {
+		return "reject operator operand underflow and require exactly one final stack value"
+	}
 	if strings.Contains(id, "division") && (strings.Contains(id, "rounding") || strings.Contains(id, "semantic")) {
-		return "truncate integer division toward zero, as the implementation language's native integer division does; division by zero is rejected without success output"
+		return "truncate integer division toward zero, as the implementation language's native integer division does; reject division by zero"
 	}
 	if strings.Contains(id, "duration") && (choice.PolicyKind == "range" || choice.PolicyKind == "other") {
 		return "accept nonnegative base-10 signed-64 durations; reject parse overflow and checked critical-path addition overflow"
 	}
 	if strings.Contains(id, "duration") && choice.PolicyKind == "malformed" {
-		return "reject durations that are not base-10 integers in the closed range 0 through MaxInt64, including negative values and parse overflow; produce no success output"
+		return "reject durations that are not base-10 integers in the closed range 0 through MaxInt64, including negative values and parse overflow"
 	}
 	if strings.Contains(id, "task-count") && choice.PolicyKind == "range" {
 		return "accept a positive task count representable by int with count+1 allocation checked before allocation"
@@ -1789,9 +1927,9 @@ func implementationChoiceDecision(frontier planning.Graph, choice planning.Inter
 	case "occurrence":
 		return "accept zero or more complete records for this repeated grammar segment"
 	case "blank-line":
-		return "reject invalid input without success output"
+		return "reject invalid input"
 	case "missing", "malformed", "trailing-data", "incomplete-record", "extra-input":
-		return "reject invalid input without success output"
+		return "reject invalid input"
 	case "range":
 		return "accept values representable by signed 64-bit integers and reject parse overflow"
 	case "error-channel":
@@ -1815,7 +1953,7 @@ func executionRequiredTests(frontier planning.Graph) []string {
 			stdout := ""
 			switch {
 			case vector.RawOutput != nil && vector.RawOutput.ExactOracle:
-				stdout = vector.RawOutput.Value
+				stdout = vector.RawOutput.Bytes
 			case vector.RawOutput == nil && len(vector.OutputBindings) == 1:
 				// Historical single-output vectors retained the exact typed
 				// value before RawOutput became mandatory. A single binding is
@@ -1966,7 +2104,7 @@ func applyDeterministicVerificationPhase(frontier planning.Graph) (planning.Grap
 		bindings = append(bindings, planning.VerificationOracleBinding{RelationID: relationID, AcceptanceSourceID: relation.SubjectSourceID, ProducerUnitID: oracleUnit[relationID], OutputSourceIDs: append([]string(nil), sourceCatalog[relation.SubjectSourceID].RelatedIDs...)})
 	}
 	assertions := []planning.VerificationAssertion{}
-	assertionKind := map[string]string{"coupled-record": "record-coupling", "constraint": "semantic-constraint", "feasibility": "semantic-feasibility", "objective": "semantic-optimality", "output-binding": "output-equality", "state-flow": "state-transform"}
+	assertionKind := map[string]string{"coupled-record": "record-coupling", "constraint": "semantic-constraint", "feasibility": "semantic-feasibility", "objective": "semantic-optimality", "output-binding": "output-equality", "state-flow": "state-transform", "supported-operators": "operator-set"}
 	for _, relationID := range runtimeRelations {
 		relation := relations[relationID]
 		operands := append([]string{relation.SubjectSourceID}, relation.SourceIDs...)
@@ -1977,7 +2115,9 @@ func applyDeterministicVerificationPhase(frontier planning.Graph) (planning.Grap
 	result.Nodes = append(result.Nodes, acceptance, property)
 	for _, candidate := range []planning.Node{acceptance, property} {
 		for _, obligationID := range candidate.InputObligationIDs {
-			result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: candidate.ID, InputObligationID: obligationID, Kind: planning.DispositionPreserved, OutputObligationIDs: []string{obligationID}, Evidence: "deterministic verification coverage candidate"})
+			result.Dispositions = append(result.Dispositions, planning.DerivedDisposition(candidate.ID, obligationID,
+				planning.DispositionPreserved, []string{obligationID}, "deterministic verification coverage candidate",
+				[]string{candidate.ID, obligationID}, "derive-verification-coverage-v1"))
 		}
 	}
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseVerification); err != nil {
@@ -2230,13 +2370,13 @@ func deriveBehaviorSpecification(frontier planning.Graph) (planning.BehaviorSpec
 			for _, component := range node.Architecture.Components {
 				ids := append([]string(nil), component.SemanticRelationIDs...)
 				slices.Sort(ids)
-				class := "atom"
-				if len(ids) > 1 {
-					class = "molecule"
+				unitKind := component.UnitKind
+				if unitKind == "" {
+					unitKind = "atom"
 				}
 				unitID := "behavior-unit-" + component.ID
 				componentUnit[component.ID] = unitID
-				spec.Units = append(spec.Units, planning.BehaviorUnit{ID: unitID, ComponentID: component.ID, Class: class, SemanticRelationIDs: ids})
+				spec.Units = append(spec.Units, planning.BehaviorUnit{ID: unitID, ComponentID: component.ID, Class: unitKind, UnitKind: unitKind, SemanticRelationIDs: ids})
 			}
 			for _, dependency := range node.Architecture.Dependencies {
 				spec.Dependencies = append(spec.Dependencies, planning.BehaviorDependency{FromUnitID: componentUnit[dependency.FromComponentID], ToUnitID: componentUnit[dependency.ToComponentID]})
@@ -2336,7 +2476,7 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 		}
 		result.Edges = append(result.Edges, planning.Edge{From: source, To: nodeID, Kind: kind})
 	}
-	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimBehavior, Statement: "deterministically compiled behavior units pending independent review", Authority: planning.AuthorityCoordinator, SourceNodeID: nodeID, State: planning.ObligationActive})
+	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimBehavior, Statement: "deterministically compiled behavior-unit contract carried to execution", Authority: planning.AuthorityCoordinator, SourceNodeID: nodeID, State: planning.ObligationActive})
 	for _, input := range inputs {
 		kind, outputs := planning.DispositionPreserved, []string{input}
 		if superseded[input] {
@@ -2352,7 +2492,8 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 				}
 			}
 		}
-		result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: input, Kind: kind, OutputObligationIDs: outputs, Evidence: "coordinator-derived behavior partition"})
+		result.Dispositions = append(result.Dispositions, planning.DerivedDisposition(nodeID, input, kind, outputs,
+			"coordinator-derived behavior partition", []string{nodeID, input}, "derive-behavior-partition-v1"))
 	}
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseBehavior); err != nil {
 		return planning.Graph{}, err
@@ -2364,6 +2505,24 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 	matchedCLI, hasMatchedCLI := uniqueAcceptanceCLI(requirement, answer)
 	for surfaceIndex := range answer.Interfaces {
 		surface := &answer.Interfaces[surfaceIndex]
+		// A single variadic argv value owns the tail of the argv vector. When it
+		// is the only argv field, its deterministic start is zero even if the
+		// provider used -1 ("not individually positional") or attached a key.
+		// The logical value remains variadic; only its transport coordinates are
+		// normalized, and acceptance still binds every token separately.
+		argvIndexes := []int{}
+		for inputIndex := range surface.Inputs {
+			if surface.Inputs[inputIndex].Transport == "argv" {
+				argvIndexes = append(argvIndexes, inputIndex)
+			}
+		}
+		if surface.Kind == "cli" && len(argvIndexes) == 1 {
+			input := &surface.Inputs[argvIndexes[0]]
+			if input.Cardinality == "variadic" || input.Cardinality == "repeated" {
+				input.Position = 0
+				input.Key = ""
+			}
+		}
 		prohibitedTerminator := map[string]bool{}
 		if hasMatchedCLI && surface.ID == matchedCLI.ID && explicitlyForbidsStderr(requirementProse(requirement)) {
 			for outputIndex := range surface.Outputs {
@@ -2463,8 +2622,41 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		if surface.Kind != "cli" {
 			continue
 		}
+		requirementLower := strings.ToLower(requirementProse(requirement))
+		rpnSurface := (strings.Contains(requirementLower, "reverse polish") || strings.Contains(requirementLower, "rpn")) &&
+			slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool {
+				return input.Transport == "argv" && (input.Cardinality == "variadic" || input.Cardinality == "repeated")
+			})
+		if rpnSurface {
+			// A variadic argv input consumes the complete token vector. There is
+			// no independently observable "extra argument" category. Earlier
+			// runs kept that false leaf and then resolved it as final stack
+			// cardinality, leaving the graph's identity inconsistent with its
+			// decision. Collapse that and overlapping incomplete-expression
+			// leaves into the one domain invariant they actually own.
+			filtered := surface.Unresolved[:0]
+			for _, unresolved := range surface.Unresolved {
+				id := strings.ToLower(unresolved.ID)
+				if slices.Contains([]string{"extra-input", "integer-domain", "arithmetic-overflow", "division-rounding", "division-by-zero", "final-stack-cardinality"}, unresolved.PolicyKind) ||
+					strings.Contains(id, "extra-argument") || strings.Contains(id, "incomplete-expression") ||
+					strings.Contains(id, "final-stack-cardinality") {
+					continue
+				}
+				filtered = append(filtered, unresolved)
+			}
+			surface.Unresolved = filtered
+			scopeID := surface.ID
+			if tail, ok := variadicArgvTail(*surface); ok {
+				scopeID = tail.ID
+			}
+			appendPolicy("unresolved-integer-domain", scopeID, "integer-domain", "integer operand and result domain")
+			appendPolicy("unresolved-arithmetic-overflow", scopeID, "arithmetic-overflow", "arithmetic result overflow")
+			appendPolicy("unresolved-division-rounding", scopeID, "division-rounding", "non-integral integer quotient convention")
+			appendPolicy("unresolved-division-by-zero", scopeID, "division-by-zero", "zero-divisor behavior")
+			appendPolicy("unresolved-final-stack-cardinality", scopeID, "final-stack-cardinality", "operand underflow and final stack cardinality")
+		}
 		categories := []struct{ id, policy, field string }{{"error-channel", "error-channel", "error channel behavior"}, {"exit-status", "exit-status", "exit status behavior"}}
-		if slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "argv" }) {
+		if !rpnSurface && slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "argv" }) {
 			categories = append(categories, struct{ id, policy, field string }{"extra-arguments", "extra-input", "extra argument behavior"})
 		}
 		if slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "stdin" }) {
@@ -2597,6 +2789,7 @@ func removeShadowedAggregateInterfacePolicies(surface *interfaceAnswer) {
 
 func canonicalizeInterfacePolicyScopes(surface *interfaceAnswer) {
 	grammarID, repeatedSegmentID := "", ""
+	scopeIDs := unresolvedScopeUniverse(*surface)
 	if len(surface.Grammars) == 1 {
 		grammarID = surface.Grammars[0].ID
 		for _, segment := range surface.Grammars[0].Segments {
@@ -2606,6 +2799,17 @@ func canonicalizeInterfacePolicyScopes(surface *interfaceAnswer) {
 		}
 	}
 	for index := range surface.Unresolved {
+		// Models commonly spell a child scope as "surface/child" even though
+		// the graph's canonical identity is the child ID itself. The suffix is
+		// safe to normalize only when it exactly names an existing artifact on
+		// this surface; otherwise the later unknown-scope rule still drops it.
+		prefix := surface.ID + "/"
+		if strings.HasPrefix(surface.Unresolved[index].ScopeID, prefix) {
+			candidate := strings.TrimPrefix(surface.Unresolved[index].ScopeID, prefix)
+			if scopeIDs[candidate] {
+				surface.Unresolved[index].ScopeID = candidate
+			}
+		}
 		switch surface.Unresolved[index].PolicyKind {
 		case "blank-line", "eof", "final-terminator":
 			if grammarID != "" {
@@ -2728,6 +2932,9 @@ func validateInterfaceSchemaBounds(answer interfacePhaseAnswer) error {
 		}
 		for _, status := range surface.Statuses {
 			scopeIDs[status.ID] = true
+		}
+		for _, deferred := range surface.DeferredSemantics {
+			scopeIDs[deferred.ID] = true
 		}
 		for _, grammar := range surface.Grammars {
 			scopeIDs[grammar.ID] = true
@@ -3968,7 +4175,7 @@ func appendArgvBindings(vector *planning.InterfaceAcceptanceVector, example acce
 		vector.InputBindings = append(vector.InputBindings, planning.InterfaceAcceptanceInput{
 			InputID:  tail.ID,
 			Position: tail.Position,
-			Value:    strings.Join(example.Arguments[tail.Position:], " "),
+			Values:   append([]string(nil), example.Arguments[tail.Position:]...),
 		})
 	}
 }
@@ -4002,9 +4209,9 @@ func acceptanceCandidate(example acceptanceExample, item interfaceAnswer) (plann
 	// bindings explain which output each value denotes; they do not replace the
 	// exact process-boundary transcript. Retaining both also keeps deterministic
 	// execution required-tests from silently dropping single-output tasks.
-	vector.RawOutput = &planning.InterfaceAcceptanceRawOutput{
-		Channel: "stdout", Value: example.Expected, ExactOracle: true,
-	}
+	expectedBytes, expectedTerminator := acceptanceExpectedBytes(example)
+	vector.RawOutput = &planning.InterfaceAcceptanceRawOutput{Channel: "stdout", Value: example.Expected,
+		Bytes: expectedBytes, Terminator: expectedTerminator, ExactOracle: true}
 	if len(outputs) == 1 {
 		if !validAcceptanceDomain(example.Expected, outputs[0].Domain) {
 			return planning.InterfaceAcceptanceVector{}, false
@@ -4614,7 +4821,7 @@ func applyArchitecturePhaseAnswer(frontier planning.Graph, answer architecturePh
 		}
 		result.Edges = append(result.Edges, planning.Edge{From: source, To: nodeID, Kind: kind})
 	}
-	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimArchitecture, Statement: "typed architecture partition pending independent review", Authority: planning.AuthorityModel, SourceNodeID: nodeID, State: planning.ObligationActive})
+	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimArchitecture, Statement: "typed architecture partition carried to execution", Authority: planning.AuthorityModel, SourceNodeID: nodeID, State: planning.ObligationActive})
 	for _, input := range inputs {
 		kind, outputs := planning.DispositionPreserved, []string{input}
 		for _, obligation := range frontier.Obligations {
@@ -4627,7 +4834,8 @@ func applyArchitecturePhaseAnswer(frontier planning.Graph, answer architecturePh
 				}
 			}
 		}
-		result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: input, Kind: kind, OutputObligationIDs: outputs, Evidence: "coordinator-derived exact semantic relation partition and dependency graph"})
+		result.Dispositions = append(result.Dispositions, planning.DerivedDisposition(nodeID, input, kind, outputs,
+			"coordinator-derived exact semantic relation partition and dependency graph", []string{nodeID, input}, "derive-architecture-partition-v1"))
 	}
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseArchitecture); err != nil {
 		return planning.Graph{}, err
@@ -4649,7 +4857,7 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 	for _, item := range answer.Components {
 		relationIDs := append([]string(nil), item.SemanticRelationIDs...)
 		slices.Sort(relationIDs)
-		spec.Components = append(spec.Components, planning.ArchitectureComponent{ID: item.ID, Class: "semantic-component", SemanticRelationIDs: relationIDs})
+		spec.Components = append(spec.Components, planning.ArchitectureComponent{ID: item.ID, Class: "semantic-component", UnitKind: "atom", SemanticRelationIDs: relationIDs})
 		for _, relationID := range relationIDs {
 			relationComponent[relationID] = item.ID
 		}
@@ -4836,10 +5044,10 @@ func architectureCoLocationViolations(
 }
 
 func coordinatorArchitectureRelationClass(kind string) string {
-	if slices.Contains([]string{"constraint", "feasibility", "objective"}, kind) {
+	if slices.Contains([]string{"constraint", "feasibility", "objective", "state-flow", "supported-operators"}, kind) {
 		return "domain"
 	}
-	if slices.Contains([]string{"coupled-record", "output-binding", "state-flow"}, kind) {
+	if slices.Contains([]string{"coupled-record", "output-binding"}, kind) {
 		return "interaction"
 	}
 	if kind == "acceptance-oracle" {
@@ -4924,7 +5132,7 @@ func applyArchitecturePhaseRepair(frontier planning.Graph, answer architecturePh
 			result.Obligations[index].State, result.Obligations[index].SupersededByID = planning.ObligationSuperseded, newObligationID
 		}
 	}
-	result.Obligations = append(result.Obligations, planning.Obligation{ID: newObligationID, Claim: planning.ClaimArchitecture, Statement: "corrected typed architecture partition pending independent review", Authority: planning.AuthorityModel, SourceNodeID: newNodeID, State: planning.ObligationActive})
+	result.Obligations = append(result.Obligations, planning.Obligation{ID: newObligationID, Claim: planning.ClaimArchitecture, Statement: "corrected typed architecture partition carried to execution", Authority: planning.AuthorityModel, SourceNodeID: newNodeID, State: planning.ObligationActive})
 	for _, node := range frontier.Nodes {
 		if node.State == planning.NodeAccepted && node.Semantics != nil {
 			result.Edges = append(result.Edges, planning.Edge{From: node.ID, To: newNodeID, Kind: planning.EdgeRefines})
@@ -5003,6 +5211,7 @@ func applySemanticsPhaseAnswer(frontier planning.Graph, answer semanticsPhaseAns
 			append([]string(nil), relation.SourceIDs...))
 		spec.Relations = append(spec.Relations, planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
 	}
+	spec.Relations = compileSemanticHostInvariants(catalog, spec.Relations)
 	result.Nodes = append(result.Nodes, planning.Node{ID: nodeID, Kind: planning.NodeReconcile, Phase: planning.PhaseSemantics, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimBehavior, Subject: "program semantics", RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: inputs, ProducedObligationIDs: []string{outputID}, Semantics: &spec})
 	for source := range sourceNodes {
 		kind := planning.EdgeGroundedIn
@@ -5013,7 +5222,7 @@ func applySemanticsPhaseAnswer(frontier planning.Graph, answer semanticsPhaseAns
 		}
 		result.Edges = append(result.Edges, planning.Edge{From: source, To: nodeID, Kind: kind})
 	}
-	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimBehavior, Statement: "typed program-semantics relationships pending independent review", Authority: planning.AuthorityModel, SourceNodeID: nodeID, State: planning.ObligationActive})
+	result.Obligations = append(result.Obligations, planning.Obligation{ID: outputID, Claim: planning.ClaimBehavior, Statement: "typed program-semantics relationships carried to execution", Authority: planning.AuthorityModel, SourceNodeID: nodeID, State: planning.ObligationActive})
 	catalogBody, _ := json.Marshal(catalog)
 	dispositionEvidence := "coordinator semantic catalog sha256=" + textSHA(string(catalogBody))
 	for _, input := range inputs {
@@ -5076,6 +5285,7 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 		replacement.Semantics.Relations = append(replacement.Semantics.Relations,
 			planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
 	}
+	replacement.Semantics.Relations = compileSemanticHostInvariants(repairCatalog, replacement.Semantics.Relations)
 	replacement.InputObligationIDs = nil
 	for _, obligation := range frontier.Obligations {
 		if obligation.State == planning.ObligationActive {
@@ -5086,7 +5296,7 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 	result.Revision++
 	result.Nodes = append(result.Nodes, replacement)
 	result.Obligations = append(result.Obligations, planning.Obligation{ID: newObligationID,
-		Claim: planning.ClaimBehavior, Statement: "corrected typed program-semantics relationships pending independent review",
+		Claim: planning.ClaimBehavior, Statement: "corrected typed program-semantics relationships carried to execution",
 		Authority: planning.AuthorityModel, SourceNodeID: newNodeID, State: planning.ObligationActive})
 	for _, node := range frontier.Nodes {
 		if node.Interface != nil && node.State == planning.NodeAccepted {
@@ -5117,6 +5327,83 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 func textSHA(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+// compileSemanticHostInvariants moves definitional graph wiring out of the
+// proposal/review loop. These edges are mechanically implied by typed sources:
+// domain constraints that read the same input feed its state-flow, output
+// binding consumes that state-flow, and acceptance consumes output binding.
+// For an RPN token source the exact operator inventory is retained as its own
+// semantic relation instead of surviving only in prose constraints and tests.
+func compileSemanticHostInvariants(catalog map[string]planning.SemanticSource, relations []planning.SemanticRelation) []planning.SemanticRelation {
+	// The operator inventory is coordinator-derived authority. Never preserve a
+	// model-authored instance of that kind, and never claim the natural
+	// `relation-supported-operators` identifier that models commonly use for a
+	// different deferred constraint. Recompile one namespaced relation below.
+	result := slices.DeleteFunc(append([]planning.SemanticRelation(nil), relations...), func(relation planning.SemanticRelation) bool {
+		return relation.Kind == "supported-operators" || strings.HasPrefix(relation.ID, "relation-host-")
+	})
+	for index := range result {
+		result[index].RelationIDs = slices.DeleteFunc(result[index].RelationIDs, func(id string) bool {
+			return strings.HasPrefix(id, "relation-host-")
+		})
+	}
+	operatorSource := ""
+	for id, source := range catalog {
+		if source.Role != "input" {
+			continue
+		}
+		var input planning.InterfaceInput
+		if json.Unmarshal([]byte(source.Text), &input) != nil {
+			continue
+		}
+		joined := strings.ToLower(strings.Join(input.Constraints, " "))
+		if strings.Contains(joined, "operator") && strings.Contains(joined, "+") && strings.Contains(joined, "-") && strings.Contains(joined, "*") && strings.Contains(joined, "/") {
+			operatorSource = id
+			break
+		}
+	}
+	if operatorSource != "" {
+		hostID := "relation-host-supported-operators"
+		result = append(result, planning.SemanticRelation{ID: hostID, Kind: "supported-operators",
+			SubjectSourceID: operatorSource, Operators: []string{"+", "-", "*", "/"}})
+	}
+	contains := func(values []string, value string) bool { return slices.Contains(values, value) }
+	intersects := func(left, right []string) bool {
+		return slices.ContainsFunc(left, func(value string) bool { return slices.Contains(right, value) })
+	}
+	for index := range result {
+		relation := &result[index]
+		switch relation.Kind {
+		case "state-flow":
+			for _, prerequisite := range result {
+				if !slices.Contains([]string{"constraint", "supported-operators"}, prerequisite.Kind) {
+					continue
+				}
+				if prerequisite.SubjectSourceID == relation.SubjectSourceID || contains(relation.SourceIDs, prerequisite.SubjectSourceID) ||
+					contains(prerequisite.SourceIDs, relation.SubjectSourceID) || intersects(relation.SourceIDs, prerequisite.SourceIDs) {
+					relation.RelationIDs = append(relation.RelationIDs, prerequisite.ID)
+				}
+			}
+		case "output-binding":
+			for _, prerequisite := range result {
+				if prerequisite.Kind == "state-flow" && prerequisite.SubjectSourceID == relation.SubjectSourceID {
+					relation.RelationIDs = append(relation.RelationIDs, prerequisite.ID)
+				}
+			}
+		case "acceptance-oracle":
+			for _, prerequisite := range result {
+				if prerequisite.Kind == "output-binding" && (prerequisite.SubjectSourceID == relation.SubjectSourceID || intersects(relation.SourceIDs, []string{prerequisite.SubjectSourceID})) {
+					relation.RelationIDs = append(relation.RelationIDs, prerequisite.ID)
+				}
+			}
+		}
+		slices.Sort(relation.RelationIDs)
+		relation.RelationIDs = slices.Compact(relation.RelationIDs)
+		slices.Sort(relation.Operators)
+	}
+	slices.SortFunc(result, func(a, b planning.SemanticRelation) int { return strings.Compare(a.ID, b.ID) })
+	return result
 }
 
 // interfaceIntentObligation finds the obligation an interface proposal is

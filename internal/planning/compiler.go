@@ -25,32 +25,36 @@ const (
 )
 
 type ExecutionUnit struct {
-	ID                string   `json:"id"`
-	NodeID            string   `json:"node_id"`
-	Order             uint32   `json:"order"`
-	Path              string   `json:"path"`
-	Role              FileRole `json:"role"`
-	ObligationIDs     []string `json:"obligation_ids"`
-	VerificationIDs   []string `json:"verification_ids"`
-	DependencyUnitIDs []string `json:"dependency_unit_ids"`
-	Tools             []string `json:"tools"`
-	RouteFloor        string   `json:"route_floor"`
-	RequiredTests     []string `json:"required_tests,omitempty"`
+	ID                    string   `json:"id"`
+	NodeID                string   `json:"node_id"`
+	Order                 uint32   `json:"order"`
+	Path                  string   `json:"path"`
+	Role                  FileRole `json:"role"`
+	ObligationIDs         []string `json:"obligation_ids"`
+	VerifiedObligationIDs []string `json:"verified_obligation_ids,omitempty"`
+	VerificationIDs       []string `json:"verification_ids"`
+	DependencyUnitIDs     []string `json:"dependency_unit_ids"`
+	Tools                 []string `json:"tools"`
+	RouteFloor            string   `json:"route_floor"`
+	RequiredTests         []string `json:"required_tests,omitempty"`
+	BehaviorUnitIDs       []string `json:"behavior_unit_ids,omitempty"`
 }
 
 // ExecutionSpecification is retained authority on an execution graph node.
 // The deterministic compiler reads it; callers cannot substitute paths,
 // tools, order, dependencies, or routing at compile time.
 type ExecutionSpecification struct {
-	ID                  string
-	Order               uint32
-	Path                string
-	Role                FileRole
-	VerificationNodeIDs []string
-	DependencyNodeIDs   []string
-	Tools               []string
-	RouteFloor          string
-	RequiredTests       []string
+	ID                    string
+	Order                 uint32
+	Path                  string
+	Role                  FileRole
+	VerificationNodeIDs   []string
+	DependencyNodeIDs     []string
+	Tools                 []string
+	RouteFloor            string
+	RequiredTests         []string
+	VerifiedObligationIDs []string
+	BehaviorUnitIDs       []string
 }
 
 type CompileOptions struct {
@@ -90,6 +94,8 @@ type ImplementationContext struct {
 	Interfaces           []CompiledInterface              `json:"interfaces"`
 	Architecture         []CompiledArchitecture           `json:"architecture"`
 	ActiveObligations    []Obligation                     `json:"active_obligations"`
+	ObligationProofs     []ObligationProofState           `json:"obligation_proofs"`
+	AuthorityBindings    []NodeAuthorityBinding           `json:"authority_bindings"`
 	SemanticSources      []SemanticSource                 `json:"semantic_sources"`
 	SemanticRelations    []SemanticRelation               `json:"semantic_relations"`
 	BehaviorUnits        []BehaviorUnit                   `json:"behavior_units"`
@@ -99,9 +105,57 @@ type ImplementationContext struct {
 	// (PIPE-151g): deterministic projections of the reviewed graph, one per
 	// behavior unit, carried inside the sealed plan so synthesis and later
 	// verification read the same contract object the planner minted.
-	UnitContracts        []UnitContract              `json:"unit_contracts,omitempty"`
-	Verification         []CompiledVerification      `json:"verification"`
-	InterfaceResolutions []InterfaceChoiceResolution `json:"interface_resolutions"`
+	UnitContracts         []UnitContract              `json:"unit_contracts,omitempty"`
+	NumericContracts      []NumericContract           `json:"numeric_contracts,omitempty"`
+	NumericTestGenerators []NumericTestGenerator      `json:"numeric_test_generators,omitempty"`
+	Verification          []CompiledVerification      `json:"verification"`
+	InterfaceResolutions  []InterfaceChoiceResolution `json:"interface_resolutions"`
+	// ChoiceAssertionBindings is a deterministic audit index. It makes the
+	// executable handoff say exactly which verification assertions cover each
+	// selected implementation policy instead of asking a report reader to infer
+	// coverage by counting two unrelated arrays.
+	ChoiceAssertionBindings []ChoiceAssertionBinding `json:"choice_assertion_bindings"`
+	BehaviorSourceBindings  []BehaviorSourceBinding  `json:"behavior_source_bindings,omitempty"`
+}
+
+type BehaviorSourceBinding struct {
+	BehaviorUnitID    string `json:"behavior_unit_id"`
+	ExecutionUnitID   string `json:"execution_unit_id"`
+	Path              string `json:"path"`
+	DeclarationMarker string `json:"declaration_marker"`
+	ContractSHA256    string `json:"contract_sha256"`
+}
+
+// ObligationProofState explains why an obligation can remain active after
+// review: active means implementation still owes it, while verified means its
+// planning contract has an accepted, non-candidate oracle.
+type ObligationProofState struct {
+	ObligationID string      `json:"obligation_id"`
+	Lifecycle    string      `json:"lifecycle"`
+	OracleNodeID string      `json:"oracle_node_id"`
+	OracleClass  OracleClass `json:"oracle_class"`
+	EvidenceID   string      `json:"evidence_id"`
+}
+
+type ChoiceAssertionBinding struct {
+	ChoiceID           string   `json:"choice_id"`
+	VerificationNodeID string   `json:"verification_node_id"`
+	AssertionIDs       []string `json:"assertion_ids"`
+	TestObligationIDs  []string `json:"test_obligation_ids"`
+	ExecutionTestUnits []string `json:"execution_test_units"`
+	NumericContractID  string   `json:"numeric_contract_id,omitempty"`
+}
+
+// NumericTestGenerator keeps exhaustive boundary coverage as generated data.
+// The compiled plan carries the generator identity, case count, and digest,
+// not dozens of repeated natural-language test obligations in model context.
+type NumericTestGenerator struct {
+	ID                 string   `json:"id"`
+	ContractID         string   `json:"contract_id"`
+	Generator          string   `json:"generator"`
+	CaseCount          int      `json:"case_count"`
+	CasesSHA256        string   `json:"cases_sha256"`
+	ExecutionTestUnits []string `json:"execution_test_units"`
 }
 
 type CompiledInterface struct {
@@ -236,6 +290,15 @@ func Compile(graph Graph, options CompileOptions) (CompiledPlan, error) {
 		return CompiledPlan{}, fmt.Errorf("compile planning graph: decode canonical handoff: %w", err)
 	}
 	implementation := implementationContextFromGraph(canonicalGraph)
+	if err := validateCompiledUnitContracts(implementation); err != nil {
+		return CompiledPlan{}, fmt.Errorf("compile planning graph: %w", err)
+	}
+	if err := compileBehaviorSourceBindings(&implementation, canonical); err != nil {
+		return CompiledPlan{}, fmt.Errorf("compile planning graph: %w", err)
+	}
+	if err := compileChoiceAssertionBindings(&implementation, canonical); err != nil {
+		return CompiledPlan{}, fmt.Errorf("compile planning graph: %w", err)
+	}
 	plan := CompiledPlan{
 		SchemaVersion: GraphSchemaVersion, GraphID: graph.ID, GraphRevision: graph.Revision,
 		RepositoryRevision: graph.RepositoryRevision, Units: canonical, Implementation: implementation, CompilePolicyID: options.RoutePolicyID,
@@ -267,6 +330,80 @@ func Compile(graph Graph, options CompileOptions) (CompiledPlan, error) {
 		return CompiledPlan{}, fmt.Errorf("compile planning graph: encode canonical plan: %w", err)
 	}
 	return plan, nil
+}
+
+func validateCompiledUnitContracts(context ImplementationContext) error {
+	contracts := make(map[string]UnitContract, len(context.UnitContracts))
+	for _, contract := range context.UnitContracts {
+		contracts[contract.UnitID] = contract
+	}
+	componentKinds := map[string]string{}
+	for _, architecture := range context.Architecture {
+		for _, component := range architecture.Specification.Components {
+			if component.UnitKind != "" {
+				componentKinds[component.ID] = component.UnitKind
+			}
+		}
+	}
+	for _, unit := range context.BehaviorUnits {
+		contract, ok := contracts[unit.ID]
+		if !ok {
+			return fmt.Errorf("behavior unit %q has no compiled contract", unit.ID)
+		}
+		if want := componentKinds[unit.ComponentID]; want != "" && (unit.UnitKind != want || contract.UnitKind != want) {
+			return fmt.Errorf("behavior unit %q changed architecture unit kind %q", unit.ID, want)
+		}
+	}
+	for _, dependency := range context.BehaviorDependencies {
+		target, ok := contracts[dependency.ToUnitID]
+		if !ok || !slices.Contains(target.DependsOn, dependency.FromUnitID) {
+			return fmt.Errorf("behavior dependency %q -> %q is reversed or missing from the target contract", dependency.FromUnitID, dependency.ToUnitID)
+		}
+		if source := contracts[dependency.FromUnitID]; slices.Contains(source.DependsOn, dependency.ToUnitID) {
+			return fmt.Errorf("behavior dependency %q -> %q was also compiled backward", dependency.FromUnitID, dependency.ToUnitID)
+		}
+		source := contracts[dependency.FromUnitID]
+		typedFlow := slices.ContainsFunc(source.OutputPorts, func(output UnitPort) bool {
+			return output.PeerUnitID == dependency.ToUnitID && output.Domain != DomainOther &&
+				slices.ContainsFunc(target.InputPorts, func(input UnitPort) bool {
+					return input.ID == output.ID && input.PeerUnitID == dependency.FromUnitID && input.Domain == output.Domain
+				})
+		})
+		if !typedFlow {
+			return fmt.Errorf("behavior dependency %q -> %q has no typed semantic value port", dependency.FromUnitID, dependency.ToUnitID)
+		}
+	}
+	return nil
+}
+
+func compileBehaviorSourceBindings(context *ImplementationContext, units []ExecutionUnit) error {
+	contracts := map[string]UnitContract{}
+	for _, contract := range context.UnitContracts {
+		contracts[contract.UnitID] = contract
+	}
+	seen := map[string]bool{}
+	context.BehaviorSourceBindings = context.BehaviorSourceBindings[:0]
+	for _, unit := range units {
+		if unit.Role == FileTestSource {
+			continue
+		}
+		for _, behaviorID := range unit.BehaviorUnitIDs {
+			contract, ok := contracts[behaviorID]
+			if !ok || seen[behaviorID] {
+				return fmt.Errorf("behavior unit %q has missing or duplicate source ownership", behaviorID)
+			}
+			seen[behaviorID] = true
+			context.BehaviorSourceBindings = append(context.BehaviorSourceBindings, BehaviorSourceBinding{
+				BehaviorUnitID: behaviorID, ExecutionUnitID: unit.ID, Path: unit.Path,
+				DeclarationMarker: "codeflux:behavior-unit " + behaviorID, ContractSHA256: contract.ContractSHA256,
+			})
+		}
+	}
+	if len(seen) != len(context.BehaviorUnits) {
+		return fmt.Errorf("behavior-to-source ownership is incomplete: bound=%d behavior_units=%d", len(seen), len(context.BehaviorUnits))
+	}
+	slices.SortFunc(context.BehaviorSourceBindings, func(a, b BehaviorSourceBinding) int { return strings.Compare(a.BehaviorUnitID, b.BehaviorUnitID) })
+	return nil
 }
 
 func ValidateCompiledPlanEncoding(plan CompiledPlan) error {
@@ -327,11 +464,17 @@ func canonicalCompilePolicy(options CompileOptions) ([]byte, error) {
 }
 
 func implementationContextFromGraph(graph Graph) ImplementationContext {
-	context := ImplementationContext{InterfaceResolutions: append([]InterfaceChoiceResolution(nil), graph.InterfaceResolutions...)}
+	live := graph.LiveView()
+	context := ImplementationContext{
+		InterfaceResolutions: append([]InterfaceChoiceResolution(nil), live.InterfaceResolutions...),
+		AuthorityBindings:    append([]NodeAuthorityBinding(nil), live.AuthorityBindings...),
+	}
+	nodes := map[string]Node{}
 	for _, node := range graph.Nodes {
 		if node.State != NodeAccepted {
 			continue
 		}
+		nodes[node.ID] = node
 		if node.Interface != nil {
 			context.Interfaces = append(context.Interfaces, CompiledInterface{NodeID: node.ID, Specification: *node.Interface})
 			for _, source := range InterfaceSemanticCatalog(node.ID, *node.Interface) {
@@ -356,11 +499,19 @@ func implementationContextFromGraph(graph Graph) ImplementationContext {
 	for _, obligation := range graph.Obligations {
 		if obligation.State == ObligationActive {
 			context.ActiveObligations = append(context.ActiveObligations, obligation)
+			proof := ObligationProofState{ObligationID: obligation.ID, Lifecycle: "active-unverified", OracleNodeID: obligation.OracleProvenanceID}
+			if oracle, ok := nodes[obligation.OracleProvenanceID]; ok && oracle.Verification != nil && oracle.Verification.OracleClass != OracleImplementationCandidate {
+				proof.Lifecycle = "active-verified"
+				proof.OracleClass = oracle.Verification.OracleClass
+				proof.EvidenceID = oracle.Verification.EvidenceID
+			}
+			context.ObligationProofs = append(context.ObligationProofs, proof)
 		}
 	}
 	slices.SortFunc(context.Interfaces, func(a, b CompiledInterface) int { return strings.Compare(a.NodeID, b.NodeID) })
 	slices.SortFunc(context.Architecture, func(a, b CompiledArchitecture) int { return strings.Compare(a.NodeID, b.NodeID) })
 	slices.SortFunc(context.ActiveObligations, func(a, b Obligation) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(context.ObligationProofs, func(a, b ObligationProofState) int { return strings.Compare(a.ObligationID, b.ObligationID) })
 	slices.SortFunc(context.SemanticSources, func(a, b SemanticSource) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(context.SemanticRelations, func(a, b SemanticRelation) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(context.BehaviorUnits, func(a, b BehaviorUnit) int { return strings.Compare(a.ID, b.ID) })
@@ -376,6 +527,107 @@ func implementationContextFromGraph(graph Graph) ImplementationContext {
 	// digests are deterministic for a given graph (PIPE-151g).
 	context.UnitContracts = CompileUnitContracts(context)
 	return context
+}
+
+func compileChoiceAssertionBindings(context *ImplementationContext, units []ExecutionUnit) error {
+	verification := make(map[string]VerificationSpecification, len(context.Verification))
+	for _, candidate := range context.Verification {
+		verification[candidate.NodeID] = candidate.Specification
+	}
+	bindings := make([]ChoiceAssertionBinding, 0, len(context.InterfaceResolutions))
+	numericContracts := map[string]NumericContract{}
+	for _, resolution := range context.InterfaceResolutions {
+		specification, ok := verification[resolution.VerificationNodeID]
+		if !ok {
+			return fmt.Errorf("implementation choice %q has no verification owner", resolution.UnresolvedID)
+		}
+		assertionIDs := make([]string, 0, 1)
+		testObligationIDs := make([]string, 0, 1)
+		testMethods := map[string]bool{}
+		numericContractID := ""
+		for _, assertion := range specification.ChoiceAssertions {
+			if assertion.UnresolvedID == resolution.UnresolvedID &&
+				assertion.Decision == resolution.Decision &&
+				assertion.Provenance == resolution.Provenance {
+				assertionIDs = append(assertionIDs, assertion.ID)
+				if assertion.TestObligationID != "" && assertion.TestMethod != "" &&
+					len(assertion.BehaviorUnitIDs) > 0 && len(assertion.SemanticRelationIDs) > 0 && len(assertion.SourceIDs) > 0 {
+					testObligationIDs = append(testObligationIDs, assertion.TestObligationID)
+					testMethods[assertion.TestMethod] = true
+				}
+				numericContractID = assertion.NumericContractID
+				if assertion.NumericContract != nil {
+					numericContractID = assertion.NumericContract.ID
+					if existing, ok := numericContracts[numericContractID]; ok {
+						left, _ := json.Marshal(existing)
+						right, _ := json.Marshal(assertion.NumericContract)
+						if !slices.Equal(left, right) {
+							return fmt.Errorf("numeric contract %q has competing definitions", numericContractID)
+						}
+					} else {
+						numericContracts[numericContractID] = *assertion.NumericContract
+					}
+				}
+			}
+		}
+		if len(assertionIDs) == 0 || len(testObligationIDs) != len(assertionIDs) {
+			return fmt.Errorf("implementation choice %q has no exact, grounded test obligation", resolution.UnresolvedID)
+		}
+		slices.Sort(assertionIDs)
+		slices.Sort(testObligationIDs)
+		testUnits := []string{}
+		for _, unit := range units {
+			if unit.Role != FileTestSource || !slices.Contains(unit.VerificationIDs, resolution.VerificationNodeID) {
+				continue
+			}
+			if slices.ContainsFunc(unit.RequiredTests, func(test string) bool { return testMethods[test] }) {
+				testUnits = append(testUnits, unit.ID)
+			}
+		}
+		if len(testUnits) == 0 {
+			return fmt.Errorf("implementation choice %q has no execution test unit carrying its test method", resolution.UnresolvedID)
+		}
+		slices.Sort(testUnits)
+		bindings = append(bindings, ChoiceAssertionBinding{
+			ChoiceID: resolution.UnresolvedID, VerificationNodeID: resolution.VerificationNodeID,
+			AssertionIDs: assertionIDs, TestObligationIDs: testObligationIDs, ExecutionTestUnits: testUnits,
+			NumericContractID: numericContractID,
+		})
+	}
+	slices.SortFunc(bindings, func(a, b ChoiceAssertionBinding) int {
+		return strings.Compare(a.ChoiceID, b.ChoiceID)
+	})
+	for _, binding := range bindings {
+		if binding.NumericContractID != "" {
+			if _, ok := numericContracts[binding.NumericContractID]; !ok {
+				return fmt.Errorf("implementation choice %q references missing numeric contract %q", binding.ChoiceID, binding.NumericContractID)
+			}
+		}
+	}
+	context.ChoiceAssertionBindings = bindings
+	context.NumericContracts = context.NumericContracts[:0]
+	for _, contract := range numericContracts {
+		context.NumericContracts = append(context.NumericContracts, contract)
+	}
+	slices.SortFunc(context.NumericContracts, func(a, b NumericContract) int { return strings.Compare(a.ID, b.ID) })
+	context.NumericTestGenerators = context.NumericTestGenerators[:0]
+	for _, contract := range context.NumericContracts {
+		generator, err := CompileNumericTestGenerator(contract, nil)
+		if err != nil {
+			return err
+		}
+		testUnits := map[string]bool{}
+		for _, binding := range bindings {
+			if binding.NumericContractID == contract.ID {
+				for _, unitID := range binding.ExecutionTestUnits {
+					testUnits[unitID] = true
+				}
+			}
+		}
+		generator.ExecutionTestUnits = mapKeys(testUnits)
+		context.NumericTestGenerators = append(context.NumericTestGenerators, generator)
+	}
+	return nil
 }
 
 func validateExecutionUnits(
@@ -409,8 +661,18 @@ func validateExecutionUnits(
 			return fmt.Errorf("compile planning graph: execution unit %q does not match its node frontier", unit.ID)
 		}
 		if hasDuplicateStrings(unit.VerificationIDs) || hasDuplicateStrings(unit.Tools) ||
-			hasDuplicateStrings(unit.DependencyUnitIDs) || hasDuplicateStrings(unit.RequiredTests) {
+			hasDuplicateStrings(unit.DependencyUnitIDs) || hasDuplicateStrings(unit.RequiredTests) || hasDuplicateStrings(unit.BehaviorUnitIDs) {
 			return fmt.Errorf("compile planning graph: execution unit %q repeats a capability or dependency", unit.ID)
+		}
+		if unit.Role == FileTestSource {
+			if len(unit.BehaviorUnitIDs) != 0 {
+				return fmt.Errorf("compile planning graph: test unit %q claims production behavior units", unit.ID)
+			}
+			if !sameStringSet(unit.VerifiedObligationIDs, mapKeys(active)) {
+				return fmt.Errorf("compile planning graph: test unit %q does not carry the complete verified obligation closure", unit.ID)
+			}
+		} else if len(unit.VerifiedObligationIDs) != 0 {
+			return fmt.Errorf("compile planning graph: production unit %q carries test-only verified obligations", unit.ID)
 		}
 		verificationSet := map[string]bool{}
 		for _, verificationID := range unit.VerificationIDs {
@@ -421,13 +683,15 @@ func validateExecutionUnits(
 			if !ok || obligation.State != ObligationActive {
 				return fmt.Errorf("compile planning graph: unit %q owns inactive obligation %q", unit.ID, obligationID)
 			}
-			if owned[obligationID] {
+			if owned[obligationID] && unit.Role != FileTestSource {
 				return fmt.Errorf("compile planning graph: obligation %q has multiple execution owners", obligationID)
 			}
 			if !verificationSet[obligation.OracleProvenanceID] {
 				return fmt.Errorf("compile planning graph: unit %q omits oracle for obligation %q", unit.ID, obligationID)
 			}
-			owned[obligationID] = true
+			if unit.Role != FileTestSource {
+				owned[obligationID] = true
+			}
 		}
 		for _, verificationID := range unit.VerificationIDs {
 			verification, ok := nodes[verificationID]
@@ -544,7 +808,9 @@ func executionUnitsFromGraph(nodes []Node) []ExecutionUnit {
 			ObligationIDs:   append([]string(nil), node.InputObligationIDs...),
 			VerificationIDs: append([]string(nil), specification.VerificationNodeIDs...),
 			Tools:           append([]string(nil), specification.Tools...), RouteFloor: specification.RouteFloor,
-			RequiredTests: append([]string(nil), specification.RequiredTests...),
+			RequiredTests:         append([]string(nil), specification.RequiredTests...),
+			VerifiedObligationIDs: append([]string(nil), specification.VerifiedObligationIDs...),
+			BehaviorUnitIDs:       append([]string(nil), specification.BehaviorUnitIDs...),
 		}
 		for _, dependencyNodeID := range specification.DependencyNodeIDs {
 			unit.DependencyUnitIDs = append(unit.DependencyUnitIDs, unitIDByNode[dependencyNodeID])
@@ -554,6 +820,8 @@ func executionUnitsFromGraph(nodes []Node) []ExecutionUnit {
 		slices.Sort(unit.DependencyUnitIDs)
 		slices.Sort(unit.Tools)
 		slices.Sort(unit.RequiredTests)
+		slices.Sort(unit.VerifiedObligationIDs)
+		slices.Sort(unit.BehaviorUnitIDs)
 		units = append(units, unit)
 	}
 	return units

@@ -90,9 +90,9 @@ func rawOracleAcceptanceCandidate(
 	if !hasStdout {
 		return planning.InterfaceAcceptanceVector{}, false
 	}
-	vector.RawOutput = &planning.InterfaceAcceptanceRawOutput{
-		Channel: "stdout", Value: example.Expected, ExactOracle: true,
-	}
+	expectedBytes, expectedTerminator := acceptanceExpectedBytes(example)
+	vector.RawOutput = &planning.InterfaceAcceptanceRawOutput{Channel: "stdout", Value: example.Expected,
+		Bytes: expectedBytes, Terminator: expectedTerminator, ExactOracle: true}
 	return vector, true
 }
 

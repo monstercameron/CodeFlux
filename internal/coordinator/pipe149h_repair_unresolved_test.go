@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/planning"
@@ -55,6 +56,30 @@ func TestPIPE149h_ADuplicateTheRepairAddedIsCorrected(t *testing.T) {
 	}
 	if len(annotations) != 1 || annotations[0].Gate != "unresolved-duplicate-policy" {
 		t.Fatalf("the correction must be recorded, got %+v", annotations)
+	}
+}
+
+// The normalization result alone is deliberately useful to initial proposal
+// callers, but an atomic repair must not silently lose the leaf it was paid to
+// add. Rung 6's planner-only rerun did exactly that: an output-range leaf used
+// policy_kind=other, collided with division rounding, disappeared, and the
+// next hostile review paid to rediscover the missing result-overflow policy.
+func TestPIPE149h_ADroppedRepairLeafIsAnActionableRejection(t *testing.T) {
+	annotations := []interfaceGateAnnotation{{
+		Gate: "unresolved-duplicate-policy", TargetID: "unresolved-integer-result-range",
+		Note: `policy_kind "other" was already recorded for scope "out-integer-result"`,
+	}}
+	err := refusedDroppedInterfaceRepairLeaf(annotations)
+	if err == nil {
+		t.Fatal("lossy atomic repair normalization was accepted")
+	}
+	for _, required := range []string{"unresolved-integer-result-range", "unresolved-duplicate-policy", "unique canonical scope_id/policy_kind"} {
+		if !strings.Contains(err.Error(), required) {
+			t.Fatalf("actionable rejection omitted %q: %v", required, err)
+		}
+	}
+	if err := refusedDroppedInterfaceRepairLeaf([]interfaceGateAnnotation{{Gate: "unresolved-class"}}); err != nil {
+		t.Fatalf("non-lossy scalar correction was refused: %v", err)
 	}
 }
 

@@ -332,7 +332,7 @@ func mintedIDs(kind ArtifactKind, payload PlanningArtifactPayload) map[string]bo
 		for _, assertion := range spec.Assertions {
 			set[assertion.ID] = true
 		}
-		for _, assertion := range spec.RequirementAssertions {
+		for _, assertion := range spec.ContractAssertions {
 			set[assertion.ID] = true
 		}
 		for _, assertion := range spec.ChoiceAssertions {
@@ -423,7 +423,7 @@ func externalReferenceIDs(kind ArtifactKind, payload PlanningArtifactPayload) []
 			add(assertion.SubjectRelationID)
 			addAll(assertion.OperandSourceIDs)
 		}
-		for _, assertion := range spec.RequirementAssertions {
+		for _, assertion := range spec.ContractAssertions {
 			addAll(assertion.ObligationIDs)
 			addAll(assertion.ArtifactIDs)
 		}

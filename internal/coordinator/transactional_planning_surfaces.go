@@ -97,6 +97,47 @@ func planningRepairSemanticEdges(graph planning.Graph, works []repair.FindingWor
 			}
 		}
 	}
+	// A choice resolution, its assertion, and every production/test unit bound
+	// to that assertion are one semantic write closure. Execution repair
+	// reconstructs those records together, so scheduling findings on them as
+	// independent writers creates sibling patches that compete on
+	// InterfaceResolutions[*].Decision. Collapse the complete closure before
+	// dispatch: one model proposes one immutable delta and the deterministic
+	// coordinator integrates it once.
+	nodes := map[string]planning.Node{}
+	for _, node := range graph.Nodes {
+		nodes[node.ID] = node
+	}
+	for _, resolution := range graph.InterfaceResolutions {
+		members := []string{resolution.ID, resolution.ExecutionNodeID, resolution.VerificationNodeID}
+		if resolution.NumericContract != nil {
+			members = append(members, resolution.NumericContract.ID)
+		}
+		if verification := nodes[resolution.VerificationNodeID]; verification.Verification != nil {
+			for _, assertion := range verification.Verification.ChoiceAssertions {
+				if assertion.UnresolvedID == resolution.UnresolvedID {
+					members = append(members, assertion.ID)
+					if assertion.NumericContract != nil {
+						members = append(members, assertion.NumericContract.ID)
+					}
+				}
+			}
+		}
+		for _, node := range graph.Nodes {
+			if node.Execution == nil || !slices.Contains(node.Execution.VerificationNodeIDs, resolution.VerificationNodeID) {
+				continue
+			}
+			members = append(members, node.ID, node.Execution.ID)
+		}
+		slices.Sort(members)
+		members = slices.Compact(members)
+		for left := 0; left < len(members); left++ {
+			for right := left + 1; right < len(members); right++ {
+				add(members[left], members[right], repair.DependencyMerge)
+				add(members[right], members[left], repair.DependencyMerge)
+			}
+		}
+	}
 	result := make([]repair.SemanticEdge, 0, len(edges))
 	for _, edge := range edges {
 		result = append(result, edge)
@@ -204,12 +245,27 @@ func canonicalPlanningRepairSurfaces(graph planning.Graph) []repair.Surface {
 			for _, assertion := range node.Verification.Assertions {
 				add(repair.SurfaceInvariant, assertion.ID, owner)
 			}
-			for _, assertion := range node.Verification.RequirementAssertions {
+			for _, assertion := range node.Verification.ContractAssertions {
 				add(repair.SurfaceInvariant, assertion.ID, owner)
+			}
+			for _, assertion := range node.Verification.ChoiceAssertions {
+				add(repair.SurfaceInvariant, assertion.ID, owner)
+				if assertion.NumericContract != nil {
+					add(repair.SurfaceSchema, assertion.NumericContract.ID,
+						repair.Surface{Kind: repair.SurfaceInvariant, Name: assertion.ID}.Key())
+				}
 			}
 		}
 		if node.Execution != nil {
 			add(repair.SurfaceFile, node.Execution.ID, repair.Surface{Kind: repair.SurfaceInvariant, Name: node.ID}.Key())
+		}
+	}
+	for _, resolution := range graph.InterfaceResolutions {
+		add(repair.SurfaceInvariant, resolution.ID,
+			repair.Surface{Kind: repair.SurfaceInvariant, Name: resolution.VerificationNodeID}.Key())
+		if resolution.NumericContract != nil {
+			add(repair.SurfaceSchema, resolution.NumericContract.ID,
+				repair.Surface{Kind: repair.SurfaceInvariant, Name: resolution.ID}.Key())
 		}
 	}
 	result := make([]repair.Surface, 0, len(byKey))
@@ -226,6 +282,60 @@ func canonicalPlanningRepairSurfaces(graph planning.Graph) []repair.Surface {
 		return 0
 	})
 	return result
+}
+
+// expandInterfaceChoiceRepairSurfaces grants one repair group the complete
+// semantic write closure of a routed implementation choice. Execution repair
+// reconstructs the resolution, its assertion, bound units, and structured
+// numeric contract together; leasing only the reviewer-named assertion or
+// test unit makes every correct reconstruction appear as a collateral write.
+func expandInterfaceChoiceRepairSurfaces(graph planning.Graph, catalog []repair.Surface, routedIDs []string, resolved map[string]repair.Surface) {
+	routed := make(map[string]bool, len(routedIDs))
+	for _, id := range routedIDs {
+		routed[id] = true
+	}
+	nodes := make(map[string]planning.Node, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		nodes[node.ID] = node
+	}
+	for _, resolution := range graph.InterfaceResolutions {
+		members := map[string]bool{
+			resolution.ID: true, resolution.ExecutionNodeID: true, resolution.VerificationNodeID: true,
+		}
+		if resolution.NumericContract != nil {
+			members[resolution.NumericContract.ID] = true
+		}
+		if verification := nodes[resolution.VerificationNodeID]; verification.Verification != nil {
+			for _, assertion := range verification.Verification.ChoiceAssertions {
+				if assertion.UnresolvedID != resolution.UnresolvedID {
+					continue
+				}
+				members[assertion.ID] = true
+				if assertion.NumericContract != nil {
+					members[assertion.NumericContract.ID] = true
+				}
+			}
+		}
+		for _, node := range graph.Nodes {
+			if node.Execution == nil || !slices.Contains(node.Execution.VerificationNodeIDs, resolution.VerificationNodeID) {
+				continue
+			}
+			members[node.ID] = true
+			members[node.Execution.ID] = true
+		}
+		selected := false
+		for id := range members {
+			selected = selected || routed[id]
+		}
+		if !selected {
+			continue
+		}
+		for _, surface := range catalog {
+			if members[surface.Name] {
+				resolved[surface.Key()] = surface
+			}
+		}
+	}
 }
 
 // expandAggregateOverflowRepairSurfaces turns the host's bounded overflow

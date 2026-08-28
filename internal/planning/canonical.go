@@ -82,6 +82,7 @@ func (graph Graph) CanonicalJSON() ([]byte, error) {
 			copy.DependencyNodeIDs = sortedCopy(copy.DependencyNodeIDs)
 			copy.Tools = sortedCopy(copy.Tools)
 			copy.RequiredTests = sortedCopy(copy.RequiredTests)
+			copy.BehaviorUnitIDs = sortedCopy(copy.BehaviorUnitIDs)
 			canonical.Nodes[index].Execution = &copy
 		}
 		if canonical.Nodes[index].Verification != nil {
@@ -101,13 +102,18 @@ func (graph Graph) CanonicalJSON() ([]byte, error) {
 				copy.Assertions[assertionIndex].DependencyRelationIDs = sortedCopy(copy.Assertions[assertionIndex].DependencyRelationIDs)
 			}
 			slices.SortFunc(copy.Assertions, func(a, b VerificationAssertion) int { return strings.Compare(a.ID, b.ID) })
-			copy.RequirementAssertions = append([]VerificationRequirementAssertion(nil), copy.RequirementAssertions...)
-			for assertionIndex := range copy.RequirementAssertions {
-				copy.RequirementAssertions[assertionIndex].ObligationIDs = sortedCopy(copy.RequirementAssertions[assertionIndex].ObligationIDs)
-				copy.RequirementAssertions[assertionIndex].ArtifactIDs = sortedCopy(copy.RequirementAssertions[assertionIndex].ArtifactIDs)
+			copy.ContractAssertions = append([]VerificationContractAssertion(nil), copy.ContractAssertions...)
+			for assertionIndex := range copy.ContractAssertions {
+				copy.ContractAssertions[assertionIndex].ObligationIDs = sortedCopy(copy.ContractAssertions[assertionIndex].ObligationIDs)
+				copy.ContractAssertions[assertionIndex].ArtifactIDs = sortedCopy(copy.ContractAssertions[assertionIndex].ArtifactIDs)
 			}
-			slices.SortFunc(copy.RequirementAssertions, func(a, b VerificationRequirementAssertion) int { return strings.Compare(a.ID, b.ID) })
+			slices.SortFunc(copy.ContractAssertions, func(a, b VerificationContractAssertion) int { return strings.Compare(a.ID, b.ID) })
 			copy.ChoiceAssertions = append([]VerificationChoiceAssertion(nil), copy.ChoiceAssertions...)
+			for assertionIndex := range copy.ChoiceAssertions {
+				copy.ChoiceAssertions[assertionIndex].BehaviorUnitIDs = sortedCopy(copy.ChoiceAssertions[assertionIndex].BehaviorUnitIDs)
+				copy.ChoiceAssertions[assertionIndex].SemanticRelationIDs = sortedCopy(copy.ChoiceAssertions[assertionIndex].SemanticRelationIDs)
+				copy.ChoiceAssertions[assertionIndex].SourceIDs = sortedCopy(copy.ChoiceAssertions[assertionIndex].SourceIDs)
+			}
 			slices.SortFunc(copy.ChoiceAssertions, func(a, b VerificationChoiceAssertion) int { return strings.Compare(a.ID, b.ID) })
 			canonical.Nodes[index].Verification = &copy
 		}
@@ -122,6 +128,7 @@ func (graph Graph) CanonicalJSON() ([]byte, error) {
 	canonical.Dispositions = append([]Disposition(nil), graph.Dispositions...)
 	for index := range canonical.Dispositions {
 		canonical.Dispositions[index].OutputObligationIDs = sortedCopy(canonical.Dispositions[index].OutputObligationIDs)
+		canonical.Dispositions[index].EvidenceSourceIDs = sortedCopy(canonical.Dispositions[index].EvidenceSourceIDs)
 	}
 	slices.SortFunc(canonical.Dispositions, func(a, b Disposition) int {
 		return strings.Compare(a.PhaseNodeID+"\x00"+a.InputObligationID, b.PhaseNodeID+"\x00"+b.InputObligationID)

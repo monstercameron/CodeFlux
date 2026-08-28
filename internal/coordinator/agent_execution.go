@@ -202,12 +202,19 @@ func (execution *AgentExecution) Run(
 		// silently select the legacy planner.
 		return err
 	}
+	plannerOnly, err := adaptivePlanningOnlyMode()
+	if err != nil {
+		return err
+	}
 	// The cascade needs a model for every phase and for the independent review
 	// of each. With no escalation configured there is nothing to ask, and the
 	// single-shot path already degrades honestly to the request parser. This is
 	// a capability check, not a policy one: it does not override a configured
 	// preference, it declines a cascade that cannot be run.
 	adaptivePlanningEnabled = adaptivePlanningEnabled && execution.escalate != nil
+	if plannerOnly && (!adaptivePlanningEnabled || (adaptivePlanningAuditPhase != "" && adaptivePlanningAuditPhase != "full")) {
+		return fmt.Errorf("%s requires an available full adaptive cascade", adaptivePlanningOnlyEnvironment)
+	}
 	modelAccounting, err := newAgentModelAccounting(
 		execution.repositories, taskID, runID,
 	)
@@ -527,6 +534,30 @@ func (execution *AgentExecution) Run(
 			lastRetryReason, identicalRetries := "", 0
 			for {
 				if admitted, diagnostic := attemptBudget.admitPlanningRound(); !admitted {
+					// A canonical repair can atomically promote a clean, independently
+					// reviewed execution frontier on the final charged round. Attaching
+					// its deterministic compiled projection happens on the next loop
+					// edge. Do that zero-provider recovery before enforcing the round
+					// ceiling, or a semantically complete plan is mislabeled exhausted
+					// solely because its bookkeeping successor had no budget slot.
+					analysis, analysisErr := storage.AnalyzeTaskRequirement(scope.requirement)
+					if analysisErr == nil {
+						requirementRevision, requirementErr := execution.ensureTaskRequirement(ctx, scope, analysis)
+						if requirementErr == nil {
+							promoted, promoteErr := execution.promoteRetainedReviewedExecutionFrontier(
+								ctx, scope, runID, graphID, requirementRevision)
+							if promoteErr == nil && promoted {
+								if compiled, loadErr := execution.repositories.LoadCompiledPlanningImplementation(
+									ctx, graphID, taskID, runID, scope.revision); loadErr == nil {
+									compiledImplementation = &compiled
+									encoded, _ := json.Marshal(compiled.Plan)
+									preworkContext = append(preworkContext, agentContextItem(
+										"adaptive-planning/compiled-implementation.json", string(encoded)))
+									break
+								}
+							}
+						}
+					}
 					execution.say(ctx, scope, events.KindMessageFinal, diagnostic)
 					// PIPE-147i: terminal for the adaptive movement, which is
 					// the fact the distribution needs. The run itself continues
@@ -798,6 +829,18 @@ func (execution *AgentExecution) Run(
 				// retained August runs produced.
 			}
 		}
+	}
+	if plannerOnly {
+		if compiledImplementation == nil {
+			return errors.New("planner-only run stopped without a promoted compiled plan; coding fallback is disabled")
+		}
+		graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
+		if err := execution.pauseAfterAdaptivePlanningPromotion(
+			ctx, scope, taskID, runID, graphID, compiledImplementation.Plan.GraphRevision,
+		); err != nil {
+			return err
+		}
+		return nil
 	}
 	var steps []agentloop.PlanStep
 	var planningNote string

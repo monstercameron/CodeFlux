@@ -2,6 +2,7 @@ package planning
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -100,6 +101,10 @@ func interfaceSpecificationDefects(specification InterfaceSpecification) []strin
 			add("acceptance vector %q raw output has an empty channel", vector.ID)
 		case vector.RawOutput != nil && vector.RawOutput.Value == "":
 			add("acceptance vector %q raw output has an empty value", vector.ID)
+		case vector.RawOutput != nil && vector.RawOutput.Bytes == "":
+			add("acceptance vector %q raw output has no canonical byte transcript", vector.ID)
+		case vector.RawOutput != nil && !slices.Contains([]string{"none", "lf", "crlf", "other"}, vector.RawOutput.Terminator):
+			add("acceptance vector %q raw output has invalid terminator %q", vector.ID, vector.RawOutput.Terminator)
 		case vector.RawOutput != nil && !vector.RawOutput.ExactOracle:
 			add("acceptance vector %q raw output is not marked exact_oracle, and raw output must be an exact match", vector.ID)
 		}

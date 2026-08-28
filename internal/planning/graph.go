@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -58,6 +59,20 @@ const (
 	AuthorityRepository  AuthorityClass = "repository"
 	AuthorityCoordinator AuthorityClass = "coordinator"
 	AuthorityModel       AuthorityClass = "model-proposal"
+)
+
+// ClaimProvenanceClass names why a semantic claim is allowed to exist. It is
+// deliberately separate from AuthorityClass, which names the actor that wrote
+// the record. A coordinator-authored record can still carry only an observed
+// acceptance fact, and a model-authored implementation choice does not become
+// a user requirement merely because later phases repeat it.
+type ClaimProvenanceClass string
+
+const (
+	ClaimRequirementFact      ClaimProvenanceClass = "requirement-fact"
+	ClaimAcceptanceObserved   ClaimProvenanceClass = "acceptance-observed"
+	ClaimImplementationChoice ClaimProvenanceClass = "implementation-choice"
+	ClaimDerivedConsequence   ClaimProvenanceClass = "derived-consequence"
 )
 
 type ClaimKind string
@@ -150,6 +165,7 @@ type SemanticInvariant struct{ ID, Statement, SourceID string }
 type SemanticRelation struct {
 	ID, Kind, SubjectSourceID string
 	SourceIDs, RelationIDs    []string
+	Operators                 []string `json:",omitempty"`
 }
 
 type SemanticSource struct {
@@ -168,6 +184,7 @@ type ArchitectureSpecification struct {
 
 type ArchitectureComponent struct {
 	ID, Class           string
+	UnitKind            string `json:",omitempty"`
 	SemanticRelationIDs []string
 }
 
@@ -359,6 +376,8 @@ type InterfaceAcceptanceVector struct {
 type InterfaceAcceptanceRawOutput struct {
 	Channel     string
 	Value       string
+	Bytes       string
+	Terminator  string
 	ExactOracle bool
 }
 type InterfaceAcceptanceRawInput struct {
@@ -380,7 +399,8 @@ type InterfaceAcceptanceField struct {
 type InterfaceAcceptanceInput struct {
 	InputID  string
 	Position int32
-	Value    string
+	Value    string   `json:",omitempty"`
+	Values   []string `json:",omitempty"`
 }
 type InterfaceAcceptanceOutput struct {
 	OutputID string
@@ -507,6 +527,7 @@ type BehaviorSpecification struct {
 }
 type BehaviorUnit struct {
 	ID, ComponentID, Class string
+	UnitKind               string `json:",omitempty"`
 	SemanticRelationIDs    []string
 }
 type BehaviorDependency struct{ FromUnitID, ToUnitID string }
@@ -535,7 +556,7 @@ type VerificationSpecification struct {
 	UnresolvedExclusionIDs []string
 	OracleBindings         []VerificationOracleBinding
 	Assertions             []VerificationAssertion
-	RequirementAssertions  []VerificationRequirementAssertion
+	ContractAssertions     []VerificationContractAssertion
 	ChoiceAssertions       []VerificationChoiceAssertion
 }
 
@@ -550,14 +571,16 @@ type VerificationAssertion struct {
 	DependencyRelationIDs       []string
 }
 
-// VerificationRequirementAssertion is a model-authored verification intent
+// VerificationContractAssertion is a model-authored verification intent
 // bound to host-authenticated task and architecture authority. It describes
 // what an implementation test must prove without pretending the host has
 // deterministically derived the test design from a semantic relation.
-type VerificationRequirementAssertion struct {
+type VerificationContractAssertion struct {
 	ID, Kind, Statement, TestMethod string
 	ObligationIDs                   []string
 	ArtifactIDs                     []string
+	VerificationLayer               string               `json:",omitempty"`
+	Provenance                      ClaimProvenanceClass `json:",omitempty"`
 }
 
 // VerificationChoiceAssertion is coordinator-owned policy conformance
@@ -566,6 +589,14 @@ type VerificationRequirementAssertion struct {
 // carried by both production and test execution authority.
 type VerificationChoiceAssertion struct {
 	ID, UnresolvedID, PolicyKind, ScopeID, Decision, Constraint string
+	Provenance                                                  ClaimProvenanceClass
+	NumericContract                                             *NumericContract `json:",omitempty"`
+	NumericContractID                                           string           `json:",omitempty"`
+	BehaviorUnitIDs                                             []string         `json:",omitempty"`
+	SemanticRelationIDs                                         []string         `json:",omitempty"`
+	SourceIDs                                                   []string         `json:",omitempty"`
+	TestObligationID                                            string           `json:",omitempty"`
+	TestMethod                                                  string           `json:",omitempty"`
 }
 
 type Edge struct {
@@ -591,6 +622,9 @@ type Disposition struct {
 	Kind                DispositionKind
 	OutputObligationIDs []string
 	Evidence            string
+	EvidenceSourceIDs   []string `json:",omitempty"`
+	DerivationRuleID    string   `json:",omitempty"`
+	ProofSHA256         string   `json:",omitempty"`
 }
 
 type ExpansionRequest struct {
@@ -619,11 +653,15 @@ type Graph struct {
 	InterfaceResolutions []InterfaceChoiceResolution
 }
 type InterfaceChoiceResolution struct {
-	ID                 string
-	UnresolvedID       string
-	ExecutionNodeID    string
-	VerificationNodeID string
-	Decision           string
+	ID                  string
+	UnresolvedID        string
+	ExecutionNodeID     string
+	VerificationNodeID  string
+	Decision            string
+	Provenance          ClaimProvenanceClass
+	NumericContract     *NumericContract `json:",omitempty"`
+	NumericContractID   string           `json:",omitempty"`
+	ExpectedPriorSHA256 string
 }
 
 func (graph Graph) Validate() error {
@@ -735,7 +773,7 @@ func livePlanningNodeCount(nodes []Node) int {
 func validateInterfaceChoiceResolutions(graph Graph, nodes map[string]Node) error {
 	unresolved := map[string]InterfaceUnresolved{}
 	for _, node := range graph.Nodes {
-		if node.Interface == nil {
+		if node.State != NodeAccepted || node.Interface == nil {
 			continue
 		}
 		for _, surface := range node.Interface.Surfaces {
@@ -754,8 +792,11 @@ func validateInterfaceChoiceResolutions(graph Graph, nodes map[string]Node) erro
 		})
 		assertionOK := verificationOK && verification.Verification != nil && verification.Verification.SchemaVersion == 5 &&
 			slices.ContainsFunc(verification.Verification.ChoiceAssertions, func(assertion VerificationChoiceAssertion) bool {
+				legacyUntyped := assertion.Provenance == "" && resolution.Provenance == "" && resolution.ExpectedPriorSHA256 == ""
 				return assertion.UnresolvedID == resolution.UnresolvedID && assertion.PolicyKind == choice.PolicyKind &&
-					assertion.ScopeID == choice.ScopeID && assertion.Decision == resolution.Decision && assertion.Constraint == choice.Constraint
+					assertion.ScopeID == choice.ScopeID && assertion.Decision == resolution.Decision && assertion.Constraint == choice.Constraint &&
+					((assertion.Provenance == ClaimImplementationChoice && resolution.Provenance == ClaimImplementationChoice) || legacyUntyped) &&
+					reflect.DeepEqual(assertion.NumericContract, resolution.NumericContract) && assertion.NumericContractID == resolution.NumericContractID
 			}) && !excluded
 		// Historical schema-4 frontiers remain readable only so a sealed hostile
 		// review can route them into an execution correction. Compilation rejects
@@ -763,16 +804,55 @@ func validateInterfaceChoiceResolutions(graph Graph, nodes map[string]Node) erro
 		legacyRepairable := verificationOK && verification.Verification != nil && verification.Verification.SchemaVersion == 4 && excluded
 		testOwnerOK := slices.ContainsFunc(graph.Nodes, func(candidate Node) bool {
 			return candidate.Kind == NodeExecution && candidate.State == NodeAccepted && candidate.Execution != nil && candidate.Execution.Role == FileTestSource &&
-				slices.Contains(candidate.Execution.DependencyNodeIDs, execution.ID) && slices.Contains(candidate.Execution.VerificationNodeIDs, verification.ID) &&
+				executionDependencyPath(nodes, candidate.ID, execution.ID) && slices.Contains(candidate.Execution.VerificationNodeIDs, verification.ID) &&
 				hasEdge(graph.Edges, verification.ID, candidate.ID, EdgeCompiledTo)
 		})
-		if cleanID(resolution.ID) == "" || seenID[resolution.ID] || seenChoice[resolution.UnresolvedID] || !ok || choice.Class != ResolutionImplementationChoice || strings.TrimSpace(resolution.Decision) == "" || !executionOK || execution.Kind != NodeExecution || execution.State != NodeAccepted || !verificationOK || verification.Kind != NodeVerification || verification.State != NodeAccepted || verification.Authority == AuthorityModel || (!assertionOK && !legacyRepairable) || (!testOwnerOK && !legacyRepairable) || !hasEdge(graph.Edges, verification.ID, execution.ID, EdgeCompiledTo) {
+		legacyUntyped := resolution.Provenance == "" && resolution.ExpectedPriorSHA256 == ""
+		if cleanID(resolution.ID) == "" || (!legacyUntyped && (!validClaimProvenance(resolution.Provenance) || !canonicalPlanningSHA256(resolution.ExpectedPriorSHA256))) || seenID[resolution.ID] || seenChoice[resolution.UnresolvedID] || !ok || choice.Class != ResolutionImplementationChoice || strings.TrimSpace(resolution.Decision) == "" || !executionOK || execution.Kind != NodeExecution || execution.State != NodeAccepted || !verificationOK || verification.Kind != NodeVerification || verification.State != NodeAccepted || verification.Authority == AuthorityModel || (!assertionOK && !legacyRepairable) || (!testOwnerOK && !legacyRepairable) || !hasEdge(graph.Edges, verification.ID, execution.ID, EdgeCompiledTo) {
 			return fmt.Errorf("interface choice resolution %q is dangling, duplicate, conflicting, or unverified", resolution.ID)
 		}
 		seenID[resolution.ID] = true
 		seenChoice[resolution.UnresolvedID] = true
 	}
 	return nil
+}
+
+// executionDependencyPath reports whether from transitively depends on target.
+// Choice verification is commonly black-box: a test unit depends on the CLI,
+// while the CLI depends on the domain evaluator that owns a numeric policy.
+// Requiring a direct test -> evaluator edge rejects that valid atomic DAG and
+// needlessly widens the test unit's declared dependencies.
+func executionDependencyPath(nodes map[string]Node, from, target string) bool {
+	seen := map[string]bool{}
+	var visit func(string) bool
+	visit = func(id string) bool {
+		if id == target {
+			return true
+		}
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		node, ok := nodes[id]
+		if !ok || node.State != NodeAccepted || node.Kind != NodeExecution || node.Execution == nil {
+			return false
+		}
+		for _, dependencyID := range node.Execution.DependencyNodeIDs {
+			if visit(dependencyID) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(from)
+}
+
+func canonicalPlanningSHA256(value string) bool {
+	return len(value) == 64 && regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(value)
+}
+
+func validClaimProvenance(value ClaimProvenanceClass) bool {
+	return slices.Contains([]ClaimProvenanceClass{ClaimRequirementFact, ClaimAcceptanceObserved, ClaimImplementationChoice, ClaimDerivedConsequence}, value)
 }
 
 func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Node, obligations map[string]Obligation) error {
@@ -919,6 +999,8 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					valid = subjectOK && subject.Role == "acceptance" && slices.Equal(item.SourceIDs, subject.RelatedIDs) && relationLayeringSatisfied(item.RelationIDs, relations, "output-binding")
 				case "state-flow":
 					valid = subjectOK && subject.Role == "output" && roles["input"] >= 1 && allSemanticSourcesShareSurface(subject, item.SourceIDs, semanticSources)
+				case "supported-operators":
+					valid = subjectOK && subject.Role == "input" && len(item.SourceIDs) == 0 && len(item.RelationIDs) == 0
 				}
 				if !valid {
 					surfaceDetail := ""
@@ -1214,7 +1296,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				if !sameStringSet(node.Verification.SemanticRelationIDs, mapKeys(oracleRelations)) || !node.Verification.Positive || node.Verification.Negative ||
 					!sameStringSet(node.Verification.BehaviorUnitIDs, mapKeys(bindingUnits)) || len(node.Verification.Assertions) != 0 ||
 					!sameStringSet(node.Verification.SourceIDs, mapKeys(acceptanceSources)) || len(node.Verification.UnresolvedExclusionIDs) != 0 ||
-					!validExactOracleBindings(*node.Verification, nodeList) || len(node.Verification.RequirementAssertions) != 0 || (completed && node.Verification.OracleClass != OracleAcceptance) {
+					!validExactOracleBindings(*node.Verification, nodeList) || len(node.Verification.ContractAssertions) != 0 || (completed && node.Verification.OracleClass != OracleAcceptance) {
 					return fmt.Errorf("verification node %q has invalid acceptance scope", node.ID)
 				}
 			case "property-feasibility-optimality":
@@ -1224,14 +1306,11 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 						authoritySources[id] = true
 					}
 				}
-				if defect := verificationRequirementAssertionsBlockingDefect(node.Verification.RequirementAssertions, node.InputObligationIDs, activeObligations, artifacts, node.Verification.SchemaVersion == 6); defect != "" {
+				if defect := verificationRequirementAssertionsBlockingDefect(node.Verification.ContractAssertions, node.InputObligationIDs, activeObligations, artifacts, node.Verification.SchemaVersion == 6); defect != "" {
 					return fmt.Errorf("verification node %q has invalid requirement-assertion scope: %s", node.ID, defect)
 				}
-				if !sameStringSet(node.Verification.SemanticRelationIDs, mapKeys(runtimeRelations)) || !sameStringSet(node.Verification.BehaviorUnitIDs, mapKeys(units)) || !node.Verification.Positive || !node.Verification.Negative ||
-					!sameStringSet(node.Verification.SourceIDs, mapKeys(authoritySources)) || !sameStringSet(node.Verification.UnresolvedExclusionIDs, mapKeys(unresolvedSources)) || len(node.Verification.OracleBindings) != 0 ||
-					len(node.Verification.Assertions) == 0 || !verificationAssertionsCoverRelations(node.Verification.Assertions, relationRecords) ||
-					(completed && node.Verification.OracleClass != OracleIndependentReview) {
-					return fmt.Errorf("verification node %q has incomplete property scope", node.ID)
+				if defect := verificationPropertyScopeDefect(*node.Verification, completed, runtimeRelations, units, authoritySources, unresolvedSources, relationRecords); defect != "" {
+					return fmt.Errorf("verification node %q has incomplete property scope: %s", node.ID, defect)
 				}
 			}
 		}
@@ -1783,6 +1862,9 @@ func validateConservation(nodes []Node, dispositions []Disposition, obligations 
 				DispositionSuperseded}, disposition.Kind) {
 			return errors.New("planning disposition is invalid")
 		}
+		if err := validateDispositionProof(disposition); err != nil {
+			return err
+		}
 		if byNode[disposition.PhaseNodeID] == nil {
 			byNode[disposition.PhaseNodeID] = map[string]Disposition{}
 		}
@@ -1991,7 +2073,8 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 			if vector.RawInput != nil && (vector.RawInput.Transport != TransportStdin || cleanID(vector.RawInput.GrammarID) == "" || vector.RawInput.Value == "" || !vector.RawInput.FullyConsumed || len(vector.RawInput.Records) == 0) {
 				return false
 			}
-			if vector.RawOutput != nil && (vector.RawOutput.Channel == "" || vector.RawOutput.Value == "" || !vector.RawOutput.ExactOracle) {
+			if vector.RawOutput != nil && (vector.RawOutput.Channel == "" || vector.RawOutput.Value == "" || vector.RawOutput.Bytes == "" ||
+				!slices.Contains([]string{"none", "lf", "crlf", "other"}, vector.RawOutput.Terminator) || !vector.RawOutput.ExactOracle) {
 				return false
 			}
 			seenVectors[vector.ID] = true
@@ -2119,7 +2202,7 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 			}
 			seenInputs, seenOutputs := map[string]bool{}, map[string]bool{}
 			for _, binding := range vector.InputBindings {
-				if !inputs[binding.InputID] || seenInputs[binding.InputID] || binding.Value == "" {
+				if !inputs[binding.InputID] || seenInputs[binding.InputID] || !validAcceptanceInputBinding(binding) {
 					return false
 				}
 				seenInputs[binding.InputID] = true
@@ -2413,7 +2496,7 @@ func interfaceUnresolvedDefect(values []InterfaceUnresolved) string {
 			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed id", value.ID)
 		case cleanID(value.ScopeID) == "":
 			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed scope_id", value.ID)
-		case !slices.Contains([]string{"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "other"}, value.PolicyKind):
+		case !slices.Contains([]string{"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "arithmetic-overflow", "division-rounding", "division-by-zero", "integer-domain", "final-stack-cardinality", "other"}, value.PolicyKind):
 			return fmt.Sprintf("unresolved entry %q has unsupported policy_kind %q", value.ID, value.PolicyKind)
 		case strings.TrimSpace(value.Field) == "":
 			return fmt.Sprintf("unresolved entry %q has an empty field", value.ID)
@@ -2466,7 +2549,9 @@ func validProgramSemantics(spec ProgramSemanticsSpecification) bool {
 	}
 	for _, relation := range spec.Relations {
 		if spec.SchemaVersion != 2 || cleanID(relation.ID) == "" || cleanID(relation.SubjectSourceID) == "" || seen[relation.ID] || len(relation.SourceIDs) > 16 || len(relation.RelationIDs) > 16 || hasDuplicateStrings(relation.SourceIDs) || hasDuplicateStrings(relation.RelationIDs) ||
-			!slices.Contains([]string{"coupled-record", "constraint", "feasibility", "objective", "output-binding", "acceptance-oracle", "state-flow"}, relation.Kind) {
+			!slices.Contains([]string{"coupled-record", "constraint", "feasibility", "objective", "output-binding", "acceptance-oracle", "state-flow", "supported-operators"}, relation.Kind) ||
+			(relation.Kind == "supported-operators" && (!sameStringSet(relation.Operators, []string{"+", "-", "*", "/"}) || len(relation.SourceIDs) != 0 || len(relation.RelationIDs) != 0)) ||
+			(relation.Kind != "supported-operators" && len(relation.Operators) != 0) {
 			return false
 		}
 		seen[relation.ID] = true
@@ -2502,7 +2587,9 @@ func validArchitectureSpecification(spec ArchitectureSpecification) bool {
 	components := map[string]bool{}
 	relations := map[string]bool{}
 	for _, component := range spec.Components {
-		if cleanID(component.ID) == "" || component.Class != "semantic-component" || components[component.ID] || len(component.SemanticRelationIDs) == 0 || len(component.SemanticRelationIDs) > 32 || hasDuplicateStrings(component.SemanticRelationIDs) {
+		if cleanID(component.ID) == "" || component.Class != "semantic-component" ||
+			(component.UnitKind != "" && !slices.Contains([]string{"atom", "molecule"}, component.UnitKind)) ||
+			components[component.ID] || len(component.SemanticRelationIDs) == 0 || len(component.SemanticRelationIDs) > 32 || hasDuplicateStrings(component.SemanticRelationIDs) {
 			return false
 		}
 		components[component.ID] = true
@@ -2544,10 +2631,10 @@ func validArchitectureSpecification(spec ArchitectureSpecification) bool {
 }
 
 func architectureRelationClass(kind string) string {
-	if slices.Contains([]string{"constraint", "feasibility", "objective"}, kind) {
+	if slices.Contains([]string{"constraint", "feasibility", "objective", "state-flow", "supported-operators"}, kind) {
 		return "domain"
 	}
-	if slices.Contains([]string{"coupled-record", "output-binding", "state-flow"}, kind) {
+	if slices.Contains([]string{"coupled-record", "output-binding"}, kind) {
 		return "interaction"
 	}
 	if kind == "acceptance-oracle" {
@@ -2607,10 +2694,14 @@ func validBehaviorSpecification(specification BehaviorSpecification) bool {
 		units, relations := map[string]bool{}, map[string]bool{}
 		for _, unit := range specification.Units {
 			wantClass := "atom"
-			if len(unit.SemanticRelationIDs) > 1 {
+			if unit.UnitKind == "" && len(unit.SemanticRelationIDs) > 1 {
 				wantClass = "molecule"
+			} else if unit.UnitKind != "" {
+				wantClass = unit.UnitKind
 			}
-			if cleanID(unit.ID) == "" || cleanID(unit.ComponentID) == "" || unit.Class != wantClass || units[unit.ID] || len(unit.SemanticRelationIDs) == 0 || hasDuplicateStrings(unit.SemanticRelationIDs) {
+			if cleanID(unit.ID) == "" || cleanID(unit.ComponentID) == "" || unit.Class != wantClass ||
+				(unit.UnitKind != "" && !slices.Contains([]string{"atom", "molecule"}, unit.UnitKind)) ||
+				units[unit.ID] || len(unit.SemanticRelationIDs) == 0 || hasDuplicateStrings(unit.SemanticRelationIDs) {
 				return false
 			}
 			units[unit.ID] = true
@@ -2757,14 +2848,25 @@ func validExactOracleBindings(spec VerificationSpecification, nodes []Node) bool
 	return len(seen) == len(spec.SemanticRelationIDs)
 }
 
-func verificationAssertionsCoverRelations(assertions []VerificationAssertion, relations map[string]SemanticRelation) bool {
+func verificationAssertionsCoverageDefect(assertions []VerificationAssertion, relations map[string]SemanticRelation) string {
 	seen := map[string]bool{}
-	wantKind := map[string]string{"coupled-record": "record-coupling", "constraint": "semantic-constraint", "feasibility": "semantic-feasibility", "objective": "semantic-optimality", "output-binding": "output-equality", "state-flow": "state-transform"}
+	wantKind := map[string]string{"coupled-record": "record-coupling", "constraint": "semantic-constraint", "feasibility": "semantic-feasibility", "objective": "semantic-optimality", "output-binding": "output-equality", "state-flow": "state-transform", "supported-operators": "operator-set"}
 	for _, assertion := range assertions {
 		relation, ok := relations[assertion.SubjectRelationID]
 		operands := append([]string{relation.SubjectSourceID}, relation.SourceIDs...)
-		if cleanID(assertion.ID) == "" || !ok || assertion.Kind != wantKind[relation.Kind] || seen[assertion.SubjectRelationID] || !sameStringSet(assertion.OperandSourceIDs, operands) || !sameStringSet(assertion.DependencyRelationIDs, relation.RelationIDs) {
-			return false
+		switch {
+		case cleanID(assertion.ID) == "":
+			return "typed assertion has an invalid ID"
+		case !ok:
+			return fmt.Sprintf("assertion %q names unknown relation %q", assertion.ID, assertion.SubjectRelationID)
+		case assertion.Kind != wantKind[relation.Kind]:
+			return fmt.Sprintf("assertion %q kind=%q, want %q for relation kind %q", assertion.ID, assertion.Kind, wantKind[relation.Kind], relation.Kind)
+		case seen[assertion.SubjectRelationID]:
+			return fmt.Sprintf("relation %q has duplicate typed assertions", assertion.SubjectRelationID)
+		case !sameStringSet(assertion.OperandSourceIDs, operands):
+			return fmt.Sprintf("assertion %q operands=%v, want %v", assertion.ID, assertion.OperandSourceIDs, operands)
+		case !sameStringSet(assertion.DependencyRelationIDs, relation.RelationIDs):
+			return fmt.Sprintf("assertion %q dependencies=%v, want %v", assertion.ID, assertion.DependencyRelationIDs, relation.RelationIDs)
 		}
 		seen[assertion.SubjectRelationID] = true
 	}
@@ -2774,20 +2876,65 @@ func verificationAssertionsCoverRelations(assertions []VerificationAssertion, re
 			want[id] = true
 		}
 	}
-	return mapsEqualStringBool(seen, want)
+	if !mapsEqualStringBool(seen, want) {
+		return fmt.Sprintf("asserted relation set=%v, want %v", mapKeys(seen), mapKeys(want))
+	}
+	return ""
+}
+
+func verificationPropertyScopeDefect(spec VerificationSpecification, completed bool, runtimeRelations map[string]bool, units map[string]bool, authoritySources, unresolvedSources map[string]bool, relationRecords map[string]SemanticRelation) string {
+	switch {
+	case !sameStringSet(spec.SemanticRelationIDs, mapKeys(runtimeRelations)):
+		return fmt.Sprintf("semantic relation scope=%v, want %v", spec.SemanticRelationIDs, mapKeys(runtimeRelations))
+	case !sameStringSet(spec.BehaviorUnitIDs, mapKeys(units)):
+		return fmt.Sprintf("behavior unit scope=%v, want %v", spec.BehaviorUnitIDs, mapKeys(units))
+	case !spec.Positive || !spec.Negative:
+		return "property evidence must request both positive and negative checks"
+	case !sameStringSet(spec.SourceIDs, mapKeys(authoritySources)):
+		return fmt.Sprintf("authority source scope=%v, want %v", spec.SourceIDs, mapKeys(authoritySources))
+	case !sameStringSet(spec.UnresolvedExclusionIDs, mapKeys(unresolvedSources)):
+		return fmt.Sprintf("unresolved exclusion scope=%v, want %v", spec.UnresolvedExclusionIDs, mapKeys(unresolvedSources))
+	case len(spec.OracleBindings) != 0:
+		return "property candidate contains acceptance-oracle bindings"
+	case len(spec.Assertions) == 0:
+		return "property candidate has no typed semantic assertions"
+	case verificationAssertionsCoverageDefect(spec.Assertions, relationRecords) != "":
+		return "typed semantic assertions do not cover the exact live runtime relation set: " + verificationAssertionsCoverageDefect(spec.Assertions, relationRecords)
+	case completed && spec.OracleClass != OracleIndependentReview:
+		return "completed property evidence is not independently reviewed"
+	default:
+		return ""
+	}
 }
 
 func validVerificationSpecification(specification VerificationSpecification) bool {
 	if specification.SchemaVersion == 5 {
+		typed := slices.ContainsFunc(specification.ChoiceAssertions, func(assertion VerificationChoiceAssertion) bool {
+			return assertion.Provenance != ""
+		})
 		if specification.OracleClass != OracleImplementationCandidate || specification.Strategy != "implementation-choice-review-candidate" ||
 			cleanID(specification.EvidenceID) == "" || !specification.Positive || specification.Negative || len(specification.ChoiceAssertions) == 0 ||
-			len(specification.BehaviorUnitIDs)+len(specification.SemanticRelationIDs)+len(specification.SourceIDs)+len(specification.UnresolvedExclusionIDs)+len(specification.OracleBindings)+len(specification.Assertions) != 0 {
+			len(specification.UnresolvedExclusionIDs)+len(specification.OracleBindings)+len(specification.Assertions) != 0 ||
+			(typed && (len(specification.BehaviorUnitIDs) == 0 || len(specification.SemanticRelationIDs) == 0 || len(specification.SourceIDs) == 0)) ||
+			(!typed && len(specification.BehaviorUnitIDs)+len(specification.SemanticRelationIDs)+len(specification.SourceIDs) != 0) ||
+			hasDuplicateStrings(specification.BehaviorUnitIDs) || hasDuplicateStrings(specification.SemanticRelationIDs) || hasDuplicateStrings(specification.SourceIDs) {
 			return false
 		}
 		seen, seenID := map[string]bool{}, map[string]bool{}
 		for _, assertion := range specification.ChoiceAssertions {
 			if cleanID(assertion.ID) == "" || cleanID(assertion.UnresolvedID) == "" || cleanID(assertion.PolicyKind) == "" || cleanID(assertion.ScopeID) == "" ||
-				strings.TrimSpace(assertion.Decision) == "" || strings.TrimSpace(assertion.Constraint) == "" || seen[assertion.UnresolvedID] || seenID[assertion.ID] {
+				strings.TrimSpace(assertion.Decision) == "" || strings.TrimSpace(assertion.Constraint) == "" ||
+				(assertion.Provenance != "" && assertion.Provenance != ClaimImplementationChoice) ||
+				seen[assertion.UnresolvedID] || seenID[assertion.ID] ||
+				(typed && (len(assertion.BehaviorUnitIDs) == 0 || len(assertion.SemanticRelationIDs) == 0 || len(assertion.SourceIDs) == 0 ||
+					cleanID(assertion.TestObligationID) == "" || strings.TrimSpace(assertion.TestMethod) == "")) ||
+				hasDuplicateStrings(assertion.BehaviorUnitIDs) || hasDuplicateStrings(assertion.SemanticRelationIDs) || hasDuplicateStrings(assertion.SourceIDs) {
+				return false
+			}
+			if assertion.NumericContract != nil && ValidateNumericContract(*assertion.NumericContract) != nil {
+				return false
+			}
+			if assertion.NumericContractID != "" && cleanID(assertion.NumericContractID) == "" {
 				return false
 			}
 			seen[assertion.UnresolvedID] = true
@@ -2844,7 +2991,7 @@ func validVerificationSpecification(specification VerificationSpecification) boo
 // verificationRequirementAssertionsDefect so the shortfall can be recorded
 // rather than merely tolerated. A gate that stops refusing must not also stop
 // reporting.
-func verificationRequirementAssertionsBlockingDefect(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
+func verificationRequirementAssertionsBlockingDefect(assertions []VerificationContractAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
 	defect := verificationRequirementAssertionsDefect(assertions, inputObligations, obligations, artifacts, required)
 	if defect == "" {
 		return ""
@@ -2866,7 +3013,7 @@ func verificationRequirementAssertionsBlockingDefect(assertions []VerificationRe
 // owes and does not assert, so a caller that no longer refuses under-coverage
 // can still record it. An empty result means the plan covers everything it
 // owes.
-func VerificationCoverageShortfall(assertions []VerificationRequirementAssertion, inputObligations []string) []string {
+func VerificationCoverageShortfall(assertions []VerificationContractAssertion, inputObligations []string) []string {
 	covered := map[string]bool{}
 	for _, assertion := range assertions {
 		for _, obligationID := range assertion.ObligationIDs {
@@ -2883,7 +3030,7 @@ func VerificationCoverageShortfall(assertions []VerificationRequirementAssertion
 	return slices.Compact(missing)
 }
 
-func verificationRequirementAssertionsDefect(assertions []VerificationRequirementAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
+func verificationRequirementAssertionsDefect(assertions []VerificationContractAssertion, inputObligations []string, obligations, artifacts map[string]bool, required bool) string {
 	if required && len(assertions) == 0 {
 		return "schema version 6 requires at least one requirement assertion"
 	}
@@ -3175,7 +3322,7 @@ func interfaceAcceptanceBindingDefect(surfaces []InterfaceSurface, vector Interf
 				vector.ID, binding.InputID, surface.ID)
 		case seenInputs[binding.InputID]:
 			return fmt.Sprintf("acceptance vector %q binds input %q more than once", vector.ID, binding.InputID)
-		case binding.Value == "":
+		case !validAcceptanceInputBinding(binding):
 			return fmt.Sprintf("acceptance vector %q input binding %q has an empty value", vector.ID, binding.InputID)
 		}
 		seenInputs[binding.InputID] = true
@@ -3238,6 +3385,16 @@ func interfaceAcceptanceBindingDefect(surfaces []InterfaceSurface, vector Interf
 	return ""
 }
 
+func validAcceptanceInputBinding(binding InterfaceAcceptanceInput) bool {
+	if binding.Value != "" {
+		return len(binding.Values) == 0
+	}
+	if len(binding.Values) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(binding.Values, func(value string) bool { return value == "" })
+}
+
 // semanticRelationRule states, in the model's own vocabulary, what a relation
 // of each kind must look like.
 //
@@ -3283,10 +3440,14 @@ func semanticRelationRule(kind string) string {
 		return `subject_source_id must be a source with role "output", ` +
 			`source_ids must include at least one source with role "input", and ` +
 			`every source must belong to the same interface surface as the subject`
+	case "supported-operators":
+		return `subject_source_id must be a source with role "input", ` +
+			`source_ids and relation_ids must be EMPTY, and operators must ` +
+			`be exactly "+", "-", "*", and "/"`
 	default:
 		return `the kind must be one of "coupled-record", "constraint", ` +
 			`"feasibility", "objective", "output-binding", "acceptance-oracle" ` +
-			`or "state-flow"`
+			`"state-flow", or "supported-operators"`
 	}
 }
 

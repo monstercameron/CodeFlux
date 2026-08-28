@@ -183,6 +183,7 @@ func (manager transactionalPlanningRepairManager) BuildProjection(ctx context.Co
 				}
 			}
 			expandAggregateOverflowRepairSurfaces(catalog, routedIDs, resolvedByKey)
+			expandInterfaceChoiceRepairSurfaces(blocked.Graph, catalog, routedIDs, resolvedByKey)
 		} else {
 			// Legacy retained reviews predate structured artifact routing. Preserve
 			// their conservative exact-name resolution for restart compatibility.
@@ -351,6 +352,16 @@ func (manager transactionalPlanningRepairManager) BuildProjection(ctx context.Co
 	if projection.ActiveGroup != nil {
 		for _, findingID := range projection.ActiveGroup.SourceFindingIDs {
 			projection.ActiveGroup.AuthorizedArtifactIDs = append(projection.ActiveGroup.AuthorizedArtifactIDs, blocked.AuthorizedArtifactIDs[findingID]...)
+		}
+		// The durable scheduler expands reviewer-routed artifacts to their
+		// deterministic semantic write closure (for example a choice assertion,
+		// its resolution, numeric contract, and bound units). Aggregate repair
+		// admission must use that exact scheduled closure too. Restricting it to
+		// the original reviewer list made a correctly leased execution repair
+		// silently restore the old unit tests before staging, so L9 rediscovered
+		// the same byte-policy defect on the integrated candidate.
+		for _, surface := range projection.ActiveGroup.ScheduledSurfaces {
+			projection.ActiveGroup.AuthorizedArtifactIDs = append(projection.ActiveGroup.AuthorizedArtifactIDs, surface.Name)
 		}
 		slices.Sort(projection.ActiveGroup.AuthorizedArtifactIDs)
 		projection.ActiveGroup.AuthorizedArtifactIDs = slices.Compact(projection.ActiveGroup.AuthorizedArtifactIDs)

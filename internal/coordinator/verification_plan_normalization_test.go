@@ -18,8 +18,41 @@ func verificationUniverse() (map[string]bool, map[string]bool) {
 		}
 }
 
-func assertion(id string, obligations, artifacts []string) verificationRequirementAssertionAnswer {
-	return verificationRequirementAssertionAnswer{
+func TestVerificationAuthorityDropsGeneralBytePolicyWhileTerminatorIsOpen(t *testing.T) {
+	graph := planning.Graph{
+		Nodes: []planning.Node{
+			{
+				State: planning.NodeAccepted,
+				Interface: &planning.InterfaceSpecification{
+					Surfaces: []planning.InterfaceSurface{
+						{
+							ID: "if-cli",
+							Unresolved: []planning.InterfaceUnresolved{
+								{
+									ID:         "unresolved-output-terminator",
+									ScopeID:    "if-cli",
+									PolicyKind: "output-terminator",
+									Class:      planning.ResolutionImplementationChoice,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	answer := verificationPhaseAnswer{ContractAssertions: []verificationContractAssertionAnswer{
+		{ID: "verify-lf", Statement: "every successful output ends with exactly one LF", TestMethod: "assert newline byte 0x0a"},
+		{ID: "verify-stack", Statement: "RPN evaluation uses the reviewed stack semantics", TestMethod: "exercise operand order"},
+	}}
+	normalized, annotations := normalizeVerificationAssertionAuthority(graph, answer)
+	if len(normalized.ContractAssertions) != 1 || normalized.ContractAssertions[0].ID != "verify-stack" || len(annotations) != 1 {
+		t.Fatalf("verification authority normalization failed: answer=%#v annotations=%#v", normalized, annotations)
+	}
+}
+
+func assertion(id string, obligations, artifacts []string) verificationContractAssertionAnswer {
+	return verificationContractAssertionAnswer{
 		ID:            id,
 		Kind:          "persistence",
 		Statement:     "the address column carries a unique index",
@@ -31,7 +64,7 @@ func assertion(id string, obligations, artifacts []string) verificationRequireme
 
 func assertionIDs(answer verificationPhaseAnswer) []string {
 	var ids []string
-	for _, one := range answer.RequirementAssertions {
+	for _, one := range answer.ContractAssertions {
 		ids = append(ids, one.ID)
 	}
 	return ids
@@ -39,14 +72,14 @@ func assertionIDs(answer verificationPhaseAnswer) []string {
 
 func TestPIPE149d_ASoundPlanIsLeftAlone(t *testing.T) {
 	obligations, artifacts := verificationUniverse()
-	answer := verificationPhaseAnswer{RequirementAssertions: []verificationRequirementAssertionAnswer{
+	answer := verificationPhaseAnswer{ContractAssertions: []verificationContractAssertionAnswer{
 		assertion("verify-store", []string{"architecture-obligation-program"}, []string{"component-store"}),
 	}}
 	normalized, annotations := normalizeVerificationAssertions(answer, obligations, artifacts)
 	if len(annotations) != 0 {
 		t.Fatalf("a sound plan must produce no annotations, got %+v", annotations)
 	}
-	if len(normalized.RequirementAssertions) != 1 {
+	if len(normalized.ContractAssertions) != 1 {
 		t.Fatalf("a sound plan must survive intact, got %v", assertionIDs(normalized))
 	}
 }
@@ -56,16 +89,16 @@ func TestPIPE149d_ASoundPlanIsLeftAlone(t *testing.T) {
 // plan was refused.
 func TestPIPE149d_AnUnknownArtifactIsPrunedAndTheAssertionSurvives(t *testing.T) {
 	obligations, artifacts := verificationUniverse()
-	answer := verificationPhaseAnswer{RequirementAssertions: []verificationRequirementAssertionAnswer{
+	answer := verificationPhaseAnswer{ContractAssertions: []verificationContractAssertionAnswer{
 		assertion("verify-address-unique-index",
 			[]string{"architecture-obligation-program"},
 			[]string{"component-store", "index-address-unique"}),
 	}}
 	normalized, annotations := normalizeVerificationAssertions(answer, obligations, artifacts)
-	if len(normalized.RequirementAssertions) != 1 {
+	if len(normalized.ContractAssertions) != 1 {
 		t.Fatalf("an assertion with one good artifact must survive, got %v", assertionIDs(normalized))
 	}
-	if got := normalized.RequirementAssertions[0].ArtifactIDs; len(got) != 1 || got[0] != "component-store" {
+	if got := normalized.ContractAssertions[0].ArtifactIDs; len(got) != 1 || got[0] != "component-store" {
 		t.Fatalf("only the artifact that exists may remain, got %v", got)
 	}
 	if len(annotations) != 1 || annotations[0].Gate != "verification-unknown-artifact" {
@@ -78,7 +111,7 @@ func TestPIPE149d_AnUnknownArtifactIsPrunedAndTheAssertionSurvives(t *testing.T)
 
 func TestPIPE149d_AnAssertionLeftBindingNothingIsDropped(t *testing.T) {
 	obligations, artifacts := verificationUniverse()
-	answer := verificationPhaseAnswer{RequirementAssertions: []verificationRequirementAssertionAnswer{
+	answer := verificationPhaseAnswer{ContractAssertions: []verificationContractAssertionAnswer{
 		assertion("verify-good", []string{"architecture-obligation-program"}, []string{"component-store"}),
 		assertion("verify-phantom", []string{"obligation-that-never-was"}, []string{"component-store"}),
 	}}
@@ -99,11 +132,11 @@ func TestPIPE149d_AnAssertionLeftBindingNothingIsDropped(t *testing.T) {
 // cover an obligation the model did not name.
 func TestPIPE149d_PruningNeverAddsABinding(t *testing.T) {
 	obligations, artifacts := verificationUniverse()
-	answer := verificationPhaseAnswer{RequirementAssertions: []verificationRequirementAssertionAnswer{
+	answer := verificationPhaseAnswer{ContractAssertions: []verificationContractAssertionAnswer{
 		assertion("verify-store", []string{"architecture-obligation-program", "ghost"}, []string{"component-store"}),
 	}}
 	normalized, _ := normalizeVerificationAssertions(answer, obligations, artifacts)
-	got := normalized.RequirementAssertions[0].ObligationIDs
+	got := normalized.ContractAssertions[0].ObligationIDs
 	if len(got) != 1 || got[0] != "architecture-obligation-program" {
 		t.Fatalf("pruning must only remove, got %v", got)
 	}
@@ -111,7 +144,7 @@ func TestPIPE149d_PruningNeverAddsABinding(t *testing.T) {
 
 // PIPE-149d's other half: under-coverage is accepted, and recorded.
 func TestPIPE149d_UnderCoverageIsAnnotatedRatherThanRefused(t *testing.T) {
-	assertions := []planning.VerificationRequirementAssertion{{
+	assertions := []planning.VerificationContractAssertion{{
 		ID: "verify-store", ObligationIDs: []string{"architecture-obligation-program"},
 	}}
 	input := []string{
@@ -132,7 +165,7 @@ func TestPIPE149d_UnderCoverageIsAnnotatedRatherThanRefused(t *testing.T) {
 }
 
 func TestPIPE149d_TotalCoverageIsNotAnnotated(t *testing.T) {
-	assertions := []planning.VerificationRequirementAssertion{{
+	assertions := []planning.VerificationContractAssertion{{
 		ID:            "verify-all",
 		ObligationIDs: []string{"architecture-obligation-program", "behavior-obligation-program"},
 	}}

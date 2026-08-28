@@ -121,17 +121,24 @@ type RecordPlanningHostileReview struct {
 }
 
 type RecordPlanningPhaseReview struct {
-	ID                 string
-	GraphID            string
-	FrontierRevision   uint64
-	PhaseTurnID        string
-	ReviewerIdentifier string
-	ReviewerProvider   string
-	ReviewerLineage    string
-	ReviewerRank       uint8
-	Status             string
-	ReportSHA256       string
-	ReportRedacted     string
+	ID                            string
+	GraphID                       string
+	FrontierRevision              uint64
+	PhaseTurnID                   string
+	ReviewerIdentifier            string
+	ReviewerProvider              string
+	ReviewerLineage               string
+	ReviewerRank                  uint8
+	Status                        string
+	ReportSHA256                  string
+	ReportRedacted                string
+	CandidateProjectionSHA256     string
+	ReviewerContextManifestSHA256 string
+	ReviewerPromptSHA256          string
+	ReviewerSchemaSHA256          string
+	ProducerPromptSHA256          string
+	ContextIsolationPolicyID      string
+	ReviewerModelRevision         string
 }
 
 type RecordSealedPlanningPhaseReview struct {
@@ -169,11 +176,12 @@ func (repositories *Repositories) LoadCompiledPlanningImplementation(ctx context
 	var graphBody, graphSHA, planBody string
 	var revision uint64
 	err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json,
-		frontier.graph_sha256, frontier.compiled_plan_redacted_json, graph.current_revision
+		frontier.graph_sha256, coalesce(frontier.compiled_plan_redacted_json, compilation.compiled_plan_redacted_json), graph.current_revision
 		FROM planning_graphs AS graph
 		JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+		LEFT JOIN planning_frontier_compilations AS compilation ON compilation.graph_id=frontier.graph_id AND compilation.frontier_revision=frontier.revision
 		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.state='compiled'
-		AND frontier.compiled_plan_sha256 IS NOT NULL
+		AND coalesce(frontier.compiled_plan_sha256, compilation.compiled_plan_sha256) IS NOT NULL
 		AND EXISTS (SELECT 1 FROM planning_phase_reviews AS review JOIN planning_phase_review_seals AS seal ON seal.review_id=review.id
 			WHERE review.graph_id=graph.id AND review.frontier_revision=graph.current_revision AND review.status='cleared')`,
 		graphID, taskID, runID, repositoryRevision).Scan(&graphBody, &graphSHA, &planBody, &revision)
@@ -411,34 +419,178 @@ func loadCausalPlanningRepairReviewIDsTx(ctx context.Context, transaction *Trans
 func promoteReviewedCompiledPlanningGraphTx(ctx context.Context, transaction *Transaction, review RecordPlanningPhaseReview, micros int64) error {
 	promotion, err := transaction.sql.ExecContext(ctx,
 		`UPDATE planning_graphs SET state = 'compiled', updated_at_unix_micros = ?
-		 WHERE id = ? AND current_revision = ? AND state = 'awaiting-final-review'
-		   AND EXISTS (SELECT 1 FROM planning_frontier_revisions
-		               WHERE graph_id = ? AND revision = ? AND compiled_plan_sha256 IS NOT NULL)`,
-		micros, review.GraphID, review.FrontierRevision, review.GraphID, review.FrontierRevision)
+		 WHERE id = ? AND current_revision = ? AND state IN ('awaiting-final-review','planning')
+		   AND EXISTS (SELECT 1 FROM planning_frontier_revisions AS frontier
+		               WHERE frontier.graph_id = ? AND frontier.revision = ?
+		                 AND (frontier.compiled_plan_sha256 IS NOT NULL OR EXISTS (
+		                     SELECT 1 FROM planning_frontier_compilations AS compilation
+		                     WHERE compilation.graph_id=frontier.graph_id AND compilation.frontier_revision=frontier.revision)))
+		   AND EXISTS (SELECT 1 FROM planning_phase_turns
+		               WHERE id = ? AND graph_id = ? AND phase = 'execution'
+		                 AND state = 'accepted' AND accepted_revision = ?)`,
+		micros, review.GraphID, review.FrontierRevision, review.GraphID, review.FrontierRevision,
+		review.PhaseTurnID, review.GraphID, review.FrontierRevision)
 	if err != nil {
 		return repositoryWriteError("promote reviewed compiled plan", err)
 	}
 	if changed, _ := promotion.RowsAffected(); changed != 1 {
 		var state string
-		if err := transaction.sql.QueryRowContext(ctx,
-			`SELECT state FROM planning_graphs WHERE id = ? AND current_revision = ?`,
-			review.GraphID, review.FrontierRevision).Scan(&state); err != nil || state != "planning" {
+		var eligible int
+		if err := transaction.sql.QueryRowContext(ctx, `SELECT graph.state,
+			EXISTS (SELECT 1 FROM planning_frontier_revisions AS frontier
+			        JOIN planning_phase_turns AS turn ON turn.graph_id=frontier.graph_id
+			          AND turn.accepted_revision=frontier.revision AND turn.id=? AND turn.phase='execution'
+			        WHERE frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+			          AND (frontier.compiled_plan_sha256 IS NOT NULL OR EXISTS (
+			              SELECT 1 FROM planning_frontier_compilations AS compilation
+			              WHERE compilation.graph_id=frontier.graph_id AND compilation.frontier_revision=frontier.revision)))
+			FROM planning_graphs AS graph WHERE graph.id=? AND graph.current_revision=?`,
+			review.PhaseTurnID, review.GraphID, review.FrontierRevision).Scan(&state, &eligible); err != nil ||
+			(state != "compiled" && !(state == "planning" && eligible == 0)) {
 			return fmt.Errorf("promote reviewed compiled plan: %w", ErrConflict)
 		}
 	}
 	return nil
 }
 
+// PromoteRetainedReviewedCompiledPlanningGraph reconciles the narrow crash
+// window in which a canonical repair promoted an execution candidate while
+// leaving the graph in planning, then the ordinary hostile review sealed a
+// clearance before the compiled-state update ran. Every authority needed for
+// promotion is rechecked in one statement; no provider is contacted.
+func (repositories *Repositories) PromoteRetainedReviewedCompiledPlanningGraph(
+	ctx context.Context,
+	graphID string,
+	taskID domain.TaskID,
+	runID domain.RunID,
+	repositoryRevision string,
+	requirementRevision uint64,
+	compileOptions *planning.CompileOptions,
+) (bool, error) {
+	if repositories == nil || repositories.database == nil || cleanStorageID(graphID) == "" || taskID.IsZero() || runID.IsZero() || strings.TrimSpace(repositoryRevision) == "" || requirementRevision == 0 {
+		return false, errors.New("promote retained reviewed compiled planning graph: identity is invalid")
+	}
+	var graphBody, state string
+	var revision uint64
+	var inlineCompiled, externalCompiled, eligible int
+	if err := repositories.database.sql.QueryRowContext(ctx, `SELECT frontier.graph_redacted_json, graph.state,
+		graph.current_revision, frontier.compiled_plan_sha256 IS NOT NULL,
+		EXISTS (SELECT 1 FROM planning_frontier_compilations AS compilation
+		        WHERE compilation.graph_id=frontier.graph_id AND compilation.frontier_revision=frontier.revision),
+		EXISTS (SELECT 1 FROM planning_phase_turns AS turn
+		        JOIN planning_phase_reviews AS review ON review.graph_id=turn.graph_id
+		          AND review.frontier_revision=turn.accepted_revision AND review.phase_turn_id=turn.id AND review.status='cleared'
+		        JOIN planning_phase_review_seals AS seal ON seal.review_id=review.id
+		        WHERE turn.graph_id=graph.id AND turn.phase='execution' AND turn.state='accepted'
+		          AND turn.accepted_revision=graph.current_revision
+		          AND NOT EXISTS (SELECT 1 FROM planning_hostile_reviews AS finding
+		                          WHERE finding.phase_review_id=review.id AND finding.disposition='confirmed' AND finding.blocks_successors=1
+		                            AND NOT EXISTS (SELECT 1 FROM planning_hostile_review_resolutions AS resolution WHERE resolution.review_id=finding.id)))
+		FROM planning_graphs AS graph JOIN planning_frontier_revisions AS frontier
+		  ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+		WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.requirement_revision=?`,
+		graphID, taskID, runID, repositoryRevision, requirementRevision).Scan(&graphBody, &state, &revision, &inlineCompiled, &externalCompiled, &eligible); err != nil {
+		return false, nil
+	}
+	if state == "compiled" && (inlineCompiled == 1 || externalCompiled == 1) {
+		return true, nil
+	}
+	// Compilation is only meaningful for the exact cleared execution frontier.
+	// Checking eligibility after Compile made every ordinary mid-cascade resume
+	// try to compile an intent/interface graph and fail on missing verification
+	// provenance before the SQL gate could correctly say "not eligible".
+	if eligible != 1 {
+		return false, nil
+	}
+	var compiled planning.CompiledPlan
+	if inlineCompiled == 0 {
+		if compileOptions == nil {
+			return false, nil
+		}
+		var graph planning.Graph
+		if err := json.Unmarshal([]byte(graphBody), &graph); err != nil || graph.ID != graphID || graph.Revision != revision {
+			return false, fmt.Errorf("promote retained reviewed compiled planning graph: decode frontier: %w", ErrCorrupt)
+		}
+		var err error
+		compiled, err = planning.Compile(graph, *compileOptions)
+		if err != nil {
+			return false, fmt.Errorf("promote retained reviewed compiled planning graph: deterministic compilation: %w", err)
+		}
+		if err := planning.ValidateCompiledPlanEncoding(compiled); err != nil {
+			return false, fmt.Errorf("promote retained reviewed compiled planning graph: %w", err)
+		}
+	}
+	_, micros := repositories.timestamp()
+	promoted := false
+	err := repositories.database.RunInTransaction(ctx, func(transaction *Transaction) error {
+		var eligible int
+		if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_graphs AS graph
+			JOIN planning_frontier_revisions AS frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
+			WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.repository_revision=? AND graph.requirement_revision=?
+			  AND graph.current_revision=? AND graph.state IN ('planning','compiled')
+			  AND NOT EXISTS (SELECT 1 FROM planning_frontier_compilations AS attached
+			                  WHERE attached.graph_id=frontier.graph_id AND attached.frontier_revision=frontier.revision)
+			  AND EXISTS (SELECT 1 FROM planning_phase_turns AS turn
+			              JOIN planning_phase_reviews AS review ON review.graph_id=turn.graph_id
+			                AND review.frontier_revision=turn.accepted_revision AND review.phase_turn_id=turn.id AND review.status='cleared'
+			              JOIN planning_phase_review_seals AS seal ON seal.review_id=review.id
+			              WHERE turn.graph_id=graph.id AND turn.phase='execution' AND turn.state='accepted'
+			                AND turn.accepted_revision=graph.current_revision
+			                AND NOT EXISTS (SELECT 1 FROM planning_hostile_reviews AS finding
+			                                WHERE finding.phase_review_id=review.id AND finding.disposition='confirmed' AND finding.blocks_successors=1
+			                                  AND NOT EXISTS (SELECT 1 FROM planning_hostile_review_resolutions AS resolution WHERE resolution.review_id=finding.id)))`,
+			graphID, taskID, runID, repositoryRevision, requirementRevision, revision).Scan(&eligible); err != nil || eligible != 1 {
+			return nil
+		}
+		if inlineCompiled == 0 {
+			result, err := transaction.sql.ExecContext(ctx, `INSERT OR IGNORE INTO planning_frontier_compilations(
+				graph_id,frontier_revision,compiled_plan_sha256,compiled_plan_redacted_json,compile_policy_id,compile_policy_sha256,created_at_unix_micros
+			) VALUES(?,?,?,?,?,?,?)`, graphID, revision, compiled.PlanSHA256, string(compiled.CanonicalJSON), compiled.CompilePolicyID, compiled.CompilePolicySHA256, micros)
+			if err != nil {
+				return repositoryWriteError("attach retained planning compilation", err)
+			}
+			if changed, _ := result.RowsAffected(); changed != 1 {
+				var matches int
+				if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_frontier_compilations
+					WHERE graph_id=? AND frontier_revision=? AND compiled_plan_sha256=? AND compiled_plan_redacted_json=?
+					  AND compile_policy_id=? AND compile_policy_sha256=?`, graphID, revision, compiled.PlanSHA256,
+					string(compiled.CanonicalJSON), compiled.CompilePolicyID, compiled.CompilePolicySHA256).Scan(&matches); err != nil || matches != 1 {
+					return fmt.Errorf("attach retained planning compilation: %w", ErrConflict)
+				}
+			}
+		}
+		result, err := transaction.sql.ExecContext(ctx, `UPDATE planning_graphs SET state='compiled',updated_at_unix_micros=?
+			WHERE id=? AND current_revision=? AND state IN ('planning','compiled')
+			  AND EXISTS (SELECT 1 FROM planning_frontier_revisions AS frontier WHERE frontier.graph_id=? AND frontier.revision=?
+			              AND (frontier.compiled_plan_sha256 IS NOT NULL OR EXISTS (SELECT 1 FROM planning_frontier_compilations AS compilation
+			                  WHERE compilation.graph_id=frontier.graph_id AND compilation.frontier_revision=frontier.revision)))`,
+			micros, graphID, revision, graphID, revision)
+		if err != nil {
+			return repositoryWriteError("promote retained reviewed compiled planning graph", err)
+		}
+		changed, _ := result.RowsAffected()
+		promoted = changed == 1
+		return nil
+	})
+	return promoted, err
+}
+
 func insertPlanningPhaseReviewTx(ctx context.Context, transaction *Transaction, input RecordPlanningPhaseReview, micros int64) error {
 	result, err := transaction.sql.ExecContext(ctx, `INSERT INTO planning_phase_reviews (
 		id, graph_id, frontier_revision, phase_turn_id, reviewer_identifier, reviewer_provider,
-		reviewer_lineage, reviewer_rank, status, report_sha256, report_redacted, created_at_unix_micros)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+		reviewer_lineage, reviewer_rank, status, report_sha256, report_redacted, created_at_unix_micros,
+		candidate_projection_sha256, reviewer_context_manifest_sha256, reviewer_prompt_sha256,
+		reviewer_schema_sha256, producer_prompt_sha256, context_isolation_policy_id, reviewer_model_revision)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
 		 SELECT 1 FROM planning_phase_turns WHERE id = ? AND graph_id = ? AND accepted_revision = ?
 		 AND model_identifier <> ? AND producer_provider <> ? AND producer_lineage <> ? AND producer_rank <= ?)`,
 		input.ID, input.GraphID, input.FrontierRevision, input.PhaseTurnID, input.ReviewerIdentifier,
 		input.ReviewerProvider, input.ReviewerLineage, input.ReviewerRank, input.Status, input.ReportSHA256,
-		input.ReportRedacted, micros, input.PhaseTurnID, input.GraphID, input.FrontierRevision,
+		input.ReportRedacted, micros, optionalPlanningReviewValue(input.CandidateProjectionSHA256),
+		optionalPlanningReviewValue(input.ReviewerContextManifestSHA256), optionalPlanningReviewValue(input.ReviewerPromptSHA256),
+		optionalPlanningReviewValue(input.ReviewerSchemaSHA256), optionalPlanningReviewValue(input.ProducerPromptSHA256),
+		optionalPlanningReviewValue(input.ContextIsolationPolicyID), optionalPlanningReviewValue(input.ReviewerModelRevision),
+		input.PhaseTurnID, input.GraphID, input.FrontierRevision,
 		input.ReviewerIdentifier, input.ReviewerProvider, input.ReviewerLineage, input.ReviewerRank)
 	if err != nil {
 		return repositoryWriteError("record planning phase review", err)
@@ -525,7 +677,29 @@ func validatePlanningPhaseReview(input RecordPlanningPhaseReview) error {
 	if cleanStorageID(input.ID) == "" || cleanStorageID(input.GraphID) == "" || input.FrontierRevision == 0 || cleanStorageID(input.PhaseTurnID) == "" || cleanStorageID(input.ReviewerIdentifier) == "" || cleanStorageID(input.ReviewerProvider) == "" || cleanStorageID(input.ReviewerLineage) == "" || input.ReviewerRank == 0 || !oneOf(input.Status, "cleared", "blocked") || !validPlanningBody(input.ReportRedacted) || planningBodySHA(input.ReportRedacted) != input.ReportSHA256 {
 		return errors.New("record planning phase review: evidence is invalid")
 	}
+	provenance := []string{input.CandidateProjectionSHA256, input.ReviewerContextManifestSHA256,
+		input.ReviewerPromptSHA256, input.ReviewerSchemaSHA256, input.ProducerPromptSHA256,
+		input.ContextIsolationPolicyID}
+	populated := 0
+	for _, value := range provenance {
+		if strings.TrimSpace(value) != "" {
+			populated++
+		}
+	}
+	if populated != 0 && (populated != len(provenance) ||
+		!validPlanningSHA(input.CandidateProjectionSHA256) || !validPlanningSHA(input.ReviewerContextManifestSHA256) ||
+		!validPlanningSHA(input.ReviewerPromptSHA256) || !validPlanningSHA(input.ReviewerSchemaSHA256) ||
+		!validPlanningSHA(input.ProducerPromptSHA256)) {
+		return errors.New("record planning hostile review: context provenance is incomplete")
+	}
 	return nil
+}
+
+func optionalPlanningReviewValue(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
 }
 
 func validatePlanningHostileReview(input RecordPlanningHostileReview) error {
@@ -1658,12 +1832,13 @@ func (repositories *Repositories) ApplyPlanningRequirementScreenings(ctx context
 	expectedRevision, requirementRevision uint64) (planning.Graph, error) {
 	return repositories.applyTrustedPlanningMutation(ctx, graphID, expectedRevision, false,
 		func(transaction *Transaction, graph planning.Graph) (planning.Graph, error) {
-			var analysisJSON string
+			var analysisJSON, requirementBody string
 			if err := transaction.sql.QueryRowContext(ctx,
-				`SELECT analysis_json FROM task_requirement_revisions AS requirement
+				`SELECT requirement.analysis_json, message.body_redacted FROM task_requirement_revisions AS requirement
 				 JOIN planning_graphs AS planning_graph ON planning_graph.task_id = requirement.task_id
+				 JOIN messages AS message ON message.id = requirement.message_id
 				 WHERE planning_graph.id = ? AND planning_graph.requirement_revision = ?
-				   AND requirement.revision = planning_graph.requirement_revision`, graphID, requirementRevision).Scan(&analysisJSON); err != nil {
+				   AND requirement.revision = planning_graph.requirement_revision`, graphID, requirementRevision).Scan(&analysisJSON, &requirementBody); err != nil {
 				return planning.Graph{}, fmt.Errorf("load screening evidence: %w", ErrConflict)
 			}
 			var analysis RequirementAnalysis
@@ -1679,9 +1854,7 @@ func (repositories *Repositories) ApplyPlanningRequirementScreenings(ctx context
 				analysis.Validate() != nil || hashJSON(analysisJSON) != storedSHA {
 				return planning.Graph{}, errors.New("screening evidence is corrupt")
 			}
-			facts := map[planning.RiskDimension]bool{planning.RiskAmbiguity: len(analysis.Ambiguities) > 0,
-				planning.RiskRequirementSize: len(analysis.AcceptanceCriteria)+len(analysis.ExplicitFiles)+len(analysis.ExplicitSymbols) > 12,
-				planning.RiskAcceptance:      len(analysis.AcceptanceCriteria) > 0}
+			facts := deterministicRequirementRiskFacts(requirementBody, analysis)
 			updates := make([]planning.FeatureEvidence, 0, len(graph.Profile.Screenings))
 			for _, dimension := range graph.Profile.Screenings {
 				present, known := facts[dimension]
@@ -1695,10 +1868,57 @@ func (repositories *Repositories) ApplyPlanningRequirementScreenings(ctx context
 				evidence := fmt.Sprintf("durable requirement analysis %d screened %s; known=%t present=%t", requirementRevision, dimension, known, present)
 				updates = append(updates, planning.FeatureEvidence{Dimension: dimension, State: state, Evidence: evidence,
 					Origin: planning.AuthorityCoordinator, SourceRevision: fmt.Sprintf("requirement-%d", requirementRevision),
-					RuleVersion: "requirement-screening-v1", ContentSHA256: planningBodySHA(evidence), Confidence: map[bool]uint8{true: 100, false: 0}[known], Screened: true})
+					RuleVersion: "requirement-screening-v2", ContentSHA256: planningBodySHA(evidence), Confidence: map[bool]uint8{true: 100, false: 0}[known], Screened: true})
 			}
 			return planning.ApplyTrustedScreenings(graph, updates)
 		})
+}
+
+// ApplyPlanningFullCascadeAudit persists the explicit full-audit schedule
+// without changing screened risk evidence.
+func (repositories *Repositories) ApplyPlanningFullCascadeAudit(ctx context.Context, graphID string, expectedRevision uint64) (planning.Graph, error) {
+	return repositories.applyTrustedPlanningMutation(ctx, graphID, expectedRevision, false,
+		func(_ *Transaction, graph planning.Graph) (planning.Graph, error) {
+			return planning.RequireFullCascadeAudit(graph)
+		})
+}
+
+func deterministicRequirementRiskFacts(body string, analysis RequirementAnalysis) map[planning.RiskDimension]bool {
+	lower := strings.ToLower(body)
+	containsAny := func(values ...string) bool {
+		return slices.ContainsFunc(values, func(value string) bool { return strings.Contains(lower, value) })
+	}
+	facts := map[planning.RiskDimension]bool{}
+	for _, dimension := range []planning.RiskDimension{
+		planning.RiskAmbiguity, planning.RiskBehaviors, planning.RiskBoundaries, planning.RiskState,
+		planning.RiskPersistence, planning.RiskEffects, planning.RiskInteraction, planning.RiskSecurity,
+		planning.RiskConcurrency, planning.RiskDependencies, planning.RiskMigration, planning.RiskPerformance,
+		planning.RiskNovelAlgorithm, planning.RiskCrossPackage, planning.RiskBlastRadius, planning.RiskReuse,
+		planning.RiskRequirementSize, planning.RiskAcceptance,
+	} {
+		facts[dimension] = false // presence in the map means deterministically examined
+	}
+	facts[planning.RiskAmbiguity] = len(analysis.Ambiguities) > 0
+	facts[planning.RiskBehaviors] = len(analysis.AcceptanceCriteria) > 8
+	facts[planning.RiskBoundaries] = containsAny("multiple interfaces", "multiple commands", "http route", "websocket", "grpc")
+	facts[planning.RiskState] = containsAny("database", "persistent", "counter", "cache", "session", "stored state", "global state")
+	facts[planning.RiskPersistence] = containsAny("database", "sqlite", "postgres", "mysql", "persist", "migration", "schema", "disk")
+	facts[planning.RiskEffects] = containsAny("http server", "network", "write file", "writes a file", "database", "send email", "payment")
+	facts[planning.RiskInteraction] = containsAny("http server", "websocket", "grpc", "multiple interfaces", "client and server")
+	// A CLI's lexical "tokens" are not security credentials. Keep credential
+	// token phrases explicit so parser requirements do not inflate risk depth.
+	facts[planning.RiskSecurity] = containsAny("authentication", "authorization", "permission", "password", "secret", "access token", "api token", "bearer token", "credential token", "encrypt", "rbac")
+	facts[planning.RiskConcurrency] = containsAny("concurrent", "parallel", "goroutine", "thread-safe", "race", "atomic")
+	facts[planning.RiskDependencies] = containsAny("third-party", "external dependency", "new dependency", "library dependency")
+	facts[planning.RiskMigration] = containsAny("migration", "backfill", "schema upgrade", "database schema")
+	facts[planning.RiskPerformance] = containsAny("latency", "throughput", "performance", "benchmark", "memory limit", "requests per second")
+	facts[planning.RiskNovelAlgorithm] = containsAny("novel algorithm", "optimization problem", "shortest path", "dynamic programming", "cryptographic algorithm")
+	facts[planning.RiskCrossPackage] = len(analysis.ExplicitFiles) > 2 || containsAny("multi-package", "across packages", "multiple packages")
+	facts[planning.RiskBlastRadius] = len(analysis.ExplicitFiles) > 5 || containsAny("repository-wide", "all packages", "breaking change")
+	facts[planning.RiskReuse] = containsAny("reusable component", "registry", "plugin", "shared library")
+	facts[planning.RiskRequirementSize] = len(analysis.AcceptanceCriteria)+len(analysis.ExplicitFiles)+len(analysis.ExplicitSymbols) > 12
+	facts[planning.RiskAcceptance] = len(analysis.AcceptanceCriteria) > 4
+	return facts
 }
 
 func (repositories *Repositories) applyTrustedPlanningMutation(ctx context.Context, graphID string,

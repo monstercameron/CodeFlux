@@ -108,6 +108,101 @@ func TestCompiledPlanCarriesAuthoritativeImplementationContext(t *testing.T) {
 	if !bytes.Contains(plan.CanonicalJSON, []byte(`"implementation"`)) || !bytes.Contains(plan.CanonicalJSON, []byte(`"semantic_sources"`)) {
 		t.Fatal("canonical plan omitted authoritative implementation context")
 	}
+	if len(plan.Implementation.ObligationProofs) == 0 || plan.Implementation.ObligationProofs[0].Lifecycle != "active-verified" {
+		t.Fatalf("compiled handoff left reviewed obligations looking pending: %#v", plan.Implementation.ObligationProofs)
+	}
+	if len(plan.Implementation.AuthorityBindings) == 0 {
+		t.Fatal("compiled handoff omitted actor/claim authority bindings")
+	}
+}
+
+func TestChoiceAssertionBindingsAccountForEverySelectedPolicy(t *testing.T) {
+	context := ImplementationContext{
+		InterfaceResolutions: []InterfaceChoiceResolution{
+			{UnresolvedID: "choice-errors", VerificationNodeID: "verify-choices", Decision: "one diagnostic line", Provenance: ClaimImplementationChoice},
+			{UnresolvedID: "choice-int64", VerificationNodeID: "verify-choices", Decision: "signed int64", Provenance: ClaimImplementationChoice},
+		},
+		Verification: []CompiledVerification{{NodeID: "verify-choices", Specification: VerificationSpecification{ChoiceAssertions: []VerificationChoiceAssertion{
+			{ID: "assert-errors", UnresolvedID: "choice-errors", Decision: "one diagnostic line", Provenance: ClaimImplementationChoice},
+			{ID: "assert-int64", UnresolvedID: "choice-int64", Decision: "signed int64", Provenance: ClaimImplementationChoice},
+		}}}},
+	}
+	for index := range context.Verification[0].Specification.ChoiceAssertions {
+		assertion := &context.Verification[0].Specification.ChoiceAssertions[index]
+		assertion.BehaviorUnitIDs = []string{"unit-domain"}
+		assertion.SemanticRelationIDs = []string{"relation-domain"}
+		assertion.SourceIDs = []string{"source-domain"}
+		assertion.TestObligationID = "test-" + assertion.ID
+		assertion.TestMethod = "verify " + assertion.ID
+	}
+	units := []ExecutionUnit{{ID: "unit-test", Role: FileTestSource, VerificationIDs: []string{"verify-choices"}, RequiredTests: []string{"verify assert-errors", "verify assert-int64"}}}
+	if err := compileChoiceAssertionBindings(&context, units); err != nil {
+		t.Fatal(err)
+	}
+	if len(context.ChoiceAssertionBindings) != len(context.InterfaceResolutions) ||
+		context.ChoiceAssertionBindings[0].ChoiceID != "choice-errors" ||
+		!slices.Equal(context.ChoiceAssertionBindings[1].AssertionIDs, []string{"assert-int64"}) {
+		t.Fatalf("choice assertion accounting is incomplete: %#v", context.ChoiceAssertionBindings)
+	}
+	context.Verification[0].Specification.ChoiceAssertions = context.Verification[0].Specification.ChoiceAssertions[:1]
+	if err := compileChoiceAssertionBindings(&context, units); err == nil || !strings.Contains(err.Error(), "choice-int64") {
+		t.Fatalf("unverified selected policy was accepted: %v", err)
+	}
+}
+
+func TestNumericBoundaryCoverageCompilesAsGeneratedData(t *testing.T) {
+	contract := NumericContract{ID: "numeric-domain-signed-int64", Domain: NumericSignedInteger, Bits: 64,
+		Overflow: NumericOverflowReject, DivisionRounding: NumericDivisionTowardZero, Operators: []string{"parse", "+", "-", "*", "/"}}
+	context := ImplementationContext{
+		InterfaceResolutions: []InterfaceChoiceResolution{
+			{UnresolvedID: "choice-domain", VerificationNodeID: "verify-choices", Decision: "signed 64-bit", Provenance: ClaimImplementationChoice, NumericContract: &contract, NumericContractID: contract.ID},
+			{UnresolvedID: "choice-overflow", VerificationNodeID: "verify-choices", Decision: "reject overflow", Provenance: ClaimImplementationChoice, NumericContractID: contract.ID},
+		},
+		Verification: []CompiledVerification{{NodeID: "verify-choices", Specification: VerificationSpecification{ChoiceAssertions: []VerificationChoiceAssertion{
+			{ID: "assert-domain", UnresolvedID: "choice-domain", Decision: "signed 64-bit", Provenance: ClaimImplementationChoice, NumericContract: &contract, NumericContractID: contract.ID},
+			{ID: "assert-overflow", UnresolvedID: "choice-overflow", Decision: "reject overflow", Provenance: ClaimImplementationChoice, NumericContractID: contract.ID},
+		}}}},
+	}
+	for index := range context.Verification[0].Specification.ChoiceAssertions {
+		assertion := &context.Verification[0].Specification.ChoiceAssertions[index]
+		assertion.BehaviorUnitIDs = []string{"unit-domain"}
+		assertion.SemanticRelationIDs = []string{"relation-domain"}
+		assertion.SourceIDs = []string{"source-domain"}
+		assertion.TestObligationID = "test-" + assertion.ID
+		assertion.TestMethod = "verify " + assertion.ID
+	}
+	units := []ExecutionUnit{{ID: "unit-test", Role: FileTestSource, VerificationIDs: []string{"verify-choices"}, RequiredTests: []string{"verify assert-domain", "verify assert-overflow"}}}
+	if err := compileChoiceAssertionBindings(&context, units); err != nil {
+		t.Fatal(err)
+	}
+	if len(context.NumericContracts) != 1 || len(context.NumericTestGenerators) != 1 {
+		t.Fatalf("numeric contract/generator was not canonical: contracts=%#v generators=%#v", context.NumericContracts, context.NumericTestGenerators)
+	}
+	generator := context.NumericTestGenerators[0]
+	if generator.CaseCount != 63 || generator.Generator != "numeric-cartesian-table-v1" || generator.CasesSHA256 == "" || !slices.Equal(generator.ExecutionTestUnits, []string{"unit-test"}) {
+		t.Fatalf("generated numeric suite is incomplete: %#v", generator)
+	}
+	if len(units[0].RequiredTests) != 2 {
+		t.Fatalf("numeric cases were expanded back into prompt prose: %#v", units[0].RequiredTests)
+	}
+}
+
+func TestBehaviorUnitsBindExactlyToSourceDeclarations(t *testing.T) {
+	context := ImplementationContext{
+		BehaviorUnits: []BehaviorUnit{{ID: "unit-domain"}, {ID: "unit-output"}},
+		UnitContracts: []UnitContract{{UnitID: "unit-domain", ContractSHA256: strings.Repeat("a", 64)}, {UnitID: "unit-output", ContractSHA256: strings.Repeat("b", 64)}},
+	}
+	units := []ExecutionUnit{{ID: "unit-main", Path: "main.go", Role: FileProductionSource, BehaviorUnitIDs: []string{"unit-domain", "unit-output"}}}
+	if err := compileBehaviorSourceBindings(&context, units); err != nil {
+		t.Fatal(err)
+	}
+	if len(context.BehaviorSourceBindings) != 2 || context.BehaviorSourceBindings[0].DeclarationMarker != "codeflux:behavior-unit unit-domain" || context.BehaviorSourceBindings[1].Path != "main.go" {
+		t.Fatalf("behavior-to-declaration bindings are incomplete: %#v", context.BehaviorSourceBindings)
+	}
+	units[0].BehaviorUnitIDs = []string{"unit-domain"}
+	if err := compileBehaviorSourceBindings(&context, units); err == nil {
+		t.Fatal("compiler accepted an unbound behavior atom")
+	}
 }
 
 func TestCompiledPlanCanonicalizesSetValuedExecutionAuthority(t *testing.T) {

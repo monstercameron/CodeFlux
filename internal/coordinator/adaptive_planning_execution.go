@@ -27,13 +27,16 @@ type executionUnitAnswer struct {
 	ObligationIDs     []string          `json:"obligation_ids"`
 	DependencyUnitIDs []string          `json:"dependency_unit_ids"`
 	RequiredTests     []string          `json:"required_tests"`
+	BehaviorUnitIDs   []string          `json:"behavior_unit_ids"`
 }
 
 type executionChoiceAnswer struct {
-	UnresolvedID     string `json:"unresolved_id"`
-	Decision         string `json:"decision"`
-	ProductionUnitID string `json:"production_unit_id"`
-	TestUnitID       string `json:"test_unit_id"`
+	UnresolvedID     string                        `json:"unresolved_id"`
+	Decision         string                        `json:"decision"`
+	ProductionUnitID string                        `json:"production_unit_id"`
+	TestUnitID       string                        `json:"test_unit_id"`
+	Provenance       planning.ClaimProvenanceClass `json:"claim_authority"`
+	NumericContract  *planning.NumericContract     `json:"numeric_contract"`
 }
 
 func executionPhaseSchema() *providers.StructuredOutputRequirement {
@@ -41,7 +44,22 @@ func executionPhaseSchema() *providers.StructuredOutputRequirement {
 		Name:        "codeflux_execution_decomposition",
 		Strict:      true,
 		Description: "atomic file-level implementation and test dependency DAG",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"units":{"type":"array","minItems":2,"maxItems":64,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100},"path":{"type":"string","minLength":1,"maxLength":240},"role":{"type":"string","enum":["production-source","test-source","configuration","migration","generated-source","documentation","fixture","manifest"]},"obligation_ids":{"type":"array","maxItems":128,"items":{"type":"string","minLength":1,"maxLength":160}},"dependency_unit_ids":{"type":"array","maxItems":32,"items":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100}},"required_tests":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":300}}},"required":["id","path","role","obligation_ids","dependency_unit_ids","required_tests"],"additionalProperties":false}},"implementation_choices":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"unresolved_id":{"type":"string","minLength":1,"maxLength":160},"decision":{"type":"string","minLength":1,"maxLength":1000},"production_unit_id":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100},"test_unit_id":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100}},"required":["unresolved_id","decision","production_unit_id","test_unit_id"],"additionalProperties":false}}},"required":["units","implementation_choices"],"additionalProperties":false}`),
+		Schema: json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "units":{"type":"array","minItems":2,"maxItems":64,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100},"path":{"type":"string","minLength":1,"maxLength":240},"role":{"type":"string","enum":["production-source","test-source","configuration","migration","generated-source","documentation","fixture","manifest"]},"obligation_ids":{"type":"array","maxItems":128,"items":{"type":"string","minLength":1,"maxLength":160}},"dependency_unit_ids":{"type":"array","maxItems":32,"items":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100}},"required_tests":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":300}},"behavior_unit_ids":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":160}}},"required":["id","path","role","obligation_ids","dependency_unit_ids","required_tests","behavior_unit_ids"],"additionalProperties":false}},
+    "implementation_choices":{"type":"array","maxItems":128,"items":{"type":"object","properties":{
+      "unresolved_id":{"type":"string","minLength":1,"maxLength":160},
+      "decision":{"type":"string","minLength":1,"maxLength":1000},
+      "production_unit_id":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100},
+      "test_unit_id":{"type":"string","pattern":"^unit-[a-z0-9-]+$","maxLength":100},
+      "claim_authority":{"type":"string","const":"implementation-choice"},
+      "numeric_contract":{"anyOf":[{"type":"object","properties":{"id":{"type":"string","pattern":"^[a-z0-9-]+$","maxLength":100},"domain":{"type":"string","const":"signed-integer"},"bits":{"type":"integer","enum":[8,16,32,64]},"overflow":{"type":"string","const":"reject"},"division_rounding":{"type":"string","const":"toward-zero"},"operators":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"string","enum":["parse","+","-","*","/"]}}},"required":["id","domain","bits","overflow","division_rounding","operators"],"additionalProperties":false},{"type":"null"}]}
+    },"required":["unresolved_id","decision","production_unit_id","test_unit_id","claim_authority","numeric_contract"],"additionalProperties":false}}
+  },
+  "required":["units","implementation_choices"],
+  "additionalProperties":false
+}`),
 	}
 }
 
@@ -52,9 +70,9 @@ This repository's toolchain is Go: every production-source and test-source unit 
 
 Each unit is exactly one repository-relative slash-separated path. Order units topologically: every dependency_unit_id must name an earlier unit. Use production-source for ordinary implementation, test-source for executable tests, migration for startup schema migrations, configuration or manifest only when the task requires them. Do not collapse an explicitly multi-package program into main.go. Represent required packages, database schema/migrations, drivers, manifests, and tests as their own paths when the requirement calls for them.
 
-Assign every supplied active obligation to exactly one non-test unit and no other unit. Test units own no obligations. Every test unit must list concrete required_tests that observe behavior or structure; include package/import, database-schema, migration, parameterization, uniqueness, foreign-key, and integration checks when required. Do not invent obligation IDs.
+Assign every supplied active obligation to exactly one non-test unit and no other production unit. Also partition every reviewed BehaviorUnitID exactly once across production units in behavior_unit_ids; test units carry none. This becomes the exact declaration-marker and contract binding used by source assurance and registry/reuse. Return an empty obligation_ids list for tests; the host attaches the complete verified obligation closure to each test unit without making it a second implementation owner. Every test unit must list concrete required_tests that observe behavior or structure; include package/import, database-schema, migration, parameterization, uniqueness, foreign-key, and integration checks when required. Do not invent obligation or behavior-unit IDs.
 
-Return every supplied implementation choice exactly once. Choose the decision from the task and reviewed frontier, then name one production unit that implements it and one test unit that verifies it. Do not return verification IDs, tools, routes, graph nodes, or host edges: the host binds those from sealed authority. Preserve all reviewed interfaces, semantics, architecture, behavior, verification, MUST, and committed GOOD.
+Return every supplied implementation choice exactly once. Set claim_authority to implementation-choice: this records the decision's semantic authority and does not upgrade it to a user requirement. Keep each decision orthogonal: integer-domain selects only signedness and width; overflow, division rounding, zero-divisor behavior, diagnostics, and process status each belong to their own leaves. Choose the decision from the task and reviewed frontier, then name one production unit that implements it and one test unit that verifies it. Return numeric_contract only on the standalone integer-domain choice; every other numeric policy returns null and is linked by the host to that canonical contract. The host compiles one generated table/property suite from the contract rather than expanding its Cartesian boundary matrix into prompt prose. Do not return verification IDs, tools, routes, graph nodes, or host edges: the host binds those from sealed authority. Preserve all reviewed interfaces, semantics, architecture, behavior, verification, MUST, and committed GOOD.
 
 Decisions and tests must stay inside the requirement's authority. Choose the narrowest decision retained evidence supports: bind output formatting to the retained acceptance expectation instead of decreeing general policy, and do not introduce capabilities or dependencies (for example arbitrary-precision arithmetic) that retained evidence does not require. Every required test must be executable as a black-box assertion naming concrete input (exact argv or stdin) and the exact expected stdout, stderr, and exit status; never emit structural inspect-the-source tests.`
 }
@@ -196,9 +214,7 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhaseWith(ctx conte
 			if !executionUnitAggregateAuthorized(frontier, options.RepairBinding.AuthorizedArtifactIDs) {
 				answer.Units = retainedExecutionUnits(frontier)
 			}
-			if !executionChoiceAggregateAuthorized(frontier, options.RepairBinding.AuthorizedArtifactIDs) {
-				answer = preserveExecutionChoiceDecisions(frontier, answer)
-			}
+			answer = preserveUnauthorizedExecutionChoiceDecisions(frontier, answer, options.RepairBinding.AuthorizedArtifactIDs)
 		}
 		proposed, semanticErr = applyModelExecutionPhase(frontier, answer, execution.settings.ModelLadder, options.RepairBinding != nil)
 	}
@@ -335,21 +351,51 @@ func retainedExecutionUnits(frontier planning.Graph) []executionUnitAnswer {
 	return units
 }
 
-func preserveExecutionChoiceDecisions(frontier planning.Graph, answer executionPhaseAnswer) executionPhaseAnswer {
-	retained := map[string]string{}
+func preserveUnauthorizedExecutionChoiceDecisions(frontier planning.Graph, answer executionPhaseAnswer, authorizedIDs []string) executionPhaseAnswer {
+	authorized := make(map[string]bool, len(authorizedIDs))
+	for _, id := range authorizedIDs {
+		authorized[strings.TrimSpace(id)] = true
+	}
+	type retainedChoice struct {
+		resolution planning.InterfaceChoiceResolution
+		authorized bool
+	}
+	retained := make(map[string]retainedChoice, len(frontier.InterfaceResolutions))
+	nodes := make(map[string]planning.Node, len(frontier.Nodes))
 	for _, node := range frontier.Nodes {
-		if node.Phase != planning.PhaseExecution || node.State != planning.NodeAccepted || node.Verification == nil ||
-			!strings.Contains(node.Verification.Strategy, "implementation-choice") {
-			continue
+		nodes[node.ID] = node
+	}
+	for _, resolution := range frontier.InterfaceResolutions {
+		choiceAuthorized := authorized[resolution.ID] || authorized[resolution.UnresolvedID]
+		if resolution.NumericContract != nil {
+			choiceAuthorized = choiceAuthorized || authorized[resolution.NumericContract.ID]
 		}
-		for _, assertion := range node.Verification.ChoiceAssertions {
-			retained[assertion.UnresolvedID] = assertion.Decision
+		if verification := nodes[resolution.VerificationNodeID]; verification.Verification != nil {
+			for _, assertion := range verification.Verification.ChoiceAssertions {
+				if assertion.UnresolvedID != resolution.UnresolvedID {
+					continue
+				}
+				choiceAuthorized = choiceAuthorized || authorized[assertion.ID]
+				if assertion.NumericContract != nil {
+					choiceAuthorized = choiceAuthorized || authorized[assertion.NumericContract.ID]
+				}
+			}
 		}
+		retained[resolution.UnresolvedID] = retainedChoice{resolution: resolution, authorized: choiceAuthorized}
 	}
 	for index := range answer.ImplementationChoices {
-		if decision, ok := retained[answer.ImplementationChoices[index].UnresolvedID]; ok {
-			answer.ImplementationChoices[index].Decision = decision
+		prior, ok := retained[answer.ImplementationChoices[index].UnresolvedID]
+		if !ok || prior.authorized {
+			continue
 		}
+		// The shared verification node and bound execution units are aggregate
+		// containers, not write authority over every semantic decision they
+		// contain. Preserve each un-routed field independently, including its
+		// structured numeric contract, so one error-channel finding cannot rename
+		// an unrelated numeric contract and trip the transaction scope gate.
+		answer.ImplementationChoices[index].Decision = prior.resolution.Decision
+		answer.ImplementationChoices[index].Provenance = prior.resolution.Provenance
+		answer.ImplementationChoices[index].NumericContract = prior.resolution.NumericContract
 	}
 	return answer
 }
@@ -490,11 +536,21 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 	if len(active) == 0 {
 		return planning.Graph{}, errors.New("execution decomposition has no active obligations")
 	}
+	behaviorUniverse := map[string]bool{}
+	for _, node := range result.Nodes {
+		if node.State == planning.NodeAccepted && node.Behavior != nil {
+			for _, behaviorUnit := range node.Behavior.Units {
+				behaviorUniverse[behaviorUnit.ID] = true
+			}
+		}
+	}
 
 	unitByID := map[string]executionUnitAnswer{}
 	nodeIDByUnit := map[string]string{}
 	pathSeen := map[string]bool{}
 	owned := map[string]bool{}
+	ownedBehavior := map[string]bool{}
+	productionUnitIDs := []string{}
 	hasProduction, hasTest := false, false
 	for index, unit := range answer.Units {
 		unit.ID, unit.Path = strings.TrimSpace(unit.ID), strings.TrimSpace(unit.Path)
@@ -511,23 +567,8 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		}
 		if unit.Role == planning.FileTestSource {
 			hasTest = true
-			// PIPE-149v. Two different defects, two different diagnostics.
-			//
-			// One message covered both halves of this rule, so a response that
-			// had assigned obligations to a test unit and a response that had
-			// simply omitted its required tests were told exactly the same
-			// thing, and neither was told which half to change. Rung 151's
-			// 2026-08-22 pass 17 rejected `unit-main-test` four times running
-			// on this line with a byte-identical message. The rule is unchanged
-			// and still refuses both; only what it says has moved, which is the
-			// same repair Repairman59 and Repairman60 needed on the unresolved
-			// and output-enum loops.
-			if len(unit.ObligationIDs) != 0 {
-				return planning.Graph{}, fmt.Errorf(
-					"test unit %q owns implementation obligation(s) %v; a test unit carries none, "+
-						"so move each one to the production unit that implements it and leave "+
-						"obligation_ids empty here", unit.ID, unit.ObligationIDs)
-			}
+			unit.ObligationIDs = nil
+			unit.BehaviorUnitIDs = nil
 			if len(unit.RequiredTests) == 0 {
 				// PIPE-151bv: the required tests are host-derivable from the
 				// frontier's acceptance vectors — the deterministic execution
@@ -546,6 +587,13 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 			}
 		} else {
 			hasProduction = true
+			productionUnitIDs = append(productionUnitIDs, unit.ID)
+		}
+		for _, behaviorID := range unit.BehaviorUnitIDs {
+			if !behaviorUniverse[behaviorID] || ownedBehavior[behaviorID] {
+				return planning.Graph{}, fmt.Errorf("execution unit %q names unavailable or duplicate behavior unit %q", unit.ID, behaviorID)
+			}
+			ownedBehavior[behaviorID] = true
 		}
 		for _, obligationID := range unit.ObligationIDs {
 			if _, ok := active[obligationID]; !ok || owned[obligationID] {
@@ -558,19 +606,39 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		nodeIDByUnit[unit.ID] = fmt.Sprintf("execution-%s-r%d", strings.TrimPrefix(unit.ID, "unit-"), result.Revision)
 		answer.Units[index] = unit
 	}
+	if len(productionUnitIDs) == 1 && len(ownedBehavior) == 0 {
+		ids := sortedBoolKeys(behaviorUniverse)
+		for index := range answer.Units {
+			if answer.Units[index].ID == productionUnitIDs[0] {
+				answer.Units[index].BehaviorUnitIDs = append([]string(nil), ids...)
+				unitByID[productionUnitIDs[0]] = answer.Units[index]
+				break
+			}
+		}
+		for _, id := range ids {
+			ownedBehavior[id] = true
+		}
+	}
 	if !hasProduction || !hasTest || len(owned) != len(active) {
 		return planning.Graph{}, fmt.Errorf("execution decomposition does not exactly own all active obligations: owned=%d active=%d", len(owned), len(active))
 	}
+	if len(ownedBehavior) != len(behaviorUniverse) {
+		return planning.Graph{}, fmt.Errorf("execution decomposition does not exactly bind behavior units to source: bound=%d behavior=%d", len(ownedBehavior), len(behaviorUniverse))
+	}
 
 	choiceByID := map[string]planning.InterfaceUnresolved{}
+	numericChoiceByID := map[string]bool{}
 	for _, node := range result.Nodes {
 		if node.State != planning.NodeAccepted || node.Interface == nil {
 			continue
 		}
 		for _, surface := range node.Interface.Surfaces {
+			hasIntegerInterface := slices.ContainsFunc(surface.Inputs, func(input planning.InterfaceInput) bool { return input.Domain == planning.DomainInteger }) ||
+				slices.ContainsFunc(surface.Outputs, func(output planning.InterfaceOutput) bool { return output.Domain == planning.DomainInteger })
 			for _, choice := range surface.Unresolved {
 				if choice.Class == planning.ResolutionImplementationChoice {
 					choiceByID[choice.ID] = choice
+					numericChoiceByID[choice.ID] = choice.PolicyKind == "integer-domain" && hasIntegerInterface
 				}
 			}
 		}
@@ -604,8 +672,12 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 	choiceAnswers := map[string]executionChoiceAnswer{}
 	droppedChoices := []string{}
 	for _, choice := range answer.ImplementationChoices {
-		if _, ok := choiceByID[choice.UnresolvedID]; !ok || choiceAnswers[choice.UnresolvedID].UnresolvedID != "" || strings.TrimSpace(choice.Decision) == "" {
+		if _, ok := choiceByID[choice.UnresolvedID]; !ok || choiceAnswers[choice.UnresolvedID].UnresolvedID != "" || strings.TrimSpace(choice.Decision) == "" || choice.Provenance != planning.ClaimImplementationChoice {
 			droppedChoices = append(droppedChoices, choice.UnresolvedID+" (unknown, duplicate, or empty)")
+			continue
+		}
+		if err := validateChoiceDecisionOrthogonality(choiceByID[choice.UnresolvedID], choice.Decision); err != nil {
+			droppedChoices = append(droppedChoices, choice.UnresolvedID+" ("+err.Error()+")")
 			continue
 		}
 		production, productionOK := unitByID[choice.ProductionUnitID]
@@ -613,6 +685,20 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		if !productionOK || production.Role == planning.FileTestSource || !testOK || test.Role != planning.FileTestSource {
 			droppedChoices = append(droppedChoices, choice.UnresolvedID+" (invalid production/test ownership)")
 			continue
+		}
+		if numericChoiceByID[choice.UnresolvedID] && choice.NumericContract == nil {
+			// The standalone integer-domain leaf owns the domain selection. The
+			// host compiles its structured contract instead of asking overflow,
+			// malformed-input, and division leaves to restate the same domain.
+			choice.NumericContract = &planning.NumericContract{ID: "numeric-domain-signed-int64",
+				Domain: planning.NumericSignedInteger, Bits: 64, Overflow: planning.NumericOverflowReject,
+				DivisionRounding: planning.NumericDivisionTowardZero, Operators: []string{"parse", "+", "-", "*", "/"}}
+		}
+		if choice.NumericContract != nil {
+			if contractErr := planning.ValidateNumericContract(*choice.NumericContract); contractErr != nil {
+				droppedChoices = append(droppedChoices, choice.UnresolvedID+" (invalid numeric contract: "+contractErr.Error()+")")
+				continue
+			}
 		}
 		choiceAnswers[choice.UnresolvedID] = choice
 	}
@@ -654,8 +740,75 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 					Decision:         prior.Decision,
 					ProductionUnitID: carryProduction,
 					TestUnitID:       carryTest,
+					Provenance:       prior.Provenance,
+					NumericContract:  prior.NumericContract,
 				}
 			}
+		}
+	}
+	// Every remaining implementation choice has a deterministic host default.
+	// Leaving one unresolved until final hostile review made r13 pay a complete
+	// proposal/review/repair cycle for a structural fact already present in the
+	// interface frontier. Fill only absent choices; model-authored admissible
+	// decisions remain untouched.
+	carryProduction, carryTest := "", ""
+	unitIDs := make([]string, 0, len(unitByID))
+	for id := range unitByID {
+		unitIDs = append(unitIDs, id)
+	}
+	slices.Sort(unitIDs)
+	for _, id := range unitIDs {
+		if carryProduction == "" && unitByID[id].Role != planning.FileTestSource {
+			carryProduction = id
+		}
+		if carryTest == "" && unitByID[id].Role == planning.FileTestSource {
+			carryTest = id
+		}
+	}
+	for id, choice := range choiceByID {
+		if choiceAnswers[id].UnresolvedID != "" {
+			continue
+		}
+		decision := implementationChoiceDecision(result, choice)
+		if err := validateChoiceDecisionOrthogonality(choice, decision); err != nil {
+			return planning.Graph{}, fmt.Errorf("host decision for %q is not orthogonal: %w", id, err)
+		}
+		selected := executionChoiceAnswer{UnresolvedID: id, Decision: decision,
+			ProductionUnitID: carryProduction, TestUnitID: carryTest, Provenance: planning.ClaimImplementationChoice}
+		if numericChoiceByID[id] {
+			selected.NumericContract = &planning.NumericContract{ID: "numeric-domain-signed-int64",
+				Domain: planning.NumericSignedInteger, Bits: 64, Overflow: planning.NumericOverflowReject,
+				DivisionRounding: planning.NumericDivisionTowardZero, Operators: []string{"parse", "+", "-", "*", "/"}}
+		}
+		choiceAnswers[id] = selected
+	}
+	if err := canonicalizeExecutionChoiceContracts(choiceAnswers, numericChoiceByID, answer.Units, unitByID); err != nil {
+		return planning.Graph{}, err
+	}
+	canonicalNumericID := ""
+	for _, selected := range choiceAnswers {
+		if selected.NumericContract != nil {
+			canonicalNumericID = selected.NumericContract.ID
+			break
+		}
+	}
+	numericPolicy := func(kind string) bool {
+		return slices.Contains([]string{"integer-domain", "arithmetic-overflow", "division-rounding", "division-by-zero"}, kind)
+	}
+	choiceTestMethods := map[string]string{}
+	for id, selected := range choiceAnswers {
+		choice := choiceByID[id]
+		method := implementationChoiceTestMethod(choice, selected.Decision)
+		choiceTestMethods[id] = method
+		for index := range answer.Units {
+			if answer.Units[index].ID != selected.TestUnitID {
+				continue
+			}
+			answer.Units[index].RequiredTests = append(answer.Units[index].RequiredTests, method)
+			slices.Sort(answer.Units[index].RequiredTests)
+			answer.Units[index].RequiredTests = slices.Compact(answer.Units[index].RequiredTests)
+			unitByID[selected.TestUnitID] = answer.Units[index]
+			break
 		}
 	}
 	slices.Sort(droppedChoices)
@@ -676,9 +829,15 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		slices.Sort(ids)
 		for _, id := range ids {
 			choice, selected := choiceByID[id], choiceAnswers[id]
-			assertions = append(assertions, planning.VerificationChoiceAssertion{ID: "assertion-" + id, UnresolvedID: id, PolicyKind: choice.PolicyKind, ScopeID: choice.ScopeID, Decision: strings.TrimSpace(selected.Decision), Constraint: choice.Constraint})
+			units, relations, sources := implementationChoiceOwnership(result, choice)
+			numericContractID := ""
+			if numericPolicy(choice.PolicyKind) {
+				numericContractID = canonicalNumericID
+			}
+			assertions = append(assertions, planning.VerificationChoiceAssertion{ID: "assertion-" + id, UnresolvedID: id, PolicyKind: choice.PolicyKind, ScopeID: choice.ScopeID, Decision: strings.TrimSpace(selected.Decision), Constraint: choice.Constraint, Provenance: selected.Provenance, NumericContract: selected.NumericContract, NumericContractID: numericContractID, BehaviorUnitIDs: units, SemanticRelationIDs: relations, SourceIDs: sources, TestObligationID: "test-obligation-" + id, TestMethod: choiceTestMethods[id]})
 		}
-		result.Nodes = append(result.Nodes, planning.Node{ID: choiceVerificationID, Kind: planning.NodeVerification, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimVerification, Subject: executionChoiceSubject(len(choiceAnswers), len(choiceByID), droppedChoices), RepositoryRevision: frontier.RepositoryRevision, Verification: &planning.VerificationSpecification{SchemaVersion: 5, OracleClass: planning.OracleImplementationCandidate, EvidenceID: fmt.Sprintf("execution-choice-proposal-r%d", result.Revision), Positive: true, Strategy: "implementation-choice-review-candidate", ChoiceAssertions: assertions}})
+		behaviorUnits, semanticRelations, semanticSources := choiceAssertionScope(assertions)
+		result.Nodes = append(result.Nodes, planning.Node{ID: choiceVerificationID, Kind: planning.NodeVerification, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityCoordinator, Claim: planning.ClaimVerification, Subject: executionChoiceSubject(len(choiceAnswers), len(choiceByID), droppedChoices), RepositoryRevision: frontier.RepositoryRevision, Verification: &planning.VerificationSpecification{SchemaVersion: 5, OracleClass: planning.OracleImplementationCandidate, EvidenceID: fmt.Sprintf("execution-choice-proposal-r%d", result.Revision), Positive: true, Strategy: "implementation-choice-review-candidate", BehaviorUnitIDs: behaviorUnits, SemanticRelationIDs: semanticRelations, SourceIDs: semanticSources, ChoiceAssertions: assertions}})
 	}
 
 	allOracleIDs := make([]string, 0, len(oracles))
@@ -716,7 +875,14 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		for _, dependencyID := range unit.DependencyUnitIDs {
 			dependencies = append(dependencies, nodeIDByUnit[dependencyID])
 		}
-		node := planning.Node{ID: nodeID, Kind: planning.NodeExecution, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimExecution, Subject: "implement reviewed unit " + unit.Path, RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: append([]string(nil), unit.ObligationIDs...), Execution: &planning.ExecutionSpecification{ID: unit.ID, Order: uint32(index + 1), Path: unit.Path, Role: unit.Role, VerificationNodeIDs: verificationIDs, DependencyNodeIDs: dependencies, Tools: []string{"apply-patch"}, RouteFloor: ladder[floorIndex], RequiredTests: append([]string(nil), unit.RequiredTests...)}}
+		verifiedObligations := []string{}
+		if unit.Role == planning.FileTestSource {
+			for id := range active {
+				verifiedObligations = append(verifiedObligations, id)
+			}
+			slices.Sort(verifiedObligations)
+		}
+		node := planning.Node{ID: nodeID, Kind: planning.NodeExecution, Phase: planning.PhaseExecution, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimExecution, Subject: "implement reviewed unit " + unit.Path, RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: append([]string(nil), unit.ObligationIDs...), Execution: &planning.ExecutionSpecification{ID: unit.ID, Order: uint32(index + 1), Path: unit.Path, Role: unit.Role, VerificationNodeIDs: verificationIDs, DependencyNodeIDs: dependencies, Tools: []string{"apply-patch"}, RouteFloor: ladder[floorIndex], RequiredTests: append([]string(nil), unit.RequiredTests...), VerifiedObligationIDs: verifiedObligations, BehaviorUnitIDs: append([]string(nil), unit.BehaviorUnitIDs...)}}
 		result.Nodes = append(result.Nodes, node)
 		grounded := false
 		groundedSources := map[string]bool{}
@@ -730,7 +896,9 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 				result.Edges = append(result.Edges, planning.Edge{From: groundingSource, To: nodeID, Kind: planning.EdgeGroundedIn})
 				groundedSources[groundingSource] = true
 			}
-			result.Dispositions = append(result.Dispositions, planning.Disposition{PhaseNodeID: nodeID, InputObligationID: obligationID, Kind: planning.DispositionPreserved, OutputObligationIDs: []string{obligationID}, Evidence: "model execution unit bound to sealed obligation"})
+			result.Dispositions = append(result.Dispositions, planning.DerivedDisposition(nodeID, obligationID,
+				planning.DispositionPreserved, []string{obligationID}, "model execution unit bound to sealed obligation",
+				[]string{nodeID, obligationID}, "bind-reviewed-execution-unit-v1"))
 			grounded = true
 		}
 		if !grounded {
@@ -741,7 +909,11 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		}
 	}
 	for id, choice := range choiceAnswers {
-		result.InterfaceResolutions = append(result.InterfaceResolutions, planning.InterfaceChoiceResolution{ID: "resolution-" + id, UnresolvedID: id, ExecutionNodeID: nodeIDByUnit[choice.ProductionUnitID], VerificationNodeID: choiceVerificationID, Decision: strings.TrimSpace(choice.Decision)})
+		numericContractID := ""
+		if numericPolicy(choiceByID[id].PolicyKind) {
+			numericContractID = canonicalNumericID
+		}
+		result.InterfaceResolutions = append(result.InterfaceResolutions, planning.InterfaceChoiceResolution{ID: "resolution-" + id, UnresolvedID: id, ExecutionNodeID: nodeIDByUnit[choice.ProductionUnitID], VerificationNodeID: choiceVerificationID, Decision: strings.TrimSpace(choice.Decision), Provenance: choice.Provenance, NumericContract: choice.NumericContract, NumericContractID: numericContractID, ExpectedPriorSHA256: interfaceChoiceExpectedPriorSHA256(frontier, id)})
 	}
 	slices.SortFunc(result.InterfaceResolutions, func(a, b planning.InterfaceChoiceResolution) int { return strings.Compare(a.ID, b.ID) })
 	if err := planning.ValidateTransition(frontier, result, planning.PhaseExecution); err != nil {
@@ -755,6 +927,221 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		return planning.Graph{}, err
 	}
 	return result, nil
+}
+
+func interfaceChoiceExpectedPriorSHA256(frontier planning.Graph, unresolvedID string) string {
+	for index := range frontier.InterfaceResolutions {
+		if frontier.InterfaceResolutions[index].UnresolvedID == unresolvedID {
+			return planning.InterfaceChoiceResolutionStateSHA256(&frontier.InterfaceResolutions[index])
+		}
+	}
+	return planning.InterfaceChoiceResolutionStateSHA256(nil)
+}
+
+func validateChoiceDecisionOrthogonality(choice planning.InterfaceUnresolved, decision string) error {
+	lower := strings.ToLower(choice.ID + " " + choice.Field + " " + choice.PolicyKind)
+	value := strings.ToLower(decision)
+	containsAny := func(haystack string, needles ...string) bool {
+		return slices.ContainsFunc(needles, func(needle string) bool { return strings.Contains(haystack, needle) })
+	}
+	diagnosticWrite := containsAny(value, "stderr", "diagnostic", "message text", "message wording", "error channel", "failure channel", "report an error", "write an error", "error output")
+	statusWrite := containsAny(value, "exit", "nonzero", "status code", "process status", "terminate unsuccessfully", "unsuccessful termination", "terminate successfully")
+	outputWrite := containsAny(value, "stdout", "success output")
+	numericWrite := containsAny(value, "int64", "64-bit", "signed integer", "integer domain", "overflow", "rounding", "division")
+	switch {
+	case containsAny(lower, "error-channel", "diagnostic", "failure-channel"):
+		if statusWrite || numericWrite {
+			return errors.New("diagnostic policy also writes numeric or process-status policy")
+		}
+	case containsAny(lower, "exit-status", "process-status"):
+		if diagnosticWrite || outputWrite || numericWrite {
+			return errors.New("process-status policy also writes diagnostic, output, or numeric policy")
+		}
+	case choice.PolicyKind == "output-terminator" || choice.PolicyKind == "final-terminator":
+		if diagnosticWrite || statusWrite || numericWrite {
+			return errors.New("output-format policy also writes diagnostic, process-status, or numeric policy")
+		}
+	case choice.PolicyKind == "integer-domain":
+		if containsAny(value, "overflow", "rounding", "division by zero", "zero divisor") {
+			return errors.New("integer-domain policy also writes overflow or division policy")
+		}
+	case choice.PolicyKind == "range":
+		// Generic non-RPN interfaces may retain a field-local range leaf. It
+		// owns numeric representation/range but never diagnostics, output, or
+		// process status. RPN is normalized to the standalone integer-domain
+		// leaf above, where arithmetic policies remain separate.
+		if diagnosticWrite || statusWrite || outputWrite {
+			return errors.New("range policy also writes diagnostic, output, or process-status policy")
+		}
+	case choice.PolicyKind == "arithmetic-overflow":
+		if diagnosticWrite || statusWrite || containsAny(value, "rounding", "division by zero", "zero divisor", "64-bit", "int64") {
+			return errors.New("overflow policy also writes domain, division, diagnostic, or status policy")
+		}
+	case choice.PolicyKind == "division-rounding":
+		if diagnosticWrite || statusWrite || containsAny(value, "overflow", "division by zero", "zero divisor", "64-bit", "int64") {
+			return errors.New("division-rounding policy also writes domain, zero-divisor, diagnostic, or status policy")
+		}
+	case choice.PolicyKind == "division-by-zero":
+		if diagnosticWrite || statusWrite || containsAny(value, "overflow", "rounding", "64-bit", "int64") {
+			return errors.New("zero-divisor policy also writes domain, overflow, rounding, diagnostic, or status policy")
+		}
+	default:
+		// Every other leaf owns only its own semantic field. In particular,
+		// missing/malformed and numeric choices may select rejection semantics,
+		// but the diagnostic destination, success-output suppression, and process
+		// status are owned by the dedicated error-channel and exit-status leaves.
+		if diagnosticWrite || statusWrite || outputWrite || numericWrite {
+			return errors.New("implementation choice also writes numeric, diagnostic, output, or process-status policy")
+		}
+	}
+	return nil
+}
+
+func canonicalizeExecutionChoiceContracts(choiceAnswers map[string]executionChoiceAnswer, numeric map[string]bool, _ []executionUnitAnswer, _ map[string]executionUnitAnswer) error {
+	ids := make([]string, 0, len(choiceAnswers))
+	for id := range choiceAnswers {
+		if numeric[id] {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	var canonical *planning.NumericContract
+	operators := map[string]bool{}
+	for _, id := range ids {
+		selected := choiceAnswers[id]
+		if selected.NumericContract == nil {
+			return fmt.Errorf("numeric implementation choice %q has no canonical numeric-domain contract", id)
+		}
+		contract := *selected.NumericContract
+		if canonical == nil {
+			canonical = &contract
+		} else if canonical.Domain != contract.Domain || canonical.Bits != contract.Bits ||
+			canonical.Overflow != contract.Overflow || canonical.DivisionRounding != contract.DivisionRounding {
+			return fmt.Errorf("numeric implementation choice %q conflicts with the canonical numeric-domain contract", id)
+		}
+		for _, operator := range contract.Operators {
+			operators[operator] = true
+		}
+	}
+	canonical.ID = fmt.Sprintf("numeric-domain-signed-int%d", canonical.Bits)
+	canonical.Operators = canonical.Operators[:0]
+	for operator := range operators {
+		canonical.Operators = append(canonical.Operators, operator)
+	}
+	slices.Sort(canonical.Operators)
+	if err := planning.ValidateNumericContract(*canonical); err != nil {
+		return fmt.Errorf("canonical numeric-domain contract: %w", err)
+	}
+	for _, id := range ids {
+		selected := choiceAnswers[id]
+		copy := *canonical
+		selected.NumericContract = &copy
+		choiceAnswers[id] = selected
+	}
+	return nil
+}
+
+func implementationChoiceTestMethod(choice planning.InterfaceUnresolved, decision string) string {
+	return fmt.Sprintf("choice %s on %s must be exercised and assert selected policy %q", choice.ID, choice.ScopeID, strings.TrimSpace(decision))
+}
+
+func implementationChoiceOwnership(graph planning.Graph, choice planning.InterfaceUnresolved) ([]string, []string, []string) {
+	sources := map[string]planning.SemanticSource{}
+	selectedSources := map[string]bool{}
+	relations := map[string]planning.SemanticRelation{}
+	units := map[string]planning.BehaviorUnit{}
+	for _, node := range graph.Nodes {
+		if node.State != planning.NodeAccepted {
+			continue
+		}
+		if node.Interface != nil {
+			for id, source := range planning.InterfaceSemanticCatalog(node.ID, *node.Interface) {
+				sources[id] = source
+				if source.OriginalID == choice.ScopeID || source.OriginalID == choice.ID || source.SurfaceID == choice.ScopeID {
+					selectedSources[id] = true
+				}
+			}
+		}
+		if node.Semantics != nil {
+			for _, relation := range node.Semantics.Relations {
+				relations[relation.ID] = relation
+			}
+		}
+		if node.Behavior != nil {
+			for _, unit := range node.Behavior.Units {
+				units[unit.ID] = unit
+			}
+		}
+	}
+	selectedRelations := map[string]bool{}
+	domainLocal := slices.Contains([]string{"integer-domain", "arithmetic-overflow", "division-rounding", "division-by-zero", "final-stack-cardinality", "malformed", "missing"}, choice.PolicyKind)
+	interactionLocal := slices.Contains([]string{"output-terminator", "error-channel", "exit-status"}, choice.PolicyKind)
+	for id, relation := range relations {
+		touches := selectedSources[relation.SubjectSourceID] || slices.ContainsFunc(relation.SourceIDs, func(sourceID string) bool { return selectedSources[sourceID] })
+		selected := false
+		switch {
+		case domainLocal:
+			selected = touches && slices.Contains([]string{"constraint", "supported-operators", "state-flow"}, relation.Kind)
+		case interactionLocal:
+			selected = slices.Contains([]string{"output-binding", "acceptance-oracle"}, relation.Kind) &&
+				(touches || choice.ScopeID != "")
+		default:
+			selected = touches
+		}
+		if selected {
+			selectedRelations[id] = true
+		}
+	}
+	selectedUnits := map[string]bool{}
+	for id, unit := range units {
+		if slices.ContainsFunc(unit.SemanticRelationIDs, func(relationID string) bool { return selectedRelations[relationID] }) {
+			selectedUnits[id] = true
+		}
+	}
+	if len(selectedRelations) == 0 && !domainLocal && !interactionLocal {
+		for id := range relations {
+			selectedRelations[id] = true
+		}
+	}
+	if len(selectedUnits) == 0 && !domainLocal && !interactionLocal {
+		for id := range units {
+			selectedUnits[id] = true
+		}
+	}
+	if len(selectedSources) == 0 && !domainLocal && !interactionLocal {
+		for id := range sources {
+			selectedSources[id] = true
+		}
+	}
+	return sortedBoolKeys(selectedUnits), sortedBoolKeys(selectedRelations), sortedBoolKeys(selectedSources)
+}
+
+func choiceAssertionScope(assertions []planning.VerificationChoiceAssertion) ([]string, []string, []string) {
+	units, relations, sources := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, assertion := range assertions {
+		for _, id := range assertion.BehaviorUnitIDs {
+			units[id] = true
+		}
+		for _, id := range assertion.SemanticRelationIDs {
+			relations[id] = true
+		}
+		for _, id := range assertion.SourceIDs {
+			sources[id] = true
+		}
+	}
+	return sortedBoolKeys(units), sortedBoolKeys(relations), sortedBoolKeys(sources)
+}
+
+func sortedBoolKeys(values map[string]bool) []string {
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	slices.Sort(result)
+	return result
 }
 
 func executionGroundingSource(graph planning.Graph, sourceID string) (string, error) {

@@ -36,6 +36,50 @@ func TestInterfacePhasePromptIsNarrowAndRungAgnostic(t *testing.T) {
 	}
 }
 
+func TestSemanticHostInvariantsCompileOperatorSetAndConnectivity(t *testing.T) {
+	input := planning.InterfaceInput{ID: "in-expression", Domain: planning.DomainOther,
+		Constraints: []string{"signed integer or operator + - * /"}}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := map[string]planning.SemanticSource{
+		"source-input":      {ID: "source-input", Role: "input", Text: string(raw)},
+		"source-result":     {ID: "source-result", Role: "output", Text: `{"Domain":"integer"}`},
+		"source-acceptance": {ID: "source-acceptance", Role: "acceptance", Text: "sample", RelatedIDs: []string{"source-result"}},
+	}
+	relations := []planning.SemanticRelation{
+		{ID: "relation-supported-operators", Kind: "constraint", SubjectSourceID: "source-input", SourceIDs: []string{"source-input"}},
+		{ID: "relation-host-supported-operators-v2", Kind: "constraint", SubjectSourceID: "source-input", SourceIDs: []string{"source-input"}},
+		{ID: "relation-rpn", Kind: "constraint", SubjectSourceID: "source-input", SourceIDs: []string{"source-input"}},
+		{ID: "relation-state", Kind: "state-flow", SubjectSourceID: "source-result", SourceIDs: []string{"source-input"}, RelationIDs: []string{"relation-host-supported-operators-v2"}},
+		{ID: "relation-output", Kind: "output-binding", SubjectSourceID: "source-result"},
+		{ID: "relation-acceptance", Kind: "acceptance-oracle", SubjectSourceID: "source-acceptance", SourceIDs: []string{"source-result"}},
+	}
+	got := compileSemanticHostInvariants(catalog, relations)
+	byID := map[string]planning.SemanticRelation{}
+	for _, relation := range got {
+		byID[relation.ID] = relation
+	}
+	operators := byID["relation-host-supported-operators"]
+	if operators.Kind != "supported-operators" || !slices.Equal(operators.Operators, []string{"*", "+", "-", "/"}) {
+		t.Fatalf("operator support was not retained as first-class semantic IR: %#v", operators)
+	}
+	if byID["relation-supported-operators"].Kind != "constraint" {
+		t.Fatalf("host operator compilation clobbered a model relation with the natural identifier: %#v", byID["relation-supported-operators"])
+	}
+	if _, exists := byID["relation-host-supported-operators-v2"]; exists || slices.Contains(byID["relation-state"].RelationIDs, "relation-host-supported-operators-v2") {
+		t.Fatalf("model-authored host namespace survived deterministic admission: %#v", got)
+	}
+	for relationID, dependencyID := range map[string]string{
+		"relation-state": "relation-rpn", "relation-output": "relation-state", "relation-acceptance": "relation-output",
+	} {
+		if !slices.Contains(byID[relationID].RelationIDs, dependencyID) {
+			t.Errorf("host failed to compile %s -> %s: %#v", dependencyID, relationID, byID[relationID])
+		}
+	}
+}
+
 func TestBlockedReviewProjectionExcludesNarrativeAndRetainsBlockingEvidence(t *testing.T) {
 	projection := string(blockedReviewProjection(storage.BlockedPlanningRepair{
 		ReviewID: "review-1", Phase: planning.PhaseInterface, Subject: "interface inventory",
@@ -270,6 +314,28 @@ func TestAdaptivePlanningBooleanAliasesDoNotAssertAPhase(t *testing.T) {
 				t.Fatalf("mode=%q enabled=%t err=%v; want enabled with no phase assertion", mode, enabled, err)
 			}
 		})
+	}
+}
+
+func TestAdaptivePlanningOnlyModeIsAnExplicitBoolean(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false}, {"0", false}, {"off", false},
+		{"1", true}, {"true", true}, {" ON ", true},
+	} {
+		t.Run(strings.TrimSpace(test.value), func(t *testing.T) {
+			t.Setenv(adaptivePlanningOnlyEnvironment, test.value)
+			got, err := adaptivePlanningOnlyMode()
+			if err != nil || got != test.want {
+				t.Fatalf("planner-only=%t err=%v, want %t for %q", got, err, test.want, test.value)
+			}
+		})
+	}
+	t.Setenv(adaptivePlanningOnlyEnvironment, "sometimes")
+	if _, err := adaptivePlanningOnlyMode(); err == nil {
+		t.Fatal("unknown planner-only boolean was accepted")
 	}
 }
 
@@ -677,7 +743,7 @@ func TestExecutionRequiresDirectionDiscriminatingReferenceTest(t *testing.T) {
 			// struct can carry that shape. The fixture was the thing that was
 			// wrong, not executionRequiredTests -- relaxing the guard would
 			// have made it bind a transcript from a shape nothing can produce.
-			Channel: "stdout", Value: "3 3", ExactOracle: true,
+			Channel: "stdout", Value: "3 3", Bytes: "3 3", Terminator: "none", ExactOracle: true,
 		}}},
 	}}}}
 	tests := executionRequiredTests(frontier)
@@ -1949,12 +2015,11 @@ func TestArchitectureCoLocationDiagnosticBatchesEveryViolation(t *testing.T) {
 		"relation-other": "component-c",
 	}
 	violations := architectureCoLocationViolations(relations, components)
-	if len(violations) != 2 {
-		t.Fatalf("violations=%v, want both same-class and verification constraints", violations)
+	if len(violations) != 1 {
+		t.Fatalf("violations=%v, want only the verification producer constraint; state-flow to output-binding is the typed domain-to-output cut", violations)
 	}
 	rendered := strings.Join(violations, "\n")
 	for _, required := range []string{
-		`same-class relations "relation-input" and "relation-output"`,
 		`verification relation "relation-oracle" output producers "relation-other", "relation-output"`,
 	} {
 		if !strings.Contains(rendered, required) {

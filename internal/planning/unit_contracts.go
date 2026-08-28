@@ -36,6 +36,7 @@ type UnitContract struct {
 	UnitID      string `json:"unit_id"`
 	ComponentID string `json:"component_id,omitempty"`
 	Class       string `json:"class,omitempty"`
+	UnitKind    string `json:"unit_kind,omitempty"`
 	// Inputs, Outputs, Transitions, and Invariants are the requirement's own
 	// words, reached through the unit's relations: sources with role input,
 	// output, segment, and acceptance/deferred respectively. They are
@@ -48,7 +49,9 @@ type UnitContract struct {
 	// DependsOn names the units this unit composes or requires, from the
 	// reviewed BehaviorDependency edges — the composition layout, carried
 	// on the unit instead of rediscovered from call graphs at registration.
-	DependsOn []string `json:"depends_on,omitempty"`
+	DependsOn   []string   `json:"depends_on,omitempty"`
+	InputPorts  []UnitPort `json:"input_ports,omitempty"`
+	OutputPorts []UnitPort `json:"output_ports,omitempty"`
 	// OracleRelationIDs are the verification attachments naming which
 	// relations judge this unit.
 	OracleRelationIDs []string `json:"oracle_relation_ids,omitempty"`
@@ -56,6 +59,19 @@ type UnitContract struct {
 	// encoded — the stable identity a registry row or a recall key can
 	// carry once PIPE-151m consumes it.
 	ContractSHA256 string `json:"contract_sha256"`
+}
+
+// UnitPort is a typed cross-unit value edge compiled from a semantic relation
+// reference. It prevents a consumer contract from inheriting the producer's
+// original interface inputs when what actually crosses the boundary is a
+// computed result.
+type UnitPort struct {
+	ID         string      `json:"id"`
+	Direction  string      `json:"direction"`
+	Domain     InputDomain `json:"domain"`
+	SourceID   string      `json:"source_id"`
+	RelationID string      `json:"relation_id"`
+	PeerUnitID string      `json:"peer_unit_id"`
 }
 
 // CompileUnitContracts derives one contract per behavior unit from the
@@ -73,15 +89,24 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 	contracts := make([]UnitContract, 0, len(context.BehaviorUnits))
 	for _, unit := range context.BehaviorUnits {
 		contract := UnitContract{
-			UnitID: unit.ID, ComponentID: unit.ComponentID, Class: unit.Class,
+			UnitID: unit.ID, ComponentID: unit.ComponentID, Class: unit.Class, UnitKind: unit.UnitKind,
 		}
 		buckets := map[string]map[string]bool{}
-		admit := func(sourceID string) {
+		admit := func(sourceID, relationKind string) {
 			source, ok := sources[sourceID]
 			if !ok || source.Text == "" {
 				return
 			}
 			role := source.Role
+			// A state-flow subject names the value that crosses an internal
+			// behavior boundary. Its source record may also be the external CLI
+			// stdout declaration, but copying that record into the producer's
+			// general Outputs leaks interaction semantics into a reusable domain
+			// atom. The typed OutputPort below is the producer contract; only the
+			// unit that owns output-binding exposes the external output object.
+			if role == "output" && relationKind == "state-flow" {
+				return
+			}
 			if role == "deferred" {
 				role = "acceptance"
 			}
@@ -95,9 +120,9 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 			if !ok {
 				continue
 			}
-			admit(relation.SubjectSourceID)
+			admit(relation.SubjectSourceID, relation.Kind)
 			for _, sourceID := range relation.SourceIDs {
-				admit(sourceID)
+				admit(sourceID, relation.Kind)
 			}
 		}
 		contract.Inputs = sortedBucket(buckets["input"])
@@ -105,11 +130,12 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 		contract.Transitions = sortedBucket(buckets["segment"])
 		contract.Invariants = sortedBucket(buckets["acceptance"])
 		for _, dependency := range context.BehaviorDependencies {
-			if dependency.FromUnitID == unit.ID {
-				contract.DependsOn = append(contract.DependsOn, dependency.ToUnitID)
+			if dependency.ToUnitID == unit.ID {
+				contract.DependsOn = append(contract.DependsOn, dependency.FromUnitID)
 			}
 		}
 		slices.Sort(contract.DependsOn)
+		contract.InputPorts, contract.OutputPorts = compileUnitPorts(unit.ID, context, sources, relations)
 		for _, attachment := range context.OracleAttachments {
 			if attachment.UnitID == unit.ID {
 				contract.OracleRelationIDs = append(contract.OracleRelationIDs, attachment.RelationID)
@@ -123,6 +149,53 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 		return strings.Compare(a.UnitID, b.UnitID)
 	})
 	return contracts
+}
+
+func compileUnitPorts(unitID string, context ImplementationContext, sources map[string]SemanticSource, relations map[string]SemanticRelation) ([]UnitPort, []UnitPort) {
+	unitRelations := map[string]map[string]bool{}
+	for _, unit := range context.BehaviorUnits {
+		unitRelations[unit.ID] = map[string]bool{}
+		for _, relationID := range unit.SemanticRelationIDs {
+			unitRelations[unit.ID][relationID] = true
+		}
+	}
+	inputs, outputs := []UnitPort{}, []UnitPort{}
+	for _, dependency := range context.BehaviorDependencies {
+		if dependency.FromUnitID != unitID && dependency.ToUnitID != unitID {
+			continue
+		}
+		for targetRelationID := range unitRelations[dependency.ToUnitID] {
+			target := relations[targetRelationID]
+			for _, referencedID := range target.RelationIDs {
+				if !unitRelations[dependency.FromUnitID][referencedID] {
+					continue
+				}
+				referenced := relations[referencedID]
+				source := sources[referenced.SubjectSourceID]
+				domain := semanticSourceDomain(source)
+				baseID := "port-" + dependency.FromUnitID + "-to-" + dependency.ToUnitID + "-" + referencedID
+				if unitID == dependency.FromUnitID {
+					outputs = append(outputs, UnitPort{ID: baseID, Direction: "output", Domain: domain, SourceID: source.ID, RelationID: referencedID, PeerUnitID: dependency.ToUnitID})
+				}
+				if unitID == dependency.ToUnitID {
+					inputs = append(inputs, UnitPort{ID: baseID, Direction: "input", Domain: domain, SourceID: source.ID, RelationID: referencedID, PeerUnitID: dependency.FromUnitID})
+				}
+			}
+		}
+	}
+	slices.SortFunc(inputs, func(a, b UnitPort) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(outputs, func(a, b UnitPort) int { return strings.Compare(a.ID, b.ID) })
+	return inputs, outputs
+}
+
+func semanticSourceDomain(source SemanticSource) InputDomain {
+	var typed struct {
+		Domain InputDomain
+	}
+	if json.Unmarshal([]byte(source.Text), &typed) == nil && typed.Domain != "" {
+		return typed.Domain
+	}
+	return DomainOther
 }
 
 func sortedBucket(bucket map[string]bool) []string {

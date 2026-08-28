@@ -21,6 +21,13 @@ func TestPlanningReviewerReceivesHostPhaseAuthorityWithoutProducerContext(t *tes
 		`"One line" does not specify a byte terminator`,
 		"an acceptance example binds that example's exact bytes",
 		"Do not confirm a finding whose requested repair would violate it",
+		"REQUIRED claims come only from exact task authority",
+		"ACCEPTANCE_OBSERVED claims bind only the supplied example",
+		"IMPLEMENTATION_CHOICE claims select behavior that neither authority distinguishes",
+		"implementation choice may be observable on other inputs",
+		"observable difference is not a blocker unless exact requirement or acceptance authority distinguishes",
+		"affected_artifact_ids must include the exact intended scope_id",
+		"result output for a result-range or arithmetic-overflow policy",
 		"describe only syntactic admission",
 		"does not by itself prove an absent cookie is syntactically rejected",
 	} {
@@ -38,11 +45,36 @@ func TestPlanningReviewerReceivesHostPhaseAuthorityWithoutProducerContext(t *tes
 		}
 	}
 
-	if got := planningReviewPhaseAuthority(planning.PhaseSemantics); got != semanticsPhaseInstruction() {
-		t.Fatal("semantics reviewer did not receive the exact enforced semantics contract")
+	if got := planningReviewPhaseAuthority(planning.PhaseSemantics); !strings.HasPrefix(got, semanticsPhaseInstruction()) ||
+		!strings.Contains(got, "coordinator_semantic_invariants") || !strings.Contains(got, "never route a repair to relation-host-*") {
+		t.Fatal("semantics reviewer did not receive the enforced model contract plus the separate host-invariant authority boundary")
 	}
 	if got := planningReviewPhaseAuthority(planning.PhaseArchitecture); got != architecturePhaseInstruction() {
 		t.Fatal("architecture reviewer did not receive the exact enforced architecture contract")
+	}
+	if got := planningReviewPhaseAuthority(planning.PhaseExecution); !strings.Contains(got, "coordinator_numeric_test_generators") ||
+		!strings.Contains(got, "Do not demand individually enumerated numeric boundary cases") {
+		t.Fatal("execution reviewer did not receive the compact host numeric-generator authority")
+	}
+}
+
+func TestNumericTestGeneratorReviewCandidateIsCompactAndBound(t *testing.T) {
+	contract := planning.NumericContract{ID: "numeric-domain-signed-int64", Domain: planning.NumericSignedInteger, Bits: 64,
+		Overflow: planning.NumericOverflowReject, DivisionRounding: planning.NumericDivisionTowardZero,
+		Operators: []string{"parse", "+", "-", "*", "/"}}
+	graph := planning.Graph{
+		InterfaceResolutions: []planning.InterfaceChoiceResolution{{VerificationNodeID: "verification-choices", NumericContract: &contract}},
+		Nodes: []planning.Node{{ID: "execution-tests", State: planning.NodeAccepted, Execution: &planning.ExecutionSpecification{
+			ID: "unit-main-test", Role: planning.FileTestSource, VerificationNodeIDs: []string{"verification-choices"},
+		}}},
+	}
+	generators, err := numericTestGeneratorReviewCandidate(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(generators) != 1 || generators[0].CaseCount != 63 || generators[0].Generator != "numeric-cartesian-table-v1" ||
+		len(generators[0].CasesSHA256) != 64 || !slices.Equal(generators[0].ExecutionTestUnits, []string{"unit-main-test"}) {
+		t.Fatalf("unexpected compact numeric review evidence: %#v", generators)
 	}
 }
 
@@ -67,6 +99,20 @@ func TestPlanningReviewCandidateProjectionExcludesObsoleteGraphHistory(t *testin
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("compact review projection retained obsolete graph material %q: %s", forbidden, text)
 		}
+	}
+}
+
+func TestPlanningReviewContextManifestBindsIsolationInputs(t *testing.T) {
+	first, err := planningReviewContextManifestSHA("requirement", "instruction", strings.Repeat("a", 64), strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := planningReviewContextManifestSHA("changed requirement", "instruction", strings.Repeat("a", 64), strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 64 || first == second {
+		t.Fatalf("review isolation manifest is not content addressed: %q %q", first, second)
 	}
 }
 

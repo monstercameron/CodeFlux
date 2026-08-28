@@ -429,33 +429,39 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 	if accepted["phase"] != "interface" && accepted["phase"] != "semantics" && accepted["phase"] != "architecture" && accepted["phase"] != "behavior" && accepted["phase"] != "verification" && accepted["phase"] != "execution" {
 		t.Fatalf("refusing to advance: current accepted frontier is phase %q", accepted["phase"])
 	}
-	reviewStatus, report, reviewID, reviewerLineage, findings := retainedReviewForExactFrontier(
-		t, graph, taskID, runID, frontier, accepted,
-	)
-	reviewErr := engine.repositories.RecordSealedPlanningPhaseReview(ctx,
-		storage.RecordSealedPlanningPhaseReview{Review: storage.RecordPlanningPhaseReview{
-			ID: reviewID, GraphID: graph["id"], FrontierRevision: frontier,
-			PhaseTurnID: accepted["id"], ReviewerIdentifier: "carson-hostile-review",
-			ReviewerProvider: "operator-attested", ReviewerLineage: reviewerLineage,
-			ReviewerRank: 3, Status: reviewStatus, ReportSHA256: textSHA(report),
-			ReportRedacted: report,
-		}, Findings: findings})
-	if reviewErr != nil && !errors.Is(reviewErr, storage.ErrConflict) {
-		t.Fatalf("seal interface review: %v", reviewErr)
+	// A sealed review already retained for this exact graph/frontier/turn is
+	// the review authority. Requiring an operator to restate its full finding
+	// payload just to resume the repair epoch creates a second, potentially
+	// divergent source of truth. Only an unreviewed frontier accepts the
+	// explicit operator envelope below.
+	reviews, inspectErr := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningPhaseReview, TaskID: taskID.String(), RunID: runID.String(), Limit: 128})
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
 	}
-	if errors.Is(reviewErr, storage.ErrConflict) {
-		reviews, inspectErr := engine.repositories.Inspect(ctx, storage.InspectionQuery{Entity: storage.InspectPlanningPhaseReview, TaskID: taskID.String(), RunID: runID.String(), Limit: 128})
-		if inspectErr != nil {
-			t.Fatal(inspectErr)
-		}
-		found := false
-		for _, row := range reviews.Rows {
-			if row.Fields["frontier_revision"] == strconv.FormatUint(frontier, 10) && row.Fields["phase_turn_id"] == accepted["id"] {
-				reviewID, found = row.Fields["id"], true
+	reviewID := ""
+	for _, row := range reviews.Rows {
+		if row.Fields["frontier_revision"] == strconv.FormatUint(frontier, 10) && row.Fields["phase_turn_id"] == accepted["id"] {
+			if reviewID != "" && reviewID != row.Fields["id"] {
+				t.Fatalf("frontier %d has multiple sealed review identities", frontier)
 			}
+			reviewID = row.Fields["id"]
 		}
-		if !found {
-			t.Fatalf("conflicting review has no exact retained identity at frontier %d", frontier)
+	}
+	if reviewID == "" {
+		reviewStatus, report, suppliedReviewID, reviewerLineage, findings := retainedReviewForExactFrontier(
+			t, graph, taskID, runID, frontier, accepted,
+		)
+		reviewID = suppliedReviewID
+		reviewErr := engine.repositories.RecordSealedPlanningPhaseReview(ctx,
+			storage.RecordSealedPlanningPhaseReview{Review: storage.RecordPlanningPhaseReview{
+				ID: reviewID, GraphID: graph["id"], FrontierRevision: frontier,
+				PhaseTurnID: accepted["id"], ReviewerIdentifier: "carson-hostile-review",
+				ReviewerProvider: "operator-attested", ReviewerLineage: reviewerLineage,
+				ReviewerRank: 3, Status: reviewStatus, ReportSHA256: textSHA(report),
+				ReportRedacted: report,
+			}, Findings: findings})
+		if reviewErr != nil {
+			t.Fatalf("seal interface review: %v", reviewErr)
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(adaptivePlanningReviewOnlyEnvironment)), "cleared") {
@@ -582,8 +588,46 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 	if !ok {
 		t.Fatal("application did not retain its adaptive agent execution")
 	}
-	if err := agent.Run(ctx, taskID, runID); err != nil {
-		t.Fatalf("advance reviewed adaptive frontier: %v", err)
+	// The in-process resume is a real worker execution and must carry the same
+	// durable ownership as the compiled branch above. Without it the recovery
+	// monitor may correctly quarantine the running task while the deterministic
+	// compilation attachment is being persisted.
+	worktree := filepath.Join(root, "worktrees", engine.repositoryID.String(), taskID.String())
+	lease, err := engine.repositories.AcquireWorkerLease(ctx, storage.AcquireWorkerLease{
+		ID: fmt.Sprintf("lease-planning-resume-%s-%d", runID, time.Now().UnixNano()), TaskID: taskID, RunID: runID,
+		ProtocolVersion: 1, ToolSchemaVersion: 1, WorktreePath: worktree,
+		Endpoint: "http://" + engine.application.Address(), SessionTokenSHA256: strings.Repeat("b", 64),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err = engine.repositories.RecordWorkerProcessStarted(ctx, storage.RecordWorkerProcessStarted{
+		ID: lease.ID, ExpectedRevision: lease.Revision, ProcessID: os.Getpid(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err = engine.repositories.RecordWorkerHeartbeat(ctx, storage.RecordWorkerHeartbeat{
+		ID: lease.ID, ExpectedRevision: lease.Revision, Sequence: 1,
+		State: storage.WorkerLeaseRunning, ProcessID: os.Getpid(), ObservedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runErr := agent.Run(ctx, taskID, runID)
+	exitCode := 0
+	leaseState := storage.WorkerLeaseExited
+	if runErr != nil {
+		exitCode = 1
+		leaseState = storage.WorkerLeaseCrashed
+	}
+	if _, finishErr := engine.repositories.FinishWorkerLease(context.WithoutCancel(ctx), storage.FinishWorkerLease{
+		ID: lease.ID, ExpectedRevision: lease.Revision, State: leaseState, ExitCode: &exitCode,
+	}); finishErr != nil {
+		t.Fatalf("finish planning resume worker lease: %v (run=%v)", finishErr, runErr)
+	}
+	if runErr != nil {
+		t.Fatalf("advance reviewed adaptive frontier: %v", runErr)
 	}
 	after, err := engine.repositories.ReadTaskControl(ctx, taskID)
 	if err != nil {
@@ -599,8 +643,13 @@ func TestResumeRetainedAdaptivePlanningFrontier(t *testing.T) {
 		t.Fatalf("inspect advanced graph: rows=%d err=%v", len(afterGraphs.Rows), err)
 	}
 	afterRevision, parseErr := strconv.ParseUint(afterGraphs.Rows[0].Fields["current_revision"], 10, 64)
-	if parseErr != nil || afterRevision <= frontier {
+	reconciledCompiledFrontier := afterGraphs.Rows[0].Fields["state"] == "compiled" && afterRevision == frontier
+	if parseErr != nil || (afterRevision <= frontier && !reconciledCompiledFrontier) {
 		t.Fatalf("planning frontier advanced to %s, want a successor after %d", afterGraphs.Rows[0].Fields["current_revision"], frontier)
+	}
+	if reconciledCompiledFrontier {
+		t.Logf("retained adaptive graph %s reconciled reviewed %s revision %d directly to compiled", graph["id"], accepted["phase"], frontier)
+		return
 	}
 	t.Logf("retained adaptive graph %s advanced from reviewed %s revision %d to paused successor revision %d", graph["id"], accepted["phase"], frontier, afterRevision)
 }

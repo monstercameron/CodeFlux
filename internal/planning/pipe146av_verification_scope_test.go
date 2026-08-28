@@ -27,7 +27,7 @@ import (
 // that legitimately covers fewer obligations is accepted, not rejected as
 // incomplete.
 func TestPIPE146av_LegitimateNarrowerScopeIsNotFlagged(t *testing.T) {
-	assertions := []VerificationRequirementAssertion{{
+	assertions := []VerificationContractAssertion{{
 		ID: "verify-storage", Kind: "persistence", Statement: "state persists", TestMethod: "restart the process",
 		ObligationIDs: []string{"architecture-obligation-program", "interface-obligation-inventory"},
 		ArtifactIDs:   []string{"component-storage"},
@@ -50,7 +50,7 @@ func TestPIPE146av_LegitimateNarrowerScopeIsNotFlagged(t *testing.T) {
 // as a coverage defect naming exactly the missing IDs -- not silently
 // accepted the way a legitimately narrower scope would be.
 func TestPIPE146av_ShrunkScopeUnderFailureIsFlagged(t *testing.T) {
-	assertions := []VerificationRequirementAssertion{{
+	assertions := []VerificationContractAssertion{{
 		ID: "verify-storage", Kind: "persistence", Statement: "state persists", TestMethod: "restart the process",
 		ObligationIDs: []string{"architecture-obligation-program", "interface-obligation-inventory"},
 		ArtifactIDs:   []string{"component-storage"},
@@ -74,7 +74,7 @@ func TestPIPE146av_ShrunkScopeUnderFailureIsFlagged(t *testing.T) {
 // assertion binding an obligation no longer input to the node), so a
 // verification plan cannot silently widen its claimed authority either.
 func TestPIPE146av_ExtraObligationCoverageIsNamed(t *testing.T) {
-	assertions := []VerificationRequirementAssertion{{
+	assertions := []VerificationContractAssertion{{
 		ID: "verify-storage", Kind: "persistence", Statement: "state persists", TestMethod: "restart the process",
 		ObligationIDs: []string{"architecture-obligation-program", "interface-obligation-inventory", "behavior-obligation-program"},
 		ArtifactIDs:   []string{"component-storage"},

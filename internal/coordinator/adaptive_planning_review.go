@@ -145,6 +145,9 @@ func planningReviewSchema() *providers.StructuredOutputRequirement {
 func planningReviewSchemaForCandidate(base *providers.StructuredOutputRequirement, graph planning.Graph) (*providers.StructuredOutputRequirement, error) {
 	artifactIDs := []string{}
 	for _, surface := range canonicalPlanningRepairSurfaces(graph) {
+		if strings.HasPrefix(surface.Name, "relation-host-") {
+			continue
+		}
 		artifactIDs = append(artifactIDs, surface.Name)
 	}
 	slices.Sort(artifactIDs)
@@ -226,7 +229,11 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"a hard write prohibition. A finding that requires replacing an aggregate " +
 		"unresolved-overflow placeholder with concrete leaves must route the exact " +
 		"owner plus every existing artifact ID that may be used as a new leaf's " +
-		"scope_id; naming only unresolved-overflow is incomplete.\n\n" +
+		"scope_id; naming only unresolved-overflow is incomplete. This scope rule " +
+		"applies to every added unresolved leaf: affected_artifact_ids must include " +
+		"the exact intended scope_id, including the result output for a result-range " +
+		"or arithmetic-overflow policy. If you cannot name that scope from the " +
+		"candidate, mark the finding unsupported.\n\n" +
 		"THIS IS ONE PHASE, NOT THE FINISHED PROGRAM. The cascade decides " +
 		"interfaces, then semantics, then architecture, then behaviour, then " +
 		"verification, then execution. Each phase's artifact can only express " +
@@ -244,7 +251,13 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"planning memory. Do not confirm a finding whose requested repair would " +
 		"violate it. In particular, an acceptance example binds that example's " +
 		"exact bytes; it does not by itself authorize promoting those bytes into " +
-		"a general interface policy. When the proposal follows the host rule, " +
+		"a general interface policy. REQUIRED claims come only from exact task " +
+		"authority; ACCEPTANCE_OBSERVED claims bind only the supplied example; " +
+		"IMPLEMENTATION_CHOICE claims select behavior that neither authority " +
+		"distinguishes; DERIVED claims must follow from those typed parents. An " +
+		"implementation choice may be observable on other inputs. That observable " +
+		"difference is not a blocker unless exact requirement or acceptance " +
+		"authority distinguishes the alternatives. When the proposal follows the host rule, " +
 		"attack a different provable defect or clear the frontier.\n\n" +
 		planningReviewDemotedGateScope(phase) +
 		"IF YOU CANNOT BREAK IT, CLEAR IT. Return verdict \"cleared\" with an empty " +
@@ -264,9 +277,25 @@ func planningReviewPhaseAuthority(phase planning.PhaseKind) string {
 	case planning.PhaseInterface:
 		return interfacePhaseInstruction() + "\n\n" + interfaceInputPolicyAuthority()
 	case planning.PhaseSemantics:
-		return semanticsPhaseInstruction()
+		return semanticsPhaseInstruction() + "\n\n" +
+			"The review frontier separates model-authored accepted_semantics from " +
+			"coordinator_semantic_invariants. Only accepted_semantics is governed by " +
+			"the supplied model phase schema. coordinator_semantic_invariants is " +
+			"host-derived, validated by its named derivation rule, and deliberately " +
+			"uses a separate closed vocabulary. Do not report its relation kind or " +
+			"operators field merely for being outside the model response schema, and " +
+			"never route a repair to relation-host-*; those artifacts are rebuilt by " +
+			"the coordinator. You may still report a concrete behavioral conflict in " +
+			"accepted_semantics and route only the model-owned artifacts that must change."
 	case planning.PhaseArchitecture:
 		return architecturePhaseInstruction()
+	case planning.PhaseExecution:
+		return "Use only the supplied execution schema and task authority. " +
+			"coordinator_numeric_test_generators is host-derived proof, not a model proposal: " +
+			"numeric-cartesian-table-v1 deterministically expands the canonical numeric contract, " +
+			"and its case_count, cases_sha256, and execution_test_units are validated before promotion. " +
+			"Do not demand individually enumerated numeric boundary cases when this compact generator " +
+			"is present and bound to the test unit; report only a concrete contract or binding defect."
 	default:
 		return "Use only the supplied phase schema and task authority. Do not " +
 			"invent authority from an example, implementation preference, producer " +
@@ -300,6 +329,11 @@ func planningReviewCandidateProjection(graph planning.Graph, phase planning.Phas
 		return nil, fmt.Errorf("project semantics review candidate: %w", err)
 	}
 	document["accepted_semantics"] = semantics
+	hostSemantics, err := semanticHostInvariantReviewCandidate(graph)
+	if err != nil {
+		return nil, fmt.Errorf("project coordinator semantics invariants: %w", err)
+	}
+	document["coordinator_semantic_invariants"] = hostSemantics
 	if phase == planning.PhaseSemantics {
 		return json.Marshal(document)
 	}
@@ -324,10 +358,58 @@ func planningReviewCandidateProjection(graph planning.Graph, phase planning.Phas
 		}
 		document["accepted_"+string(candidatePhase)+"_nodes"] = nodes
 		if phase == candidatePhase {
+			if phase == planning.PhaseExecution {
+				generators, generatorErr := numericTestGeneratorReviewCandidate(graph)
+				if generatorErr != nil {
+					return nil, fmt.Errorf("project numeric test generators: %w", generatorErr)
+				}
+				document["coordinator_numeric_test_generators"] = generators
+			}
 			return json.Marshal(document)
 		}
 	}
 	return nil, fmt.Errorf("project review candidate: unsupported phase %q", phase)
+}
+
+// numericTestGeneratorReviewCandidate exposes only compact host evidence to
+// the execution reviewer. The expanded boundary cases never enter model
+// context, but the reviewer can see that the deterministic suite exists, its
+// exact digest, and which test unit executes it.
+func numericTestGeneratorReviewCandidate(graph planning.Graph) ([]planning.NumericTestGenerator, error) {
+	contracts := map[string]planning.NumericContract{}
+	verificationIDs := map[string]bool{}
+	for _, resolution := range graph.InterfaceResolutions {
+		if resolution.NumericContract != nil {
+			contracts[resolution.NumericContract.ID] = *resolution.NumericContract
+			verificationIDs[resolution.VerificationNodeID] = true
+		}
+	}
+	if len(contracts) == 0 {
+		return []planning.NumericTestGenerator{}, nil
+	}
+	testUnits := []string{}
+	for _, node := range graph.Nodes {
+		if node.State != planning.NodeAccepted || node.Execution == nil || node.Execution.Role != planning.FileTestSource {
+			continue
+		}
+		if slices.ContainsFunc(node.Execution.VerificationNodeIDs, func(id string) bool { return verificationIDs[id] }) {
+			testUnits = append(testUnits, node.Execution.ID)
+		}
+	}
+	ids := make([]string, 0, len(contracts))
+	for id := range contracts {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	result := make([]planning.NumericTestGenerator, 0, len(ids))
+	for _, id := range ids {
+		generator, err := planning.CompileNumericTestGenerator(contracts[id], testUnits)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, generator)
+	}
+	return result, nil
 }
 
 // reviewAcceptedPlanningFrontier performs the hostile review of one accepted
@@ -402,6 +484,38 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 
 	review, findings := planningReviewRecords(graphID, graph.Revision, turn.ID,
 		reviewerRung, reviewerRank, answer)
+	reviewerPromptSHA := answerTurn.PromptProvenance.ProviderPromptSHA256
+	if len(reviewerPromptSHA) != 64 && strings.TrimSpace(answerTurn.PromptEvidence.ProviderPromptRedacted) != "" {
+		reviewerPromptSHA = textSHA(answerTurn.PromptEvidence.ProviderPromptRedacted)
+	}
+	reviewerSchemaSHA := answerTurn.PromptProvenance.SchemaSHA256
+	if len(reviewerSchemaSHA) != 64 {
+		encodedReviewSchema, encodeErr := json.Marshal(reviewSchema)
+		if encodeErr != nil {
+			return false, fmt.Errorf("encode planning review schema provenance: %w", encodeErr)
+		}
+		reviewerSchemaSHA = textSHA(string(encodedReviewSchema))
+	}
+	// This complete provenance group turns "independent" from a label into an
+	// inspectable claim: the candidate bytes, producer prompt, isolated context
+	// manifest, reviewer provider prompt, schema, model lineage, and model
+	// revision can all be compared after the run. Old rows remain readable, but
+	// every live review with provider prompt evidence records the full group.
+	if len(reviewerPromptSHA) == 64 && len(turn.ProviderPromptSHA256) == 64 {
+		candidateSHA := textSHA(string(frontier))
+		contextManifestSHA, manifestErr := planningReviewContextManifestSHA(
+			scope.requirement, instruction, candidateSHA, reviewerSchemaSHA)
+		if manifestErr != nil {
+			return false, manifestErr
+		}
+		review.CandidateProjectionSHA256 = candidateSHA
+		review.ReviewerContextManifestSHA256 = contextManifestSHA
+		review.ReviewerPromptSHA256 = reviewerPromptSHA
+		review.ReviewerSchemaSHA256 = reviewerSchemaSHA
+		review.ProducerPromptSHA256 = turn.ProviderPromptSHA256
+		review.ContextIsolationPolicyID = "requirement-plus-phase-projection-v1"
+		review.ReviewerModelRevision = strings.TrimSpace(answerTurn.Model.Revision)
+	}
 	// PIPE-151bt. A blocked VERIFICATION review under essential refinement
 	// is demoted to carried advisories rather than paid for with the whole
 	// cascade. The blocked review's findings are demands for MORE
@@ -461,6 +575,30 @@ func (execution *AgentExecution) reviewAcceptedPlanningFrontier(
 				traceOneLine(answer.Report, 400))
 	}
 	return review.Status == "cleared", nil
+}
+
+func planningReviewContextManifestSHA(requirement, instruction, candidateSHA, schemaSHA string) (string, error) {
+	manifest, err := json.Marshal(struct {
+		PolicyID                  string   `json:"policy_id"`
+		RequirementSHA256         string   `json:"requirement_sha256"`
+		InstructionSHA256         string   `json:"instruction_sha256"`
+		CandidateProjectionSHA256 string   `json:"candidate_projection_sha256"`
+		SchemaSHA256              string   `json:"schema_sha256"`
+		IncludedContextClasses    []string `json:"included_context_classes"`
+		ExcludedContextClasses    []string `json:"excluded_context_classes"`
+	}{
+		PolicyID:                  "requirement-plus-phase-projection-v1",
+		RequirementSHA256:         textSHA(strings.TrimSpace(requirement)),
+		InstructionSHA256:         textSHA(instruction),
+		CandidateProjectionSHA256: candidateSHA,
+		SchemaSHA256:              schemaSHA,
+		IncludedContextClasses:    []string{"requirement", "review-instruction", "candidate-phase-projection", "review-schema"},
+		ExcludedContextClasses:    []string{"planner-prework", "planning-memory", "producer-synthesis-context"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode planning review context manifest: %w", err)
+	}
+	return textSHA(string(manifest)), nil
 }
 
 // planningPhaseReviewRung keeps the six correctness gates while avoiding six
@@ -758,9 +896,19 @@ func (execution *AgentExecution) reviewCurrentPlanningFrontier(
 	graphID := "planning-" + scope.taskID.String() + "-" + runID.String()
 	recovery, err := execution.repositories.LoadRecoverablePlanningTurn(
 		ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision)
-	if err != nil || recovery.State != storage.PlanningRecoveryAcceptedUnreviewed ||
-		recovery.Turn.State != "accepted" ||
-		recovery.Turn.AcceptedRevision != recovery.Graph.Revision {
+	acceptedUnreviewed := err == nil && recovery.State == storage.PlanningRecoveryAcceptedUnreviewed &&
+		recovery.Turn.State == "accepted" && recovery.Turn.AcceptedRevision == recovery.Graph.Revision
+	if !acceptedUnreviewed {
+		promoted, promoteErr := execution.promoteRetainedReviewedExecutionFrontier(
+			ctx, scope, runID, graphID, requirementRevision)
+		if promoteErr != nil {
+			return false, false, promoteErr
+		}
+		if promoted {
+			return true, true, nil
+		}
+	}
+	if !acceptedUnreviewed {
 		return false, false, nil
 	}
 	cleared, err = execution.reviewAcceptedPlanningFrontier(
@@ -769,4 +917,40 @@ func (execution *AgentExecution) reviewCurrentPlanningFrontier(
 		return false, false, err
 	}
 	return cleared, true, nil
+}
+
+// promoteRetainedReviewedExecutionFrontier closes the cross-version window in
+// which canonical repair promoted a clean execution graph before compiled
+// artifacts were independently attachable. It is deterministic and never
+// contacts a provider.
+func (execution *AgentExecution) promoteRetainedReviewedExecutionFrontier(
+	ctx context.Context,
+	scope agentScope,
+	runID domain.RunID,
+	graphID string,
+	requirementRevision uint64,
+) (bool, error) {
+	ranks := make(map[string]uint8, len(execution.settings.ModelLadder))
+	for _, rung := range execution.settings.ModelLadder {
+		// A retained graph may have been produced by a wider ladder than the
+		// one-entry recovery fixture. Recovery is allowed to strengthen route
+		// policy, never weaken it, so every authenticated retained rung receives
+		// the maximum rank for this deterministic recompile.
+		ranks[rung] = ^uint8(0)
+	}
+	var compileOptions *planning.CompileOptions
+	if len(execution.settings.ModelLadder) != 0 {
+		options := planning.CompileOptions{
+			RepositoryRevision: scope.revision,
+			AvailableTools:     []string{"apply-patch"},
+			RouteRanks:         ranks,
+			RoutePolicyID:      "adaptive-execution-v2",
+			// Recovery chooses the strongest configured floor. It cannot
+			// undercut the reviewed profile and does not contact a model.
+			MinimumRouteFloor: execution.settings.ModelLadder[len(execution.settings.ModelLadder)-1],
+		}
+		compileOptions = &options
+	}
+	return execution.repositories.PromoteRetainedReviewedCompiledPlanningGraph(
+		ctx, graphID, scope.taskID, runID, scope.revision, requirementRevision, compileOptions)
 }

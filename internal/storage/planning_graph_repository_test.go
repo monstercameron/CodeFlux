@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"codeflux.dev/codeflux/internal/domain"
@@ -278,6 +279,10 @@ func TestPlanningPhaseAcceptanceIsCASBoundAndCrashReplayable(t *testing.T) {
 		PhaseTurnID: dispatch.ID, ReviewerIdentifier: "carson",
 		ReviewerProvider: "independent", ReviewerLineage: "hostile-audit", ReviewerRank: 3,
 		Status: "blocked", ReportSHA256: planningBodySHA(report), ReportRedacted: report,
+		CandidateProjectionSHA256: strings.Repeat("1", 64), ReviewerContextManifestSHA256: strings.Repeat("2", 64),
+		ReviewerPromptSHA256: strings.Repeat("3", 64), ReviewerSchemaSHA256: strings.Repeat("4", 64),
+		ProducerPromptSHA256: strings.Repeat("5", 64), ContextIsolationPolicyID: "requirement-plus-phase-projection-v1",
+		ReviewerModelRevision: "reviewer-revision-1",
 	}
 	blockedFinding := RecordPlanningHostileReview{
 		ID: "review-1", GraphID: dispatch.GraphID, FrontierRevision: phaseGraph.Revision,
@@ -289,6 +294,18 @@ func TestPlanningPhaseAcceptanceIsCASBoundAndCrashReplayable(t *testing.T) {
 	}
 	if err := fixture.repositories.RecordSealedPlanningPhaseReview(t.Context(), RecordSealedPlanningPhaseReview{Review: blockedReview, Findings: []RecordPlanningHostileReview{blockedFinding}}); err != nil {
 		t.Fatal(err)
+	}
+	var candidateSHA, contextSHA, reviewerPromptSHA, producerPromptSHA, isolationPolicy, modelRevision string
+	if err := fixture.repositories.database.sql.QueryRowContext(t.Context(), `SELECT candidate_projection_sha256,
+		reviewer_context_manifest_sha256, reviewer_prompt_sha256, producer_prompt_sha256,
+		context_isolation_policy_id, reviewer_model_revision FROM planning_phase_reviews WHERE id=?`, blockedReview.ID).
+		Scan(&candidateSHA, &contextSHA, &reviewerPromptSHA, &producerPromptSHA, &isolationPolicy, &modelRevision); err != nil {
+		t.Fatal(err)
+	}
+	if candidateSHA != blockedReview.CandidateProjectionSHA256 || contextSHA != blockedReview.ReviewerContextManifestSHA256 ||
+		reviewerPromptSHA != blockedReview.ReviewerPromptSHA256 || producerPromptSHA != blockedReview.ProducerPromptSHA256 ||
+		isolationPolicy != blockedReview.ContextIsolationPolicyID || modelRevision != blockedReview.ReviewerModelRevision {
+		t.Fatalf("review context provenance did not round trip: %q %q %q %q %q %q", candidateSHA, contextSHA, reviewerPromptSHA, producerPromptSHA, isolationPolicy, modelRevision)
 	}
 	if err := fixture.repositories.RecordPlanningPhaseDispatch(t.Context(), blocked); !errors.Is(err, ErrConflict) {
 		t.Fatalf("confirmed hostile finding did not block successor: %v", err)
@@ -698,6 +715,89 @@ func TestRecoverReviewedPlanningBoundaryRequiresExactSealedIdleFrontier(t *testi
 	}
 }
 
+func TestPromoteRetainedReviewedCompiledPlanningGraphReconcilesCanonicalPromotionWindow(t *testing.T) {
+	fixture := createBoundAgentRunFixture(t, 82_056)
+	const graphID = "planning-reviewed-compiled-reconcile"
+	if err := fixture.repositories.CreatePlanningGraph(t.Context(), CreatePlanningGraph{
+		TaskID: fixture.task.ID, RunID: fixture.runID, GraphID: graphID,
+		RepositoryRevision: "repo-rev", RequirementRevision: fixture.requirement.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := planning.NewSeed(planning.SeedInput{GraphID: graphID, RepositoryRevision: "repo-rev",
+		RequirementRevision: fixture.requirement.Revision, RequirementBody: fixture.message.BodyRedacted,
+		RequirementSHA256: fixture.requirement.OriginalBodySHA256})
+	seed = clearSeedScreenings(t, fixture.repositories, seed)
+	turn := planningDispatch()
+	turn.ID, turn.GraphID, turn.DispatchKey, turn.PredecessorRevision = "turn-reviewed-compiled", graphID, "reviewed-compiled", seed.Revision
+	if err := fixture.repositories.RecordPlanningPhaseDispatch(t.Context(), turn); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.repositories.RecordPlanningPhaseResponse(t.Context(), RecordPlanningPhaseResponse{
+		ID: turn.ID, ReplySHA256: planningBodySHA(`{}`), ReplyRedacted: `{}`,
+		EventSHA256: planningBodySHA(`{}`), EventRedacted: `{}`, UsageRedactedJSON: `{}`,
+		DecodeAccepted: true, SemanticAccepted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	accepted := planningInterfaceFromSeed(seed)
+	if err := fixture.repositories.AcceptPlanningPhase(t.Context(), turn.ID, seed.Revision, accepted, nil); err != nil {
+		t.Fatal(err)
+	}
+	report := "exact promoted execution frontier cleared hostile review"
+	if err := fixture.repositories.RecordSealedPlanningPhaseReview(t.Context(), RecordSealedPlanningPhaseReview{Review: RecordPlanningPhaseReview{
+		ID: "review-reviewed-compiled", GraphID: graphID, FrontierRevision: accepted.Revision,
+		PhaseTurnID: turn.ID, ReviewerIdentifier: "carson", ReviewerProvider: "independent",
+		ReviewerLineage: "hostile-audit", ReviewerRank: 3, Status: "cleared",
+		ReportSHA256: planningBodySHA(report), ReportRedacted: report,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce the durable shape left by canonical repair promotion: the
+	// accepted execution turn and compiled payload exist, but graph.state did
+	// not cross from planning to compiled before the process stopped.
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE planning_phase_turns SET phase='execution' WHERE id=?`, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Frontier revisions are immutable in production. This fixture drops the
+	// guard only to manufacture the exact already-durable crash-window shape;
+	// the reconciliation under test remains subject to every normal graph,
+	// task, run, review, and execution authority check.
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`DROP TRIGGER planning_frontier_immutable_update`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE planning_frontier_revisions SET compiled_plan_sha256=?,compiled_plan_redacted_json='{}' WHERE graph_id=? AND revision=?`,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", graphID, accepted.Revision); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := fixture.repositories.PromoteRetainedReviewedCompiledPlanningGraph(t.Context(), graphID,
+		fixture.task.ID, fixture.runID, "repo-rev", fixture.requirement.Revision, nil)
+	if err != nil || !promoted {
+		t.Fatalf("reconcile reviewed compiled frontier: promoted=%t err=%v", promoted, err)
+	}
+	var state string
+	if err := fixture.repositories.database.sql.QueryRowContext(t.Context(),
+		`SELECT state FROM planning_graphs WHERE id=?`, graphID).Scan(&state); err != nil || state != "compiled" {
+		t.Fatalf("reconciled graph state=%q err=%v", state, err)
+	}
+	// A state label without current-revision compiled bytes is not complete.
+	// Canonical repair used to leave exactly this shape; the recovery helper
+	// returned true solely from graph.state and never attached the projection.
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE planning_frontier_revisions SET compiled_plan_sha256=NULL,compiled_plan_redacted_json=NULL,compile_policy_id=NULL,compile_policy_sha256=NULL WHERE graph_id=? AND revision=?`,
+		graphID, accepted.Revision); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err = fixture.repositories.PromoteRetainedReviewedCompiledPlanningGraph(t.Context(), graphID,
+		fixture.task.ID, fixture.runID, "repo-rev", fixture.requirement.Revision, nil)
+	if err != nil || promoted {
+		t.Fatalf("compiled label without compiled bytes was treated as complete: promoted=%t err=%v", promoted, err)
+	}
+}
+
 func TestRecoverRejectedPlanningBoundaryRequiresLatestIntactRejectedTurn(t *testing.T) {
 	fixture := createBoundAgentRunFixture(t, 82_057)
 	const graphID = "planning-rejected-boundary"
@@ -790,6 +890,14 @@ func TestProductionRequirementScreeningClearsMandatoryGate(t *testing.T) {
 	if len(refined.Profile.Screenings) != 0 {
 		t.Fatalf("remaining screenings = %v", refined.Profile.Screenings)
 	}
+	promoted, promoteErr := fixture.repositories.PromoteRetainedReviewedCompiledPlanningGraph(t.Context(), input.GraphID,
+		fixture.task.ID, fixture.runID, "repo-rev", fixture.requirement.Revision, &planning.CompileOptions{
+			RepositoryRevision: "repo-rev", AvailableTools: []string{"apply-patch"},
+			RouteRanks: map[string]uint8{"routine": 1}, RoutePolicyID: "test-policy", MinimumRouteFloor: "routine",
+		})
+	if promoteErr != nil || promoted {
+		t.Fatalf("mid-cascade screening frontier was compiled as retained execution: promoted=%t err=%v", promoted, promoteErr)
+	}
 	if _, err := fixture.repositories.ApplyPlanningRequirementScreenings(t.Context(), input.GraphID, refined.Revision, fixture.requirement.Revision-1); err == nil {
 		t.Fatal("mismatched requirement revision supplied trusted screening authority")
 	}
@@ -798,6 +906,29 @@ func TestProductionRequirementScreeningClearsMandatoryGate(t *testing.T) {
 	dispatch.PredecessorRevision = refined.Revision
 	if err := fixture.repositories.RecordPlanningPhaseDispatch(t.Context(), dispatch); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDeterministicRequirementScreeningTreatsRoutineCLINegativesAsExamined(t *testing.T) {
+	body := "Create an RPN calculator over integers. Read the expression as command-line argument tokens, evaluate + - * / with a stack, and print the integer result."
+	analysis, err := AnalyzeTaskRequirement(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := deterministicRequirementRiskFacts(body, analysis)
+	for _, dimension := range []planning.RiskDimension{
+		planning.RiskState, planning.RiskPersistence, planning.RiskEffects,
+		planning.RiskSecurity, planning.RiskConcurrency, planning.RiskDependencies,
+		planning.RiskMigration, planning.RiskPerformance, planning.RiskCrossPackage,
+		planning.RiskBlastRadius,
+	} {
+		present, examined := facts[dimension]
+		if !examined || present {
+			t.Fatalf("routine CLI risk %q = present:%t examined:%t, want an examined negative", dimension, present, examined)
+		}
+	}
+	if len(facts) != 18 {
+		t.Fatalf("screened dimensions=%d, want the complete vector", len(facts))
 	}
 }
 

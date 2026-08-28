@@ -324,7 +324,9 @@ func (repositories *Repositories) RecoverCompiledPlanningBoundary(ctx context.Co
 		if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_graphs graph
 			JOIN planning_frontier_revisions frontier ON frontier.graph_id=graph.id AND frontier.revision=graph.current_revision
 			WHERE graph.id=? AND graph.task_id=? AND graph.run_id=? AND graph.state='compiled' AND graph.current_revision=?
-			AND frontier.compiled_plan_sha256 IS NOT NULL
+			AND (frontier.compiled_plan_sha256 IS NOT NULL OR EXISTS (
+				SELECT 1 FROM planning_frontier_compilations compilation
+				WHERE compilation.graph_id=frontier.graph_id AND compilation.frontier_revision=frontier.revision))
 			AND EXISTS (SELECT 1 FROM planning_phase_reviews review JOIN planning_phase_review_seals seal ON seal.review_id=review.id
 				WHERE review.graph_id=graph.id AND review.frontier_revision=graph.current_revision AND review.status='cleared')`, input.GraphID, input.TaskID, input.RunID, input.FrontierRevision).Scan(&valid); err != nil {
 			return err

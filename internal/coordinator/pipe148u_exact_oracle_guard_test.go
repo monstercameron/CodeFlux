@@ -27,7 +27,7 @@ func TestPIPE148uExactOracleIsWhatBindsARequiredTest(t *testing.T) {
 	vector := func(exact bool) planning.InterfaceAcceptanceVector {
 		return planning.InterfaceAcceptanceVector{
 			RawInput:  &planning.InterfaceAcceptanceRawInput{Value: "4\n"},
-			RawOutput: &planning.InterfaceAcceptanceRawOutput{Channel: "stdout", Value: "8", ExactOracle: exact},
+			RawOutput: &planning.InterfaceAcceptanceRawOutput{Channel: "stdout", Value: "8", Bytes: "8", Terminator: "none", ExactOracle: exact},
 		}
 	}
 	frontier := func(exact bool) planning.Graph {

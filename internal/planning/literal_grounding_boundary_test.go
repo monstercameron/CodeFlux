@@ -123,7 +123,7 @@ func contains(haystack, needle string) bool {
 // message never names. Rung 151 spent all eight semantics attempts here.
 func TestEveryRelationKindStatesItsRule(t *testing.T) {
 	kinds := []string{"coupled-record", "constraint", "feasibility", "objective",
-		"output-binding", "acceptance-oracle", "state-flow"}
+		"output-binding", "acceptance-oracle", "state-flow", "supported-operators"}
 	for _, kind := range kinds {
 		rule := semanticRelationRule(kind)
 		if !strings.Contains(rule, "subject_source_id") {

@@ -281,7 +281,7 @@ func (manager transactionalPlanningRepairManager) BindDispatch(ctx context.Conte
 }
 
 func verificationRepairPromptCandidate(graph planning.Graph) (json.RawMessage, error) {
-	answer := verificationPhaseAnswer{RequirementAssertions: []verificationRequirementAssertionAnswer{}}
+	answer := verificationPhaseAnswer{ContractAssertions: []verificationContractAssertionAnswer{}}
 	found := false
 	for _, node := range graph.Nodes {
 		if node.Phase != planning.PhaseVerification || node.State != planning.NodeAccepted || node.Verification == nil || node.Verification.Strategy != "property-feasibility-optimality" {
@@ -291,20 +291,24 @@ func verificationRepairPromptCandidate(graph planning.Graph) (json.RawMessage, e
 			return nil, errors.New("verification repair prompt base is ambiguous")
 		}
 		found = true
-		for _, assertion := range node.Verification.RequirementAssertions {
-			answer.RequirementAssertions = append(answer.RequirementAssertions, verificationRequirementAssertionAnswer{
+		for _, assertion := range node.Verification.ContractAssertions {
+			answer.ContractAssertions = append(answer.ContractAssertions, verificationContractAssertionAnswer{
 				ID: assertion.ID, Kind: assertion.Kind, Statement: assertion.Statement, TestMethod: assertion.TestMethod,
 				ObligationIDs: append([]string(nil), assertion.ObligationIDs...), ArtifactIDs: append([]string(nil), assertion.ArtifactIDs...),
 			})
 		}
 	}
-	if !found || len(answer.RequirementAssertions) == 0 {
+	if !found || len(answer.ContractAssertions) == 0 {
 		return nil, errors.New("verification repair prompt has no accepted base")
 	}
 	return json.Marshal(answer)
 }
 
 func semanticsRepairPromptCandidate(graph planning.Graph) (json.RawMessage, error) {
+	return semanticsPromptCandidate(graph, false)
+}
+
+func semanticsPromptCandidate(graph planning.Graph, includeHostInvariants bool) (json.RawMessage, error) {
 	answer := semanticsPhaseAnswer{Relations: []semanticRelationAnswer{}}
 	copyStrings := func(values []string) []string {
 		result := make([]string, len(values))
@@ -321,9 +325,21 @@ func semanticsRepairPromptCandidate(graph planning.Graph) (json.RawMessage, erro
 		}
 		found = true
 		for _, relation := range node.Semantics.Relations {
+			if relation.Kind == "supported-operators" && !includeHostInvariants {
+				continue // host-derived and recompiled after the model delta
+			}
+			relationIDs := copyStrings(relation.RelationIDs)
+			if !includeHostInvariants {
+				relationIDs = slices.DeleteFunc(relationIDs, func(id string) bool {
+					return slices.ContainsFunc(node.Semantics.Relations, func(candidate planning.SemanticRelation) bool {
+						return candidate.ID == id && candidate.Kind == "supported-operators"
+					})
+				})
+			}
 			answer.Relations = append(answer.Relations, semanticRelationAnswer{
 				ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID,
-				SourceIDs: copyStrings(relation.SourceIDs), RelationIDs: copyStrings(relation.RelationIDs),
+				SourceIDs: copyStrings(relation.SourceIDs), RelationIDs: relationIDs,
+				Operators: copyStrings(relation.Operators),
 			})
 		}
 	}
@@ -331,6 +347,43 @@ func semanticsRepairPromptCandidate(graph planning.Graph) (json.RawMessage, erro
 		return nil, errors.New("semantics repair prompt has no accepted base")
 	}
 	return json.Marshal(answer)
+}
+
+func semanticHostInvariantReviewCandidate(graph planning.Graph) (json.RawMessage, error) {
+	type hostInvariantDocument struct {
+		Authority      string                   `json:"authority"`
+		DerivationRule string                   `json:"derivation_rule"`
+		Relations      []semanticRelationAnswer `json:"relations"`
+	}
+	document := hostInvariantDocument{
+		Authority:      "coordinator-derived",
+		DerivationRule: "compile-semantic-host-invariants-v1",
+		Relations:      []semanticRelationAnswer{},
+	}
+	found := false
+	for _, node := range graph.Nodes {
+		if node.Phase != planning.PhaseSemantics || node.State != planning.NodeAccepted || node.Semantics == nil {
+			continue
+		}
+		if found {
+			return nil, errors.New("semantics host-invariant review base is ambiguous")
+		}
+		found = true
+		for _, relation := range node.Semantics.Relations {
+			if relation.Kind != "supported-operators" {
+				continue
+			}
+			document.Relations = append(document.Relations, semanticRelationAnswer{
+				ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID,
+				SourceIDs: append([]string(nil), relation.SourceIDs...), RelationIDs: append([]string(nil), relation.RelationIDs...),
+				Operators: append([]string(nil), relation.Operators...),
+			})
+		}
+	}
+	if !found {
+		return nil, errors.New("semantics host-invariant review base has no accepted semantics")
+	}
+	return json.Marshal(document)
 }
 
 func architectureRepairPromptCandidate(graph planning.Graph) (json.RawMessage, error) {

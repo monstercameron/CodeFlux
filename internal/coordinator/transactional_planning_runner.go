@@ -429,9 +429,7 @@ func (execution *AgentExecution) recoverCanonicalPlanningRepairResponse(
 				if !executionUnitAggregateAuthorized(base, binding.AuthorizedArtifactIDs) {
 					answer.Units = retainedExecutionUnits(base)
 				}
-				if !executionChoiceAggregateAuthorized(base, binding.AuthorizedArtifactIDs) {
-					answer = preserveExecutionChoiceDecisions(base, answer)
-				}
+				answer = preserveUnauthorizedExecutionChoiceDecisions(base, answer, binding.AuthorizedArtifactIDs)
 				proposed, err = applyModelExecutionPhase(base, answer, execution.settings.ModelLadder, true)
 			}
 		}
@@ -553,7 +551,15 @@ func (execution *AgentExecution) reviewAndPromoteCanonicalPlanningRepair(
 	if err != nil {
 		return "", err
 	}
-	outcome, err := manager.ApplyCanonicalReview(ctx, scope.projectID, prepared, phase, review, turnIDs)
+	var compileOptions *planning.CompileOptions
+	if phase == planning.PhaseExecution {
+		options, optionErr := execution.adaptivePlanningExecutionCompileOptions(prepared.Graph)
+		if optionErr != nil {
+			return "", optionErr
+		}
+		compileOptions = &options
+	}
+	outcome, err := manager.ApplyCanonicalReview(ctx, scope.projectID, prepared, phase, review, turnIDs, compileOptions)
 	if err != nil {
 		return "", err
 	}

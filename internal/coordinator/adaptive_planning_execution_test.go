@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,9 @@ func TestExecutionPhaseContractLeavesShapeToModelAndAuthorityToHost(t *testing.T
 	if !json.Valid(schema.Schema) {
 		t.Fatalf("execution phase schema is invalid JSON: %s", schema.Schema)
 	}
+	if strings.Contains(string(schema.Schema), `"uniqueItems"`) {
+		t.Fatal("Codex structured outputs reject uniqueItems; NumericContract validation owns operator uniqueness")
+	}
 	instruction := executionPhaseInstruction()
 	for _, required := range []string{"LLM chooses the implementation shape", "host authenticates authority", "Do not collapse an explicitly multi-package program into main.go", "startup schema migrations", "Assign every supplied active obligation", "Return every supplied implementation choice exactly once", "Do not return verification IDs, tools, routes"} {
 		if !strings.Contains(instruction, required) {
@@ -23,6 +27,75 @@ func TestExecutionPhaseContractLeavesShapeToModelAndAuthorityToHost(t *testing.T
 	}
 	if _, err := decodeExecutionPhaseAnswer(`{"units":[],"implementation_choices":[],"extra":true}`); err == nil {
 		t.Fatal("execution decoder accepted unknown or unbounded shape")
+	}
+}
+
+func TestDomainChoiceOwnershipDoesNotInvalidateOutputAtom(t *testing.T) {
+	interfaceNodeID := "interface-rpn"
+	spec := planning.InterfaceSpecification{Surfaces: []planning.InterfaceSurface{{ID: "if-rpn", Kind: "cli",
+		Inputs:     []planning.InterfaceInput{{ID: "in-expression", Transport: planning.TransportArgv, Cardinality: planning.CardinalityVariadic}},
+		Outputs:    []planning.InterfaceOutput{{ID: "out-result", Channel: "stdout", Domain: planning.DomainInteger}},
+		Unresolved: []planning.InterfaceUnresolved{{ID: "unresolved-division-by-zero", ScopeID: "in-expression", PolicyKind: "division-by-zero", Class: planning.ResolutionImplementationChoice, Field: "zero divisor", Constraint: "preserve acceptance"}},
+	}}}
+	catalog := planning.InterfaceSemanticCatalog(interfaceNodeID, spec)
+	inputID, outputID := "", ""
+	for id, source := range catalog {
+		if source.OriginalID == "in-expression" {
+			inputID = id
+		}
+		if source.OriginalID == "out-result" {
+			outputID = id
+		}
+	}
+	graph := planning.Graph{Nodes: []planning.Node{
+		{ID: interfaceNodeID, State: planning.NodeAccepted, Interface: &spec},
+		{ID: "semantics", State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{
+			{ID: "relation-rpn", Kind: "constraint", SubjectSourceID: inputID, SourceIDs: []string{inputID}},
+			{ID: "relation-state", Kind: "state-flow", SubjectSourceID: outputID, SourceIDs: []string{inputID}},
+			{ID: "relation-output", Kind: "output-binding", SubjectSourceID: outputID, RelationIDs: []string{"relation-state"}},
+			{ID: "relation-acceptance", Kind: "acceptance-oracle", SubjectSourceID: outputID, RelationIDs: []string{"relation-output"}},
+		}}},
+		{ID: "behavior", State: planning.NodeAccepted, Behavior: &planning.BehaviorSpecification{Units: []planning.BehaviorUnit{
+			{ID: "unit-domain", SemanticRelationIDs: []string{"relation-rpn", "relation-state"}},
+			{ID: "unit-output", SemanticRelationIDs: []string{"relation-output"}},
+		}}},
+	}}
+	choice := spec.Surfaces[0].Unresolved[0]
+	units, relations, _ := implementationChoiceOwnership(graph, choice)
+	if !slices.Equal(units, []string{"unit-domain"}) || slices.Contains(relations, "relation-output") || slices.Contains(relations, "relation-acceptance") {
+		t.Fatalf("domain choice closure is wider than its semantic owner: units=%v relations=%v", units, relations)
+	}
+}
+
+func TestImplementationChoiceDecisionsAreFieldOrthogonal(t *testing.T) {
+	tests := []struct {
+		name     string
+		kind     string
+		decision string
+		wantErr  bool
+	}{
+		{"overflow owns only overflow policy", "arithmetic-overflow", "reject arithmetic overflow", false},
+		{"overflow cannot own stderr", "arithmetic-overflow", "reject overflow on stderr", true},
+		{"division by zero cannot own status", "division-by-zero", "reject division by zero and exit nonzero", true},
+		{"division by zero cannot hide channel and status in prose", "division-by-zero", "reject division by zero, report an error, and terminate unsuccessfully", true},
+		{"missing cannot own channel", "missing", "reject missing input with a diagnostic on stderr", true},
+		{"missing cannot hide channel and status in prose", "missing", "reject missing input, report an error, and terminate unsuccessfully", true},
+		{"malformed cannot restate numeric domain", "malformed", "reject tokens outside signed 64-bit integer syntax", true},
+		{"error channel owns channels", "error-channel", "write diagnostics to stderr and no result to stdout", false},
+		{"error channel cannot own status", "error-channel", "write stderr and exit nonzero", true},
+		{"exit status owns status", "exit-status", "exit nonzero on rejection and zero on success", false},
+		{"exit status cannot own channel", "exit-status", "exit nonzero after writing stderr", true},
+		{"terminator owns output formatting", "output-terminator", "terminate stdout with one newline", false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := validateChoiceDecisionOrthogonality(planning.InterfaceUnresolved{
+				ID: "unresolved-" + testCase.kind, PolicyKind: testCase.kind, Field: testCase.kind,
+			}, testCase.decision)
+			if (err != nil) != testCase.wantErr {
+				t.Fatalf("validateChoiceDecisionOrthogonality() error=%v, wantErr=%v", err, testCase.wantErr)
+			}
+		})
 	}
 }
 
@@ -67,7 +140,8 @@ func modelBehaviorFrontier(t *testing.T) planning.Graph {
 		t.Fatal(err)
 	}
 	catalog := planning.InterfaceSemanticCatalog("if-inventory", *frontier.Nodes[len(frontier.Nodes)-1].Interface)
-	segmentID, acceptanceID, outputID, inputID := "", "", "", ""
+	segmentID, acceptanceID, outputID := "", "", ""
+	inputIDs := []string{}
 	for id, source := range catalog {
 		switch source.Role {
 		case "segment":
@@ -79,15 +153,14 @@ func modelBehaviorFrontier(t *testing.T) planning.Graph {
 		case "output":
 			outputID = id
 		case "input":
-			if inputID == "" {
-				inputID = id
-			}
+			inputIDs = append(inputIDs, id)
 		}
 	}
+	slices.Sort(inputIDs)
 	segment := catalog[segmentID]
 	relations := []semanticRelationAnswer{
 		{ID: "relation-record-fields", Kind: "coupled-record", SubjectSourceID: segmentID, SourceIDs: append([]string(nil), segment.RelatedIDs...)},
-		{ID: "relation-output", Kind: "state-flow", SubjectSourceID: outputID, SourceIDs: []string{inputID}},
+		{ID: "relation-output", Kind: "state-flow", SubjectSourceID: outputID, SourceIDs: inputIDs},
 		{ID: "relation-output-binding", Kind: "output-binding", SubjectSourceID: outputID, RelationIDs: []string{"relation-output"}},
 		{ID: "relation-acceptance-output", Kind: "acceptance-oracle", SubjectSourceID: acceptanceID, SourceIDs: []string{outputID}, RelationIDs: []string{"relation-output-binding"}},
 	}
@@ -141,10 +214,20 @@ func validModelExecutionAnswer(t *testing.T, frontier planning.Graph) executionP
 	if len(obligations) < 2 {
 		t.Fatalf("fixture has %d active obligations, want at least two", len(obligations))
 	}
+	behaviorUnitIDs := []string{}
+	for _, node := range frontier.Nodes {
+		if node.State != planning.NodeAccepted || node.Behavior == nil {
+			continue
+		}
+		for _, unit := range node.Behavior.Units {
+			behaviorUnitIDs = append(behaviorUnitIDs, unit.ID)
+		}
+	}
+	slices.Sort(behaviorUnitIDs)
 	answer := executionPhaseAnswer{Units: []executionUnitAnswer{
 		{ID: "unit-schema", Path: "internal/store/schema.sql", Role: planning.FileMigration},
 		{ID: "unit-domain", Path: "internal/domain/model.go", Role: planning.FileProductionSource, ObligationIDs: []string{obligations[0]}},
-		{ID: "unit-store", Path: "internal/store/sqlite.go", Role: planning.FileProductionSource, ObligationIDs: append([]string(nil), obligations[1:]...), DependencyUnitIDs: []string{"unit-schema", "unit-domain"}},
+		{ID: "unit-store", Path: "internal/store/sqlite.go", Role: planning.FileProductionSource, ObligationIDs: append([]string(nil), obligations[1:]...), BehaviorUnitIDs: behaviorUnitIDs, DependencyUnitIDs: []string{"unit-schema", "unit-domain"}},
 		{ID: "unit-integration-test", Path: "internal/store/sqlite_test.go", Role: planning.FileTestSource, DependencyUnitIDs: []string{"unit-schema", "unit-domain", "unit-store"}, RequiredTests: []string{"exercise exact acceptance and rejected malformed input against the composed units"}},
 	}}
 	for _, node := range frontier.Nodes {
@@ -154,7 +237,11 @@ func validModelExecutionAnswer(t *testing.T, frontier planning.Graph) executionP
 		for _, surface := range node.Interface.Surfaces {
 			for _, choice := range surface.Unresolved {
 				if choice.Class == planning.ResolutionImplementationChoice {
-					answer.ImplementationChoices = append(answer.ImplementationChoices, executionChoiceAnswer{UnresolvedID: choice.ID, Decision: "implement the bounded policy without contradicting the accepted interface", ProductionUnitID: "unit-domain", TestUnitID: "unit-integration-test"})
+					selected := executionChoiceAnswer{UnresolvedID: choice.ID, Decision: "implement the bounded policy without contradicting the accepted interface", ProductionUnitID: "unit-domain", TestUnitID: "unit-integration-test", Provenance: planning.ClaimImplementationChoice}
+					if choice.PolicyKind == "range" && slices.ContainsFunc(surface.Inputs, func(input planning.InterfaceInput) bool { return input.Domain == planning.DomainInteger }) {
+						selected.NumericContract = &planning.NumericContract{ID: "numeric-" + choice.ID, Domain: planning.NumericSignedInteger, Bits: 64, Overflow: planning.NumericOverflowReject, DivisionRounding: planning.NumericDivisionTowardZero, Operators: []string{"parse"}}
+					}
+					answer.ImplementationChoices = append(answer.ImplementationChoices, selected)
 				}
 			}
 		}
@@ -204,6 +291,103 @@ func TestModelExecutionDecomposesMultiplePackagesAndBindsHostAuthority(t *testin
 	}
 }
 
+func TestModelExecutionKeepsGeneratedNumericCasesOutOfPromptProse(t *testing.T) {
+	frontier := modelExecutionFrontier(t)
+	answer := validModelExecutionAnswer(t, frontier)
+	if len(answer.ImplementationChoices) == 0 {
+		t.Fatal("fixture has no implementation choice for numeric contract")
+	}
+	answer.ImplementationChoices[0].NumericContract = &planning.NumericContract{
+		ID: "numeric-rpn", Domain: planning.NumericSignedInteger, Bits: 64,
+		Overflow: planning.NumericOverflowReject, DivisionRounding: planning.NumericDivisionTowardZero,
+		Operators: []string{"parse", "+", "-", "*", "/"},
+	}
+	proposed, err := applyModelExecutionPhase(frontier, answer, []string{"r1", "r2", "r3", "r4", "r5", "r6"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var required []string
+	for _, node := range proposed.Nodes {
+		if node.State == planning.NodeAccepted && node.Execution != nil && node.Execution.Role == planning.FileTestSource {
+			required = append(required, node.Execution.RequiredTests...)
+		}
+	}
+	for _, forbidden := range []string{
+		"9223372036854775807 + 1 must be rejected",
+		"9223372036854775807 * -2 must be rejected",
+		"-9223372036854775808 * 2 must be rejected",
+		"-9223372036854775808 / -1 must be rejected",
+		"-7 / 2 must produce -3",
+	} {
+		if slices.Contains(required, forbidden) {
+			t.Errorf("execution prompt expanded generated numeric case %q: %v", forbidden, required)
+		}
+	}
+	if !slices.ContainsFunc(proposed.InterfaceResolutions, func(resolution planning.InterfaceChoiceResolution) bool {
+		return resolution.Provenance == planning.ClaimImplementationChoice && resolution.NumericContract != nil && resolution.NumericContract.ID == "numeric-rpn"
+	}) {
+		t.Fatalf("structured decision authority was not retained: %+v", proposed.InterfaceResolutions)
+	}
+}
+
+func TestModelExecutionDoesNotMakeANonDomainLeafRestateNumericContract(t *testing.T) {
+	frontier := modelExecutionFrontier(t)
+	answer := validModelExecutionAnswer(t, frontier)
+	found := false
+	for index := range answer.ImplementationChoices {
+		if answer.ImplementationChoices[index].NumericContract != nil {
+			answer.ImplementationChoices[index].NumericContract = nil
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("fixture has no selected numeric-domain choice")
+	}
+	if _, err := applyModelExecutionPhase(frontier, answer, []string{"r1", "r2", "r3", "r4", "r5", "r6"}, false); err != nil {
+		t.Fatalf("non-domain choice was forced to duplicate the numeric contract: %v", err)
+	}
+}
+
+func TestModelExecutionRepairUsesPerChoiceCompareAndSwap(t *testing.T) {
+	frontier := modelExecutionFrontier(t)
+	ladder := []string{"r1", "r2", "r3", "r4", "r5", "r6"}
+	accepted, err := applyModelExecutionPhase(frontier, validModelExecutionAnswer(t, frontier), ladder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposed, err := applyModelExecutionPhase(accepted, validModelExecutionAnswer(t, accepted), ladder, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := planning.ValidateTransition(accepted, proposed, planning.PhaseExecution); err != nil {
+		t.Fatalf("fresh semantic-field CAS was rejected: %v", err)
+	}
+	proposed.InterfaceResolutions[0].ExpectedPriorSHA256 = planning.InterfaceChoiceResolutionStateSHA256(nil)
+	if err := planning.ValidateTransition(accepted, proposed, planning.PhaseExecution); err == nil || !strings.Contains(err.Error(), "stale interface choice write") {
+		t.Fatalf("stale semantic-field CAS was accepted: %v", err)
+	}
+}
+
+func TestDeterministicExecutionRepairRefreshesPerChoiceCompareAndSwap(t *testing.T) {
+	frontier := modelExecutionFrontier(t)
+	ladder := []string{"r1", "r2", "r3", "r4", "r5", "r6"}
+	accepted, err := applyModelExecutionPhase(frontier, validModelExecutionAnswer(t, frontier), ladder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := applyDeterministicExecutionRepair(accepted, ladder)
+	if err != nil {
+		t.Fatalf("deterministic compatibility repair replayed absent-value CAS tokens: %v", err)
+	}
+	for _, resolution := range repaired.InterfaceResolutions {
+		want := interfaceChoiceExpectedPriorSHA256(accepted, resolution.UnresolvedID)
+		if resolution.ExpectedPriorSHA256 != want {
+			t.Fatalf("choice %q CAS=%q, want retained-state hash %q", resolution.UnresolvedID, resolution.ExpectedPriorSHA256, want)
+		}
+	}
+}
+
 func TestModelExecutionRepairChargesOnlyLiveReplacementAgainstPhaseBudget(t *testing.T) {
 	frontier := modelExecutionFrontier(t)
 	ladder := []string{"r1", "r2", "r3", "r4", "r5", "r6"}
@@ -247,11 +431,38 @@ func TestExecutionRepairPreservesDeferredChoiceDecisions(t *testing.T) {
 	changed := validModelExecutionAnswer(t, accepted)
 	for index := range changed.ImplementationChoices {
 		changed.ImplementationChoices[index].Decision = "collateral rewrite"
+		if changed.ImplementationChoices[index].NumericContract != nil {
+			contract := *changed.ImplementationChoices[index].NumericContract
+			contract.ID = "collateral-numeric-contract"
+			changed.ImplementationChoices[index].NumericContract = &contract
+		}
 	}
-	preserved := preserveExecutionChoiceDecisions(accepted, changed)
+	authorizedChoice, authorizedAssertion := "", ""
+	for _, node := range accepted.Nodes {
+		if node.Phase != planning.PhaseExecution || node.Verification == nil || !strings.Contains(node.Verification.Strategy, "implementation-choice") || len(node.Verification.ChoiceAssertions) == 0 {
+			continue
+		}
+		authorizedChoice = node.Verification.ChoiceAssertions[0].UnresolvedID
+		authorizedAssertion = node.Verification.ChoiceAssertions[0].ID
+	}
+	if authorizedAssertion == "" {
+		t.Fatal("fixture has no choice assertion to authorize")
+	}
+	preserved := preserveUnauthorizedExecutionChoiceDecisions(accepted, changed, []string{authorizedAssertion})
+	prior := map[string]planning.InterfaceChoiceResolution{}
+	for _, resolution := range accepted.InterfaceResolutions {
+		prior[resolution.UnresolvedID] = resolution
+	}
 	for _, choice := range preserved.ImplementationChoices {
-		if choice.Decision == "collateral rewrite" {
-			t.Fatalf("deferred choice %q was not preserved", choice.UnresolvedID)
+		if choice.UnresolvedID == authorizedChoice {
+			if choice.Decision != "collateral rewrite" {
+				t.Fatalf("directly routed choice %q was spuriously preserved", choice.UnresolvedID)
+			}
+			continue
+		}
+		want := prior[choice.UnresolvedID]
+		if choice.Decision != want.Decision || !reflect.DeepEqual(choice.NumericContract, want.NumericContract) {
+			t.Fatalf("unrouted choice %q was not preserved field-by-field: got=%+v want=%+v", choice.UnresolvedID, choice, want)
 		}
 	}
 	choiceNodeID := ""
@@ -308,15 +519,11 @@ func TestModelExecutionRejectsOwnershipPathDependencyAndChoiceDefects(t *testing
 	}
 }
 
-// TestModelExecutionAllowsUnansweredImplementationChoices pins PIPE-149n's
-// deliberate relaxation. An unresolved implementation choice is by definition
-// a decision an implementation may make freely without changing accepted
-// behavior, so leaving one unanswered leaves it where it already was: the
-// execution phase accepts a decomposition that answers none of them, emits no
-// implementation-choice assertion node, and does not refuse. Demanding every
-// enumerated choice be resolved made a thorough interface phase make the
-// execution phase unsatisfiable -- rung 151 lost its repair to exactly that.
-func TestModelExecutionAllowsUnansweredImplementationChoices(t *testing.T) {
+// TestModelExecutionHostCompletesUnansweredImplementationChoices pins the
+// r13 host invariant: model omission does not buy another review/repair turn.
+// The coordinator fills each independent leaf deterministically, then emits
+// the same assertion and test-closure records used for model-authored choices.
+func TestModelExecutionHostCompletesUnansweredImplementationChoices(t *testing.T) {
 	frontier := modelExecutionFrontier(t)
 	ladder := []string{"r1", "r2", "r3", "r4", "r5", "r6"}
 	answer := validModelExecutionAnswer(t, frontier)
@@ -325,11 +532,14 @@ func TestModelExecutionAllowsUnansweredImplementationChoices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unanswered choice set was refused: %v", err)
 	}
+	found := false
 	for _, node := range result.Nodes {
 		if node.Verification != nil &&
 			strings.Contains(node.Verification.Strategy, "implementation-choice") {
-			t.Fatal("a decomposition answering no choices still emitted an " +
-				"implementation-choice assertion node")
+			found = len(node.Verification.ChoiceAssertions) > 0
 		}
+	}
+	if !found || len(result.InterfaceResolutions) == 0 {
+		t.Fatal("host did not compile omitted choices into reviewed assertions and resolutions")
 	}
 }

@@ -422,7 +422,7 @@ func TestCanonicalPlanningRepairPatchStagesAndCompletesWithoutMovingFrontier(t *
 		t.Fatalf("staged candidate did not continue its epoch: got=%#v epoch=%s base=%s", continued, binding.EpochID, prepared.Revision.ID)
 	}
 	review := canonicalPlanningReviewResult{Answer: planningReviewAnswer{Verdict: "cleared", Report: "all dimensions screened", Findings: []planningReviewFinding{}}, ResponseHash: textSHA("cleared-response"), DimensionsHash: textSHA("all-dimensions"), FindingsHash: textSHA("[]"), ReviewerConfigurationHash: textSHA("reviewer-config"), ProvenanceHash: textSHA("review-provenance")}
-	outcome, err := manager.ApplyCanonicalReview(t.Context(), fixture.projectID, prepared, planning.PhaseInterface, review, []string{"fixture-repair-turn"})
+	outcome, err := manager.ApplyCanonicalReview(t.Context(), fixture.projectID, prepared, planning.PhaseInterface, review, []string{"fixture-repair-turn"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19936,3 +19936,243 @@ Known-limitations: attempt 8 will have degraded to the parser fallback
   validation.
 Next-safe-step: rebuild ladder binary, rung 6 attempt 9, render the
   plan and cascade.
+
+Dev-Log: DL-20260827-033
+Date: 2026-08-27
+Status: Complete -- implementation choices are authority-typed, choice
+  repairs are single-writer/CAS-bound, and numeric checks are compiled
+Change-ID: pending
+Commit: pending
+Request-or-TODO: operator review of rung-6 compiled candidate;
+  PIPE-175g, PIPE-145az/PIPE-145bb, PIPE-146ar
+Goal: Preserve the cascade's accepted semantic frontier while preventing
+  implementation choices from acquiring requirement authority, preventing
+  sibling repairs from competing for one semantic field, and deriving
+  numeric boundary checks from the selected numeric contract.
+Assumptions: The operator's rung-6 report is authoritative evidence for
+  priority: authority laundering and direct shared-state repair writes are
+  P0; missing signed-64 obligations are a deterministic compiler defect,
+  not a prompt-enumeration defect. Existing untracked docs/assets and
+  docs/index.html are unrelated operator work and remain untouched.
+Decisions: Actor authority remains distinct from semantic provenance. New
+  execution decisions must carry implementation-choice provenance; an
+  explicit acceptance-observed label cannot authorize a general policy.
+  Pre-lattice retained schema-1 graphs remain readable only through an
+  empty-tag compatibility arm; every newly reconstructed choice is typed.
+  Each resolution records the exact prior semantic-field hash (excluding
+  revision-scoped owner IDs), and transition admission rejects a stale hash.
+  Choice assertion, resolution, production unit, and test unit form one
+  deterministic MERGE closure, so all findings that could write one Decision
+  compile into one repair group before dispatch. Explicit-width integer
+  choices carry a structured contract; integer range choices cannot select a
+  domain without one, and the host expands it into parse/add/subtract/
+  multiply/divide boundary obligations.
+Files-or-schemas: planning graph choice provenance, numeric contract and
+  resolution-CAS fields; strict execution structured-output schema; canonical
+  repair surface/dependency projection; planner/coordinator tests; TODOS.
+Validation: focused planning/coordinator regression set green; full
+  `internal/planning` green; choice/transactional/durable coordinator family
+  green (23.409s); compile-only `go test ./... -run '^$'` green;
+  `codeflux-dev generate-check`, `lint`, and `artifact-check` green;
+  `git diff --check` green.
+Failures-or-discarded-approaches: The first full coordinator run was stopped
+  after several silent minutes; under the restricted sandbox three durable
+  SQLite fixtures failed before test logic because Windows ACL hardening was
+  denied, then all three passed with unrestricted filesystem access. The first
+  lint pass found one unused provenance validator; validation now calls it.
+  A nullable numeric contract without a host requirement was discarded: an
+  answered integer-range choice now fails admission if the contract is absent.
+Known-limitations: PIPE-175g remains open for provenance tags on every
+  non-choice planning claim. Fallback salvage, adaptive depth/economy, pricing,
+  and budget enforcement are unchanged. The pre-existing coordinator test
+  `TestModelVerificationBindsRequirementChecksAndAtomicDerivedScope` remains
+  red because an atomic requirement repair regenerates unrelated assertion
+  `assert-relation-output`; this change does not touch that PIPE-146ar defect.
+  No live paid rung-6 rerun was made and no commit was requested.
+Next-safe-step: rebuild the ladder binary and run one fresh rung 6; require
+  typed choice decisions, one repair call for the complete choice closure,
+  a clean re-review, and promotion of the exact reviewed IR without fallback.
+
+Dev-Log: DL-20260827-034
+Date: 2026-08-27
+Status: Complete -- Rung 6 compiled and promoted planner-only after transactional repair
+Change-ID: pending
+Commit: pending
+Request-or-TODO: operator directive to rerun Rung 6 with the refined planner
+Goal: Prove the authority-typed, numeric-contract-derived, single-writer repair
+  path in one fresh paid cascade and retain its exact plan and cost evidence.
+Assumptions: The updated uncommitted worktree is the intended planner build;
+  `codex login status` reports `Logged in using ChatGPT`; isolated Rung 6 and
+  the repository's full planning audit are the requested evidence shape.
+Decisions: Run with codex-exec/ChatGPT auth and hard planner-only mode. Preserve
+  imported cleared revision 9, compile model-authored execution revision 11,
+  and route the final review's two authority findings (fabricated diagnostic
+  literals and acceptance-example LF generalized into global policy) through
+  one canonical immutable-delta repair group. Per-field CAS preserves every
+  unrelated choice. A fresh candidate-bound L9 and the ordinary final hostile
+  review both must clear before promotion. Canonical execution repair now
+  compiles atomically; a cross-version retained clean graph may attach one
+  independently immutable deterministic compilation without changing semantic
+  frontier bytes. Planner-only mode pauses at that exact boundary.
+Files-or-schemas: authority/provenance and numeric-contract fields in planning
+  IR; execution choice CAS and repair closure; canonical repair admission;
+  planner-only coordinator path; `planning_frontier_compilations` migration
+  108 and compiled-handoff readers; focused tests and generated schema version.
+Validation: Retained root
+  `.artifacts/ladder/20260828T025512Z-isolated-rung-6-plan-2557227498`
+  is graph state `compiled`, revision 12, graph hash
+  `b27ca5b92a5d8b4a9804d32cb24db49b1ce860f1c8aa1bb61490cd0a29b16d51`,
+  plan hash `57ceb55e566c977661fc2a232cbb70a5b9782cc320af3564ed0664a82314179c`.
+  Canonical L9 and final hostile review cleared; task/run are paused. The exact
+  worktree is clean: its baseline `main.go` is unchanged and no coding source
+  delta exists. Planning/storage/coordinator focused suites and compile-only
+  coordinator pass. Recovery used zero provider turns.
+Failures-or-discarded-approaches: Runs 5 and 6 exposed incomplete repair-surface
+  closure and aggregate-write authorization and were discarded. Run 7 first
+  stopped after clean review because canonical promotion retained graph state
+  `planning` and omitted the compiled artifact. Re-labeling the graph alone was
+  rejected: immutable semantic IR and compiled projection are now separate.
+  The first recovery compile also exposed a one-entry fixture route rank below
+  the retained profile; recovery conservatively strengthens the authenticated
+  route rank and cannot lower reviewed policy.
+Known-limitations: Accepted-plan lineage cost is 20 model calls, 487,748 input,
+  20,192 output, 11,691 reasoning tokens, and 8m49.722s of provider windows.
+  Actual Codex/ChatGPT billing is unavailable. Stored pricing says $0.03395230,
+  but the observed likely 100x minor-unit defect would imply about $3.395230.
+  PIPE-175b-f/h and non-choice completion of PIPE-175g remain open; the cascade
+  is correct here but still far too expensive for this small task.
+Next-safe-step: fix versioned pricing units, then reduce projection/cascade
+  depth while retaining this exact authority, repair, review, and promotion
+  behavior.
+
+Dev-Log: DL-20260828-035
+Date: 2026-08-28
+Status: Complete -- cold Rung 6 revision 14 promoted planner-only
+Change-ID: pending
+Commit: pending
+Request-or-TODO: second operator refinement of the cascaded planner and a
+  fresh Rung 6 proof using Codex authentication, without entering coding
+Goal: Preserve the strongly rated authority and transactional-repair design
+  while correcting typed value flow, dependency direction, unit identity,
+  argv acceptance cardinality, proof lifecycle, policy orthogonality,
+  numeric-contract duplication, mechanical boundary coverage, verification
+  layering/ownership, risk screening, live graph selection, and cost reporting.
+Assumptions: The uncommitted planner worktree is the requested implementation
+  surface. Existing untracked docs/assets and docs/index.html are unrelated
+  operator files and remain untouched. Full depth is intentionally forced for
+  this research proof even though deterministic screening selects complexity
+  1 and uncertainty 0 for the task.
+Decisions: A consumer lists its producer in depends_on. The result-interaction
+  atom receives a typed integer port from the RPN-domain atom, never argv.
+  UnitKind is architecture-authored and mechanically preserved. The acceptance
+  example is seven argv tokens and its exact LF is sample-local. Reviewed
+  obligations remain active for execution but carry active-verified proof state.
+  Numeric range, division, diagnostics, process status, malformed input,
+  cardinality and result termination are orthogonal implementation choices;
+  cross-policy decision text is rejected. One canonical signed-int64 contract
+  generates parse/arithmetic/division obligations, including the complete 7x7
+  multiplication Cartesian matrix. Requirement, architecture-conformance and
+  implementation-choice verification are separate layers. Choice assertions
+  must bind sources, relations, behavior units, exact test obligations and an
+  execution test unit before promotion. Canonical live views exclude invalidated
+  history while retaining it for audit. Reporting keeps actor authority separate
+  from claim provenance and splits cold, repair and reused-frontier economics.
+Files-or-schemas: planning graph/compiler/depth/promotion/resolution/unit-contract
+  surfaces; coordinator phase/review/repair/execution/planner-only surfaces;
+  durable planning/review migrations 108-109; regression tests; TODOS; the
+  generated reader report under .artifacts/tmp.
+Validation: Fresh isolated root
+  `.artifacts/ladder/20260828T090538Z-isolated-rung-6-454578953` used Codex
+  transport with ChatGPT authentication and no frontier import. Revision 14 is
+  compiled with graph SHA
+  `14de09337917ef94ca9010394a70720f0cfa5c6ea51832db84d1d05277b0f52a`
+  and plan SHA
+  `3ac02dbfc2ff8b4aa1ca3c0ebb48ecdfc2cf96708fb247b4e6ef5dd3cf9b7c3d`.
+  Candidate-bound review and final hostile review cleared. Planner-only mode
+  paused before source generation. Focused coordinator regressions, the full
+  internal/planning suite and diff-check are green.
+Failures-or-discarded-approaches: The cold run repaired interface r4->r5,
+  semantics r6->r7, verification r10->r11 and execution r13->r14. A prior
+  successful r13 proof was superseded because its reader report revealed that
+  two otherwise valid choices still included diagnostic/process policy text;
+  orthogonality admission was tightened and the accepted proof was rerun cold.
+  Verification repair originally mutated a frozen base through an aliased node
+  slice; cloning the lifecycle slice before invalidation fixed the sibling-loss
+  defect and gained a regression test. Earlier failed diagnostic runs are not
+  part of the accepted lineage and are reported separately.
+Known-limitations: Promotion storage still carries both the immutable candidate
+  and a structurally duplicated promoted verification specification; normalizing
+  that evidence reference remains an unchecked P2 TODO because it requires a
+  graph-schema migration and was not risked after the green cold proof. Pricing
+  scale is still untrusted: the stored 1.3148160 minor-unit value renders as
+  $0.01314816, or about $1.314816 if the suspected 100x defect is confirmed.
+  Coding handoff is deliberately unproved because the operator prohibited the
+  coding loop. The accepted cold proof still costs 26 calls, 601,817 input,
+  15,352 output, 7,005 reasoning tokens and 6m26.277s planner wall time.
+Next-safe-step: Normalize verification promotion into an immutable evidence
+  reference under a versioned graph schema, fix pricing-unit versioning, then
+  test exact promoted-graph consumption in a separately authorized coding run.
+
+Dev-Log: DL-20260828-036
+Date: 2026-08-28
+Status: Excellent planner phase -- strict cold Rung 6 revision 13 reviewed and compiled planner-only
+Change-ID: CL-20260828-001
+Commit: pending
+Request-or-TODO: preserve the highly rated Rung 6 authority/repair design while
+  fixing the final reader-review issues and rerun the full planner with Codex
+  authentication without entering coding.
+Goal: Remove the remaining domain stdout leak, obsolete extra-argument policy,
+  acceptance-byte ambiguity, numeric-domain duplication, assertion-taxonomy
+  ambiguity, broad choice closures, missing behavior/source declarations,
+  weak operator semantics, expanded numeric prompt data, and deterministic
+  cold-run failure classes.
+Decisions: Domain behavior exposes only an integer result and output behavior
+  alone owns stdout. Variadic argv uses token bindings. RPN normalization keeps
+  one final-stack-cardinality leaf and one standalone signed-int64 domain leaf.
+  Exact acceptance bytes include the LF terminator but do not become universal
+  output policy. ContractAssertions carry distinct requirement-semantic,
+  architecture-conformance, derived, and implementation-choice provenance;
+  mixed semantic/architecture assertions are rejected. Choice decisions are
+  field-orthogonal even when diagnostic/status writes use euphemisms. The
+  numeric boundary matrix is host-generated data identified by generator,
+  63-case count, SHA-256, and test-unit binding. Execution repair ownership is
+  transitive across the source DAG and its regenerated choice verifier is a
+  derived lease closure. A compiled graph label without current compiled bytes
+  is incomplete and receives a zero-provider deterministic attach.
+Files-or-schemas: planning interface/semantic/unit-contract/compiler/live-view
+  surfaces; coordinator normalization, verification, execution, review,
+  transactional-repair and planner-only boundaries; storage retained-promotion
+  reconciliation; focused regressions; reader report; TODOS.
+Validation: Cold isolated planner root
+  `.artifacts/ladder/20260828T142507Z-isolated-rung-6-175333668` used Codex
+  transport with ChatGPT authentication, no frontier import, and no coding
+  delta. Its strict revision 13 received a cleared final hostile review. The
+  stale compiled-state predicate prevented inline attachment during that run;
+  after the predicate fix and storage regression, a zero-provider attach was
+  applied to preserved copy `.artifacts/tmp/rung6-final-reviewed.sqlite3`.
+  Final graph SHA is
+  `b9afef60c85a7d82975b70d7ca6fcf285bd74bb701d683a273a60899a26acd48`;
+  plan SHA is
+  `fba2e3ea7062724a4b35ec5f8f47cc5854d82546bf6f41e826833ab8fd196cfb`.
+  Focused planning/coordinator/storage regressions and compile-only package
+  checks pass. The readable report is
+  `.artifacts/tmp/rung6-cascaded-plan-reader-friendly-final.txt`.
+Failures-or-discarded-approaches: Eleven earlier diagnostic/refinement runs are
+  excluded from accepted lineage. They exposed semantic source IDs/cycles,
+  host-relation collisions, host/model review-schema confusion, a direct-only
+  test dependency check, execution choice lease closure, hidden policy coupling,
+  mixed verification authority, and the compiled-label/bytes inconsistency.
+  The first commit attempt's lint gate found two obsolete unreferenced wrappers;
+  both were removed and the unbypassed gate was rerun.
+  The original strict run database remains unchanged; deterministic recovery
+  was performed on a copy.
+Known-limitations: The accepted cold planning lineage cost is 25 model calls,
+  589,059 input, 35,072 cached input, 19,337 output and 7,578 reasoning tokens,
+  with 8m09.381s wall time. The stored pricing field renders as $0.01502047,
+  but pricing scale remains untrusted; if the suspected 100x defect is real it
+  represents about $1.502047. Coding handoff remains deliberately unproved by
+  operator instruction. Promoted verification-node cloning remains a separate
+  P2 schema-normalization TODO.
+Next-safe-step: Fix versioned pricing units and reduce routine adaptive depth;
+  validate coding consumption of this exact graph only in a separately
+  authorized run.

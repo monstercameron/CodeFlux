@@ -67,7 +67,7 @@ func TestPlanningRepairObservedSurfacesIncludesOnlyExactReviewerRouting(t *testi
 	}
 }
 
-func TestScheduledExecutionRepairArtifactsKeepsUnitAndChoiceAggregatesIndependent(t *testing.T) {
+func TestScheduledExecutionRepairArtifactsClosesDerivedChoiceBindings(t *testing.T) {
 	before := planning.Graph{Nodes: []planning.Node{
 		{ID: "execution-main-r12", Phase: planning.PhaseExecution, State: planning.NodeAccepted, Execution: &planning.ExecutionSpecification{ID: "unit-main"}},
 		{ID: "verification-interface-choices-r12", Phase: planning.PhaseExecution, State: planning.NodeAccepted, Verification: &planning.VerificationSpecification{Strategy: "implementation-choice-review-candidate", ChoiceAssertions: []planning.VerificationChoiceAssertion{{ID: "assertion-old"}}}},
@@ -77,14 +77,11 @@ func TestScheduledExecutionRepairArtifactsKeepsUnitAndChoiceAggregatesIndependen
 		{ID: "verification-interface-choices-r13", Phase: planning.PhaseExecution, State: planning.NodeAccepted, Verification: &planning.VerificationSpecification{Strategy: "model-selected-implementation-choice-candidate", ChoiceAssertions: []planning.VerificationChoiceAssertion{{ID: "assertion-new"}}}},
 	}}
 	units := scheduledExecutionRepairArtifactIDs(before, after, map[string]bool{"execution-main-r12": true})
-	if !units["unit-domain"] || units["assertion-new"] {
-		t.Fatalf("unit aggregate closure crossed into choices: %+v", units)
+	if !units["unit-domain"] || !units["assertion-new"] {
+		t.Fatalf("unit replacement did not carry its derived choice bindings: %+v", units)
 	}
-	// PIPE-174n. The closure is one-way. A unit-scoped repair has no need to
-	// rewrite decisions, but a choice-scoped repair necessarily rewrites the
-	// units that implement and test the choice: rung 6's sealed plan died ten
-	// refused turns in a row because the only satisfying edit lived in
-	// "unit-main-test" and the choice lease could not reach it (2026-08-27).
+	// A choice-scoped repair necessarily rewrites the units that implement and
+	// test the choice as well. Neither closure reaches upstream semantic state.
 	choices := scheduledExecutionRepairArtifactIDs(before, after, map[string]bool{"verification-interface-choices-r12": true})
 	if !choices["assertion-new"] || !choices["unit-domain"] {
 		t.Fatalf("choice aggregate closure must reach the units that carry the choices: %+v", choices)
@@ -539,7 +536,7 @@ func TestAtomicInterfaceRepairAddChildSchemasExposeExactWireKeys(t *testing.T) {
 func TestAtomicInterfaceRepairAddChildConstraintsPublishGrammarNotOutcome(t *testing.T) {
 	constraints := interfaceRepairAddChildValueConstraints()
 	policyKinds := constraints["unresolved"]["policy_kind"]["enum"].([]string)
-	for _, want := range []string{`"missing"`, `"malformed"`, `"other"`} {
+	for _, want := range []string{`"missing"`, `"malformed"`, `"arithmetic-overflow"`, `"division-rounding"`, `"division-by-zero"`, `"other"`} {
 		if !slices.Contains(policyKinds, want) {
 			t.Fatalf("unresolved policy vocabulary %v omitted %s", policyKinds, want)
 		}
@@ -779,7 +776,10 @@ func TestAtomicSemanticsRepairExactAddsAreIdempotentButChangedRedefinitionConfli
 func TestSemanticAndArchitectureRepairPromptsUsePhaseOnlyBases(t *testing.T) {
 	graph := planningScopeGraph(t)
 	graph.Nodes = append(graph.Nodes,
-		planning.Node{ID: "semantics", Phase: planning.PhaseSemantics, State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{{ID: "relation-a", Kind: "constraint", SubjectSourceID: "source-a", SourceIDs: []string{"source-b"}, RelationIDs: []string{"relation-dependency"}}}}},
+		planning.Node{ID: "semantics", Phase: planning.PhaseSemantics, State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{
+			{ID: "relation-a", Kind: "constraint", SubjectSourceID: "source-a", SourceIDs: []string{"source-b"}, RelationIDs: []string{"relation-dependency", "relation-supported-operators"}},
+			{ID: "relation-supported-operators", Kind: "supported-operators", SubjectSourceID: "source-b", Operators: []string{"+", "-", "*", "/"}},
+		}}},
 		planning.Node{ID: "architecture", Phase: planning.PhaseArchitecture, State: planning.NodeAccepted, Architecture: &planning.ArchitectureSpecification{Components: []planning.ArchitectureComponent{{ID: "component-a", SemanticRelationIDs: []string{"relation-a"}}}}},
 	)
 	semantics, err := semanticsRepairPromptCandidate(graph)
@@ -792,6 +792,16 @@ func TestSemanticAndArchitectureRepairPromptsUsePhaseOnlyBases(t *testing.T) {
 	}
 	if _, ok := semanticsDocument["relations"]; !ok || semanticsDocument["nodes"] != nil || len(semanticsDocument) != 1 {
 		t.Fatalf("semantics repair leaked the full graph: %s", semantics)
+	}
+	if strings.Contains(string(semantics), "relation-supported-operators") {
+		t.Fatalf("repair projection exposed a coordinator-owned relation or dangling dependency: %s", semantics)
+	}
+	reviewSemantics, err := semanticHostInvariantReviewCandidate(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(reviewSemantics), "relation-supported-operators") || !strings.Contains(string(reviewSemantics), `"operators":["+","-","*","/"]`) {
+		t.Fatalf("review projection hid the host invariant and fabricated a dangling dependency: %s", reviewSemantics)
 	}
 	architecture, err := architectureRepairPromptCandidate(graph)
 	if err != nil {

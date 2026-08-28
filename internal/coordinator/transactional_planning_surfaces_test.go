@@ -123,7 +123,8 @@ func TestTransactionalPlanningRepairManagerUsesCatalogAncestryForDisjointInterfa
 		t.Fatal(err)
 	}
 	var decoded struct {
-		Groups []planningRepairGroupProjection `json:"groups"`
+		Groups      []planningRepairGroupProjection `json:"groups"`
+		ActiveGroup *planningRepairGroupProjection  `json:"active_group"`
 	}
 	if err := json.Unmarshal(projection, &decoded); err != nil {
 		t.Fatal(err)
@@ -154,7 +155,8 @@ func TestTransactionalPlanningRepairManagerUsesCompleteStructuredFindingWriteSet
 		t.Fatal(err)
 	}
 	var decoded struct {
-		Groups []planningRepairGroupProjection `json:"groups"`
+		Groups      []planningRepairGroupProjection `json:"groups"`
+		ActiveGroup *planningRepairGroupProjection  `json:"active_group"`
 	}
 	if err := json.Unmarshal(projection, &decoded); err != nil {
 		t.Fatal(err)
@@ -168,6 +170,48 @@ func TestTransactionalPlanningRepairManagerUsesCompleteStructuredFindingWriteSet
 	}
 	if !slices.Equal(got, []string{"if-login", "if-signup", "out-login-response", "out-signup-response"}) {
 		t.Fatalf("scheduled routed surfaces = %v", got)
+	}
+}
+
+func TestTransactionalPlanningRepairManagerCoalescesChoiceWriteClosure(t *testing.T) {
+	manager := newTransactionalPlanningRepairManager()
+	numeric := &planning.NumericContract{ID: "numeric-int64"}
+	graph := planning.Graph{Revision: 9, Nodes: []planning.Node{
+		{ID: "verification-interface-choices-r9", Verification: &planning.VerificationSpecification{Strategy: "implementation-choice-review-candidate", ChoiceAssertions: []planning.VerificationChoiceAssertion{{ID: "assertion-unresolved-division", UnresolvedID: "unresolved-division", NumericContract: numeric}}}},
+		{ID: "execution-main-r9", Execution: &planning.ExecutionSpecification{ID: "unit-main", VerificationNodeIDs: []string{"verification-interface-choices-r9"}}},
+		{ID: "execution-main-test-r9", Execution: &planning.ExecutionSpecification{ID: "unit-main-test", VerificationNodeIDs: []string{"verification-interface-choices-r9"}}},
+	}, InterfaceResolutions: []planning.InterfaceChoiceResolution{{ID: "resolution-unresolved-division", UnresolvedID: "unresolved-division", ExecutionNodeID: "execution-main-r9", VerificationNodeID: "verification-interface-choices-r9", NumericContract: numeric}}}
+	projection, err := manager.BuildProjection(t.Context(), planningRepairRequest{Blocked: storage.BlockedPlanningRepair{
+		ReviewID: "review-choice-closure", Graph: graph,
+		Findings: []storage.RecordPlanningHostileReview{
+			{FindingID: "finding-authority", Disposition: "confirmed", BlocksSuccessors: true, ArtifactSpanRedacted: planningReviewRoutedArtifactSpan("choice authority", []string{"assertion-unresolved-division"}), InvariantRedacted: "choice remains implementation policy"},
+			{FindingID: "finding-tests", Disposition: "confirmed", BlocksSuccessors: true, ArtifactSpanRedacted: planningReviewRoutedArtifactSpan("numeric tests", []string{"unit-main-test"}), InvariantRedacted: "numeric contract has complete tests"},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Groups      []planningRepairGroupProjection `json:"groups"`
+		ActiveGroup *planningRepairGroupProjection  `json:"active_group"`
+	}
+	if err := json.Unmarshal(projection, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Groups) != 1 || !slices.Equal(decoded.Groups[0].FindingIDs, []string{"finding-authority", "finding-tests"}) {
+		t.Fatalf("choice closure produced competing repair writers: %s", projection)
+	}
+	scheduled := map[string]bool{}
+	for _, surface := range decoded.Groups[0].ScheduledSurfaces {
+		scheduled[surface.Name] = true
+	}
+	for _, want := range []string{"assertion-unresolved-division", "execution-main-r9", "execution-main-test-r9", "numeric-int64", "resolution-unresolved-division", "unit-main", "unit-main-test", "verification-interface-choices-r9"} {
+		if !scheduled[want] {
+			t.Fatalf("choice repair closure omitted %q: %s", want, projection)
+		}
+		if decoded.ActiveGroup == nil || !slices.Contains(decoded.ActiveGroup.AuthorizedArtifactIDs, want) {
+			t.Fatalf("choice repair aggregate admission omitted scheduled artifact %q: %s", want, projection)
+		}
 	}
 }
 

@@ -41,8 +41,8 @@ func normalizeVerificationAssertions(
 	artifacts map[string]bool,
 ) (verificationPhaseAnswer, []interfaceGateAnnotation) {
 	var annotations []interfaceGateAnnotation
-	kept := make([]verificationRequirementAssertionAnswer, 0, len(answer.RequirementAssertions))
-	for _, assertion := range answer.RequirementAssertions {
+	kept := make([]verificationContractAssertionAnswer, 0, len(answer.ContractAssertions))
+	for _, assertion := range answer.ContractAssertions {
 		obligationIDs, droppedObligations := knownIDsOnly(assertion.ObligationIDs, obligations)
 		artifactIDs, droppedArtifacts := knownIDsOnly(assertion.ArtifactIDs, artifacts)
 		if len(obligationIDs) == 0 || len(artifactIDs) == 0 {
@@ -50,7 +50,7 @@ func normalizeVerificationAssertions(
 				Gate:     "verification-assertion-unbound",
 				Class:    interfaceGateAdvisoryAnnotate,
 				TargetID: assertion.ID,
-				Field:    "requirement_assertions",
+				Field:    "contract_assertions",
 				Before:   assertionDescription(assertion),
 				After:    "",
 				Note: fmt.Sprintf(
@@ -85,7 +85,47 @@ func normalizeVerificationAssertions(
 		}
 		kept = append(kept, assertion)
 	}
-	answer.RequirementAssertions = kept
+	answer.ContractAssertions = kept
+	return answer, annotations
+}
+
+// normalizeVerificationAssertionAuthority removes byte-format assertions the
+// verification model cannot own while the accepted interface explicitly
+// retains an output-terminator implementation choice. Exact acceptance bytes
+// are already covered by the coordinator oracle. This turns the old r10
+// proposal->review->repair loop into a host-side authority invariant.
+func normalizeVerificationAssertionAuthority(graph planning.Graph, answer verificationPhaseAnswer) (verificationPhaseAnswer, []interfaceGateAnnotation) {
+	terminatorOpen := false
+	for _, node := range graph.Nodes {
+		if node.State != planning.NodeAccepted || node.Interface == nil {
+			continue
+		}
+		for _, surface := range node.Interface.Surfaces {
+			terminatorOpen = terminatorOpen || slices.ContainsFunc(surface.Unresolved, func(choice planning.InterfaceUnresolved) bool {
+				return choice.PolicyKind == "output-terminator"
+			})
+		}
+	}
+	if !terminatorOpen {
+		return answer, nil
+	}
+	kept := make([]verificationContractAssertionAnswer, 0, len(answer.ContractAssertions))
+	annotations := []interfaceGateAnnotation{}
+	for _, assertion := range answer.ContractAssertions {
+		text := strings.ToLower(assertion.Statement + " " + assertion.TestMethod)
+		bytePolicy := strings.Contains(text, "exactly one lf") || strings.Contains(text, "single lf") ||
+			strings.Contains(text, "crlf") || strings.Contains(text, "byte terminator") || strings.Contains(text, "newline byte") ||
+			strings.Contains(text, `"\n"`) || strings.Contains(text, "0x0a")
+		if !bytePolicy {
+			kept = append(kept, assertion)
+			continue
+		}
+		annotations = append(annotations, interfaceGateAnnotation{Gate: "verification-output-byte-authority",
+			Class: interfaceGateMechanicalCorrectable, TargetID: assertion.ID, Field: "contract_assertions",
+			Before: assertionDescription(assertion), After: "",
+			Note: "the accepted interface retains output terminator as an implementation choice; exact sample bytes remain in the acceptance oracle, so this general byte policy assertion was removed"})
+	}
+	answer.ContractAssertions = kept
 	return answer, annotations
 }
 
@@ -117,7 +157,7 @@ func knownIDsOnly(ids []string, universe map[string]bool) ([]string, []string) {
 // under-covered plan from a complete one.
 func annotateVerificationCoverageShortfall(
 	nodeID string,
-	assertions []planning.VerificationRequirementAssertion,
+	assertions []planning.VerificationContractAssertion,
 	inputObligations []string,
 ) []interfaceGateAnnotation {
 	missing := planning.VerificationCoverageShortfall(assertions, inputObligations)
@@ -143,7 +183,7 @@ func sortedCopy(values []string) []string {
 	return out
 }
 
-func assertionDescription(assertion verificationRequirementAssertionAnswer) string {
+func assertionDescription(assertion verificationContractAssertionAnswer) string {
 	return fmt.Sprintf("%s kind=%s obligations=%v artifacts=%v",
 		assertion.ID, assertion.Kind, assertion.ObligationIDs, assertion.ArtifactIDs)
 }
