@@ -30,6 +30,39 @@ func TestExecutionPhaseContractLeavesShapeToModelAndAuthorityToHost(t *testing.T
 	}
 }
 
+func TestImplementationChoiceOwnershipFallsBackToExactCoupledRecord(t *testing.T) {
+	interfaceNodeID := "if-node"
+	spec := planning.InterfaceSpecification{ID: "if-spec", Surfaces: []planning.InterfaceSurface{{
+		ID: "if-cli", Kind: "cli", Inputs: []planning.InterfaceInput{{ID: "in-marker", Name: "marker", Transport: planning.TransportStdin, Cardinality: planning.CardinalityRequiredOne, Domain: "opaque-string"}},
+	}}}
+	catalog := planning.InterfaceSemanticCatalog(interfaceNodeID, spec)
+	inputSource := ""
+	for id, source := range catalog {
+		if source.OriginalID == "in-marker" {
+			inputSource = id
+		}
+	}
+	if inputSource == "" {
+		t.Fatal("fixture did not compile its input source")
+	}
+	relationID := "relation-marker-record"
+	semanticSpec := &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{{
+		ID: relationID, Kind: "coupled-record", SubjectSourceID: inputSource, SourceIDs: []string{inputSource},
+	}}}
+	behaviorSpec := &planning.BehaviorSpecification{Units: []planning.BehaviorUnit{{
+		ID: "behavior-marker", SemanticRelationIDs: []string{relationID},
+	}}}
+	graph := planning.Graph{Nodes: []planning.Node{
+		{ID: interfaceNodeID, State: planning.NodeAccepted, Interface: &spec},
+		{ID: "semantics", State: planning.NodeAccepted, Semantics: semanticSpec},
+		{ID: "behavior", State: planning.NodeAccepted, Behavior: behaviorSpec},
+	}}
+	units, relations, sources := implementationChoiceOwnership(graph, planning.InterfaceUnresolved{ID: "unresolved-marker-missing", ScopeID: "in-marker", PolicyKind: "missing"})
+	if !slices.Equal(units, []string{"behavior-marker"}) || !slices.Equal(relations, []string{relationID}) || !slices.Equal(sources, []string{inputSource}) {
+		t.Fatalf("leaf-local choice did not retain its exact source→relation→unit closure: units=%v relations=%v sources=%v", units, relations, sources)
+	}
+}
+
 func TestDomainChoiceOwnershipDoesNotInvalidateOutputAtom(t *testing.T) {
 	interfaceNodeID := "interface-rpn"
 	spec := planning.InterfaceSpecification{Surfaces: []planning.InterfaceSurface{{ID: "if-rpn", Kind: "cli",
@@ -288,6 +321,31 @@ func TestModelExecutionDecomposesMultiplePackagesAndBindsHostAuthority(t *testin
 		}) {
 			t.Fatalf("execution unit %q has no canonical file repair surface: %+v", unitID, surfaces)
 		}
+	}
+}
+
+func TestExecutionRepairPromptUsesCompactCompletePhaseAnswer(t *testing.T) {
+	frontier := modelExecutionFrontier(t)
+	proposed, err := applyModelExecutionPhase(frontier, validModelExecutionAnswer(t, frontier), []string{"r1", "r2", "r3", "r4", "r5", "r6"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := executionRepairPromptCandidate(proposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained executionPhaseAnswer
+	if err := json.Unmarshal(projection, &retained); err != nil {
+		t.Fatal(err)
+	}
+	if len(retained.Units) != 4 || len(retained.ImplementationChoices) != len(proposed.InterfaceResolutions) {
+		t.Fatalf("compact execution candidate units/choices = %d/%d, want 4/%d: %s", len(retained.Units), len(retained.ImplementationChoices), len(proposed.InterfaceResolutions), projection)
+	}
+	if !slices.Contains(retained.Units[2].BehaviorUnitIDs, "behavior-unit-component-program") {
+		t.Fatalf("compact execution candidate lost behavior ownership: %#v", retained.Units)
+	}
+	if strings.Contains(string(projection), `"Nodes"`) || strings.Contains(string(projection), `"Obligations"`) {
+		t.Fatalf("execution repair candidate duplicated the planning graph: %s", projection)
 	}
 }
 

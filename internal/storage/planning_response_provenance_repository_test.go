@@ -101,6 +101,47 @@ func TestPIPE139dr_DispatchShapePerKindIsEnforced(t *testing.T) {
 	}
 }
 
+func TestPlanningPhaseResponseAtomicallyPersistsProviderProvenance(t *testing.T) {
+	fixture := createBoundAgentRunFixture(t, 901_000)
+	graphID := "planning-response-atomic-provenance"
+	turnID := provisionPlanningResponseTurn(t, fixture, graphID, 901_000)
+	reply, event := `{}`, `{"type":"turn.completed"}`
+	provenance := RecordPlanningResponseProvenance{
+		ID: "prov-atomic", PhaseTurnID: turnID, GraphID: graphID,
+		DispatchKind: PlanningResponseDispatchLiveProvider, ProviderRequestID: "mrq-atomic",
+		ResponseModelIdentifier: "gpt-5.6-sol",
+	}
+	if err := fixture.repositories.RecordPlanningPhaseResponse(t.Context(), RecordPlanningPhaseResponse{
+		ID: turnID, ReplySHA256: planningBodySHA(reply), ReplyRedacted: reply,
+		EventSHA256: planningBodySHA(event), EventRedacted: event, UsageRedactedJSON: `{}`,
+		DecodeAccepted: true, SemanticAccepted: true, ResponseProvenance: &provenance,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, found, err := fixture.repositories.PlanningResponseProvenanceByTurn(t.Context(), turnID)
+	if err != nil || !found || loaded.ProviderRequestID != "mrq-atomic" {
+		t.Fatalf("atomic provenance = %#v, found=%v, err=%v", loaded, found, err)
+	}
+
+	rollbackTurn := provisionPlanningResponseTurn(t, fixture, "planning-response-atomic-rollback", 901_002)
+	bad := provenance
+	bad.ID, bad.PhaseTurnID, bad.GraphID = "prov-atomic-bad", rollbackTurn, graphID
+	if err := fixture.repositories.RecordPlanningPhaseResponse(t.Context(), RecordPlanningPhaseResponse{
+		ID: rollbackTurn, ReplySHA256: planningBodySHA(reply), ReplyRedacted: reply,
+		EventSHA256: planningBodySHA(event), EventRedacted: event, UsageRedactedJSON: `{}`,
+		DecodeAccepted: true, SemanticAccepted: true, ResponseProvenance: &bad,
+	}); err == nil {
+		t.Fatal("mismatched graph provenance unexpectedly committed")
+	}
+	var state string
+	if err := fixture.repositories.database.sql.QueryRowContext(t.Context(), `SELECT state FROM planning_phase_turns WHERE id=?`, rollbackTurn).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "dispatched" {
+		t.Fatalf("phase response was not rolled back with provenance failure: state=%q", state)
+	}
+}
+
 func TestPIPE139dr_LiveProviderAndReplayAreDistinguishable(t *testing.T) {
 	fixture := createBoundAgentRunFixture(t, 901_001)
 	turnA := provisionPlanningResponseTurn(t, fixture, "planning-response-live-replay", 901_001)

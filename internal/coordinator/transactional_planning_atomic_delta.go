@@ -45,9 +45,11 @@ func interfaceRepairPhaseSchemaForCandidate(frontier planning.Graph, scheduled [
 		return nil, err
 	}
 	replaceTargets := map[string][]string{}
+	replaceTypes := map[string]string{}
 	for artifactID, fields := range replaceSchemas {
-		for field := range fields {
+		for field, jsonType := range fields {
 			replaceTargets[field] = append(replaceTargets[field], artifactID)
+			replaceTypes[field] = jsonType
 		}
 	}
 	branches := make([]any, 0, len(replaceTargets)+len(addTargets)+1)
@@ -59,9 +61,10 @@ func interfaceRepairPhaseSchemaForCandidate(frontier planning.Graph, scheduled [
 	for _, field := range replaceFields {
 		artifacts := replaceTargets[field]
 		slices.Sort(artifacts)
-		branches = append(branches, interfaceRepairOperationSchemaBranch("replace-field", artifacts, field, map[string]any{
-			"type": "string", "maxLength": 8000,
-		}))
+		branches = append(branches, interfaceRepairOperationSchemaBranch(
+			"replace-field", artifacts, field,
+			interfaceRepairStructuredValueSchema(field, replaceTypes[field]),
+		))
 	}
 	addFields := make([]string, 0, len(addTargets))
 	for field := range addTargets {
@@ -71,9 +74,10 @@ func interfaceRepairPhaseSchemaForCandidate(frontier planning.Graph, scheduled [
 	for _, field := range addFields {
 		artifacts := addTargets[field]
 		slices.Sort(artifacts)
-		branches = append(branches, interfaceRepairOperationSchemaBranch("add-child", artifacts, field, map[string]any{
-			"type": "string", "maxLength": 8000,
-		}))
+		branches = append(branches, interfaceRepairOperationSchemaBranch(
+			"add-child", artifacts, field,
+			interfaceRepairStructuredChildSchema(field),
+		))
 	}
 	branches = append(branches, interfaceRepairOperationSchemaBranch("remove-artifact", targets, "", map[string]any{
 		"type": "string", "enum": []string{""},
@@ -98,6 +102,69 @@ func interfaceRepairPhaseSchemaForCandidate(frontier planning.Graph, scheduled [
 		Description: "candidate-bound atomic operations against exact retained interface artifact IDs and fields",
 		Schema:      encoded,
 	}, nil
+}
+
+// interfaceRepairStructuredValueSchema makes the provider validate the value
+// that value_json carries, not merely the outer JSON string used by durable
+// storage. The transport normalizer re-encodes the typed value into that
+// string after receipt. This removes a repeated paid-retry class where a model
+// returned "evidence":"clause" for a declared []string or invented aliases
+// inside an opaque add-child string that the provider could not inspect.
+func interfaceRepairStructuredValueSchema(field, jsonType string) map[string]any {
+	allowed := interfaceRepairValueJSONSchema(field, jsonType)
+	if encoded, ok := allowed["enum"].([]string); ok {
+		values := make([]any, 0, len(encoded))
+		for _, item := range encoded {
+			var value any
+			if json.Unmarshal([]byte(item), &value) == nil {
+				values = append(values, value)
+			}
+		}
+		return map[string]any{"type": "string", "enum": values}
+	}
+	switch jsonType {
+	case "integer", "number":
+		return map[string]any{"type": "integer"}
+	case "boolean":
+		return map[string]any{"type": "boolean"}
+	case "array", "array<string>":
+		return map[string]any{"type": "array", "maxItems": 32, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 1000}}
+	case "null":
+		return map[string]any{"type": "null"}
+	default:
+		result := map[string]any{"type": "string", "maxLength": 1000}
+		if pattern, ok := allowed["pattern"].(string); ok {
+			// The old constraint describes JSON text (including quote
+			// characters). The structured field itself needs only its
+			// corresponding nonempty/possibly-empty string bound.
+			if pattern == `^".+"$` {
+				result["minLength"] = 1
+			}
+		}
+		return result
+	}
+}
+
+func interfaceRepairStructuredChildSchema(collection string) map[string]any {
+	fields := interfaceRepairAddChildObjectSchemas()[collection]
+	properties := make(map[string]any, len(fields))
+	required := make([]string, 0, len(fields))
+	for field, jsonType := range fields {
+		required = append(required, field)
+		if jsonType == "array<object>" && field == "segments" {
+			properties[field] = map[string]any{
+				"type": "array", "minItems": 1, "maxItems": 32,
+				"items": interfaceRepairStructuredChildSchema("segments"),
+			}
+			continue
+		}
+		properties[field] = interfaceRepairStructuredValueSchema(field, jsonType)
+	}
+	slices.Sort(required)
+	return map[string]any{
+		"type": "object", "properties": properties, "required": required,
+		"additionalProperties": false,
+	}
 }
 
 func interfaceRepairOperationSchemaBranch(op string, artifactIDs []string, field string, valueSchema map[string]any) map[string]any {
@@ -127,13 +194,13 @@ func interfaceRepairValueJSONSchema(field, jsonType string) map[string]any {
 		"terminator_policy":        {"unspecified", "newline", "no-newline", "other-explicit"},
 		"line_ending_policy":       {"lf", "crlf", "either", "unspecified"},
 		"final_terminator_policy":  {"required", "optional", "forbidden", "unspecified"},
-		"occurrence_policy":        {"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "unspecified"},
+		"occurrence_policy":        {"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "counted-by-input", "unspecified"},
 		"packing":                  {"fields-once", "single-record-repeated-field"},
 		"field_delimiter":          {"none", "space", "whitespace", "tab", "comma", "colon", "equals", "unspecified"},
 		"record_delimiter":         {"line", "eof", "unspecified"},
 		"termination":              {"fixed", "before-literal-input", "eof", "unspecified"},
-		"policy_kind":              {"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "arithmetic-overflow", "division-rounding", "division-by-zero", "integer-domain", "final-stack-cardinality", "other"},
-		"class":                    {"blocking-ambiguity", "implementation-choice", "explicitly-unconstrained", "requires-user"},
+		"policy_kind":              {"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "arithmetic-overflow", "division-rounding", "division-by-zero", "integer-domain", "final-stack-cardinality", "position-domain", "empty-pattern", "duplicate-pattern", "ordering-comparator", "resource-limits", "occurrence-order-strategy", "rate-limit-scope", "rate-limit-window", "other"},
+		"class":                    {"blocking-ambiguity", "implementation-choice", "explicitly-unconstrained", "preserved-freedom", "requires-user"},
 	}
 	if values := allowed[field]; len(values) != 0 {
 		encoded := make([]string, 0, len(values))
@@ -367,7 +434,7 @@ func interfaceRepairAddChildObjectSchemas() map[string]map[string]string {
 		"segments": {
 			"id": "string", "order": "integer", "cardinality": "string", "occurrence_policy": "string", "packing": "string",
 			"input_ids": "array<string>", "field_delimiter": "string", "record_delimiter": "string", "termination": "string",
-			"terminator_input_id": "string", "evidence": "array<string>",
+			"terminator_input_id": "string", "count_input_id": "string", "evidence": "array<string>",
 		},
 		"deferred_semantics": {
 			"id": "string", "statement": "string", "evidence": "array<string>",

@@ -916,6 +916,23 @@ func (execution *AgentExecution) reviewCurrentPlanningFrontier(
 	if err != nil {
 		return false, false, err
 	}
+	// The execution review is not complete merely because its verdict row is
+	// sealed. Canonical repair can leave the exact reviewed graph and compiled
+	// bytes durable while the enclosing graph state is still crossing its
+	// promotion boundary. Reconcile that boundary before reporting clearance to
+	// the caller; otherwise an immediate handoff load can observe the old state,
+	// conclude that no compiled plan exists, and end a semantically complete
+	// planner-only run as recovery-required. Intermediate phases are unchanged.
+	if cleared && recovery.Turn.Phase == planning.PhaseExecution {
+		promoted, promoteErr := execution.promoteRetainedReviewedExecutionFrontier(
+			ctx, scope, runID, graphID, requirementRevision)
+		if promoteErr != nil {
+			return false, true, promoteErr
+		}
+		if !promoted {
+			return false, true, fmt.Errorf("final reviewed execution frontier was not promoted: %w", storage.ErrConflict)
+		}
+	}
 	return cleared, true, nil
 }
 

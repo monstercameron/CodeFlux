@@ -909,15 +909,18 @@ func TestProductionRequirementScreeningClearsMandatoryGate(t *testing.T) {
 	}
 }
 
-func TestDeterministicRequirementScreeningTreatsRoutineCLINegativesAsExamined(t *testing.T) {
+func TestDeterministicRequirementScreeningDistinguishesEphemeralStackStateFromPersistence(t *testing.T) {
 	body := "Create an RPN calculator over integers. Read the expression as command-line argument tokens, evaluate + - * / with a stack, and print the integer result."
 	analysis, err := AnalyzeTaskRequirement(body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	facts := deterministicRequirementRiskFacts(body, analysis)
+	if present, examined := facts[planning.RiskState]; !examined || !present {
+		t.Fatalf("stack state = present:%t examined:%t, want established ephemeral algorithmic state", present, examined)
+	}
 	for _, dimension := range []planning.RiskDimension{
-		planning.RiskState, planning.RiskPersistence, planning.RiskEffects,
+		planning.RiskPersistence, planning.RiskEffects,
 		planning.RiskSecurity, planning.RiskConcurrency, planning.RiskDependencies,
 		planning.RiskMigration, planning.RiskPerformance, planning.RiskCrossPackage,
 		planning.RiskBlastRadius,

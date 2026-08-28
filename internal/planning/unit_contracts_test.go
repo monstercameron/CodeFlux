@@ -83,11 +83,12 @@ func TestResultInteractionConsumesComputedIntegerRatherThanArgv(t *testing.T) {
 	context := ImplementationContext{
 		SemanticSources: []SemanticSource{
 			{ID: "source-argv", Role: "input", Text: `{"ID":"expression","Transport":"argv","Cardinality":"variadic","Domain":"opaque-string"}`},
-			{ID: "source-result", Role: "output", Text: `{"ID":"result","Channel":"stdout","Cardinality":"required-one","Domain":"integer"}`},
+			{ID: "source-result", Role: "internal-value", Domain: DomainInteger, Type: "result<integer,eval-failure>", Text: `{"domain":"integer","type":"result<integer,eval-failure>","output_id":"result"}`},
+			{ID: "source-stdout", Role: "output", Text: `{"ID":"result","Channel":"stdout","Cardinality":"required-one","Domain":"integer"}`},
 		},
 		SemanticRelations: []SemanticRelation{
 			{ID: "relation-evaluate", Kind: "state-flow", SubjectSourceID: "source-result", SourceIDs: []string{"source-argv"}},
-			{ID: "relation-output", Kind: "output-binding", SubjectSourceID: "source-result", RelationIDs: []string{"relation-evaluate"}},
+			{ID: "relation-output", Kind: "output-binding", SubjectSourceID: "source-stdout", RelationIDs: []string{"relation-evaluate"}},
 		},
 		BehaviorUnits: []BehaviorUnit{
 			{ID: "unit-rpn-domain", ComponentID: "component-rpn-domain", Class: "atom", UnitKind: "atom", SemanticRelationIDs: []string{"relation-evaluate"}},
@@ -116,14 +117,49 @@ func TestResultInteractionConsumesComputedIntegerRatherThanArgv(t *testing.T) {
 	}
 	if len(domain.OutputPorts) != 1 || len(result.InputPorts) != 1 ||
 		domain.OutputPorts[0].Domain != DomainInteger || result.InputPorts[0].Domain != DomainInteger ||
-		domain.OutputPorts[0].ID != result.InputPorts[0].ID {
+		domain.OutputPorts[0].ID != result.InputPorts[0].ID || domain.OutputPorts[0].Type != "result<integer,eval-failure>" {
 		t.Fatalf("typed computed-result value flow missing: domain=%#v result=%#v", domain.OutputPorts, result.InputPorts)
 	}
-	if len(domain.Outputs) != 0 {
-		t.Fatalf("domain atom leaked the external stdout contract through outputs: %#v", domain.Outputs)
+	if len(domain.Outputs) != 1 || domain.Outputs[0] != context.SemanticSources[1].Text {
+		t.Fatalf("domain atom did not expose only its internal result value: %#v", domain.Outputs)
 	}
-	if len(result.Outputs) != 1 || result.Outputs[0] != context.SemanticSources[1].Text {
+	if len(result.Outputs) != 1 || result.Outputs[0] != context.SemanticSources[2].Text {
 		t.Fatalf("result interaction did not retain the external stdout contract: %#v", result.Outputs)
+	}
+}
+
+func TestCountedRecordProducerCarriesTypedRecordPortIntoAlgorithm(t *testing.T) {
+	context := ImplementationContext{
+		SemanticSources: []SemanticSource{
+			{ID: "source-pattern", Role: "input", Domain: DomainOpaqueString},
+			{ID: "source-pattern-record", Role: "segment", RelatedIDs: []string{"source-pattern"}},
+			{ID: "source-matches", Role: "internal-value", Domain: DomainInteger, Type: "result<occurrences,eval-failure>"},
+		},
+		SemanticRelations: []SemanticRelation{
+			{ID: "relation-pattern-record", Kind: "coupled-record", SubjectSourceID: "source-pattern-record", SourceIDs: []string{"source-pattern"}},
+			{ID: "relation-match", Kind: "state-flow", SubjectSourceID: "source-matches", SourceIDs: []string{"source-pattern"}, RelationIDs: []string{"relation-pattern-record"}},
+		},
+		BehaviorUnits: []BehaviorUnit{
+			{ID: "unit-input-records", SemanticRelationIDs: []string{"relation-pattern-record"}},
+			{ID: "unit-occurrence-domain", SemanticRelationIDs: []string{"relation-match"}},
+		},
+		BehaviorDependencies: []BehaviorDependency{{FromUnitID: "unit-input-records", ToUnitID: "unit-occurrence-domain"}},
+	}
+	contracts := CompileUnitContracts(context)
+	if len(contracts) != 2 {
+		t.Fatalf("contracts=%#v", contracts)
+	}
+	var producer, consumer UnitContract
+	for _, contract := range contracts {
+		if contract.UnitID == "unit-input-records" {
+			producer = contract
+		} else if contract.UnitID == "unit-occurrence-domain" {
+			consumer = contract
+		}
+	}
+	if len(producer.OutputPorts) != 1 || len(consumer.InputPorts) != 1 ||
+		producer.OutputPorts[0].Type != "record<opaque-string>" || consumer.InputPorts[0].Type != producer.OutputPorts[0].Type {
+		t.Fatalf("counted record dependency has no typed value contract: producer=%#v consumer=%#v", producer.OutputPorts, consumer.InputPorts)
 	}
 }
 

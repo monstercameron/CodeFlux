@@ -104,8 +104,8 @@ func TestPIPE174m_DivisionRoundingDecisionIsConcrete(t *testing.T) {
 	if !strings.Contains(decision, "truncate") || !strings.Contains(decision, "toward zero") {
 		t.Fatalf("division rounding needs a concrete truncation decision, got %q", decision)
 	}
-	if !strings.Contains(decision, "zero is rejected") {
-		t.Fatalf("the decision must also settle division by zero, got %q", decision)
+	if strings.Contains(decision, "division by zero") || strings.Contains(decision, "zero is rejected") {
+		t.Fatalf("rounding must not also write the orthogonal zero-divisor policy, got %q", decision)
 	}
 }
 

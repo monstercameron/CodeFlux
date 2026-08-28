@@ -36,7 +36,7 @@ func TestVerificationAssertionAuthorityKeepsRequirementAndArchitectureLayersSepa
 		t.Fatalf("requirement semantics received %q/%q: %v", layer, provenance, err)
 	}
 	layer, provenance, err = verificationAssertionAuthority([]string{"architecture-obligation"}, obligations)
-	if err != nil || layer != "architecture-conformance" || provenance != planning.ClaimImplementationChoice {
+	if err != nil || layer != "architecture-conformance" || provenance != planning.ClaimReviewedPlanContract {
 		t.Fatalf("architecture conformance received %q/%q: %v", layer, provenance, err)
 	}
 	if _, _, err := verificationAssertionAuthority([]string{"semantics-obligation-x", "architecture-obligation"}, obligations); err == nil {

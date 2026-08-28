@@ -301,7 +301,7 @@ func interfaceAnswerFromSpecification(spec planning.InterfaceSpecification) inte
 		for _, grammar := range item.Grammars {
 			converted := interfaceGrammarAnswer{ID: grammar.ID, Transport: string(grammar.Transport), Framing: grammar.Framing, LineEndingPolicy: grammar.LineEndingPolicy, FinalTerminatorPolicy: grammar.FinalTerminatorPolicy, Segments: make([]interfaceGrammarSegmentAnswer, 0, len(grammar.Segments)), Evidence: fragments(grammar.EvidenceIDs)}
 			for _, segment := range grammar.Segments {
-				converted.Segments = append(converted.Segments, interfaceGrammarSegmentAnswer{ID: segment.ID, Order: segment.Order, Cardinality: string(segment.Cardinality), OccurrencePolicy: segment.OccurrencePolicy, Packing: segment.Packing, InputIDs: copyStrings(segment.InputIDs), FieldDelimiter: segment.FieldDelimiter, RecordDelimiter: segment.RecordDelimiter, Termination: segment.Termination, TerminatorInputID: segment.TerminatorInputID, Evidence: fragments(segment.EvidenceIDs)})
+				converted.Segments = append(converted.Segments, interfaceGrammarSegmentAnswer{ID: segment.ID, Order: segment.Order, Cardinality: string(segment.Cardinality), OccurrencePolicy: segment.OccurrencePolicy, Packing: segment.Packing, InputIDs: copyStrings(segment.InputIDs), FieldDelimiter: segment.FieldDelimiter, RecordDelimiter: segment.RecordDelimiter, Termination: segment.Termination, TerminatorInputID: segment.TerminatorInputID, CountInputID: segment.CountInputID, Evidence: fragments(segment.EvidenceIDs)})
 			}
 			surface.Grammars = append(surface.Grammars, converted)
 		}

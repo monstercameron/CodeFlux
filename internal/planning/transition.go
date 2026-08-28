@@ -20,7 +20,8 @@ func ValidateTransition(previous, proposed Graph, phase PhaseKind) error {
 		previous.SchemaVersion != proposed.SchemaVersion ||
 		previous.RepositoryRevision != proposed.RepositoryRevision ||
 		previous.RequirementRevision != proposed.RequirementRevision ||
-		previous.MaxPhaseNodes != proposed.MaxPhaseNodes || !reflect.DeepEqual(previous.Profile, proposed.Profile) || phaseRank(phase) < 0 {
+		previous.MaxPhaseNodes != proposed.MaxPhaseNodes || !reflect.DeepEqual(previous.Profile, proposed.Profile) ||
+		!reflect.DeepEqual(previous.UserRequirementFacts, proposed.UserRequirementFacts) || phaseRank(phase) < 0 {
 		return fmt.Errorf("planning frontier identity changed outside revision advancement")
 	}
 	if phase != PhaseExecution && !reflect.DeepEqual(previous.InterfaceResolutions, proposed.InterfaceResolutions) {

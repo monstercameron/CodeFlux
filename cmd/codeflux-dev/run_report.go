@@ -136,22 +136,23 @@ type runReportData struct {
 	// ReviewMetadata is the run's own self-description (operator directive
 	// 2026-08-23): friendly name, prompt, operator identity, harness
 	// revision, launch configuration.
-	ReviewMetadata      []storage.RunReviewMetadataEntry
-	SourceRoot          string
-	Task                runReportTask
-	Run                 runReportRun
-	Attempts            []runReportAttempt
-	Transitions         []runReportTransition
-	ToolResults         []runReportToolResult
-	PlanningGraphs      []runReportPlanningGraph
-	PlanningTurns       []runReportPlanningTurn
-	PlanningReviews     []runReportPlanningReview
-	PlanningFindings    []runReportPlanningFinding
-	PlanningResolutions []runReportPlanningResolution
-	PlanningAnnotations []runReportPlanningAnnotation
-	Sources             []runReportSource
-	SourceNotes         []string
-	VerifiedCandidate   *runReportVerifiedCandidate
+	ReviewMetadata             []storage.RunReviewMetadataEntry
+	SourceRoot                 string
+	Task                       runReportTask
+	Run                        runReportRun
+	Attempts                   []runReportAttempt
+	Transitions                []runReportTransition
+	ToolResults                []runReportToolResult
+	PlanningGraphs             []runReportPlanningGraph
+	PlanningTurns              []runReportPlanningTurn
+	PlanningReviews            []runReportPlanningReview
+	PlanningFindings           []runReportPlanningFinding
+	PlanningResolutions        []runReportPlanningResolution
+	PlanningAnnotations        []runReportPlanningAnnotation
+	ProviderAttemptAttribution []storage.PlanningProviderAttemptAttribution
+	Sources                    []runReportSource
+	SourceNotes                []string
+	VerifiedCandidate          *runReportVerifiedCandidate
 	// Decisions is the run's decision tree (PIPE-168a): the ordered stream
 	// of what this run decided, derived from the same durable rows the rest
 	// of this struct renders at full depth.
@@ -355,6 +356,11 @@ func loadRunReportData(
 		if err := loadRunReportPlanningJournal(ctx, repositories, &data); err != nil {
 			return runReportData{}, err
 		}
+		attribution, attributionErr := repositories.ListPlanningProviderAttemptAttribution(ctx, data.Run.ID)
+		if attributionErr != nil {
+			return runReportData{}, fmt.Errorf("read planning provider attempt attribution: %w", attributionErr)
+		}
+		data.ProviderAttemptAttribution = attribution
 	}
 	if candidateErr == nil {
 		data.VerifiedCandidate = &runReportVerifiedCandidate{
@@ -857,6 +863,33 @@ func writeRunReportHeader(output io.Writer, data runReportData) error {
 		len(data.Attempts), planningProviderTurns, planningDerivations, planningRepairs); err != nil {
 		return err
 	}
+	if len(data.ProviderAttemptAttribution) > 0 {
+		if err := write("PHYSICAL PROVIDER ATTEMPT ATTRIBUTION\n-------------------------------------\n"); err != nil {
+			return err
+		}
+		for _, item := range data.ProviderAttemptAttribution {
+			if err := write("%-28s %d\n", item.Category, item.Count); err != nil {
+				return err
+			}
+		}
+		if err := write("\n"); err != nil {
+			return err
+		}
+	}
+	repairCategories := planningRepairReasonCategories(data)
+	if len(repairCategories) > 0 {
+		if err := write("PLANNING REPAIR FINDING CATEGORIES\n----------------------------------\n"); err != nil {
+			return err
+		}
+		for _, item := range repairCategories {
+			if err := write("%-28s %d\n", item.Category, item.Count); err != nil {
+				return err
+			}
+		}
+		if err := write("\n"); err != nil {
+			return err
+		}
+	}
 
 	if len(data.ReviewMetadata) > 0 {
 		if err := write("RUN METADATA\n------------\n"); err != nil {
@@ -873,6 +906,51 @@ func writeRunReportHeader(output io.Writer, data runReportData) error {
 		}
 	}
 	return nil
+}
+
+type runReportAttributionCount struct {
+	Category string
+	Count    int
+}
+
+func planningRepairReasonCategories(data runReportData) []runReportAttributionCount {
+	repairedReviews := map[string]bool{}
+	for _, turn := range data.PlanningTurns {
+		if turn.RepairReviewID != "" {
+			repairedReviews[turn.RepairReviewID] = true
+		}
+	}
+	counts := map[string]int{}
+	for _, finding := range data.PlanningFindings {
+		if !repairedReviews[finding.ReviewID] {
+			continue
+		}
+		text := strings.ToLower(finding.Invariant + " " + finding.Counterexample + " " + finding.Regression)
+		category := "other-semantic"
+		switch {
+		case strings.Contains(text, "authority") || strings.Contains(text, "requirement"):
+			category = "authority-or-requirement"
+		case strings.Contains(text, "schema") || strings.Contains(text, "shape") || strings.Contains(text, "field"):
+			category = "schema-or-shape"
+		case strings.Contains(text, "provenance") || strings.Contains(text, "source") || strings.Contains(text, "digest"):
+			category = "provenance-or-identity"
+		case strings.Contains(text, "coverage") || strings.Contains(text, "assert") || strings.Contains(text, "test"):
+			category = "verification-coverage"
+		case strings.Contains(text, "depend") || strings.Contains(text, "cycle") || strings.Contains(text, "topolog") || strings.Contains(text, "port"):
+			category = "topology-or-typed-flow"
+		case strings.Contains(text, "execution") || strings.Contains(text, "unit") || strings.Contains(text, "file"):
+			category = "execution-decomposition"
+		case strings.Contains(text, "lifecycle") || strings.Contains(text, "revision") || strings.Contains(text, "stale"):
+			category = "lifecycle-or-transaction"
+		}
+		counts[category]++
+	}
+	result := make([]runReportAttributionCount, 0, len(counts))
+	for category, count := range counts {
+		result = append(result, runReportAttributionCount{Category: category, Count: count})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Category < result[j].Category })
+	return result
 }
 
 // writeFullRunReportBody is the pre-168a report body, unchanged. It is kept

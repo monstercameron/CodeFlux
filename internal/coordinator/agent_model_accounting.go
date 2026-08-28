@@ -72,6 +72,7 @@ func (accounting *agentModelAccounting) BeginLogicalRequest(
 		ModelVersion: identity.Model.Revision,
 	}
 	registrationInput.Currency, registrationInput.Prices = providerPrices(price)
+	registrationInput.PricingUnitVersion, registrationInput.PricingEffectiveAt, registrationInput.PricingSourceRedacted = price.UnitVersion, price.EffectiveAt, price.Source
 	registration, err := accounting.repositories.EnsureProviderRegistration(ctx, registrationInput)
 	if err != nil {
 		return err
@@ -299,8 +300,8 @@ func providerStorageCost(price providers.TokenPrice, usage providers.Usage) (*st
 		}
 		currency = parsed
 		total.Add(total, new(big.Rat).SetFrac(
-			new(big.Int).Mul(big.NewInt(part.tokens), big.NewInt(part.price.Numerator)),
-			big.NewInt(part.price.Denominator),
+			new(big.Int).Mul(new(big.Int).Mul(big.NewInt(part.tokens), big.NewInt(part.price.Numerator)), big.NewInt(100)),
+			new(big.Int).Mul(big.NewInt(part.price.Denominator), big.NewInt(1_000_000)),
 		))
 	}
 	if currency == "" {

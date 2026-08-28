@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -380,6 +381,7 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 	for id := range scheduledInterfaceEvidenceIDs(after, allowed) {
 		allowedEvidence[id] = true
 	}
+	allowedAcceptance := scheduledDerivedAcceptanceIDs(before, after, allowed)
 	// Removing an explicitly scheduled child necessarily changes the retained
 	// parent's membership envelope as well as deleting the child definition.
 	// That envelope change is host-derived, not extra model authority. Rung 151
@@ -490,7 +492,13 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 		// `verify-*` requirement assertion, an interface artifact, a semantic
 		// relation and every other leaf remain inside the lease.
 		hostDerivedRelationAssertion := strings.HasPrefix(baseID, "assert-relation-")
-		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || executionRepairArtifacts[baseID] || hostDerivedRelationAssertion || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
+		// Architecture boundaries are compiled from the component partition;
+		// the architecture response schema has no boundary field and a model can
+		// neither author nor target one. Repartitioning an exactly leased
+		// component necessarily regenerates these records, so they belong to the
+		// host transaction envelope just like relation assertions.
+		hostDerivedArchitectureBoundary := strings.HasPrefix(baseID, "boundary-semantic-")
+		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || allowedAcceptance[baseID] || executionRepairArtifacts[baseID] || hostDerivedRelationAssertion || hostDerivedArchitectureBoundary || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
 			continue
 		}
 		parent := newIndex.parent[id]
@@ -515,6 +523,55 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 	}
 	encoded, _ := json.Marshal(changed)
 	return planningObservedScope{ChangedIDs: changed, Hash: textSHA(string(encoded))}, nil
+}
+
+// scheduledDerivedAcceptanceIDs admits only host-recompiled binding changes.
+// Atomic interface repair can split or rename an output while the exact
+// acceptance bytes stay immutable; parseInterfaceAcceptance then rebinds those
+// bytes to the new logical output IDs. That is a derived closure of the leased
+// output write, not new model authority. Surface identity, raw input/output and
+// every other oracle field must remain byte-for-byte equal, and at least one
+// old/new binding must be explicitly scheduled. Any raw-oracle mutation stays
+// outside the lease and is refused by the ordinary scope gate.
+func scheduledDerivedAcceptanceIDs(before, after planning.Graph, allowed map[string]bool) map[string]bool {
+	collect := func(graph planning.Graph) map[string]planning.InterfaceAcceptanceVector {
+		result := map[string]planning.InterfaceAcceptanceVector{}
+		for _, node := range graph.Nodes {
+			if node.State != planning.NodeAccepted || node.Interface == nil {
+				continue
+			}
+			for _, vector := range node.Interface.AcceptanceVectors {
+				result[vector.ID] = vector
+			}
+		}
+		return result
+	}
+	oldVectors, newVectors := collect(before), collect(after)
+	result := map[string]bool{}
+	for id, next := range newVectors {
+		prior, exists := oldVectors[id]
+		if !exists || reflect.DeepEqual(prior, next) {
+			continue
+		}
+		priorBindings, nextBindings := append([]planning.InterfaceAcceptanceInput(nil), prior.InputBindings...), append([]planning.InterfaceAcceptanceInput(nil), next.InputBindings...)
+		priorOutputs, nextOutputs := append([]planning.InterfaceAcceptanceOutput(nil), prior.OutputBindings...), append([]planning.InterfaceAcceptanceOutput(nil), next.OutputBindings...)
+		prior.InputBindings, prior.OutputBindings = nil, nil
+		next.InputBindings, next.OutputBindings = nil, nil
+		if !reflect.DeepEqual(prior, next) {
+			continue
+		}
+		leasedBinding := allowed[prior.SurfaceID]
+		for _, binding := range append(priorBindings, nextBindings...) {
+			leasedBinding = leasedBinding || allowed[binding.InputID]
+		}
+		for _, binding := range append(priorOutputs, nextOutputs...) {
+			leasedBinding = leasedBinding || allowed[binding.OutputID]
+		}
+		if leasedBinding {
+			result[id] = true
+		}
+	}
+	return result
 }
 
 // scheduledExecutionRepairArtifactIDs carries exact reviewer authority across

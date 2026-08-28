@@ -54,14 +54,15 @@ type RecordPlanningPhaseDispatch struct {
 }
 
 type RecordPlanningPhaseResponse struct {
-	ID                string
-	ReplySHA256       string
-	ReplyRedacted     string
-	EventSHA256       string
-	EventRedacted     string
-	UsageRedactedJSON string
-	DecodeAccepted    bool
-	SemanticAccepted  bool
+	ID                 string
+	ReplySHA256        string
+	ReplyRedacted      string
+	EventSHA256        string
+	EventRedacted      string
+	UsageRedactedJSON  string
+	DecodeAccepted     bool
+	SemanticAccepted   bool
+	ResponseProvenance *RecordPlanningResponseProvenance
 }
 
 type PlanningPhaseTurn struct {
@@ -1268,6 +1269,14 @@ func (repositories *Repositories) RecordPlanningPhaseResponse(
 	if repositories == nil || repositories.database == nil {
 		return errors.New("record planning phase response: repository is unavailable")
 	}
+	if input.ResponseProvenance != nil {
+		if err := validatePlanningResponseProvenance(*input.ResponseProvenance); err != nil {
+			return fmt.Errorf("record planning phase response provenance: %w", err)
+		}
+		if input.ResponseProvenance.PhaseTurnID != input.ID {
+			return errors.New("record planning phase response provenance names a different phase turn")
+		}
+	}
 	if cleanStorageID(input.ID) == "" || !validPlanningBody(input.ReplyRedacted) ||
 		!validPlanningBody(input.EventRedacted) ||
 		planningBodySHA(input.ReplyRedacted) != input.ReplySHA256 ||
@@ -1300,6 +1309,11 @@ func (repositories *Repositories) RecordPlanningPhaseResponse(
 		}
 		if changed, _ := result.RowsAffected(); changed != 1 {
 			return fmt.Errorf("record planning phase response: %w", ErrConflict)
+		}
+		if input.ResponseProvenance != nil {
+			if err := recordPlanningResponseProvenanceTx(ctx, transaction, *input.ResponseProvenance, micros); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -1900,19 +1914,22 @@ func deterministicRequirementRiskFacts(body string, analysis RequirementAnalysis
 	}
 	facts[planning.RiskAmbiguity] = len(analysis.Ambiguities) > 0
 	facts[planning.RiskBehaviors] = len(analysis.AcceptanceCriteria) > 8
-	facts[planning.RiskBoundaries] = containsAny("multiple interfaces", "multiple commands", "http route", "websocket", "grpc")
-	facts[planning.RiskState] = containsAny("database", "persistent", "counter", "cache", "session", "stored state", "global state")
+	facts[planning.RiskBoundaries] = containsAny("multiple interfaces", "multiple commands", "http route", "websocket", "grpc", "client and server")
+	// Ephemeral algorithmic state is real state, but it is not persistence.
+	// Keeping these dimensions separate prevents both under-routing an
+	// automaton/stack task and over-routing a routine CLI as a database task.
+	facts[planning.RiskState] = containsAny("operand stack", "with a stack", "automaton", "failure link", "priority queue", "heap", "state machine", "counter", "cache", "session", "stored state", "global state")
 	facts[planning.RiskPersistence] = containsAny("database", "sqlite", "postgres", "mysql", "persist", "migration", "schema", "disk")
 	facts[planning.RiskEffects] = containsAny("http server", "network", "write file", "writes a file", "database", "send email", "payment")
-	facts[planning.RiskInteraction] = containsAny("http server", "websocket", "grpc", "multiple interfaces", "client and server")
+	facts[planning.RiskInteraction] = containsAny("http server", "websocket", "grpc", "multiple interfaces", "client and server", "then n ", "one per line", "sentinel", "delimiter", "ordered records")
 	// A CLI's lexical "tokens" are not security credentials. Keep credential
 	// token phrases explicit so parser requirements do not inflate risk depth.
 	facts[planning.RiskSecurity] = containsAny("authentication", "authorization", "permission", "password", "secret", "access token", "api token", "bearer token", "credential token", "encrypt", "rbac")
 	facts[planning.RiskConcurrency] = containsAny("concurrent", "parallel", "goroutine", "thread-safe", "race", "atomic")
 	facts[planning.RiskDependencies] = containsAny("third-party", "external dependency", "new dependency", "library dependency")
 	facts[planning.RiskMigration] = containsAny("migration", "backfill", "schema upgrade", "database schema")
-	facts[planning.RiskPerformance] = containsAny("latency", "throughput", "performance", "benchmark", "memory limit", "requests per second")
-	facts[planning.RiskNovelAlgorithm] = containsAny("novel algorithm", "optimization problem", "shortest path", "dynamic programming", "cryptographic algorithm")
+	facts[planning.RiskPerformance] = containsAny("latency", "throughput", "performance", "benchmark", "memory limit", "requests per second", "scan the text once", "single pass", "linear time")
+	facts[planning.RiskNovelAlgorithm] = containsAny("novel algorithm", "optimization problem", "shortest path", "dynamic programming", "cryptographic algorithm", "aho-corasick", "automaton", "failure links")
 	facts[planning.RiskCrossPackage] = len(analysis.ExplicitFiles) > 2 || containsAny("multi-package", "across packages", "multiple packages")
 	facts[planning.RiskBlastRadius] = len(analysis.ExplicitFiles) > 5 || containsAny("repository-wide", "all packages", "breaking change")
 	facts[planning.RiskReuse] = containsAny("reusable component", "registry", "plugin", "shared library")

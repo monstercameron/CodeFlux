@@ -72,7 +72,7 @@ Each unit is exactly one repository-relative slash-separated path. Order units t
 
 Assign every supplied active obligation to exactly one non-test unit and no other production unit. Also partition every reviewed BehaviorUnitID exactly once across production units in behavior_unit_ids; test units carry none. This becomes the exact declaration-marker and contract binding used by source assurance and registry/reuse. Return an empty obligation_ids list for tests; the host attaches the complete verified obligation closure to each test unit without making it a second implementation owner. Every test unit must list concrete required_tests that observe behavior or structure; include package/import, database-schema, migration, parameterization, uniqueness, foreign-key, and integration checks when required. Do not invent obligation or behavior-unit IDs.
 
-Return every supplied implementation choice exactly once. Set claim_authority to implementation-choice: this records the decision's semantic authority and does not upgrade it to a user requirement. Keep each decision orthogonal: integer-domain selects only signedness and width; overflow, division rounding, zero-divisor behavior, diagnostics, and process status each belong to their own leaves. Choose the decision from the task and reviewed frontier, then name one production unit that implements it and one test unit that verifies it. Return numeric_contract only on the standalone integer-domain choice; every other numeric policy returns null and is linked by the host to that canonical contract. The host compiles one generated table/property suite from the contract rather than expanding its Cartesian boundary matrix into prompt prose. Do not return verification IDs, tools, routes, graph nodes, or host edges: the host binds those from sealed authority. Preserve all reviewed interfaces, semantics, architecture, behavior, verification, MUST, and committed GOOD.
+Return every supplied implementation choice exactly once. Set claim_authority to implementation-choice: this records the decision's semantic authority and does not upgrade it to a user requirement. Keep each decision orthogonal: integer-domain selects only signedness and width; overflow, division rounding, zero-divisor behavior, diagnostics, and process status each belong to their own leaves. Prefer conventional fail-closed CLI handling when authority leaves failure behavior open: no success stdout, a concise optional stderr diagnostic, nonzero status, and rejection of trailing data. For matching tasks, independently select position units, empty-pattern admission, duplicate identity, lexical comparator, finite resource bounds, and occurrence-order strategy; do not hide any of those in another choice. Choose the decision from the task and reviewed frontier, then name one production unit that implements it and one test unit that verifies it. Return numeric_contract only on the standalone integer-domain choice; every other numeric policy returns null and is linked by the host to that canonical contract. The host compiles one generated table/property suite from the contract rather than expanding its Cartesian boundary matrix into prompt prose. Do not return verification IDs, tools, routes, graph nodes, or host edges: the host binds those from sealed authority. Preserve all reviewed interfaces, semantics, architecture, behavior, verification, MUST, and committed GOOD.
 
 Decisions and tests must stay inside the requirement's authority. Choose the narrowest decision retained evidence supports: bind output formatting to the retained acceptance expectation instead of decreeing general policy, and do not introduce capabilities or dependencies (for example arbitrary-precision arithmetic) that retained evidence does not require. Every required test must be executable as a black-box assertion naming concrete input (exact argv or stdin) and the exact expected stdout, stderr, and exit status; never emit structural inspect-the-source tests.`
 }
@@ -225,7 +225,7 @@ func (execution *AgentExecution) runAdaptivePlanningExecutionPhaseWith(ctx conte
 		return "", errors.New("response omitted provider events")
 	}
 	usage, _ := json.Marshal(turn.Usage)
-	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted, ResponseProvenance: planningLiveResponseProvenance(turnID, graphID, turn)}); err != nil {
 		return "", err
 	}
 	if !semanticAccepted {
@@ -328,7 +328,8 @@ func retainedExecutionUnits(frontier planning.Graph) []executionUnitAnswer {
 		}
 		units = append(units, executionUnitAnswer{ID: node.Execution.ID, Path: node.Execution.Path, Role: node.Execution.Role,
 			ObligationIDs: append([]string(nil), node.InputObligationIDs...), DependencyUnitIDs: dependencies,
-			RequiredTests: append([]string(nil), node.Execution.RequiredTests...)})
+			RequiredTests:   append([]string(nil), node.Execution.RequiredTests...),
+			BehaviorUnitIDs: append([]string(nil), node.Execution.BehaviorUnitIDs...)})
 	}
 	slices.SortFunc(units, func(a, b executionUnitAnswer) int {
 		var ao, bo uint32
@@ -349,6 +350,62 @@ func retainedExecutionUnits(frontier planning.Graph) []executionUnitAnswer {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return units
+}
+
+// executionRepairPromptCandidate projects only the complete model-authored
+// execution answer. The retained planning.Graph is already authenticated by
+// BaseCandidateHash and supplied separately to the deterministic merger; a
+// second full graph in model context is redundant and pushed realistic Rung 50
+// repair dispatches past the durable 256 KiB evidence bound.
+func executionRepairPromptCandidate(frontier planning.Graph) (json.RawMessage, error) {
+	answer := executionPhaseAnswer{Units: retainedExecutionUnits(frontier), ImplementationChoices: []executionChoiceAnswer{}}
+	if len(answer.Units) < 2 {
+		return nil, errors.New("execution repair prompt has no complete accepted unit DAG")
+	}
+	nodes := make(map[string]planning.Node, len(frontier.Nodes))
+	unitByNode := make(map[string]string, len(frontier.Nodes))
+	for _, node := range frontier.Nodes {
+		nodes[node.ID] = node
+		if node.State == planning.NodeAccepted && node.Phase == planning.PhaseExecution && node.Execution != nil {
+			unitByNode[node.ID] = node.Execution.ID
+		}
+	}
+	for _, resolution := range frontier.InterfaceResolutions {
+		productionUnitID := unitByNode[resolution.ExecutionNodeID]
+		testUnitID := ""
+		testMethod := ""
+		if verification := nodes[resolution.VerificationNodeID]; verification.Verification != nil {
+			for _, assertion := range verification.Verification.ChoiceAssertions {
+				if assertion.UnresolvedID == resolution.UnresolvedID {
+					testMethod = assertion.TestMethod
+					break
+				}
+			}
+		}
+		for _, node := range frontier.Nodes {
+			if node.State != planning.NodeAccepted || node.Phase != planning.PhaseExecution || node.Execution == nil ||
+				node.Execution.Role != planning.FileTestSource || !slices.Contains(node.Execution.VerificationNodeIDs, resolution.VerificationNodeID) ||
+				(testMethod != "" && !slices.Contains(node.Execution.RequiredTests, testMethod)) {
+				continue
+			}
+			if testUnitID != "" {
+				return nil, fmt.Errorf("execution repair prompt choice %q has ambiguous test-unit bindings", resolution.UnresolvedID)
+			}
+			testUnitID = node.Execution.ID
+		}
+		if productionUnitID == "" || testUnitID == "" {
+			return nil, fmt.Errorf("execution repair prompt choice %q has incomplete unit bindings", resolution.UnresolvedID)
+		}
+		answer.ImplementationChoices = append(answer.ImplementationChoices, executionChoiceAnswer{
+			UnresolvedID: resolution.UnresolvedID, Decision: resolution.Decision,
+			ProductionUnitID: productionUnitID, TestUnitID: testUnitID,
+			Provenance: resolution.Provenance, NumericContract: resolution.NumericContract,
+		})
+	}
+	slices.SortFunc(answer.ImplementationChoices, func(a, b executionChoiceAnswer) int {
+		return strings.Compare(a.UnresolvedID, b.UnresolvedID)
+	})
+	return json.Marshal(answer)
 }
 
 func preserveUnauthorizedExecutionChoiceDecisions(frontier planning.Graph, answer executionPhaseAnswer, authorizedIDs []string) executionPhaseAnswer {
@@ -1045,6 +1102,22 @@ func canonicalizeExecutionChoiceContracts(choiceAnswers map[string]executionChoi
 }
 
 func implementationChoiceTestMethod(choice planning.InterfaceUnresolved, decision string) string {
+	switch choice.PolicyKind {
+	case "position-domain":
+		return fmt.Sprintf("choice %s must test ASCII and multibyte UTF-8 text and assert the selected byte/codepoint position domain %q", choice.ID, strings.TrimSpace(decision))
+	case "empty-pattern":
+		return fmt.Sprintf("choice %s must test an empty pattern and assert its exact admission/occurrence policy %q", choice.ID, strings.TrimSpace(decision))
+	case "duplicate-pattern":
+		return fmt.Sprintf("choice %s must test duplicate input records matching the same location and assert identity/multiplicity %q", choice.ID, strings.TrimSpace(decision))
+	case "ordering-comparator":
+		return fmt.Sprintf("choice %s must test tied positions, multibyte patterns, and identical duplicates under comparator %q", choice.ID, strings.TrimSpace(decision))
+	case "resource-limits":
+		return fmt.Sprintf("choice %s must test each finite boundary, overflow-safe conversion, pre-allocation rejection, and one-past-limit behavior %q", choice.ID, strings.TrimSpace(decision))
+	case "occurrence-order-strategy":
+		return fmt.Sprintf("choice %s must prove one text pass and output-sensitive ordering without an unjustified global sort under %q", choice.ID, strings.TrimSpace(decision))
+	case "rate-limit-scope", "rate-limit-window":
+		return fmt.Sprintf("choice %s must test boundary timestamps, independent scopes, shared scopes, and the selected rate-limit rule %q", choice.ID, strings.TrimSpace(decision))
+	}
 	return fmt.Sprintf("choice %s on %s must be exercised and assert selected policy %q", choice.ID, choice.ScopeID, strings.TrimSpace(decision))
 }
 
@@ -1077,8 +1150,8 @@ func implementationChoiceOwnership(graph planning.Graph, choice planning.Interfa
 		}
 	}
 	selectedRelations := map[string]bool{}
-	domainLocal := slices.Contains([]string{"integer-domain", "arithmetic-overflow", "division-rounding", "division-by-zero", "final-stack-cardinality", "malformed", "missing"}, choice.PolicyKind)
-	interactionLocal := slices.Contains([]string{"output-terminator", "error-channel", "exit-status"}, choice.PolicyKind)
+	domainLocal := slices.Contains([]string{"integer-domain", "arithmetic-overflow", "division-rounding", "division-by-zero", "final-stack-cardinality", "position-domain", "empty-pattern", "duplicate-pattern", "ordering-comparator", "resource-limits", "occurrence-order-strategy", "malformed", "missing"}, choice.PolicyKind)
+	interactionLocal := slices.Contains([]string{"output-terminator", "error-channel", "exit-status", "rate-limit-scope", "rate-limit-window"}, choice.PolicyKind)
 	for id, relation := range relations {
 		touches := selectedSources[relation.SubjectSourceID] || slices.ContainsFunc(relation.SourceIDs, func(sourceID string) bool { return selectedSources[sourceID] })
 		selected := false
@@ -1093,6 +1166,19 @@ func implementationChoiceOwnership(graph planning.Graph, choice planning.Interfa
 		}
 		if selected {
 			selectedRelations[id] = true
+		}
+	}
+	// A leaf-local admission choice can be owned by a coupled-record relation
+	// without any domain constraint of its own. The previous kind filter then
+	// returned an empty relation/unit closure, and the coordinator generated an
+	// invalid typed assertion no model answer could repair. Fall back only to
+	// relations that directly touch the exact selected source; this preserves a
+	// narrow lease instead of widening the choice to the whole semantic graph.
+	if len(selectedRelations) == 0 && len(selectedSources) != 0 {
+		for id, relation := range relations {
+			if selectedSources[relation.SubjectSourceID] || slices.ContainsFunc(relation.SourceIDs, func(sourceID string) bool { return selectedSources[sourceID] }) {
+				selectedRelations[id] = true
+			}
 		}
 	}
 	selectedUnits := map[string]bool{}

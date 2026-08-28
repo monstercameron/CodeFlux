@@ -20117,7 +20117,7 @@ Dev-Log: DL-20260828-036
 Date: 2026-08-28
 Status: Excellent planner phase -- strict cold Rung 6 revision 13 reviewed and compiled planner-only
 Change-ID: CL-20260828-001
-Commit: pending
+Commit: a7df16d
 Request-or-TODO: preserve the highly rated Rung 6 authority/repair design while
   fixing the final reader-review issues and rerun the full planner with Codex
   authentication without entering coding.
@@ -20176,3 +20176,158 @@ Known-limitations: The accepted cold planning lineage cost is 25 model calls,
 Next-safe-step: Fix versioned pricing units and reduce routine adaptive depth;
   validate coding consumption of this exact graph only in a separately
   authorized run.
+
+Dev-Log: DL-20260828-037
+Date: 2026-08-28
+Status: Complete -- cold Rung 50 revision 17 promoted planner-only
+Change-ID: pending
+Commit: pending
+Request-or-TODO: fix the remaining authority, lifecycle, typed-flow,
+  source-binding, provenance, depth, pricing, and telemetry issues, then plan
+  Rung 50 with Codex authentication without starting the coding loop.
+Goal: Preserve the excellent cold Rung 6 planner phase while proving that a
+  materially more complex Aho-Corasick task retains every user fact, selects
+  its own production cascade depth, compiles an exact reviewed plan, and
+  reports trustworthy economics.
+Assumptions: Rung 50 is the existing isolated ladder case named "matches many
+  patterns in a single pass". The run is a production simulation, not a
+  forced full-cascade audit. Existing CHANGELOG/DEVLOG commit-hash backfills
+  and untracked docs files are operator-owned and remain untouched.
+Decisions: Requirement coverage becomes a deterministic pre-promotion gate.
+  Required framing, sample bytes, and preserved encoding freedom are separate
+  claims. Domain values and typed failures are internal semantic identities;
+  stdout/stderr/status are external bindings. Source declarations are planned
+  before coding and realized only against a concrete source digest. Depth
+  evidence names the risk concept it actually proves. Pricing is versioned in
+  USD-per-million units and converted explicitly to storage minor units.
+Files-or-schemas: planning graph, interface grammar, semantic authority,
+  behavior/unit contracts, compiler/live-view and depth screening; coordinator
+  phase prompts, host invariants, transactional review/repair and lifecycle;
+  storage compiled-plan reconciliation; versioned provider pricing and focused
+  regressions; TODOS and the reader report under .artifacts/tmp.
+Validation: Fresh isolated production-simulation root
+  `.artifacts/ladder/20260828T180956Z-isolated-rung-50-run-2575906427`
+  used Codex transport with ChatGPT authentication, no frontier import and no
+  coding delta. Adaptive selection recorded complexity 3, uncertainty 0 and
+  selected the complete cascade from positive grammar, algorithm-state,
+  resource-contract and specialized-algorithm evidence. Revision 17 cleared
+  candidate-bound and final hostile review, compiled and authenticated with
+  graph SHA `81b3404d62242980c8eb670326261eb27d1ec1f7c306ac76942bf11ec1beae11`
+  and plan SHA `b9feae16c76623510dc9897f578ce72b40b9ee927e46fd5301835a3ea2085374`.
+  Focused coordinator/planning/storage/pricing regressions and diff-check pass.
+  Reader report: `.artifacts/tmp/rung50-cascaded-plan-reader-friendly.txt`.
+Failures-or-discarded-approaches: Interface repair converged through revision
+  9. Verification revision 13 and execution revision 16 were blocked by exact
+  structural findings; immutable CAS-scoped repairs produced reviewed revisions
+  14 and 17. Rejected candidate revisions remain auditable but are absent from
+  the canonical live graph. Diagnostic R&D outside this isolated run is excluded
+  from production-simulation economics.
+Known-limitations: Coding handoff remains deliberately out of scope and realized
+  source bindings are consequently empty. The accepted cold simulation used 35
+  physical provider attempts, 922,125 input, 76,288 cached input, 23,653 output
+  and 11,314 reasoning tokens over 11m17.179s planner wall time. Versioned pricing
+  computes a trusted $4.0714496 USD with no unknown-usage or unknown-cost calls.
+Next-safe-step: Profile prompt/context duplication inside the 11 bounded repair
+  turns, then validate adaptive collapse on a routine rung without weakening
+  the requirement-coverage, authority, transactional-repair or final-review
+  gates established here.
+
+Dev-Log: DL-20260828-038
+Date: 2026-08-28
+Status: Paused by operator -- Rung 150 refinements implemented; cold proof not yet promoted
+Change-ID: CL-20260828-002
+Commit: pending
+Request-or-TODO: refine the planner against the remaining Aho-Corasick
+  position, empty/duplicate-pattern, ordering, resource, complexity,
+  verification-attribution, source-proof and provider-attribution findings,
+  then plan the substantially more complex Rung 150 through Codex auth.
+Goal: Preserve the promoted Rung 50 authority and transactional architecture
+  while proving the planner can carry a multi-package, stateful HTTP service
+  with versioned storage, auth, rate limiting, gzip, JSON errors, conditional
+  mutation, httptest coverage, real-server lifecycle and graceful shutdown.
+Assumptions: The run is cold, uses production adaptive depth, and stops at the
+  planner-only boundary. No source generation or coding handoff is authorized.
+Decisions: Matching ambiguities are orthogonal typed choices: byte/code-point
+  position, empty-pattern admission, duplicate identity, ordering comparator,
+  resource caps and occurrence-order strategy. Counted input is fail-closed by
+  implementation policy and rejects trailing records. Complexity/resources are
+  compact canonical semantic contracts rather than expanded prompt prose; the
+  Aho contract separately identifies trie construction, failure-link build,
+  one text pass, output-sensitive processing, memory and the prohibition on an
+  unjustified global match sort. Each behavior atom has its own logical evidence
+  bundle even when tests share a physical file. Planned source identity carries
+  `compiled plan -> execution unit -> declaration marker -> source digest ->
+  verifier subject -> registry record`, while realized bindings stay empty
+  before coding. Planning responses and provider request identities commit in
+  one transaction, and reports classify both physical attempt purpose and
+  repair finding category. HTTP rate-limit scope and window are separate typed
+  choices and compile into a resource contract. Explicit pure packages become
+  callable library surfaces; command, HTTP API and library identities stay
+  separate. Inputless command state-flow may cite authenticated deferred facts
+  only when its surface truly has no typed input. Semantic dependency edges are
+  host-layered so constraints define rules and state-flow realizes them; reverse,
+  unknown and higher-layer edges cannot form a candidate cycle. Explicitly
+  forbidden stderr and canonical API-scoped rate-limit leaves are re-derived as
+  requirement invariants and cannot be lost during atomic repair.
+Files-or-schemas: planning seed/graph/compiler/depth and source/evidence
+  bindings; coordinator interface normalization, semantic contracts, choice
+  resolution and reporting; storage response provenance and attempt
+  attribution; regressions; TODOS/DEVLOG and generated Rung 150 artifacts.
+Validation: Focused coordinator Rung 50/150, semantic-DAG, atomic-interface,
+  planning compiler/requirement-fact, storage atomic-provenance and pricing-unit
+  tests pass. `git diff --check` passes. Every live run used isolated ladder
+  state, Codex authentication and `CODEFLUX_ADAPTIVE_PLANNER_ONLY=1`; no coding
+  stage, source generation or realized source binding occurred.
+Failures-or-discarded-approaches: Eight cold diagnostic roots are retained:
+  r1 `.artifacts/ladder/20260828T204508Z-isolated-rung-150-ru-4166944676`
+  exposed an opaque atomic-repair schema; r2
+  `20260828T205512Z-isolated-rung-150-ru-1954825665` exposed repeated-finding
+  identity; r3 `20260828T210712Z-isolated-rung-150-ru-3316066498` exposed a
+  derived-acceptance lease escape; r4
+  `20260828T211435Z-isolated-rung-150-ru-171162917` exposed command/no-stderr
+  normalization; r5 `20260828T212235Z-isolated-rung-150-ru-1024266488`
+  exposed semantic cycles; r6
+  `20260828T214041Z-isolated-rung-150-ru-3476217250` exposed the impossible
+  input-required state-flow on an inputless command and was deliberately
+  stopped; r7 `20260828T214742Z-isolated-rung-150-ru-256138561` exposed the
+  semantic-clause rate-limit scope and repair loss of no-stderr and was stopped;
+  r8 `20260828T215229Z-isolated-rung-150-ru-941060891` was stopped on explicit
+  operator request while its eleventh interface turn was dispatched. Its first
+  ten completed planning turns used 338,196 input, 11,308 output and 2,475
+  reasoning tokens (zero cached); their rate-card shadow cost is $0.462452,
+  excluding separately recorded review/control attempts. The retained report
+  `.artifacts/tmp/rung150-r8-stopped-run-report.txt` records 17 attributed
+  physical attempts: 8 hostile repair, 6 review/control, 1 model-invalid,
+  1 successful planning and 1 transport-unknown. R8 never left interface.
+  Legacy Rung 50 response provenance lacks the new phase-turn/request binding,
+  so old calls cannot be retroactively reclassified honestly. A broad
+  planning/storage/provider suite was manually stopped after several minutes
+  without output. A later over-broad coordinator regex also selected the
+  pre-existing `TestPlanningRepairIntegrationBaseMergesDisjointSiblingSuccessorWrites`,
+  which remains red with `planning frontier identity changed outside revision
+  advancement`; the exact Rung 150/coordinator selection passes. Only the named
+  focused tests above are claimed green.
+Known-limitations: No Rung 150 graph is promoted, so there is no Plan SHA or
+  reader-friendly promoted plan yet. The current frontier still pays heavily
+  for hostile interface repairs that invent explanatory output evidence instead
+  of quoting the exact enumerating requirement clause. R8's interrupted task is
+  retained as `running/starting` and must be treated as diagnostic evidence,
+  not resumed or reported as accepted. Realized source/declaration/registry
+  identity remains deliberately unproved because coding is disabled. Frontier
+  reuse economics still require a later adjacent task.
+Next-safe-step: Start a fresh r9 rather than resuming r8. First make repair-added
+  interface evidence deterministic: when a finding targets an acceptance-owned
+  HTTP outcome, bind the owning output to its exact acceptance record and the
+  complete contiguous enumerating requirement clause; reject or normalize
+  synthesized prose before provider retry. Preserve per-output ownership so one
+  whole-block fragment cannot falsely ground every record. Add a regression for
+  the exact r8 inventions (`GET without a token produces ...` and truncated
+  `Print for them ... status and name/new id`). Run the focused commands:
+  `go test ./internal/coordinator -run 'TestRung150|TestAhoComplexity|TestRung50Ambiguities' -count=1`,
+  `go test ./internal/planning -run 'TestInputlessSurfaceStateFlow|TestSeedRetains|TestCompiledPlan' -count=1`,
+  and the atomic provenance/pricing tests. Then launch fresh isolated r9 with
+  `CODEFLUX_LADDER=isolated`, `CODEFLUX_LADDER_ONLY=150`,
+  `CODEFLUX_MODEL_TRANSPORT=codex-exec`,
+  `CODEFLUX_ADAPTIVE_PLANNER_ONLY=1`, a 30m planning wall clock and a 45m test
+  timeout. Do not enable coding. On promotion, materialize the full and readable
+  plan, trusted accepted-lineage economics and the Rung 6/50/150 comparison.

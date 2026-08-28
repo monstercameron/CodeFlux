@@ -3652,7 +3652,10 @@ func newDefaultAgentModelWithTimeoutAndAudit(
 	// so an invisible cost layer is still visible. It is not a claim that the
 	// subscription billed per request.
 	perMillionCents := func(cents int64) providers.ExactAmount {
-		amount, err := providers.NewExactAmount("USD", cents, 100_000_000)
+		// cents / 100 is a USD amount PER MILLION TOKENS. The old
+		// 100,000,000 denominator divided by another million in Cost and then
+		// entered major units directly into a minor-unit storage field.
+		amount, err := providers.NewExactAmount("USD", cents, 100)
 		if err != nil {
 			return providers.UnknownAmount("USD")
 		}
@@ -3685,7 +3688,10 @@ func newDefaultAgentModelWithTimeoutAndAudit(
 				"priced; add its rates beside the other tiers", rung.Model)
 	}
 	price := providers.TokenPrice{
-		Input: perMillionCents(input), CachedInput: perMillionCents(cached),
+		UnitVersion: "usd-per-million-tokens-v1",
+		EffectiveAt: time.Date(2026, time.August, 27, 0, 0, 0, 0, time.UTC),
+		Source:      "operator-shadow-market-rate-card-2026-08-27",
+		Input:       perMillionCents(input), CachedInput: perMillionCents(cached),
 		CacheWrite: perMillionCents(cacheWrite), Output: perMillionCents(output),
 		Reasoning: perMillionCents(output),
 	}
@@ -3851,7 +3857,9 @@ func (execution *AgentExecution) registerProvider(
 		ModelVersion:     identity.Revision,
 	}
 	if priced, declares := model.(pricedModel); declares {
-		registration.Currency, registration.Prices = providerPrices(priced.Price())
+		price := priced.Price()
+		registration.Currency, registration.Prices = providerPrices(price)
+		registration.PricingUnitVersion, registration.PricingEffectiveAt, registration.PricingSourceRedacted = price.UnitVersion, price.EffectiveAt, price.Source
 	}
 	return execution.repositories.EnsureProviderRegistration(ctx, registration)
 }
@@ -3880,8 +3888,10 @@ func providerPrices(
 		}
 		currency = parsed
 		components = append(components, storage.ProviderPriceComponent{
-			UsageKind:      kind,
-			MinorNumerator: amount.Numerator, TokenDenominator: amount.Denominator,
+			UsageKind: kind,
+			// ExactAmount is major currency per million tokens; storage is minor
+			// currency units per token. Carry both factors explicitly.
+			MinorNumerator: amount.Numerator * 100, TokenDenominator: amount.Denominator * 1_000_000,
 		})
 	}
 	sort.Slice(components, func(first, second int) bool {

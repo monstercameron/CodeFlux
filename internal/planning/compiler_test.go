@@ -196,12 +196,37 @@ func TestBehaviorUnitsBindExactlyToSourceDeclarations(t *testing.T) {
 	if err := compileBehaviorSourceBindings(&context, units); err != nil {
 		t.Fatal(err)
 	}
-	if len(context.BehaviorSourceBindings) != 2 || context.BehaviorSourceBindings[0].DeclarationMarker != "codeflux:behavior-unit unit-domain" || context.BehaviorSourceBindings[1].Path != "main.go" {
-		t.Fatalf("behavior-to-declaration bindings are incomplete: %#v", context.BehaviorSourceBindings)
+	if len(context.PlannedSourceBindings) != 2 || context.PlannedSourceBindings[0].DeclarationMarker != "codeflux:behavior-unit unit-domain" || context.PlannedSourceBindings[1].Path != "main.go" || context.PlannedSourceBindings[0].DeclarationKind != "function" || context.PlannedSourceBindings[0].DeclarationID == "" || len(context.PlannedSourceBindings[0].RequiredProofChain) != 6 || context.PlannedSourceBindings[0].VerifierSubjectID == "" || context.PlannedSourceBindings[0].RegistrySubjectID == "" || len(context.RealizedSourceBindings) != 0 {
+		t.Fatalf("planned behavior-to-declaration bindings are incomplete: %#v", context.PlannedSourceBindings)
 	}
 	units[0].BehaviorUnitIDs = []string{"unit-domain"}
 	if err := compileBehaviorSourceBindings(&context, units); err == nil {
 		t.Fatal("compiler accepted an unbound behavior atom")
+	}
+}
+
+func TestBehaviorAtomsReceiveIndependentLogicalVerificationBundles(t *testing.T) {
+	context := ImplementationContext{
+		BehaviorUnits: []BehaviorUnit{
+			{ID: "behavior-domain", SemanticRelationIDs: []string{"relation-domain"}},
+			{ID: "behavior-output", SemanticRelationIDs: []string{"relation-output"}},
+		},
+		Verification: []CompiledVerification{{NodeID: "verify-program", Specification: VerificationSpecification{
+			BehaviorUnitIDs: []string{"behavior-domain", "behavior-output"},
+			Assertions: []VerificationAssertion{
+				{ID: "assert-domain", SubjectRelationID: "relation-domain"},
+				{ID: "assert-output", SubjectRelationID: "relation-output"},
+			},
+		}}},
+	}
+	units := []ExecutionUnit{{ID: "unit-shared-test", Role: FileTestSource, VerificationIDs: []string{"verify-program"}}}
+	if err := compileBehaviorVerificationBindings(&context, units); err != nil {
+		t.Fatal(err)
+	}
+	if len(context.BehaviorVerificationBindings) != 2 ||
+		context.BehaviorVerificationBindings[0].EvidenceBundleSHA256 == context.BehaviorVerificationBindings[1].EvidenceBundleSHA256 ||
+		!slices.Equal(context.BehaviorVerificationBindings[0].ExecutionTestUnits, []string{"unit-shared-test"}) {
+		t.Fatalf("logical atom bundles were collapsed into physical-file identity: %#v", context.BehaviorVerificationBindings)
 	}
 }
 

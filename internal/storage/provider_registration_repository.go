@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"codeflux.dev/codeflux/internal/domain"
 )
@@ -35,8 +36,11 @@ type EnsureProviderRegistration struct {
 	//
 	// Declaring no rate at all is allowed and is recorded as pricing that is
 	// not known, which is a true statement. A zero rate would be a false one.
-	Currency domain.CurrencyCode
-	Prices   []ProviderPriceComponent
+	Currency              domain.CurrencyCode
+	Prices                []ProviderPriceComponent
+	PricingUnitVersion    string
+	PricingEffectiveAt    time.Time
+	PricingSourceRedacted string
 }
 
 // RegisteredProvider is what a planned request needs to name.
@@ -117,7 +121,15 @@ func (repositories *Repositories) EnsureProviderRegistration(
 		declared := input.Currency
 		currency = &declared
 	}
-	effectiveAt, _ := repositories.timestamp()
+	effectiveAt := input.PricingEffectiveAt
+	if effectiveAt.IsZero() {
+		effectiveAt, _ = repositories.timestamp()
+	}
+	var source *string
+	if input.PricingSourceRedacted != "" {
+		value := input.PricingSourceRedacted
+		source = &value
+	}
 	if _, err := repositories.CreateProviderPricingRevision(
 		ctx, CreateProviderPricingRevision{
 			ID: pricingID, ProviderID: providerID,
@@ -125,6 +137,7 @@ func (repositories *Repositories) EnsureProviderRegistration(
 			ModelVersion:    input.ModelVersion,
 			PricingKnown:    known,
 			Currency:        currency,
+			SourceRedacted:  source,
 			// A changed declaration is a new historical fact for this same
 			// model/version and therefore needs its own effective time. Exact
 			// restarts returned above before consulting the clock.
@@ -210,6 +223,7 @@ func providerPricingDigest(input EnsureProviderRegistration) string {
 	values := []string{
 		input.ProviderType, input.DisplayName,
 		input.ModelIdentifier, input.ModelVersion, string(input.Currency),
+		input.PricingUnitVersion, input.PricingEffectiveAt.UTC().Format(time.RFC3339Nano), input.PricingSourceRedacted,
 	}
 	for _, price := range input.Prices {
 		specific := ""
@@ -242,6 +256,16 @@ func validateEnsureProviderRegistration(input EnsureProviderRegistration) error 
 	}
 	if len(input.Prices) == 0 {
 		return nil
+	}
+	metadataDeclared := input.PricingUnitVersion != "" || !input.PricingEffectiveAt.IsZero() || input.PricingSourceRedacted != ""
+	if metadataDeclared && (input.PricingUnitVersion == "" || input.PricingEffectiveAt.IsZero() || input.PricingSourceRedacted == "") {
+		return errors.New("provider pricing metadata must include unit version, effective time, and source")
+	}
+	if input.PricingUnitVersion != "" && input.PricingUnitVersion != "usd-per-million-tokens-v1" {
+		return errors.New("provider pricing unit version is unsupported")
+	}
+	if err := validateBounded("provider pricing source", input.PricingSourceRedacted, 255); input.PricingSourceRedacted != "" && err != nil {
+		return err
 	}
 	if _, err := domain.ParseCurrencyCode(string(input.Currency)); err != nil {
 		return err

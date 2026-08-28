@@ -54,12 +54,15 @@ var unresolvedPolicyKinds = []string{
 	"error-channel", "exit-status", "extra-input", "eof", "blank-line",
 	"trailing-data", "incomplete-record", "arithmetic-overflow",
 	"division-rounding", "division-by-zero", "integer-domain",
-	"final-stack-cardinality", "other",
+	"final-stack-cardinality", "position-domain", "empty-pattern",
+	"duplicate-pattern", "ordering-comparator", "resource-limits",
+	"occurrence-order-strategy", "rate-limit-scope", "rate-limit-window",
+	"other",
 }
 
 var unresolvedClasses = []string{
 	"blocking-ambiguity", "implementation-choice", "explicitly-unconstrained",
-	"requires-user",
+	"preserved-freedom", "requires-user",
 }
 
 // normalizeInterfaceUnresolved rewrites each surface's unresolved list into
@@ -308,6 +311,32 @@ func normalizeRepairAddedUnresolved(
 				// through to the same normalization an added one gets.
 				kept = append(kept, entry)
 				continue
+			}
+			// Atomic add-child encodes the child as JSON inside value_json, so the
+			// outer structured-output schema cannot require its navigation-only
+			// field/class members. Fill those two non-authoritative defaults and
+			// canonicalize only policy kinds made unambiguous by the durable ID.
+			// This does not invent behavior: constraint remains mandatory and is
+			// the model's exact statement of what no later choice may violate.
+			beforePolicy := entry.PolicyKind
+			if entry.PolicyKind == "other" {
+				for _, policy := range unresolvedPolicyKinds {
+					if policy != "other" && strings.Contains(entry.ID, policy) {
+						entry.PolicyKind = policy
+						break
+					}
+				}
+			}
+			if beforePolicy != entry.PolicyKind {
+				annotations = append(annotations, interfaceGateAnnotation{Gate: "repair-unresolved-policy-kind", Class: interfaceGateMechanicalCorrectable, TargetID: entry.ID, Field: "policy_kind", Before: beforePolicy, After: entry.PolicyKind, Note: "the durable unresolved id names one supported canonical policy kind"})
+			}
+			if strings.TrimSpace(entry.Field) == "" {
+				entry.Field = strings.ReplaceAll(strings.TrimPrefix(entry.ID, "unresolved-"), "-", " ") + " behavior"
+				annotations = append(annotations, interfaceGateAnnotation{Gate: "repair-unresolved-field", Class: interfaceGateMechanicalCorrectable, TargetID: entry.ID, Field: "field", Before: "", After: entry.Field, Note: "field is a navigation label derived from the durable id"})
+			}
+			if strings.TrimSpace(entry.Class) == "" {
+				entry.Class = "implementation-choice"
+				annotations = append(annotations, interfaceGateAnnotation{Gate: "repair-unresolved-class", Class: interfaceGateMechanicalCorrectable, TargetID: entry.ID, Field: "class", Before: "", After: entry.Class, Note: "missing authority was filled with the weakest non-authoritative class"})
 			}
 			normalized, entryAnnotations, keep := normalizeOneUnresolved(
 				entry, surface.ID, scopeIDs, seenID, seenPolicy)

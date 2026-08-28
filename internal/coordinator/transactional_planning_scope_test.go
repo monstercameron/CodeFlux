@@ -96,6 +96,27 @@ func TestObservePlanningRepairScopeReturnsTypedNoObservableChange(t *testing.T) 
 	}
 }
 
+func TestObservePlanningRepairScopeTreatsCompiledArchitectureBoundariesAsHostEnvelope(t *testing.T) {
+	before := planning.Graph{ID: "graph", Nodes: []planning.Node{{ID: "architecture-r1", Phase: planning.PhaseArchitecture, State: planning.NodeAccepted,
+		Architecture: &planning.ArchitectureSpecification{Components: []planning.ArchitectureComponent{
+			{ID: "component-domain", SemanticRelationIDs: []string{"relation-domain"}},
+			{ID: "component-output", SemanticRelationIDs: []string{"relation-output"}},
+		}, Boundaries: []planning.ArchitectureBoundary{{ID: "boundary-semantic-1", Kind: "semantic-separation", ComponentIDs: []string{"component-domain", "component-output"}}}},
+	}}}
+	after := before
+	after.Nodes = append([]planning.Node(nil), before.Nodes...)
+	spec := *before.Nodes[0].Architecture
+	after.Nodes[0].Architecture = &spec
+	after.Nodes[0].Architecture.Boundaries = []planning.ArchitectureBoundary{{ID: "boundary-semantic-2", Kind: "semantic-separation", ComponentIDs: []string{"component-domain", "component-output"}}}
+	observed, err := observePlanningRepairScope(before, after, []repair.Surface{{Kind: repair.SurfaceDependency, Name: "component-domain"}})
+	if err != nil {
+		t.Fatalf("host-compiled boundary regeneration was treated as a model lease breach: %v", err)
+	}
+	if !slices.Contains(observed.ChangedIDs, "boundary-semantic-1") || !slices.Contains(observed.ChangedIDs, "boundary-semantic-2") {
+		t.Fatalf("boundary regeneration was not retained in the observed transaction: %#v", observed)
+	}
+}
+
 func TestObservePlanningRepairScopeDetectsCurrentReversionPresentInHistory(t *testing.T) {
 	relationA := planning.SemanticRelation{ID: "relation-server", Kind: "constraint", SubjectSourceID: "source-listener", SourceIDs: []string{"source-signup-address"}}
 	relationB := relationA
@@ -427,6 +448,37 @@ func TestAtomicInterfaceRepairChangesOneArtifactOnFrozenBase(t *testing.T) {
 	}
 }
 
+func TestInterfaceRepairLeaseIncludesOnlyDerivedAcceptanceRebinding(t *testing.T) {
+	before := planningScopeGraph(t)
+	spec := before.Nodes[0].Interface
+	spec.AcceptanceVectors = []planning.InterfaceAcceptanceVector{{
+		ID: "acceptance-1", SurfaceID: "surface-a",
+		OutputBindings: []planning.InterfaceAcceptanceOutput{{OutputID: "output-a", Value: "ok"}},
+		RawOutput:      &planning.InterfaceAcceptanceRawOutput{Channel: "stdout", Value: "ok", Bytes: "ok\n", Terminator: "lf", ExactOracle: true},
+	}}
+	after := before
+	after.Revision++
+	after.Nodes = append([]planning.Node(nil), before.Nodes...)
+	afterSpec := *spec
+	afterSpec.AcceptanceVectors = append([]planning.InterfaceAcceptanceVector(nil), spec.AcceptanceVectors...)
+	after.Nodes[0].Interface = &afterSpec
+	after.Nodes[0].Interface.AcceptanceVectors[0].OutputBindings = []planning.InterfaceAcceptanceOutput{{OutputID: "output-b", Value: "ok"}}
+	if _, err := observePlanningRepairScope(before, after, []repair.Surface{{Kind: repair.SurfaceAPI, Name: "output-a"}}); err != nil {
+		t.Fatalf("derived acceptance rebinding escaped the output lease: %v", err)
+	}
+	tampered := after
+	tampered.Nodes = append([]planning.Node(nil), after.Nodes...)
+	tamperedSpec := *after.Nodes[0].Interface
+	tamperedSpec.AcceptanceVectors = append([]planning.InterfaceAcceptanceVector(nil), after.Nodes[0].Interface.AcceptanceVectors...)
+	tamperedRaw := *tamperedSpec.AcceptanceVectors[0].RawOutput
+	tamperedSpec.AcceptanceVectors[0].RawOutput = &tamperedRaw
+	tampered.Nodes[0].Interface = &tamperedSpec
+	tampered.Nodes[0].Interface.AcceptanceVectors[0].RawOutput.Bytes = "changed\n"
+	if _, err := observePlanningRepairScope(before, tampered, []repair.Surface{{Kind: repair.SurfaceAPI, Name: "output-a"}}); err == nil {
+		t.Fatal("raw acceptance-oracle mutation was laundered as derived rebinding")
+	}
+}
+
 func TestAtomicInterfaceRemovalCascadesOnlyExactScopedUnresolvedLeaves(t *testing.T) {
 	frontier := planningScopeGraph(t)
 	frontier.Nodes[0].Interface.Surfaces[0].Unresolved = []planning.InterfaceUnresolved{
@@ -638,7 +690,7 @@ func TestAtomicInterfaceStructuredSchemaBindsTargetsWithoutChoosingValues(t *tes
 	operations := properties["operations"].(map[string]any)
 	items := operations["items"].(map[string]any)
 	branches := items["anyOf"].([]any)
-	var replaceInputs, addInputs, transportBound, constraintsCanonical, schemaChoosesValues bool
+	var replaceInputs, addInputs, transportBound, constraintsCanonical, schemaBindsTypedValues bool
 	for _, rawBranch := range branches {
 		branch := rawBranch.(map[string]any)
 		branchProperties := branch["properties"].(map[string]any)
@@ -656,16 +708,14 @@ func TestAtomicInterfaceStructuredSchemaBindsTargetsWithoutChoosingValues(t *tes
 		}
 		if op == "replace-field" || op == "add-child" {
 			valueSchema := branchProperties["value_json"].(map[string]any)
-			_, hasEnum := valueSchema["enum"]
-			_, hasPattern := valueSchema["pattern"]
-			schemaChoosesValues = schemaChoosesValues || hasEnum || hasPattern
+			_, schemaBindsTypedValues = valueSchema["type"]
 		}
 		if field == "constraints" && op == "replace-field" {
 			constraintsCanonical = true
 		}
 	}
-	if replaceInputs || !addInputs || !transportBound || !constraintsCanonical || schemaChoosesValues {
-		t.Fatalf("candidate schema replaceInputs=%t addInputs=%t transportBound=%t constraintsCanonical=%t schemaChoosesValues=%t: %s", replaceInputs, addInputs, transportBound, constraintsCanonical, schemaChoosesValues, requirement.Schema)
+	if replaceInputs || !addInputs || !transportBound || !constraintsCanonical || !schemaBindsTypedValues {
+		t.Fatalf("candidate schema replaceInputs=%t addInputs=%t transportBound=%t constraintsCanonical=%t schemaBindsTypedValues=%t: %s", replaceInputs, addInputs, transportBound, constraintsCanonical, schemaBindsTypedValues, requirement.Schema)
 	}
 }
 

@@ -270,6 +270,12 @@ func (manager transactionalPlanningRepairManager) BindDispatch(ctx context.Conte
 			return planningRepairDispatchBinding{}, fmt.Errorf("bind verification repair prompt base: %w", candidateErr)
 		}
 		promptCandidate = candidate
+	case planning.PhaseExecution:
+		candidate, candidateErr := executionRepairPromptCandidate(baseGraph)
+		if candidateErr != nil {
+			return planningRepairDispatchBinding{}, fmt.Errorf("bind execution repair prompt base: %w", candidateErr)
+		}
+		promptCandidate = candidate
 	}
 	document["active_group_base_candidate"] = promptCandidate
 	encoded, err := json.Marshal(document)

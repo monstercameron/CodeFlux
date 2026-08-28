@@ -34,6 +34,9 @@ func TestInterfacePhasePromptIsNarrowAndRungAgnostic(t *testing.T) {
 	if !json.Valid(interfacePhaseSchema().Schema) {
 		t.Fatal("interface phase schema is not valid JSON")
 	}
+	if !strings.Contains(string(interfacePhaseSchema().Schema), `"preserved-freedom"`) || !strings.Contains(interfacePhaseInstruction(), "Use preserved-freedom") {
+		t.Fatal("interface phase cannot represent requirement-silent preserved freedom")
+	}
 }
 
 func TestSemanticHostInvariantsCompileOperatorSetAndConnectivity(t *testing.T) {
@@ -44,15 +47,16 @@ func TestSemanticHostInvariantsCompileOperatorSetAndConnectivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := map[string]planning.SemanticSource{
-		"source-input":      {ID: "source-input", Role: "input", Text: string(raw)},
-		"source-result":     {ID: "source-result", Role: "output", Text: `{"Domain":"integer"}`},
+		"source-input":      {ID: "source-input", Role: "input", Text: string(raw), InterfaceNodeID: "if-1", SurfaceID: "cli"},
+		"source-internal":   {ID: "source-internal", Role: "internal-value", Type: "result<integer,eval-failure>", OriginalID: "value-out-result", InterfaceNodeID: "if-1", SurfaceID: "cli"},
+		"source-result":     {ID: "source-result", Role: "output", Text: `{"Domain":"integer"}`, OriginalID: "out-result", InterfaceNodeID: "if-1", SurfaceID: "cli"},
 		"source-acceptance": {ID: "source-acceptance", Role: "acceptance", Text: "sample", RelatedIDs: []string{"source-result"}},
 	}
 	relations := []planning.SemanticRelation{
 		{ID: "relation-supported-operators", Kind: "constraint", SubjectSourceID: "source-input", SourceIDs: []string{"source-input"}},
 		{ID: "relation-host-supported-operators-v2", Kind: "constraint", SubjectSourceID: "source-input", SourceIDs: []string{"source-input"}},
 		{ID: "relation-rpn", Kind: "constraint", SubjectSourceID: "source-input", SourceIDs: []string{"source-input"}},
-		{ID: "relation-state", Kind: "state-flow", SubjectSourceID: "source-result", SourceIDs: []string{"source-input"}, RelationIDs: []string{"relation-host-supported-operators-v2"}},
+		{ID: "relation-state", Kind: "state-flow", SubjectSourceID: "source-internal", SourceIDs: []string{"source-input"}, RelationIDs: []string{"relation-host-supported-operators-v2"}},
 		{ID: "relation-output", Kind: "output-binding", SubjectSourceID: "source-result"},
 		{ID: "relation-acceptance", Kind: "acceptance-oracle", SubjectSourceID: "source-acceptance", SourceIDs: []string{"source-result"}},
 	}
@@ -61,15 +65,15 @@ func TestSemanticHostInvariantsCompileOperatorSetAndConnectivity(t *testing.T) {
 	for _, relation := range got {
 		byID[relation.ID] = relation
 	}
-	operators := byID["relation-host-supported-operators"]
+	operators := byID["relation-supported-operators"]
 	if operators.Kind != "supported-operators" || !slices.Equal(operators.Operators, []string{"*", "+", "-", "/"}) {
 		t.Fatalf("operator support was not retained as first-class semantic IR: %#v", operators)
 	}
-	if byID["relation-supported-operators"].Kind != "constraint" {
-		t.Fatalf("host operator compilation clobbered a model relation with the natural identifier: %#v", byID["relation-supported-operators"])
-	}
 	if _, exists := byID["relation-host-supported-operators-v2"]; exists || slices.Contains(byID["relation-state"].RelationIDs, "relation-host-supported-operators-v2") {
 		t.Fatalf("model-authored host namespace survived deterministic admission: %#v", got)
+	}
+	if !slices.Contains(byID["relation-state"].RelationIDs, "relation-supported-operators") {
+		t.Fatalf("legacy operator dependency was not rewritten to the canonical fact: %#v", byID["relation-state"])
 	}
 	for relationID, dependencyID := range map[string]string{
 		"relation-state": "relation-rpn", "relation-output": "relation-state", "relation-acceptance": "relation-output",
@@ -192,6 +196,39 @@ func TestTransactionalPlanningRepairManagerFailsClosedOnMalformedFindingSet(t *t
 		if _, err := manager.BuildProjection(t.Context(), planningRepairRequest{Blocked: repair}); err == nil {
 			t.Fatalf("malformed finding set for %s was accepted", repair.ReviewID)
 		}
+	}
+}
+
+func TestTransactionalPlanningRepairManagerCoalescesRepeatedFindingAcrossReviews(t *testing.T) {
+	manager := newTransactionalPlanningRepairManager()
+	base := storage.RecordPlanningHostileReview{FindingID: "missing-store-library-interface", Disposition: "confirmed", BlocksSuccessors: true, ArtifactSpanRedacted: "planning-frontier", InvariantRedacted: "required library boundary exists"}
+	first, second := base, base
+	first.ID, first.PhaseReviewID = "finding-row-a", "review-a"
+	second.ID, second.PhaseReviewID = "finding-row-b", "review-b"
+	projection, err := manager.BuildProjection(t.Context(), planningRepairRequest{Blocked: storage.BlockedPlanningRepair{
+		ReviewID: "review-b", Phase: planning.PhaseInterface, Graph: planning.Graph{Revision: 6}, Findings: []storage.RecordPlanningHostileReview{first, second},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Groups []struct {
+			FindingIDs []string `json:"finding_ids"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(projection, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, group := range decoded.Groups {
+		for _, id := range group.FindingIDs {
+			if id == base.FindingID {
+				count++
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("same semantic finding was not coalesced: %s", projection)
 	}
 }
 
@@ -1778,6 +1815,15 @@ func TestBlockedSemanticsRepairSupersedesAcceptedArtifact(t *testing.T) {
 		replacement.ID == old.ID || repaired.Obligations[len(frontier.Obligations)].State != planning.ObligationSuperseded ||
 		repaired.Obligations[len(frontier.Obligations)].SupersededByID != replacement.ProducedObligationIDs[0] {
 		t.Fatalf("semantics correction did not supersede exact prior artifact: old=%+v new=%+v", old, replacement)
+	}
+	priorProvenance := map[string]planning.ClaimProvenanceClass{}
+	for _, item := range old.Semantics.Relations {
+		priorProvenance[item.ID] = item.Provenance
+	}
+	for _, item := range replacement.Semantics.Relations {
+		if prior, exists := priorProvenance[item.ID]; exists && item.Provenance != prior {
+			t.Fatalf("repair laundered unchanged relation %q provenance from %q to %q", item.ID, prior, item.Provenance)
+		}
 	}
 }
 

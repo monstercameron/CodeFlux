@@ -12448,3 +12448,36 @@ agent's report would have wrongly closed eight tickets.
 - [x] P2 keep the 63-case numeric matrix as deterministic generated data identified by generator version, case count, and digest instead of prompt prose.
 - [x] P2 move missing-overflow, disconnected-semantics, terminator-authority, and unresolved-choice detection into deterministic host invariants.
 - [x] Re-run Rung 6 cold with Codex auth at the planner-only boundary and publish its reader-friendly plan and trustworthy run costs.
+
+# Rung 50 adaptive planner escalation (2026-08-28)
+
+- [x] P0 retain every explicit user requirement as an authority-typed fact and refuse interface promotion unless every fact is represented or explicitly deferred.
+- [x] P0 compile explicit stack/algorithm requirements into canonical USER semantic relations without weakening them to an equivalent implementation.
+- [x] P1 derive compiled state from graph revision, plan digest, and compile-policy digest; preserve deterministic zero-provider recovery for stale enclosing state.
+- [x] P1 separate required single-line framing, exact acceptance bytes, and preserved terminator freedom.
+- [x] P1 compile typed success/failure/status flows and keep internal evaluated values distinct from external stdout identities.
+- [x] P1 split planned source declarations from realized source bindings and assign stable declaration IDs, kinds, and names per behavior unit.
+- [x] P1 distinguish requirement, reviewed-architecture, and derived-behavior verification provenance.
+- [x] P1 refine depth ontology so ephemeral algorithm state, persistent state, external-effect risk, interaction complexity, and component boundaries cannot be conflated.
+- [x] P2 retain one authoritative operator-set fact and normalize missing/malformed policies to typed decisions.
+- [x] P2 version and unit-test pricing as canonical USD per million tokens with an effective date and rate-card identity.
+- [x] P2 separate accepted-lineage, diagnostic-R&D, and production-simulation economics in planner reports.
+- [x] Run Rung 50 through Codex auth in planner-only mode with production adaptive depth (no forced cascade), publish the full reader-friendly plan, selected phases, and trustworthy call/token/time/USD costs.
+
+# Rung 150 planner escalation (2026-08-28)
+
+- [x] Keep Unicode position units, empty-pattern admission, duplicate identity, ordering comparator, resource limits, and occurrence-order strategy as six orthogonal implementation choices.
+- [x] Prefer fail-closed invalid-input behavior and reject trailing counted-grammar records without laundering those policies into user authority.
+- [x] Compile an explicit Aho-Corasick complexity proof: construction, failure-link build, one text pass, output-sensitive cost, memory, and no unjustified global match sort.
+- [x] Compile count/aggregate-byte/text-byte caps with overflow-safe conversion and allocation enforcement.
+- [x] Generate per-behavior-atom logical verification bundles even when one physical test source owns multiple bundles.
+- [x] Require the planned declaration-marker/source-digest/verifier-subject/registry-record proof chain while leaving realized bindings empty until a separately authorized coding run.
+- [x] Atomically bind planning phase responses to provider request identity and report physical-attempt plus repair-reason attribution.
+- [ ] Run Rung 150 cold through Codex auth in planner-only mode, promote the exact reviewed graph, and publish a reader-friendly plan with trusted call/token/time/USD costs.
+- [ ] Compare Rung 6, Rung 50, and Rung 150 complexity, selected cascade depth, semantic surfaces, repair load, and economics.
+- [x] Retain each Rung 150 cold diagnostic root and document its exact deterministic failure rather than treating an interrupted frontier as accepted.
+- [x] Compile semantic dependencies into a canonical acyclic direction: foundation -> constraint -> state-flow -> output -> acceptance.
+- [x] Admit authenticated deferred sources for state-flow only on genuinely inputless command surfaces.
+- [x] Canonicalize rate-limit choices onto the API surface and re-derive an explicit no-stderr boundary after atomic repair.
+- [ ] Normalize repair-added HTTP outcome evidence to exact acceptance records plus contiguous requirement spans; add regressions for Rung 150 r8's invented prose.
+- [ ] Start a fresh cold r9 after the evidence fix; never resume or promote the interrupted r8 frontier.

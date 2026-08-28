@@ -167,7 +167,8 @@ func TestModelTierPricing_TheRateTableIsTheOnlyCanonicalSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(source), "100_000_000") {
+	if !strings.Contains(string(source), `NewExactAmount("USD", cents, 100)`) ||
+		!strings.Contains(string(source), `UnitVersion: "usd-per-million-tokens-v1"`) {
 		t.Error("the per-million scale changed; every rate above now means " +
 			"something different")
 	}

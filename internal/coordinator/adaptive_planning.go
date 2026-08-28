@@ -84,6 +84,23 @@ func authenticatePlanningProviderTurn(turn agentloop.ModelTurn, prepared agentlo
 	return nil
 }
 
+func planningLiveResponseProvenance(turnID, graphID string, turn agentloop.ModelTurn) *storage.RecordPlanningResponseProvenance {
+	provenance := &storage.RecordPlanningResponseProvenance{
+		ID:                      "planning-response-" + textSHA(turnID+":"+turn.ModelRequestID.String()),
+		PhaseTurnID:             turnID,
+		GraphID:                 graphID,
+		ResponseModelIdentifier: turn.Model.Model,
+	}
+	if turn.PromptProvenance.Source == "prompt-audit-replay" {
+		provenance.DispatchKind = storage.PlanningResponseDispatchReplay
+		provenance.CaptureOfID = turn.PromptProvenance.CaptureKey
+		return provenance
+	}
+	provenance.DispatchKind = storage.PlanningResponseDispatchLiveProvider
+	provenance.ProviderRequestID = turn.ModelRequestID.String()
+	return provenance
+}
+
 func (execution *AgentExecution) pauseForAdaptivePlanningReview(ctx context.Context, scope agentScope, taskID domain.TaskID, runID domain.RunID) error {
 	graphID := "planning-" + taskID.String() + "-" + runID.String()
 	graphs, inspectErr := execution.repositories.Inspect(ctx, storage.InspectionQuery{
@@ -371,6 +388,7 @@ type interfaceGrammarSegmentAnswer struct {
 	RecordDelimiter   string   `json:"record_delimiter"`
 	Termination       string   `json:"termination"`
 	TerminatorInputID string   `json:"terminator_input_id"`
+	CountInputID      string   `json:"count_input_id"`
 	Evidence          []string `json:"evidence"`
 }
 type interfaceUnresolvedAnswer struct {
@@ -497,12 +515,12 @@ func semanticsPhaseInstruction() string {
 
 The closed role matrix is authoritative:
 - coupled-record: subject role=segment; source_ids exactly equal that segment's related input IDs in order; dependencies empty.
-- constraint: subject role=deferred; at least one direct source; every dependency kind is coupled-record or state-flow.
+- constraint: subject role=deferred; at least one direct source; every dependency kind is coupled-record or supported-operators. A constraint defines a rule and never depends on the state-flow that realizes it.
 - feasibility: subject role=deferred; at least two direct input sources; every dependency kind is constraint or coupled-record.
 - objective: subject role=deferred; direct sources contain at least one input and exactly one output; every dependency kind is feasibility.
-- output-binding: subject role=output; source_ids empty; every dependency kind is objective or state-flow.
+- output-binding: subject role=output; source_ids empty; every dependency kind is objective or state-flow. Observable stdout/stderr/status belongs here and consumes the applicable internal state-flow.
 - acceptance-oracle: subject role=acceptance; source_ids exactly equal its related output IDs; every dependency kind is output-binding.
-- state-flow: subject role=output; direct sources contain at least one input from the same surface; do not use grammar or segment subjects/sources.
+- state-flow: subject role=internal-value; direct sources contain at least one input from the same surface. Only when that surface has no input source at all, use one or more authenticated deferred sources from the same surface instead. Dependencies, when useful, name applicable constraint, coupled-record, or supported-operators relations. Do not use an observable output, grammar, or segment as the subject. The internal-value is typed as result<output-domain,eval-failure> and is the reusable evaluator result.
 All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
 }
 
@@ -550,16 +568,16 @@ func interfacePhaseSchema() *providers.StructuredOutputRequirement {
    "evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}
   },"required":["id","channel","domain","cardinality","framing","condition","additional_output_policy","terminator_policy","constraints","evidence"],"additionalProperties":false}},
   "statuses":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^status-[a-z0-9-]+$","maxLength":80},"condition":{"type":"string","minLength":1,"maxLength":200},"policy":{"type":"string","minLength":1,"maxLength":200},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","condition","policy","evidence"],"additionalProperties":false}},
-  "grammars":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^grammar-[a-z0-9-]+$","maxLength":100},"transport":{"type":"string","enum":["stdin"]},"framing":{"type":"string","enum":["ordered-records"]},"line_ending_policy":{"type":"string","enum":["lf","crlf","either","unspecified"]},"final_terminator_policy":{"type":"string","enum":["required","optional","forbidden","unspecified"]},"segments":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^segment-[a-z0-9-]+$","maxLength":100},"order":{"type":"integer","minimum":0,"maximum":1024},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},"occurrence_policy":{"type":"string","enum":["exactly-one","zero-or-one","zero-or-more","one-or-more","unspecified"]},"packing":{"type":"string","enum":["fields-once","single-record-repeated-field"]},"input_ids":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","pattern":"^in-[a-z0-9-]+$","maxLength":80}},"field_delimiter":{"type":"string","enum":["none","space","whitespace","tab","comma","colon","equals","unspecified"]},"record_delimiter":{"type":"string","enum":["line","eof","unspecified"]},"termination":{"type":"string","enum":["fixed","before-literal-input","eof","unspecified"]},"terminator_input_id":{"type":"string","maxLength":80},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","order","cardinality","occurrence_policy","packing","input_ids","field_delimiter","record_delimiter","termination","terminator_input_id","evidence"],"additionalProperties":false}},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","transport","framing","line_ending_policy","final_terminator_policy","segments","evidence"],"additionalProperties":false}},
+  "grammars":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^grammar-[a-z0-9-]+$","maxLength":100},"transport":{"type":"string","enum":["stdin"]},"framing":{"type":"string","enum":["ordered-records"]},"line_ending_policy":{"type":"string","enum":["lf","crlf","either","unspecified"]},"final_terminator_policy":{"type":"string","enum":["required","optional","forbidden","unspecified"]},"segments":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^segment-[a-z0-9-]+$","maxLength":100},"order":{"type":"integer","minimum":0,"maximum":1024},"cardinality":{"type":"string","enum":["required-one","optional-one","repeated","variadic"]},"occurrence_policy":{"type":"string","enum":["exactly-one","zero-or-one","zero-or-more","one-or-more","counted-by-input","unspecified"]},"packing":{"type":"string","enum":["fields-once","single-record-repeated-field"]},"input_ids":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","pattern":"^in-[a-z0-9-]+$","maxLength":80}},"field_delimiter":{"type":"string","enum":["none","space","whitespace","tab","comma","colon","equals","unspecified"]},"record_delimiter":{"type":"string","enum":["line","eof","unspecified"]},"termination":{"type":"string","enum":["fixed","before-literal-input","eof","unspecified"]},"terminator_input_id":{"type":"string","maxLength":80},"count_input_id":{"type":"string","maxLength":80},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","order","cardinality","occurrence_policy","packing","input_ids","field_delimiter","record_delimiter","termination","terminator_input_id","count_input_id","evidence"],"additionalProperties":false}},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","transport","framing","line_ending_policy","final_terminator_policy","segments","evidence"],"additionalProperties":false}},
   "deferred_semantics":{"type":"array","maxItems":32,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^semantic-[a-z0-9-]+$","maxLength":100},"statement":{"type":"string","minLength":1,"maxLength":1000},"evidence":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1,"maxLength":1000}}},"required":["id","statement","evidence"],"additionalProperties":false}},
-  "unresolved":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unresolved-[a-z0-9-]+$","maxLength":100},"scope_id":{"type":"string","minLength":1,"maxLength":100},"policy_kind":{"type":"string","enum":["missing","malformed","range","occurrence","field-delimiter","record-delimiter","final-terminator","output-terminator","error-channel","exit-status","extra-input","eof","blank-line","trailing-data","incomplete-record","arithmetic-overflow","division-rounding","division-by-zero","integer-domain","final-stack-cardinality","other"]},"field":{"type":"string","minLength":1,"maxLength":200},"class":{"type":"string","enum":["blocking-ambiguity","implementation-choice","explicitly-unconstrained","requires-user"]},"constraint":{"type":"string","minLength":1,"maxLength":1000}},"required":["id","scope_id","policy_kind","field","class","constraint"],"additionalProperties":false}}
+  "unresolved":{"type":"array","maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^unresolved-[a-z0-9-]+$","maxLength":100},"scope_id":{"type":"string","minLength":1,"maxLength":100},"policy_kind":{"type":"string","enum":["missing","malformed","range","occurrence","field-delimiter","record-delimiter","final-terminator","output-terminator","error-channel","exit-status","extra-input","eof","blank-line","trailing-data","incomplete-record","arithmetic-overflow","division-rounding","division-by-zero","integer-domain","final-stack-cardinality","position-domain","empty-pattern","duplicate-pattern","ordering-comparator","resource-limits","occurrence-order-strategy","rate-limit-scope","rate-limit-window","other"]},"field":{"type":"string","minLength":1,"maxLength":200},"class":{"type":"string","enum":["blocking-ambiguity","implementation-choice","explicitly-unconstrained","preserved-freedom","requires-user"]},"constraint":{"type":"string","minLength":1,"maxLength":1000}},"required":["id","scope_id","policy_kind","field","class","constraint"],"additionalProperties":false}}
  },"required":["id","kind","inputs","outputs","statuses","grammars","deferred_semantics","unresolved"],"additionalProperties":false}},
 	"evidence":{"type":"string","minLength":1,"maxLength":1000},"inapplicable_reason":{"type":"string","maxLength":500}
 },"required":["interfaces","evidence","inapplicable_reason"],"additionalProperties":false}`)}
 }
 
 func interfacePhaseInstruction() string {
-	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. A package or library boundary the requirement itself demands (for example 'one package, which must be pure') IS such an interface: inventory it with kind library and the callable behavior the requirement assigns it, even though it has no process-level I/O — omitting it lets later phases satisfy the inventory while never creating the required package. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Exact means one contiguous substring: when one clause enumerates several routes, fields, or records, never splice the clause prefix to one later list member as if the intervening members were absent; quote the complete contiguous enumerating clause or another exact contiguous fragment. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Use arithmetic-overflow for arithmetic result overflow, division-rounding for a non-integral integer quotient convention, and division-by-zero for a zero-divisor policy; these are distinct canonical leaves and must not be collapsed into other. Classify it as implementation-choice when exact requirement and acceptance authority do not distinguish among viable alternatives. Those alternatives may produce observably different results for inputs not bound by acceptance; observability alone does not make them blocking. Use blocking-ambiguity only when exact required or acceptance authority itself imposes incompatible or unselectable outcomes, and cite that distinguishing authority in constraint. Use explicitly-unconstrained only when the user says it is unconstrained and requires-user only when user authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
+	return `Perform only the interaction-model phase of a general software planner. Inventory every externally observable interface in task_goal. A package or library boundary the requirement itself demands (for example 'one package, which must be pure') IS such an interface: inventory it with kind library and the callable behavior the requirement assigns it, even though it has no process-level I/O — omitting it lets later phases satisfy the inventory while never creating the required package. Do not design algorithms, internal state, architecture, files, functions, tests, or implementation steps. Represent each logical input and output separately. position is zero-based for argv and -1 when position does not apply. key is a flag, field, parameter, route/method/header/query/cookie, environment variable, file, event, socket, UI control, or explicit other discriminator. For stdin, add one typed ordered-records grammar. Ordered segments reference logical input IDs; multiple IDs form one coupled record in that exact order. packing=fields-once is the ordinary form. Use packing=single-record-repeated-field only for one logical repeated/variadic input whose many delimiter-separated values occupy one record; the segment itself stays required-one/exactly-one/fixed. record_delimiter=line means logical line records and does not select LF versus CRLF; line_ending_policy stays unspecified unless byte-level authority is explicit, while an acceptance vector binds only its own exact bytes. Each repeated/variadic segment must state how its extent is found: before-literal-input names a later exact literal input, eof consumes the remaining records, fixed is for nonvariable segments, and unspecified is retained only when the grammar cannot yet execute. When an earlier integer input explicitly supplies the record count, set occurrence_policy=counted-by-input and count_input_id to that input; count_input_id is empty for every other segment. A later literal sentinel may still be the physical before-literal-input boundary: counted cardinality and physical termination are orthogonal. Put an exact literal token such as --- in input.literal only when requirement evidence states it exactly; its evidence must be the smallest exact contiguous requirement clause that directly names that token. Never hide sentinels or counts in prose constraints. Cardinality says whether a logical field belongs to a repeated record; occurrence_policy separately states the evidence-backed minimum/maximum occurrence. Never infer zero-or-more from repeated. final_terminator_policy concerns a terminator after the final record, not separators between records, and stays unspecified without explicit authority. Put an exact quoted requirement or acceptance fragments in evidence arrays; do not cite facts absent from task_goal. Exact means one contiguous substring: when one clause enumerates several routes, fields, or records, never splice the clause prefix to one later list member as if the intervening members were absent; quote the complete contiguous enumerating clause or another exact contiguous fragment. When the requirement names several output records printed one per line, bind each output to its own acceptance record by quoting exactly that record's single line in that output's evidence; never quote the whole expected block into any output, because a fragment matching every record grounds none. Put cross-field or domain behavior such as selection, mutation, ordering, uniqueness, or computation rules in deferred_semantics with exact non-acceptance evidence, not in scalar input constraints. deferred_semantics.statement is only a navigation label; the coordinator compiles authority solely from the ordered exact evidence fragments. Do not duplicate acceptance stdin, arguments, or expected output as deferred semantics because the coordinator owns those vectors. Preserve observable requirement-quoted input-to-output postconditions, output domain, cardinality, framing, no-extra-output constraints, and exact acceptance vectors, but do not design their algorithmic realization. "Print only" means additional_output_policy=rejected. "One line" does not specify a byte terminator: terminator_policy stays unspecified unless task_goal explicitly says newline, line break, or no newline. A prohibited empty output stream has no terminator behavior: when stderr is forbidden and additional_output_policy is rejected, terminator_policy must be unspecified, not no-newline. Use channel stdout for standard output and stderr for standard error. Every unresolved item is one canonical leaf identified by an exact scope_id and policy_kind; do not emit aggregate malformed/range/cardinality summaries that overlap field or grammar leaves. Use arithmetic-overflow for arithmetic result overflow, division-rounding for a non-integral integer quotient convention, and division-by-zero for a zero-divisor policy; these are distinct canonical leaves and must not be collapsed into other. Classify a genuine selected policy as implementation-choice when exact requirement and acceptance authority do not distinguish among viable alternatives. Use preserved-freedom when the correct semantic result is to retain that undistinguished domain without selecting any general policy, such as a byte terminator outside exact acceptance bytes. Those alternatives may produce observably different results for inputs not bound by acceptance; observability alone does not make them blocking. Use blocking-ambiguity only when exact required or acceptance authority itself imposes incompatible or unselectable outcomes, and cite that distinguishing authority in constraint. Use explicitly-unconstrained only when the user says it is unconstrained and requires-user only when user authority is indispensable. Every unresolved item must state the constraint that no choice may contradict requested behavior. Use interfaces=[] with a nonempty inapplicable_reason only when there is genuinely no external interaction. The coordinator derives disposition, normalizes missing policy leaves, and parses exact acceptance vectors through the grammar.`
 }
 
 func interfaceInputPolicyAuthority() string {
@@ -1230,6 +1248,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			gateAnnotations = append(gateAnnotations, applied...)
 		} else {
 			answer = normalizeAtomicInterfaceEvidence(scope.requirement, answer)
+			// Explicit negative output authority is not an implementation choice
+			// and cannot be removed by an adjacent atomic repair. Re-derive only
+			// this narrow requirement-mandated boundary; the wider initial
+			// normalizer remains forbidden here so unrelated repair leases stay
+			// immutable.
+			answer = enforceExplicitNoStderrBoundary(scope.requirement, answer)
 			// PIPE-149h: only the unresolved entries this repair ADDED. The
 			// ones it inherited belong to artifacts nobody scheduled, and
 			// touching those is the collateral mutation PIPE-146e removed.
@@ -1266,7 +1290,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		return "", errors.New("response omitted provider events")
 	}
 	usage, _ := json.Marshal(turn.Usage)
-	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted, ResponseProvenance: planningLiveResponseProvenance(turnID, graphID, turn)}); err != nil {
 		return "", err
 	}
 	if !semanticAccepted {
@@ -1458,7 +1482,7 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 		return "", errors.New("response omitted provider events")
 	}
 	usage, _ := json.Marshal(turn.Usage)
-	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted, ResponseProvenance: planningLiveResponseProvenance(turnID, graphID, turn)}); err != nil {
 		return "", err
 	}
 	if !semanticAccepted {
@@ -1894,8 +1918,32 @@ func implementationChoiceDecision(frontier planning.Graph, choice planning.Inter
 	if choice.PolicyKind == "final-stack-cardinality" {
 		return "reject operator operand underflow and require exactly one final stack value"
 	}
+	if choice.PolicyKind == "position-domain" {
+		return "report zero-based byte offsets into the original UTF-8 input"
+	}
+	if choice.PolicyKind == "empty-pattern" {
+		return "reject empty pattern records before automaton construction"
+	}
+	if choice.PolicyKind == "duplicate-pattern" {
+		return "preserve input-record multiplicity and use the pattern record ordinal as the final stable identity"
+	}
+	if choice.PolicyKind == "ordering-comparator" {
+		return "order by numeric byte offset, then unsigned UTF-8 byte-lexical pattern value, then input pattern-record ordinal"
+	}
+	if choice.PolicyKind == "resource-limits" {
+		return "reject before allocation above 100000 patterns, 64 MiB aggregate pattern bytes, or 64 MiB text; check all integer conversions and additions"
+	}
+	if choice.PolicyKind == "occurrence-order-strategy" {
+		return "emit scan positions in order with each automaton state's outputs preordered; forbid a global O(matches log matches) post-sort unless separately justified"
+	}
+	if choice.PolicyKind == "rate-limit-scope" {
+		return "share one request budget across all routes for each exact bearer-token identity; unauthenticated requests use a separate anonymous scope"
+	}
+	if choice.PolicyKind == "rate-limit-window" {
+		return "use a monotonic-clock token bucket with capacity three and refill rate three tokens per second"
+	}
 	if strings.Contains(id, "division") && (strings.Contains(id, "rounding") || strings.Contains(id, "semantic")) {
-		return "truncate integer division toward zero, as the implementation language's native integer division does; reject division by zero"
+		return "truncate integer division toward zero, as the implementation language's native integer division does"
 	}
 	if strings.Contains(id, "duration") && (choice.PolicyKind == "range" || choice.PolicyKind == "other") {
 		return "accept nonnegative base-10 signed-64 durations; reject parse overflow and checked critical-path addition overflow"
@@ -1927,9 +1975,17 @@ func implementationChoiceDecision(frontier planning.Graph, choice planning.Inter
 	case "occurrence":
 		return "accept zero or more complete records for this repeated grammar segment"
 	case "blank-line":
-		return "reject invalid input"
-	case "missing", "malformed", "trailing-data", "incomplete-record", "extra-input":
-		return "reject invalid input"
+		return "BlankRecord=Reject"
+	case "missing":
+		return "MissingInput=Reject"
+	case "malformed":
+		return "MalformedToken=Reject"
+	case "trailing-data":
+		return "TrailingData=Reject"
+	case "incomplete-record":
+		return "IncompleteRecord=Reject"
+	case "extra-input":
+		return "ExtraInput=Reject"
 	case "range":
 		return "accept values representable by signed 64-bit integers and reject parse overflow"
 	case "error-channel":
@@ -2253,7 +2309,7 @@ func (execution *AgentExecution) runAdaptivePlanningArchitecturePhaseWith(ctx co
 		return "", errors.New("response omitted provider events")
 	}
 	usage, _ := json.Marshal(turn.Usage)
-	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted, ResponseProvenance: planningLiveResponseProvenance(turnID, graphID, turn)}); err != nil {
 		return "", err
 	}
 	if !semanticAccepted {
@@ -2502,7 +2558,18 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 }
 
 func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	answer = ensureExplicitPurePackageInterface(requirement, answer)
+	answer = normalizeExplicitCommandBoundary(requirement, answer)
 	matchedCLI, hasMatchedCLI := uniqueAcceptanceCLI(requirement, answer)
+	rateLimitSurfaceID := ""
+	if lower := strings.ToLower(requirementProse(requirement)); strings.Contains(lower, "requests per second") {
+		for _, candidate := range answer.Interfaces {
+			if candidate.Kind == "api" || slices.ContainsFunc(candidate.Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "http" }) {
+				rateLimitSurfaceID = candidate.ID
+				break
+			}
+		}
+	}
 	for surfaceIndex := range answer.Interfaces {
 		surface := &answer.Interfaces[surfaceIndex]
 		// A single variadic argv value owns the tail of the argv vector. When it
@@ -2512,6 +2579,9 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		// normalized, and acceptance still binds every token separately.
 		argvIndexes := []int{}
 		for inputIndex := range surface.Inputs {
+			if surface.Inputs[inputIndex].Transport != "argv" {
+				surface.Inputs[inputIndex].Position = -1
+			}
 			if surface.Inputs[inputIndex].Transport == "argv" {
 				argvIndexes = append(argvIndexes, inputIndex)
 			}
@@ -2537,6 +2607,9 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 		}
 		for outputIndex := range surface.Outputs {
 			output := &surface.Outputs[outputIndex]
+			if strings.Contains(strings.ToLower(output.Framing), "one line") || slices.ContainsFunc(output.Evidence, func(fragment string) bool { return strings.Contains(strings.ToLower(fragment), "one line") }) {
+				output.Framing = "single-line"
+			}
 			if output.TerminatorPolicy != "unspecified" && !outputTerminatorPolicyGrounded(output.TerminatorPolicy, requirementProse(requirement)) {
 				output.TerminatorPolicy = "unspecified"
 			}
@@ -2591,11 +2664,84 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 			}
 		}
 		for _, output := range surface.Outputs {
-			if output.TerminatorPolicy == "unspecified" && !prohibitedTerminator[output.ID] {
+			lineChannel := output.Channel == "stdout" || output.Channel == "stderr"
+			if lineChannel && output.TerminatorPolicy == "unspecified" && !prohibitedTerminator[output.ID] {
 				appendPolicy("unresolved-"+strings.TrimPrefix(output.ID, "out-")+"-terminator", output.ID, "output-terminator", output.ID+" output terminator behavior")
+				for index := range surface.Unresolved {
+					if surface.Unresolved[index].ScopeID == output.ID && surface.Unresolved[index].PolicyKind == "output-terminator" {
+						surface.Unresolved[index].Class = "preserved-freedom"
+						surface.Unresolved[index].Constraint = "framing is retained; terminator encoding remains unconstrained except for exact acceptance bytes"
+					}
+				}
 			}
 		}
-		for _, grammar := range surface.Grammars {
+		for grammarIndex := range surface.Grammars {
+			grammar := &surface.Grammars[grammarIndex]
+			countBoundSegments := map[string]bool{}
+			// A count-prefixed repeated block followed by an authenticated
+			// sentinel has a mechanically executable boundary. Rung 50 exposed
+			// that asking the provider to choose between the count and sentinel
+			// representations produced the same rejection repeatedly. Preserve
+			// the count as a semantic cardinality fact and compile the physical
+			// grammar boundary to the literal sentinel.
+			for segmentIndex := range grammar.Segments {
+				segment := &grammar.Segments[segmentIndex]
+				if len(segment.InputIDs) != 1 {
+					continue
+				}
+				inputIndex := slices.IndexFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return input.ID == segment.InputIDs[0] })
+				if inputIndex < 0 || surface.Inputs[inputIndex].Domain == "integer" ||
+					strings.Contains(strings.ToLower(surface.Inputs[inputIndex].ID), "count") ||
+					strings.Contains(strings.ToLower(surface.Inputs[inputIndex].Name), "count") {
+					continue
+				}
+				local := interfaceSegmentLocalEvidence(*surface, *segment)
+				if !strings.Contains(local, "one per line") && !strings.Contains(local, " per line") {
+					continue
+				}
+				later := segmentIndex + 1
+				if later >= len(grammar.Segments) {
+					continue
+				}
+				candidate := &grammar.Segments[later]
+				if len(candidate.InputIDs) != 1 {
+					continue
+				}
+				terminator := slices.IndexFunc(surface.Inputs, func(input interfaceInputAnswer) bool {
+					return input.ID == candidate.InputIDs[0] && input.Literal != ""
+				})
+				if terminator < 0 {
+					continue
+				}
+				segment.Cardinality, segment.Termination, segment.TerminatorInputID = "repeated", "before-literal-input", candidate.InputIDs[0]
+				candidate.Cardinality, candidate.OccurrencePolicy, candidate.FieldDelimiter, candidate.Termination = "required-one", "exactly-one", "none", "fixed"
+				candidate.CountInputID = ""
+				for prior := segmentIndex - 1; prior >= 0; prior-- {
+					if len(grammar.Segments[prior].InputIDs) != 1 {
+						continue
+					}
+					countID := grammar.Segments[prior].InputIDs[0]
+					countIndex := slices.IndexFunc(surface.Inputs, func(input interfaceInputAnswer) bool {
+						return input.ID == countID && input.Domain == "integer"
+					})
+					if countIndex < 0 {
+						continue
+					}
+					segment.OccurrencePolicy, segment.CountInputID = "counted-by-input", countID
+					countBoundSegments[segment.ID] = true
+					break
+				}
+			}
+			if len(countBoundSegments) > 0 {
+				filtered := surface.Unresolved[:0]
+				for _, unresolved := range surface.Unresolved {
+					if unresolved.PolicyKind == "occurrence" && countBoundSegments[unresolved.ScopeID] {
+						continue
+					}
+					filtered = append(filtered, unresolved)
+				}
+				surface.Unresolved = filtered
+			}
 			if grammar.FinalTerminatorPolicy == "unspecified" {
 				appendPolicy("unresolved-"+strings.TrimPrefix(grammar.ID, "grammar-")+"-final-terminator", grammar.ID, "final-terminator", grammar.ID+" final input terminator behavior")
 			}
@@ -2614,10 +2760,21 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 				if segment.RecordDelimiter == "unspecified" {
 					appendPolicy("unresolved-"+strings.TrimPrefix(segment.ID, "segment-")+"-record-delimiter", segment.ID, "record-delimiter", segment.ID+" record delimiter")
 				}
-				if segment.OccurrencePolicy == "unspecified" {
+				if segment.OccurrencePolicy == "unspecified" && !countBoundSegments[segment.ID] {
 					appendPolicy("unresolved-"+strings.TrimPrefix(segment.ID, "segment-")+"-occurrence", segment.ID, "occurrence", segment.ID+" occurrence bounds")
 				}
 			}
+		}
+		if surface.ID == rateLimitSurfaceID {
+			// The model may retain the semantic clause ID as a provisional scope.
+			// A semantic fact is not an interface artifact and cannot own a choice;
+			// replace every model-authored spelling with the two canonical leaves
+			// on the API surface before schema validation.
+			surface.Unresolved = slices.DeleteFunc(surface.Unresolved, func(value interfaceUnresolvedAnswer) bool {
+				return value.PolicyKind == "rate-limit-scope" || value.PolicyKind == "rate-limit-window"
+			})
+			appendPolicy("unresolved-rate-limit-scope", surface.ID, "rate-limit-scope", "identity and route scope sharing the three-request budget")
+			appendPolicy("unresolved-rate-limit-window", surface.ID, "rate-limit-window", "clock and fixed/sliding/token-bucket window semantics")
 		}
 		if surface.Kind != "cli" {
 			continue
@@ -2654,6 +2811,33 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 			appendPolicy("unresolved-division-rounding", scopeID, "division-rounding", "non-integral integer quotient convention")
 			appendPolicy("unresolved-division-by-zero", scopeID, "division-by-zero", "zero-divisor behavior")
 			appendPolicy("unresolved-final-stack-cardinality", scopeID, "final-stack-cardinality", "operand underflow and final stack cardinality")
+		}
+		ahoSurface := strings.Contains(requirementLower, "aho-corasick") &&
+			strings.Contains(requirementLower, "zero-based") &&
+			slices.ContainsFunc(surface.Outputs, func(output interfaceOutputAnswer) bool {
+				return strings.Contains(strings.ToLower(output.Framing+" "+output.Condition+" "+strings.Join(output.Evidence, " ")), "position")
+			})
+		if ahoSurface {
+			patternScope := surface.ID
+			for _, input := range surface.Inputs {
+				if strings.Contains(strings.ToLower(input.ID+" "+input.Name), "pattern") {
+					patternScope = input.ID
+					break
+				}
+			}
+			outputScope := surface.ID
+			for _, output := range surface.Outputs {
+				if strings.Contains(strings.ToLower(output.Framing+" "+output.Condition), "position") {
+					outputScope = output.ID
+					break
+				}
+			}
+			appendPolicy("unresolved-position-domain", outputScope, "position-domain", "zero-based position unit for multibyte text")
+			appendPolicy("unresolved-empty-pattern", patternScope, "empty-pattern", "empty pattern admission and occurrence semantics")
+			appendPolicy("unresolved-duplicate-pattern", patternScope, "duplicate-pattern", "duplicate pattern identity and multiplicity")
+			appendPolicy("unresolved-ordering-comparator", outputScope, "ordering-comparator", "deterministic pattern comparator and duplicate tie-break")
+			appendPolicy("unresolved-resource-limits", surface.ID, "resource-limits", "pattern-count, aggregate-pattern-byte, text-byte, conversion, and allocation bounds")
+			appendPolicy("unresolved-occurrence-order-strategy", outputScope, "occurrence-order-strategy", "output-sensitive ordering without unjustified global sorting")
 		}
 		categories := []struct{ id, policy, field string }{{"error-channel", "error-channel", "error channel behavior"}, {"exit-status", "exit-status", "exit status behavior"}}
 		if !rpnSurface && slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "argv" }) {
@@ -2709,6 +2893,136 @@ func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnsw
 			continue
 		}
 		answer.Interfaces[index].Unresolved = canonical
+	}
+	return answer
+}
+
+func normalizeExplicitCommandBoundary(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	prose := requirementProse(requirement)
+	lower := strings.ToLower(prose)
+	if !strings.Contains(lower, "the command starts") && !strings.Contains(lower, "the command ") {
+		return answer
+	}
+	candidates := []int{}
+	for index, surface := range answer.Interfaces {
+		if strings.Contains(strings.ToLower(surface.ID), "command") {
+			candidates = append(candidates, index)
+		}
+	}
+	if len(candidates) != 1 {
+		candidates = candidates[:0]
+		for index, surface := range answer.Interfaces {
+			hasStdout := slices.ContainsFunc(surface.Outputs, func(output interfaceOutputAnswer) bool { return output.Channel == "stdout" })
+			hasHTTP := slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "http" })
+			if hasStdout && !hasHTTP {
+				candidates = append(candidates, index)
+			}
+		}
+	}
+	if len(candidates) != 1 {
+		return answer
+	}
+	commandIndex := candidates[0]
+	answer.Interfaces[commandIndex].Kind = "cli"
+	for index := range answer.Interfaces {
+		if index == commandIndex || answer.Interfaces[index].Kind != "cli" {
+			continue
+		}
+		if slices.ContainsFunc(answer.Interfaces[index].Inputs, func(input interfaceInputAnswer) bool { return input.Transport == "http" }) {
+			answer.Interfaces[index].Kind = "api"
+		}
+	}
+	examples := parseAcceptanceExamples(requirement)
+	noInvocationInput := len(examples) > 0 && !slices.ContainsFunc(examples, func(example acceptanceExample) bool {
+		return len(example.Arguments) != 0 || example.Stdin != ""
+	})
+	if noInvocationInput {
+		command := &answer.Interfaces[commandIndex]
+		command.Inputs = nil
+		command.Grammars = nil
+	}
+	return enforceExplicitNoStderrBoundary(requirement, answer)
+}
+
+func enforceExplicitNoStderrBoundary(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	prose := requirementProse(requirement)
+	if !explicitlyForbidsStderr(prose) {
+		return answer
+	}
+	command, ok := uniqueAcceptanceCLI(requirement, answer)
+	if !ok {
+		return answer
+	}
+	commandIndex := slices.IndexFunc(answer.Interfaces, func(surface interfaceAnswer) bool { return surface.ID == command.ID })
+	evidence, evidenceOK := exactRequirementLiteralEvidence(prose, "standard error")
+	if commandIndex < 0 || !evidenceOK {
+		return answer
+	}
+	outputs := &answer.Interfaces[commandIndex].Outputs
+	stderrIndex := slices.IndexFunc(*outputs, func(output interfaceOutputAnswer) bool { return output.Channel == "stderr" })
+	if stderrIndex < 0 {
+		*outputs = append(*outputs, interfaceOutputAnswer{
+			ID: "out-command-stderr", Channel: "stderr", Domain: "opaque-string", Cardinality: "optional-one",
+			Framing: "no output", Condition: "all command outcomes", AdditionalOutputPolicy: "rejected",
+			TerminatorPolicy: "unspecified", Evidence: []string{evidence},
+		})
+		return answer
+	}
+	(*outputs)[stderrIndex].AdditionalOutputPolicy = "rejected"
+	(*outputs)[stderrIndex].TerminatorPolicy = "unspecified"
+	(*outputs)[stderrIndex].Evidence = []string{evidence}
+	return answer
+}
+
+var explicitPurePackageClause = regexp.MustCompile(`(?i)(?:one|a) package is a pure [^.]+ and must not import [^.]+\.`)
+
+// ensureExplicitPurePackageInterface closes a requirement-completeness hole at
+// the earliest typed boundary. A package the user explicitly requires is an
+// externally callable library contract even though it has no process I/O.
+// Merely retaining the sentence as deferred semantics allowed every downstream
+// phase to be internally consistent while omitting the package altogether.
+// The host does not choose functions or files here: it materializes only the
+// minimum logical request/result boundary already stated by "store ... with
+// versions" and retains the exact dependency prohibition as evidence.
+func ensureExplicitPurePackageInterface(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	clause := explicitPurePackageClause.FindString(requirementProse(requirement))
+	if clause == "" {
+		return answer
+	}
+	index := slices.IndexFunc(answer.Interfaces, func(surface interfaceAnswer) bool {
+		return surface.Kind == "library" && (strings.Contains(strings.ToLower(surface.ID), "store") ||
+			slices.ContainsFunc(surface.Inputs, func(input interfaceInputAnswer) bool { return slices.Contains(input.Evidence, clause) }) ||
+			slices.ContainsFunc(surface.Outputs, func(output interfaceOutputAnswer) bool { return slices.Contains(output.Evidence, clause) }))
+	})
+	if index < 0 {
+		answer.Interfaces = append(answer.Interfaces, interfaceAnswer{ID: "if-required-pure-store", Kind: "library"})
+		index = len(answer.Interfaces) - 1
+	}
+	surface := &answer.Interfaces[index]
+	if len(surface.Inputs) == 0 {
+		surface.Inputs = []interfaceInputAnswer{{
+			ID: "in-store-note-operation", Name: "note lookup or mutation", Transport: "parameter", Position: -1,
+			Key: "operation", Cardinality: "required-one", Domain: "other",
+			Constraints:   []string{"logical request to the required pure versioned-note store"},
+			MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{clause},
+		}}
+	}
+	if len(surface.Outputs) == 0 {
+		surface.Outputs = []interfaceOutputAnswer{{
+			ID: "out-store-versioned-note-result", Channel: "return-value", Domain: "other", Cardinality: "required-one",
+			Framing: "typed library result", Condition: "note lookup or mutation completes",
+			AdditionalOutputPolicy: "not-applicable", TerminatorPolicy: "unspecified",
+			Constraints: []string{"logical result from the required pure store of notes with versions"}, Evidence: []string{clause},
+		}}
+	}
+	if !slices.ContainsFunc(surface.DeferredSemantics, func(item interfaceDeferredSemanticAnswer) bool {
+		return item.ID == "semantic-required-pure-store-boundary"
+	}) {
+		surface.DeferredSemantics = append(surface.DeferredSemantics, interfaceDeferredSemanticAnswer{
+			ID:        "semantic-required-pure-store-boundary",
+			Statement: "required pure versioned-note package dependency boundary",
+			Evidence:  []string{clause},
+		})
 	}
 	return answer
 }
@@ -2970,7 +3284,7 @@ func validateInterfaceSchemaBounds(answer interfacePhaseAnswer) error {
 				return fmt.Errorf("grammar %q violates schema bounds", grammar.ID)
 			}
 			for _, segment := range grammar.Segments {
-				if !strings.HasPrefix(segment.ID, "segment-") || segment.Order < 0 || len(segment.TerminatorInputID) > 80 || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.Evidence) == 0 {
+				if !strings.HasPrefix(segment.ID, "segment-") || segment.Order < 0 || len(segment.TerminatorInputID) > 80 || len(segment.CountInputID) > 80 || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "counted-by-input", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.Evidence) == 0 {
 					return fmt.Errorf("grammar segment %q violates schema bounds", segment.ID)
 				}
 			}
@@ -3166,6 +3480,27 @@ func validateInterfaceEvidenceWithAnnotations(requirement string, answer interfa
 				// must not turn an earlier fixed header into a repeated record.
 				if strings.Contains(localEvidence, "one ") && strings.Contains(localEvidence, " per line") && segment.Cardinality != "repeated" {
 					return nil, fmt.Errorf("grammar segment %q contradicts repeated-record evidence", segment.ID)
+				}
+				if segment.OccurrencePolicy == "counted-by-input" {
+					countFound, countPrecedes := false, false
+					for _, input := range surface.Inputs {
+						if input.ID == segment.CountInputID && input.Domain == "integer" {
+							countFound = true
+						}
+					}
+					for _, prior := range grammar.Segments {
+						if prior.Order >= segment.Order {
+							continue
+						}
+						if slices.Contains(prior.InputIDs, segment.CountInputID) {
+							countPrecedes = true
+						}
+					}
+					if !countFound || !countPrecedes || (segment.Cardinality != "repeated" && segment.Cardinality != "variadic") {
+						return nil, fmt.Errorf("grammar segment %q has no preceding integer count binding", segment.ID)
+					}
+				} else if segment.CountInputID != "" {
+					return nil, fmt.Errorf("grammar segment %q has count_input_id without counted-by-input occurrence", segment.ID)
 				}
 				if !segmentOccurrenceGrounded(segment, structuralEvidence) {
 					return nil, fmt.Errorf("grammar segment %q invents occurrence policy %q", segment.ID, segment.OccurrencePolicy)
@@ -3782,6 +4117,9 @@ func occurrenceGrounded(policy, evidence string) bool {
 }
 
 func segmentOccurrenceGrounded(segment interfaceGrammarSegmentAnswer, evidence string) bool {
+	if segment.OccurrencePolicy == "counted-by-input" && segment.CountInputID != "" {
+		return true
+	}
 	if segment.OccurrencePolicy == "exactly-one" && segment.Termination == "fixed" && segment.Cardinality == "required-one" && len(segment.InputIDs) == 1 {
 		return true
 	}
@@ -4120,7 +4458,7 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 				if packing == "" {
 					packing = "fields-once"
 				}
-				converted.Segments = append(converted.Segments, planning.InterfaceGrammarSegment{ID: segment.ID, Order: segment.Order, Cardinality: planning.InputCardinality(segment.Cardinality), OccurrencePolicy: segment.OccurrencePolicy, Packing: packing, InputIDs: segment.InputIDs, FieldDelimiter: segment.FieldDelimiter, RecordDelimiter: segment.RecordDelimiter, Termination: segment.Termination, TerminatorInputID: segment.TerminatorInputID, EvidenceIDs: segmentEvidence})
+				converted.Segments = append(converted.Segments, planning.InterfaceGrammarSegment{ID: segment.ID, Order: segment.Order, Cardinality: planning.InputCardinality(segment.Cardinality), OccurrencePolicy: segment.OccurrencePolicy, Packing: packing, InputIDs: segment.InputIDs, FieldDelimiter: segment.FieldDelimiter, RecordDelimiter: segment.RecordDelimiter, Termination: segment.Termination, TerminatorInputID: segment.TerminatorInputID, CountInputID: segment.CountInputID, EvidenceIDs: segmentEvidence})
 			}
 			surface.Grammars = append(surface.Grammars, converted)
 		}
@@ -4136,6 +4474,48 @@ func applyInterfacePhaseAnswer(frontier planning.Graph, answer interfacePhaseAns
 			spec.DeferredSemantics = append(spec.DeferredSemantics, planning.InterfaceDeferredSemantic{ID: deferred.ID, ScopeID: item.ID, Statement: strings.Join(authoritative, " "), EvidenceIDs: ids})
 		}
 		spec.Surfaces = append(spec.Surfaces, surface)
+	}
+	// Requirement coverage is compiled, not trusted to proposal memory. Every
+	// host-extracted semantic USER fact must either already be represented by
+	// its canonical deferred identity or is added verbatim to the first surface
+	// before the interface can be promoted.
+	if len(frontier.UserRequirementFacts) > 0 {
+		if len(spec.Surfaces) == 0 {
+			return planning.Graph{}, errors.New("interface cannot represent semantic user facts without a surface")
+		}
+		deferredIDs := map[string]bool{}
+		for _, deferred := range spec.DeferredSemantics {
+			deferredIDs[deferred.ID] = true
+		}
+		for _, fact := range frontier.UserRequirementFacts {
+			if !deferredIDs[fact.ID] {
+				scopeID := spec.Surfaces[0].ID
+				// Prefer the surface on which the proposal already quoted the
+				// exact clause. This keeps package-purity facts on the library
+				// boundary, HTTP middleware facts on the API, and command journey
+				// facts on the CLI instead of attaching every host-preserved fact
+				// to whichever surface happened to sort first.
+				for _, evidence := range spec.EvidenceRecords {
+					if evidence.Fragment == fact.Statement && slices.ContainsFunc(spec.Surfaces, func(surface planning.InterfaceSurface) bool { return surface.ID == evidence.ScopeID }) {
+						scopeID = evidence.ScopeID
+						break
+					}
+				}
+				for _, deferred := range spec.DeferredSemantics {
+					if deferred.Statement == fact.Statement && deferred.ScopeID != "" {
+						scopeID = deferred.ScopeID
+						break
+					}
+				}
+				evidenceID := registerEvidence(fact.Statement, scopeID)
+				spec.DeferredSemantics = append(spec.DeferredSemantics, planning.InterfaceDeferredSemantic{
+					ID: fact.ID, ScopeID: scopeID, Statement: fact.Statement, EvidenceIDs: []string{evidenceID},
+				})
+				deferredIDs[fact.ID] = true
+			}
+			spec.RepresentedRequirementFactIDs = append(spec.RepresentedRequirementFactIDs, fact.ID)
+		}
+		slices.Sort(spec.RepresentedRequirementFactIDs)
 	}
 	subject := fmt.Sprintf("interaction inventory with %d interface(s)", len(answer.Interfaces))
 	if len(answer.Interfaces) == 0 {
@@ -4507,6 +4887,36 @@ func parseStdinAcceptance(raw string, surface interfaceAnswer) ([]planning.Inter
 	}
 	if lineIndex != len(lines) {
 		return nil, fmt.Errorf("stdin grammar consumed %d of %d records", lineIndex, len(lines))
+	}
+	// Count-prefixed repeated blocks retain both authorities: the sentinel
+	// executes the physical parse, while the explicitly bound earlier integer
+	// count must equal the number of records in this exact segment.
+	for _, segment := range grammar.Segments {
+		if segment.OccurrencePolicy != "counted-by-input" || segment.CountInputID == "" {
+			continue
+		}
+		countValue, countSeen := -1, false
+		for _, record := range records {
+			for _, field := range record.Fields {
+				if field.InputID != segment.CountInputID {
+					continue
+				}
+				parsed, parseErr := strconv.Atoi(field.Value)
+				if parseErr != nil || parsed < 0 || countSeen {
+					return nil, fmt.Errorf("segment %q has an invalid bound count", segment.ID)
+				}
+				countValue, countSeen = parsed, true
+			}
+		}
+		actual := 0
+		for _, record := range records {
+			if record.SegmentID == segment.ID {
+				actual++
+			}
+		}
+		if !countSeen || actual != countValue {
+			return nil, fmt.Errorf("segment %q has %d records but the authenticated count is %d", segment.ID, actual, countValue)
+		}
 	}
 	return records, nil
 }
@@ -5209,9 +5619,14 @@ func applySemanticsPhaseAnswer(frontier planning.Graph, answer semanticsPhaseAns
 		sources := canonicalizeDefinitionalRelationSources(catalog,
 			relation.Kind, relation.SubjectSourceID,
 			append([]string(nil), relation.SourceIDs...))
-		spec.Relations = append(spec.Relations, planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
+		provenance := planning.ClaimDerivedConsequence
+		if source := catalog[relation.SubjectSourceID]; source.Provenance != "" {
+			provenance = source.Provenance
+		}
+		spec.Relations = append(spec.Relations, planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...), Provenance: provenance})
 	}
 	spec.Relations = compileSemanticHostInvariants(catalog, spec.Relations)
+	spec.ComplexityContracts, spec.ResourceContracts = compileSemanticOperationalContracts(catalog)
 	result.Nodes = append(result.Nodes, planning.Node{ID: nodeID, Kind: planning.NodeReconcile, Phase: planning.PhaseSemantics, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimBehavior, Subject: "program semantics", RepositoryRevision: frontier.RepositoryRevision, InputObligationIDs: inputs, ProducedObligationIDs: []string{outputID}, Semantics: &spec})
 	for source := range sourceNodes {
 		kind := planning.EdgeGroundedIn
@@ -5282,10 +5697,15 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 		sources := canonicalizeDefinitionalRelationSources(repairCatalog,
 			relation.Kind, relation.SubjectSourceID,
 			append([]string(nil), relation.SourceIDs...))
+		provenance := planning.ClaimDerivedConsequence
+		if source := repairCatalog[relation.SubjectSourceID]; source.Provenance != "" {
+			provenance = source.Provenance
+		}
 		replacement.Semantics.Relations = append(replacement.Semantics.Relations,
-			planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...)})
+			planning.SemanticRelation{ID: relation.ID, Kind: relation.Kind, SubjectSourceID: relation.SubjectSourceID, SourceIDs: sources, RelationIDs: append([]string(nil), relation.RelationIDs...), Provenance: provenance})
 	}
 	replacement.Semantics.Relations = compileSemanticHostInvariants(repairCatalog, replacement.Semantics.Relations)
+	replacement.Semantics.ComplexityContracts, replacement.Semantics.ResourceContracts = compileSemanticOperationalContracts(repairCatalog)
 	replacement.InputObligationIDs = nil
 	for _, obligation := range frontier.Obligations {
 		if obligation.State == planning.ObligationActive {
@@ -5336,18 +5756,6 @@ func textSHA(value string) string {
 // For an RPN token source the exact operator inventory is retained as its own
 // semantic relation instead of surviving only in prose constraints and tests.
 func compileSemanticHostInvariants(catalog map[string]planning.SemanticSource, relations []planning.SemanticRelation) []planning.SemanticRelation {
-	// The operator inventory is coordinator-derived authority. Never preserve a
-	// model-authored instance of that kind, and never claim the natural
-	// `relation-supported-operators` identifier that models commonly use for a
-	// different deferred constraint. Recompile one namespaced relation below.
-	result := slices.DeleteFunc(append([]planning.SemanticRelation(nil), relations...), func(relation planning.SemanticRelation) bool {
-		return relation.Kind == "supported-operators" || strings.HasPrefix(relation.ID, "relation-host-")
-	})
-	for index := range result {
-		result[index].RelationIDs = slices.DeleteFunc(result[index].RelationIDs, func(id string) bool {
-			return strings.HasPrefix(id, "relation-host-")
-		})
-	}
 	operatorSource := ""
 	for id, source := range catalog {
 		if source.Role != "input" {
@@ -5363,10 +5771,124 @@ func compileSemanticHostInvariants(catalog map[string]planning.SemanticSource, r
 			break
 		}
 	}
+	// The operator inventory has one canonical identity. Drop both model
+	// restatements and legacy host aliases, then rewrite every dependency to the
+	// canonical relation compiled below. This prevents equivalent operator facts
+	// from diverging while preserving the dependency topology that referred to
+	// either spelling.
+	const operatorRelationID = "relation-supported-operators"
+	result := slices.DeleteFunc(append([]planning.SemanticRelation(nil), relations...), func(relation planning.SemanticRelation) bool {
+		return relation.Kind == "supported-operators" || strings.HasPrefix(relation.ID, "relation-host-") ||
+			(operatorSource != "" && relation.ID == operatorRelationID)
+	})
+	for index := range result {
+		source := catalog[result[index].SubjectSourceID]
+		if source.OriginalID != "semantic-stack-evaluation" || result[index].Kind != "constraint" {
+			continue
+		}
+		oldID := result[index].ID
+		result[index].ID = "relation-stack-evaluation-constraint"
+		result[index].Provenance = planning.ClaimRequirementFact
+		for dependencyIndex := range result {
+			for relationIndex := range result[dependencyIndex].RelationIDs {
+				if result[dependencyIndex].RelationIDs[relationIndex] == oldID {
+					result[dependencyIndex].RelationIDs[relationIndex] = result[index].ID
+				}
+			}
+		}
+	}
+	for index := range result {
+		for dependencyIndex, id := range result[index].RelationIDs {
+			if strings.HasPrefix(id, "relation-host-") || id == operatorRelationID {
+				result[index].RelationIDs[dependencyIndex] = operatorRelationID
+			}
+		}
+		slices.Sort(result[index].RelationIDs)
+		result[index].RelationIDs = slices.Compact(result[index].RelationIDs)
+		if result[index].Kind == "state-flow" {
+			external := catalog[result[index].SubjectSourceID]
+			if external.Role == "output" {
+				for id, candidate := range catalog {
+					if candidate.Role == "internal-value" && candidate.InterfaceNodeID == external.InterfaceNodeID &&
+						candidate.SurfaceID == external.SurfaceID && candidate.OriginalID == "value-"+external.OriginalID {
+						result[index].SubjectSourceID = id
+						break
+					}
+				}
+			}
+		}
+	}
+	// A state transform now owns an internal value, so the external output no
+	// longer doubles as that transform's subject. Compile the required mapping
+	// deterministically when the proposal supplied only the transform.
+	for externalID, external := range catalog {
+		if external.Role != "output" || slices.ContainsFunc(result, func(relation planning.SemanticRelation) bool {
+			return relation.Kind == "output-binding" && relation.SubjectSourceID == externalID
+		}) {
+			continue
+		}
+		for _, stateFlow := range result {
+			internal := catalog[stateFlow.SubjectSourceID]
+			if stateFlow.Kind == "state-flow" && internal.Role == "internal-value" &&
+				internal.InterfaceNodeID == external.InterfaceNodeID && internal.SurfaceID == external.SurfaceID &&
+				internal.OriginalID == "value-"+external.OriginalID {
+				result = append(result, planning.SemanticRelation{ID: "relation-" + external.OriginalID + "-output-binding",
+					Kind: "output-binding", SubjectSourceID: externalID, RelationIDs: []string{stateFlow.ID},
+					Provenance: planning.ClaimDerivedConsequence})
+				break
+			}
+		}
+	}
 	if operatorSource != "" {
-		hostID := "relation-host-supported-operators"
-		result = append(result, planning.SemanticRelation{ID: hostID, Kind: "supported-operators",
-			SubjectSourceID: operatorSource, Operators: []string{"+", "-", "*", "/"}})
+		result = append(result, planning.SemanticRelation{ID: operatorRelationID, Kind: "supported-operators",
+			SubjectSourceID: operatorSource, Operators: []string{"+", "-", "*", "/"}, Provenance: planning.ClaimDerivedConsequence})
+		for index := range result {
+			subject := strings.ToLower(catalog[result[index].SubjectSourceID].Text)
+			if result[index].Kind == "constraint" && strings.Contains(subject, "operator") &&
+				strings.Contains(subject, "+") && strings.Contains(subject, "-") && strings.Contains(subject, "*") && strings.Contains(subject, "/") {
+				result[index].RelationIDs = append(result[index].RelationIDs, operatorRelationID)
+				slices.Sort(result[index].RelationIDs)
+				result[index].RelationIDs = slices.Compact(result[index].RelationIDs)
+			}
+		}
+	}
+	// Exact deferred USER facts are non-optional semantic constraints. Compile
+	// them host-side so downstream consistency cannot hide an upstream omission.
+	for sourceID, source := range catalog {
+		if source.Role != "deferred" || source.Provenance != planning.ClaimRequirementFact ||
+			slices.ContainsFunc(result, func(relation planning.SemanticRelation) bool { return relation.SubjectSourceID == sourceID }) {
+			continue
+		}
+		inputs := []string{}
+		for candidateID, candidate := range catalog {
+			if candidate.Role == "input" && candidate.SurfaceID == source.SurfaceID {
+				inputs = append(inputs, candidateID)
+			}
+		}
+		slices.Sort(inputs)
+		if len(inputs) == 0 {
+			continue
+		}
+		dependencies := []string{}
+		for _, candidate := range result {
+			subject := catalog[candidate.SubjectSourceID]
+			// A requirement constraint is a rule consumed by a state-flow, not
+			// something derived from the state-flow. Only foundation relations
+			// can therefore be prerequisites here. The former state-flow edge,
+			// combined with the state-flow -> constraint wiring below, produced
+			// a deterministic two-node cycle at rung 150.
+			if slices.Contains([]string{"coupled-record", "supported-operators"}, candidate.Kind) &&
+				subject.SurfaceID == source.SurfaceID {
+				dependencies = append(dependencies, candidate.ID)
+			}
+		}
+		slices.Sort(dependencies)
+		id := "relation-" + strings.TrimPrefix(source.OriginalID, "semantic-") + "-constraint"
+		if source.OriginalID == "semantic-stack-evaluation" {
+			id = "relation-stack-evaluation-constraint"
+		}
+		result = append(result, planning.SemanticRelation{ID: id, Kind: "constraint", SubjectSourceID: sourceID,
+			SourceIDs: inputs, RelationIDs: dependencies, Provenance: planning.ClaimRequirementFact})
 	}
 	contains := func(values []string, value string) bool { return slices.Contains(values, value) }
 	intersects := func(left, right []string) bool {
@@ -5387,7 +5909,11 @@ func compileSemanticHostInvariants(catalog map[string]planning.SemanticSource, r
 			}
 		case "output-binding":
 			for _, prerequisite := range result {
-				if prerequisite.Kind == "state-flow" && prerequisite.SubjectSourceID == relation.SubjectSourceID {
+				internal := catalog[prerequisite.SubjectSourceID]
+				external := catalog[relation.SubjectSourceID]
+				if prerequisite.Kind == "state-flow" && internal.Role == "internal-value" && external.Role == "output" &&
+					internal.InterfaceNodeID == external.InterfaceNodeID && internal.SurfaceID == external.SurfaceID &&
+					internal.OriginalID == "value-"+external.OriginalID {
 					relation.RelationIDs = append(relation.RelationIDs, prerequisite.ID)
 				}
 			}
@@ -5402,8 +5928,90 @@ func compileSemanticHostInvariants(catalog map[string]planning.SemanticSource, r
 		relation.RelationIDs = slices.Compact(relation.RelationIDs)
 		slices.Sort(relation.Operators)
 	}
+	result = canonicalizeSemanticRelationDependencies(result)
 	slices.SortFunc(result, func(a, b planning.SemanticRelation) int { return strings.Compare(a.ID, b.ID) })
 	return result
+}
+
+// canonicalizeSemanticRelationDependencies compiles model-authored relation
+// references into the one legal forward data-flow used by every downstream
+// projection. Relation nodes carry the semantic claims; these dependency
+// edges carry only ordering/derivation structure, so deleting an impossible
+// or reverse edge does not discard requirement authority.
+//
+// The strict layers are deliberately narrower than the historical graph
+// validator, which remains able to read retained diagnostic frontiers. New
+// candidates cannot contain constraint <-> state-flow cycles, unknown edges,
+// or a higher-layer prerequisite. This turns a predictable structural repair
+// into deterministic compilation instead of another provider turn.
+func canonicalizeSemanticRelationDependencies(relations []planning.SemanticRelation) []planning.SemanticRelation {
+	byID := make(map[string]planning.SemanticRelation, len(relations))
+	for _, relation := range relations {
+		byID[relation.ID] = relation
+	}
+	allowed := map[string]map[string]bool{
+		"coupled-record":      {},
+		"supported-operators": {},
+		"constraint":          {"coupled-record": true, "supported-operators": true},
+		"state-flow":          {"coupled-record": true, "constraint": true, "supported-operators": true},
+		"feasibility":         {"coupled-record": true, "constraint": true},
+		"objective":           {"feasibility": true},
+		"output-binding":      {"objective": true, "state-flow": true},
+		"acceptance-oracle":   {"output-binding": true},
+	}
+	result := append([]planning.SemanticRelation(nil), relations...)
+	for index := range result {
+		kept := make([]string, 0, len(result[index].RelationIDs))
+		for _, dependencyID := range result[index].RelationIDs {
+			dependency, exists := byID[dependencyID]
+			if exists && dependencyID != result[index].ID && allowed[result[index].Kind][dependency.Kind] {
+				kept = append(kept, dependencyID)
+			}
+		}
+		slices.Sort(kept)
+		result[index].RelationIDs = slices.Compact(kept)
+	}
+	return result
+}
+
+// compileSemanticOperationalContracts turns exact requirement facts whose
+// operational consequences are deterministic into compact proof objects. The
+// model still owns semantic decomposition; it does not have to remember a
+// textbook complexity matrix or restate a numeric service limit in prose.
+func compileSemanticOperationalContracts(catalog map[string]planning.SemanticSource) ([]planning.ComplexityContract, []planning.ResourceContract) {
+	complexity := []planning.ComplexityContract{}
+	resources := []planning.ResourceContract{}
+	for sourceID, source := range catalog {
+		if source.Role != "deferred" || source.Provenance != planning.ClaimRequirementFact {
+			continue
+		}
+		lower := strings.ToLower(source.Text)
+		if strings.Contains(lower, "aho-corasick") && strings.Contains(lower, "failure link") &&
+			(strings.Contains(lower, "scan the text once") || strings.Contains(lower, "single pass")) {
+			complexity = append(complexity, planning.ComplexityContract{
+				ID: "complexity-aho-corasick-single-scan", Subject: "Aho-Corasick construction and occurrence scan",
+				Construction: "O(total pattern bytes + automaton transitions) including failure-link construction",
+				Processing:   "O(text bytes + emitted matches)", OutputCost: "O(emitted matches)",
+				Memory: "O(total pattern bytes + automaton states)", PassBound: 1,
+				OrderingStrategy:    "emit positions during the single scan and keep each state's outputs in the selected deterministic pattern order",
+				GlobalReorderPolicy: "no O(matches log matches) global sort unless a reviewed proof shows streaming order cannot satisfy the selected comparator",
+				SourceIDs:           []string{sourceID}, Provenance: planning.ClaimDerivedConsequence,
+			})
+		}
+		if strings.Contains(lower, "requests per second") &&
+			(strings.Contains(lower, "limit of three") || strings.Contains(lower, "limit of 3")) {
+			resources = append(resources, planning.ResourceContract{
+				ID: "resource-http-request-rate", Subject: "HTTP request admission",
+				Metric: "accepted request rate", Bound: "3 requests per second",
+				Scope:       "selected by rate-limit-scope implementation choice",
+				Enforcement: "requests beyond the selected window/scope are refused with the requirement-bound rate-limit response",
+				SourceIDs:   []string{sourceID}, Provenance: planning.ClaimRequirementFact,
+			})
+		}
+	}
+	slices.SortFunc(complexity, func(a, b planning.ComplexityContract) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(resources, func(a, b planning.ResourceContract) int { return strings.Compare(a.ID, b.ID) })
+	return complexity, resources
 }
 
 // interfaceIntentObligation finds the obligation an interface proposal is

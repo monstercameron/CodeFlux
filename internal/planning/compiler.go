@@ -98,6 +98,8 @@ type ImplementationContext struct {
 	AuthorityBindings    []NodeAuthorityBinding           `json:"authority_bindings"`
 	SemanticSources      []SemanticSource                 `json:"semantic_sources"`
 	SemanticRelations    []SemanticRelation               `json:"semantic_relations"`
+	ComplexityContracts  []ComplexityContract             `json:"complexity_contracts,omitempty"`
+	ResourceContracts    []ResourceContract               `json:"resource_contracts,omitempty"`
 	BehaviorUnits        []BehaviorUnit                   `json:"behavior_units"`
 	BehaviorDependencies []BehaviorDependency             `json:"behavior_dependencies"`
 	OracleAttachments    []BehaviorVerificationAttachment `json:"oracle_attachments"`
@@ -114,16 +116,38 @@ type ImplementationContext struct {
 	// executable handoff say exactly which verification assertions cover each
 	// selected implementation policy instead of asking a report reader to infer
 	// coverage by counting two unrelated arrays.
-	ChoiceAssertionBindings []ChoiceAssertionBinding `json:"choice_assertion_bindings"`
-	BehaviorSourceBindings  []BehaviorSourceBinding  `json:"behavior_source_bindings,omitempty"`
+	ChoiceAssertionBindings      []ChoiceAssertionBinding      `json:"choice_assertion_bindings"`
+	BehaviorVerificationBindings []BehaviorVerificationBinding `json:"behavior_verification_bindings,omitempty"`
+	PlannedSourceBindings        []PlannedSourceBinding        `json:"planned_source_bindings,omitempty"`
+	RealizedSourceBindings       []RealizedSourceBinding       `json:"realized_source_bindings,omitempty"`
 }
 
-type BehaviorSourceBinding struct {
+type PlannedSourceBinding struct {
+	BehaviorUnitID     string   `json:"behavior_unit_id"`
+	ExecutionUnitID    string   `json:"execution_unit_id"`
+	Path               string   `json:"path"`
+	DeclarationID      string   `json:"declaration_id"`
+	DeclarationKind    string   `json:"declaration_kind"`
+	PlannedName        string   `json:"planned_name"`
+	DeclarationMarker  string   `json:"declaration_marker"`
+	ContractSHA256     string   `json:"contract_sha256"`
+	RequiredProofChain []string `json:"required_proof_chain"`
+	VerifierSubjectID  string   `json:"verifier_subject_id"`
+	RegistrySubjectID  string   `json:"registry_subject_id"`
+}
+
+// RealizedSourceBinding is deliberately empty during planning. Coding
+// verification may populate it only after resolving the planned declaration
+// against a concrete source digest.
+type RealizedSourceBinding struct {
 	BehaviorUnitID    string `json:"behavior_unit_id"`
 	ExecutionUnitID   string `json:"execution_unit_id"`
-	Path              string `json:"path"`
+	DeclarationID     string `json:"declaration_id"`
 	DeclarationMarker string `json:"declaration_marker"`
-	ContractSHA256    string `json:"contract_sha256"`
+	SourceSHA256      string `json:"source_sha256"`
+	ConcreteName      string `json:"concrete_name"`
+	VerifierSubjectID string `json:"verifier_subject_id"`
+	RegistryRecordID  string `json:"registry_record_id"`
 }
 
 // ObligationProofState explains why an obligation can remain active after
@@ -144,6 +168,19 @@ type ChoiceAssertionBinding struct {
 	TestObligationIDs  []string `json:"test_obligation_ids"`
 	ExecutionTestUnits []string `json:"execution_test_units"`
 	NumericContractID  string   `json:"numeric_contract_id,omitempty"`
+}
+
+// BehaviorVerificationBinding is the logical evidence bundle for one reusable
+// behavior atom. Several bundles may be emitted into one physical test file,
+// but their assertion, obligation, verifier, and execution identities remain
+// independently attributable.
+type BehaviorVerificationBinding struct {
+	BehaviorUnitID       string   `json:"behavior_unit_id"`
+	VerificationNodeIDs  []string `json:"verification_node_ids"`
+	AssertionIDs         []string `json:"assertion_ids"`
+	TestObligationIDs    []string `json:"test_obligation_ids"`
+	ExecutionTestUnits   []string `json:"execution_test_units"`
+	EvidenceBundleSHA256 string   `json:"evidence_bundle_sha256"`
 }
 
 // NumericTestGenerator keeps exhaustive boundary coverage as generated data.
@@ -299,6 +336,9 @@ func Compile(graph Graph, options CompileOptions) (CompiledPlan, error) {
 	if err := compileChoiceAssertionBindings(&implementation, canonical); err != nil {
 		return CompiledPlan{}, fmt.Errorf("compile planning graph: %w", err)
 	}
+	if err := compileBehaviorVerificationBindings(&implementation, canonical); err != nil {
+		return CompiledPlan{}, fmt.Errorf("compile planning graph: %w", err)
+	}
 	plan := CompiledPlan{
 		SchemaVersion: GraphSchemaVersion, GraphID: graph.ID, GraphRevision: graph.Revision,
 		RepositoryRevision: graph.RepositoryRevision, Units: canonical, Implementation: implementation, CompilePolicyID: options.RoutePolicyID,
@@ -364,9 +404,9 @@ func validateCompiledUnitContracts(context ImplementationContext) error {
 		}
 		source := contracts[dependency.FromUnitID]
 		typedFlow := slices.ContainsFunc(source.OutputPorts, func(output UnitPort) bool {
-			return output.PeerUnitID == dependency.ToUnitID && output.Domain != DomainOther &&
+			return output.PeerUnitID == dependency.ToUnitID && (output.Domain != DomainOther || output.Type != "") &&
 				slices.ContainsFunc(target.InputPorts, func(input UnitPort) bool {
-					return input.ID == output.ID && input.PeerUnitID == dependency.FromUnitID && input.Domain == output.Domain
+					return input.ID == output.ID && input.PeerUnitID == dependency.FromUnitID && input.Domain == output.Domain && input.Type == output.Type
 				})
 		})
 		if !typedFlow {
@@ -382,7 +422,8 @@ func compileBehaviorSourceBindings(context *ImplementationContext, units []Execu
 		contracts[contract.UnitID] = contract
 	}
 	seen := map[string]bool{}
-	context.BehaviorSourceBindings = context.BehaviorSourceBindings[:0]
+	context.PlannedSourceBindings = context.PlannedSourceBindings[:0]
+	context.RealizedSourceBindings = nil
 	for _, unit := range units {
 		if unit.Role == FileTestSource {
 			continue
@@ -393,16 +434,22 @@ func compileBehaviorSourceBindings(context *ImplementationContext, units []Execu
 				return fmt.Errorf("behavior unit %q has missing or duplicate source ownership", behaviorID)
 			}
 			seen[behaviorID] = true
-			context.BehaviorSourceBindings = append(context.BehaviorSourceBindings, BehaviorSourceBinding{
+			declarationSum := sha256.Sum256([]byte(behaviorID + "\x00" + unit.ID + "\x00" + unit.Path + "\x00" + contract.ContractSHA256))
+			plannedName := "behavior_" + strings.ReplaceAll(strings.TrimPrefix(behaviorID, "behavior-unit-"), "-", "_")
+			context.PlannedSourceBindings = append(context.PlannedSourceBindings, PlannedSourceBinding{
 				BehaviorUnitID: behaviorID, ExecutionUnitID: unit.ID, Path: unit.Path,
+				DeclarationID: "declaration-" + hex.EncodeToString(declarationSum[:])[:24], DeclarationKind: "function", PlannedName: plannedName,
 				DeclarationMarker: "codeflux:behavior-unit " + behaviorID, ContractSHA256: contract.ContractSHA256,
+				RequiredProofChain: []string{"compiled-plan-sha256", "execution-unit-id", "declaration-marker", "source-sha256", "verifier-subject-id", "registry-record-id"},
+				VerifierSubjectID:  "verifier-subject-" + strings.TrimPrefix(behaviorID, "behavior-unit-"),
+				RegistrySubjectID:  "registry-subject-" + strings.TrimPrefix(behaviorID, "behavior-unit-"),
 			})
 		}
 	}
 	if len(seen) != len(context.BehaviorUnits) {
 		return fmt.Errorf("behavior-to-source ownership is incomplete: bound=%d behavior_units=%d", len(seen), len(context.BehaviorUnits))
 	}
-	slices.SortFunc(context.BehaviorSourceBindings, func(a, b BehaviorSourceBinding) int { return strings.Compare(a.BehaviorUnitID, b.BehaviorUnitID) })
+	slices.SortFunc(context.PlannedSourceBindings, func(a, b PlannedSourceBinding) int { return strings.Compare(a.BehaviorUnitID, b.BehaviorUnitID) })
 	return nil
 }
 
@@ -483,6 +530,8 @@ func implementationContextFromGraph(graph Graph) ImplementationContext {
 		}
 		if node.Semantics != nil {
 			context.SemanticRelations = append(context.SemanticRelations, node.Semantics.Relations...)
+			context.ComplexityContracts = append(context.ComplexityContracts, node.Semantics.ComplexityContracts...)
+			context.ResourceContracts = append(context.ResourceContracts, node.Semantics.ResourceContracts...)
 		}
 		if node.Architecture != nil {
 			context.Architecture = append(context.Architecture, CompiledArchitecture{NodeID: node.ID, Specification: *node.Architecture})
@@ -514,6 +563,8 @@ func implementationContextFromGraph(graph Graph) ImplementationContext {
 	slices.SortFunc(context.ObligationProofs, func(a, b ObligationProofState) int { return strings.Compare(a.ObligationID, b.ObligationID) })
 	slices.SortFunc(context.SemanticSources, func(a, b SemanticSource) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(context.SemanticRelations, func(a, b SemanticRelation) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(context.ComplexityContracts, func(a, b ComplexityContract) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(context.ResourceContracts, func(a, b ResourceContract) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(context.BehaviorUnits, func(a, b BehaviorUnit) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(context.BehaviorDependencies, func(a, b BehaviorDependency) int {
 		return strings.Compare(a.FromUnitID+"\x00"+a.ToUnitID, b.FromUnitID+"\x00"+b.ToUnitID)
@@ -526,7 +577,32 @@ func implementationContextFromGraph(graph Graph) ImplementationContext {
 	// Compiled last, from the sorted context, so the contracts and their
 	// digests are deterministic for a given graph (PIPE-151g).
 	context.UnitContracts = CompileUnitContracts(context)
+	compileSelectedResourceContracts(&context)
 	return context
+}
+
+func compileSelectedResourceContracts(context *ImplementationContext) {
+	kinds := map[string]string{}
+	for _, compiled := range context.Interfaces {
+		for _, surface := range compiled.Specification.Surfaces {
+			for _, unresolved := range surface.Unresolved {
+				kinds[unresolved.ID] = unresolved.PolicyKind
+			}
+		}
+	}
+	for _, resolution := range context.InterfaceResolutions {
+		kind := kinds[resolution.UnresolvedID]
+		if kind != "resource-limits" && kind != "rate-limit-scope" && kind != "rate-limit-window" {
+			continue
+		}
+		context.ResourceContracts = append(context.ResourceContracts, ResourceContract{
+			ID:      "resource-choice-" + strings.TrimPrefix(resolution.UnresolvedID, "unresolved-"),
+			Subject: resolution.UnresolvedID, Metric: kind, Bound: resolution.Decision,
+			Scope: "implementation-selected", Enforcement: "choice assertion and execution test obligation",
+			Provenance: ClaimImplementationChoice,
+		})
+	}
+	slices.SortFunc(context.ResourceContracts, func(a, b ResourceContract) int { return strings.Compare(a.ID, b.ID) })
 }
 
 func compileChoiceAssertionBindings(context *ImplementationContext, units []ExecutionUnit) error {
@@ -627,6 +703,77 @@ func compileChoiceAssertionBindings(context *ImplementationContext, units []Exec
 		generator.ExecutionTestUnits = mapKeys(testUnits)
 		context.NumericTestGenerators = append(context.NumericTestGenerators, generator)
 	}
+	return nil
+}
+
+func compileBehaviorVerificationBindings(context *ImplementationContext, units []ExecutionUnit) error {
+	bindings := make([]BehaviorVerificationBinding, 0, len(context.BehaviorUnits))
+	for _, behavior := range context.BehaviorUnits {
+		verificationIDs := map[string]bool{}
+		assertionIDs := map[string]bool{}
+		obligationIDs := map[string]bool{}
+		for _, compiled := range context.Verification {
+			specification := compiled.Specification
+			if !slices.Contains(specification.BehaviorUnitIDs, behavior.ID) &&
+				!slices.ContainsFunc(specification.ChoiceAssertions, func(assertion VerificationChoiceAssertion) bool {
+					return slices.Contains(assertion.BehaviorUnitIDs, behavior.ID)
+				}) {
+				continue
+			}
+			verificationIDs[compiled.NodeID] = true
+			for _, assertion := range specification.Assertions {
+				if slices.Contains(behavior.SemanticRelationIDs, assertion.SubjectRelationID) ||
+					slices.ContainsFunc(assertion.DependencyRelationIDs, func(id string) bool { return slices.Contains(behavior.SemanticRelationIDs, id) }) {
+					assertionIDs[assertion.ID] = true
+				}
+			}
+			for _, assertion := range specification.ContractAssertions {
+				assertionIDs[assertion.ID] = true
+				for _, id := range assertion.ObligationIDs {
+					obligationIDs[id] = true
+				}
+			}
+			for _, assertion := range specification.ChoiceAssertions {
+				if !slices.Contains(assertion.BehaviorUnitIDs, behavior.ID) {
+					continue
+				}
+				assertionIDs[assertion.ID] = true
+				if assertion.TestObligationID != "" {
+					obligationIDs[assertion.TestObligationID] = true
+				}
+			}
+		}
+		testUnits := map[string]bool{}
+		for _, unit := range units {
+			if unit.Role != FileTestSource || !slices.ContainsFunc(unit.VerificationIDs, func(id string) bool { return verificationIDs[id] }) {
+				continue
+			}
+			testUnits[unit.ID] = true
+		}
+		if len(verificationIDs) == 0 || len(testUnits) == 0 {
+			return fmt.Errorf("behavior unit %q has no independently attributable verification bundle", behavior.ID)
+		}
+		binding := BehaviorVerificationBinding{
+			BehaviorUnitID: behavior.ID, VerificationNodeIDs: mapKeys(verificationIDs),
+			AssertionIDs: mapKeys(assertionIDs), TestObligationIDs: mapKeys(obligationIDs),
+			ExecutionTestUnits: mapKeys(testUnits),
+		}
+		body, err := json.Marshal(struct {
+			BehaviorUnitID      string
+			VerificationNodeIDs []string
+			AssertionIDs        []string
+			TestObligationIDs   []string
+			ExecutionTestUnits  []string
+		}{binding.BehaviorUnitID, binding.VerificationNodeIDs, binding.AssertionIDs, binding.TestObligationIDs, binding.ExecutionTestUnits})
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(body)
+		binding.EvidenceBundleSHA256 = hex.EncodeToString(sum[:])
+		bindings = append(bindings, binding)
+	}
+	slices.SortFunc(bindings, func(a, b BehaviorVerificationBinding) int { return strings.Compare(a.BehaviorUnitID, b.BehaviorUnitID) })
+	context.BehaviorVerificationBindings = bindings
 	return nil
 }
 

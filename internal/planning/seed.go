@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -42,7 +43,52 @@ func NewSeed(input SeedInput) (Graph, error) {
 			RepositoryRevision: input.RepositoryRevision, ProducedObligationIDs: []string{"intent-obligation-1"}}},
 		Obligations: []Obligation{{ID: "intent-obligation-1", Claim: ClaimIntent,
 			Statement: input.RequirementBody, Authority: AuthorityUser, SourceNodeID: "intent-1", State: ObligationActive}}}
+	graph.UserRequirementFacts = extractUserRequirementFacts(input.RequirementBody)
 	return graph, graph.Validate()
+}
+
+// extractUserRequirementFacts retains every exact requirement clause, not only
+// clauses that happen to contain an algorithm keyword. Rung 150 demonstrated
+// why the narrower classifier is unsafe: package purity, authorization,
+// middleware, conditional-update, rate-limit, compression, and lifecycle
+// requirements can all disappear while the remaining graph stays internally
+// consistent. It intentionally copies exact substrings; it never paraphrases
+// or promotes an implementation guess to USER authority.
+func extractUserRequirementFacts(body string) []UserRequirementFact {
+	requirement := strings.Split(body, "<<<ACCEPTANCE")[0]
+	parts := strings.FieldsFunc(requirement, func(r rune) bool { return r == '.' || r == ';' || r == '\n' })
+	lowerRequirement := strings.ToLower(requirement)
+	serviceSignals := 0
+	for _, word := range []string{"http", "server", "middleware", "routing", "package", "httptest"} {
+		if strings.Contains(lowerRequirement, word) {
+			serviceSignals++
+		}
+	}
+	serviceSpecification := serviceSignals >= 3
+	semanticWords := []string{" stack", "automaton", "failure link", "scan the text once", "single pass", "shortest path", "dynamic programming", "sort ", "ordered by", "evaluate", "algorithm", "version", "if-match", "authorisation", "authorization", "rate limit", "rate-limit", "requests per second", "gzip", "shutdown", "pure store"}
+	facts := make([]UserRequirementFact, 0)
+	seen := map[string]bool{}
+	for _, raw := range parts {
+		statement := strings.TrimSpace(raw)
+		lower := strings.ToLower(statement)
+		if statement == "" || (!serviceSpecification && !slices.ContainsFunc(semanticWords, func(word string) bool { return strings.Contains(lower, word) })) {
+			continue
+		}
+		id := "semantic-requirement-" + evidenceSHA(statement)[:20]
+		if strings.Contains(lower, "stack") && !seen["semantic-stack-evaluation"] {
+			id = "semantic-stack-evaluation"
+		} else if strings.Contains(lower, "aho-corasick") && !seen["semantic-aho-corasick"] {
+			id = "semantic-aho-corasick"
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		facts = append(facts, UserRequirementFact{ID: id, Statement: statement,
+			Provenance: ClaimRequirementFact, SourceNodeID: "intent-1"})
+	}
+	slices.SortFunc(facts, func(a, b UserRequirementFact) int { return strings.Compare(a.ID, b.ID) })
+	return facts
 }
 
 func ConservativePlanningProfile(sourceRevision, contentSHA string) (PlanningProfile, error) {

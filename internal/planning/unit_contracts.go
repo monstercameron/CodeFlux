@@ -72,6 +72,7 @@ type UnitPort struct {
 	SourceID   string      `json:"source_id"`
 	RelationID string      `json:"relation_id"`
 	PeerUnitID string      `json:"peer_unit_id"`
+	Type       string      `json:"type"`
 }
 
 // CompileUnitContracts derives one contract per behavior unit from the
@@ -109,6 +110,9 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 			}
 			if role == "deferred" {
 				role = "acceptance"
+			}
+			if role == "internal-value" {
+				role = "output"
 			}
 			if buckets[role] == nil {
 				buckets[role] = map[string]bool{}
@@ -173,12 +177,13 @@ func compileUnitPorts(unitID string, context ImplementationContext, sources map[
 				referenced := relations[referencedID]
 				source := sources[referenced.SubjectSourceID]
 				domain := semanticSourceDomain(source)
+				portType := semanticRelationPortType(source, referenced, sources)
 				baseID := "port-" + dependency.FromUnitID + "-to-" + dependency.ToUnitID + "-" + referencedID
 				if unitID == dependency.FromUnitID {
-					outputs = append(outputs, UnitPort{ID: baseID, Direction: "output", Domain: domain, SourceID: source.ID, RelationID: referencedID, PeerUnitID: dependency.ToUnitID})
+					outputs = append(outputs, UnitPort{ID: baseID, Direction: "output", Domain: domain, SourceID: source.ID, RelationID: referencedID, PeerUnitID: dependency.ToUnitID, Type: portType})
 				}
 				if unitID == dependency.ToUnitID {
-					inputs = append(inputs, UnitPort{ID: baseID, Direction: "input", Domain: domain, SourceID: source.ID, RelationID: referencedID, PeerUnitID: dependency.FromUnitID})
+					inputs = append(inputs, UnitPort{ID: baseID, Direction: "input", Domain: domain, SourceID: source.ID, RelationID: referencedID, PeerUnitID: dependency.FromUnitID, Type: portType})
 				}
 			}
 		}
@@ -188,7 +193,28 @@ func compileUnitPorts(unitID string, context ImplementationContext, sources map[
 	return inputs, outputs
 }
 
+func semanticRelationPortType(source SemanticSource, relation SemanticRelation, sources map[string]SemanticSource) string {
+	if source.Type != "" {
+		return source.Type
+	}
+	if source.Role == "segment" && len(source.RelatedIDs) != 0 {
+		fields := make([]string, 0, len(source.RelatedIDs))
+		for _, id := range source.RelatedIDs {
+			domain := semanticSourceDomain(sources[id])
+			fields = append(fields, string(domain))
+		}
+		return "record<" + strings.Join(fields, ",") + ">"
+	}
+	if domain := semanticSourceDomain(source); domain != DomainOther {
+		return string(domain)
+	}
+	return "semantic<" + relation.Kind + ">"
+}
+
 func semanticSourceDomain(source SemanticSource) InputDomain {
+	if source.Domain != "" {
+		return source.Domain
+	}
 	var typed struct {
 		Domain InputDomain
 	}

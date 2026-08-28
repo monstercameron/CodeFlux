@@ -92,10 +92,9 @@ func nullablePlanningProvenanceText(value string) any {
 }
 
 // recordPlanningResponseProvenanceTx inserts one response provenance row
-// inside an already-open transaction, so a caller that dispatches or
-// accepts a planning phase turn can persist its response provenance in the
-// SAME transaction as that mutation. Until that call site is wired in (see
-// RecordPlanningResponseProvenance below), no production path calls this.
+// inside an already-open transaction. RecordPlanningPhaseResponse uses it so
+// accepting response evidence and binding that evidence to the exact provider
+// request are one atomic state transition.
 func recordPlanningResponseProvenanceTx(
 	ctx context.Context,
 	transaction *Transaction,
@@ -123,11 +122,8 @@ func recordPlanningResponseProvenanceTx(
 // RecordPlanningResponseProvenance persists one immutable typed response
 // provenance row in its own transaction.
 //
-// Wiring a call to recordPlanningResponseProvenanceTx into the SAME
-// transaction as RecordPlanningPhaseDispatch/RecordPlanningPhaseResponse in
-// internal/storage/planning_graph_repository.go is out of scope for this
-// change (that file is excluded); this type and its table are the seam that
-// integration is meant to use.
+// The standalone method remains for imports and legacy tooling. Production
+// planning responses use RecordPlanningPhaseResponse's atomic path.
 func (repositories *Repositories) RecordPlanningResponseProvenance(
 	ctx context.Context,
 	input RecordPlanningResponseProvenance,

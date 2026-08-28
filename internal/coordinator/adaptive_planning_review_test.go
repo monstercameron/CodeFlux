@@ -46,6 +46,7 @@ func TestPlanningReviewerReceivesHostPhaseAuthorityWithoutProducerContext(t *tes
 	}
 
 	if got := planningReviewPhaseAuthority(planning.PhaseSemantics); !strings.HasPrefix(got, semanticsPhaseInstruction()) ||
+		!strings.Contains(got, "state-flow: subject role=internal-value") ||
 		!strings.Contains(got, "coordinator_semantic_invariants") || !strings.Contains(got, "never route a repair to relation-host-*") {
 		t.Fatal("semantics reviewer did not receive the enforced model contract plus the separate host-invariant authority boundary")
 	}

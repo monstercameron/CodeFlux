@@ -41,6 +41,9 @@ func UnknownAmount(currency string) ExactAmount {
 
 // TokenPrice is the exact price for one million tokens of each category.
 type TokenPrice struct {
+	UnitVersion      string
+	EffectiveAt      time.Time
+	Source           string
 	Input            ExactAmount
 	CachedInput      ExactAmount
 	CacheWrite       ExactAmount

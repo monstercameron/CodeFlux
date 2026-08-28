@@ -170,7 +170,7 @@ func (execution *AgentExecution) runAdaptivePlanningVerificationPhaseWith(ctx co
 		return "", errors.New("response omitted provider events")
 	}
 	usage, _ := json.Marshal(turn.Usage)
-	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted}); err != nil {
+	if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: turnID, ReplySHA256: textSHA(turn.PromptEvidence.ReplyRedacted), ReplyRedacted: turn.PromptEvidence.ReplyRedacted, EventSHA256: textSHA(eventBody), EventRedacted: eventBody, UsageRedactedJSON: string(usage), DecodeAccepted: decodeAccepted, SemanticAccepted: semanticAccepted, ResponseProvenance: planningLiveResponseProvenance(turnID, graphID, turn)}); err != nil {
 		return "", err
 	}
 	if !semanticAccepted {
@@ -386,21 +386,27 @@ func applyModelVerificationPhase(frontier planning.Graph, answer verificationPha
 }
 
 func verificationAssertionAuthority(obligationIDs []string, obligations map[string]planning.Obligation) (string, planning.ClaimProvenanceClass, error) {
-	requirementSemantic, architectureConformance := false, false
+	requirementSemantic, architectureConformance, behaviorConformance := false, false, false
 	for _, id := range obligationIDs {
 		obligation := obligations[id]
 		if obligation.Authority == planning.AuthorityUser || obligation.Claim == planning.ClaimIntent || strings.HasPrefix(id, "semantics-obligation-") {
 			requirementSemantic = true
 		}
-		if obligation.Claim == planning.ClaimArchitecture || strings.HasPrefix(id, "behavior-obligation-") {
+		if obligation.Claim == planning.ClaimArchitecture {
 			architectureConformance = true
 		}
+		if strings.HasPrefix(id, "behavior-obligation-") {
+			behaviorConformance = true
+		}
 	}
-	if requirementSemantic && architectureConformance {
+	if requirementSemantic && (architectureConformance || behaviorConformance) {
 		return "", "", errors.New("mixes requirement-semantic and architecture-conformance obligations; split them into separate assertions")
 	}
 	if architectureConformance {
-		return "architecture-conformance", planning.ClaimImplementationChoice, nil
+		return "architecture-conformance", planning.ClaimReviewedPlanContract, nil
+	}
+	if behaviorConformance {
+		return "behavior-contract-conformance", planning.ClaimDerivedBehavior, nil
 	}
 	if requirementSemantic {
 		return "requirement-semantic", planning.ClaimRequirementFact, nil

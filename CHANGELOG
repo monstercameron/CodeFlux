@@ -50,8 +50,32 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260828-001
+Change-ID: CL-20260828-002
 Commit: pending
+Date: 2026-08-28
+Type: Planner complexity escalation and authority-safe diagnostics
+Request-or-TODO: Operator-directed Rung 50 and Rung 150 planner refinement;
+  Rung 150 planner escalation checklist in TODOS.md
+Outcome: Generalized the promoted cascaded-planner invariants to counted
+  Unicode matching and multi-surface HTTP service planning, added compact
+  complexity/resource proof objects, declaration/evidence handoff identities,
+  atomic provider provenance and repair-attribution reporting, and retained a
+  precise cold-run pickup point when the operator paused before promotion
+Affected-behavior: Planner candidates now preserve orthogonal implementation
+  authority, logical per-atom verification, requirement-mandated package and
+  negative-output boundaries, canonical semantic dependency direction, and
+  typed handling of inputless command state without entering the coding loop
+Compatibility-or-migration: No new migration file; the existing planning
+  graph/compiler payloads gain optional typed contracts and proof bindings,
+  and response provenance is persisted atomically through the current schema
+Verification: Focused coordinator Rung 50/150 and repair tests, planning
+  compiler/requirement tests, real-SQLite atomic provenance test, provider
+  pricing tests, pre-commit lint and artifact-check passed; eight isolated
+  Codex-auth diagnostic runs were retained and no Rung 150 plan was promoted
+Dev-Log: DL-20260828-038
+
+Change-ID: CL-20260828-001
+Commit: a7df16d
 Date: 2026-08-28
 Type: Cascaded planner authority and compilation hardening
 Request-or-TODO: Operator-directed Rung 6 planner refinements; PIPE-175a,

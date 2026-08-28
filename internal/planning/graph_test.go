@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestInputlessSurfaceStateFlowUsesAuthenticatedDeferredSources(t *testing.T) {
+	subject := SemanticSource{ID: "source-result", Role: "internal-value", InterfaceNodeID: "if-command", SurfaceID: "command"}
+	catalog := map[string]SemanticSource{
+		subject.ID:           subject,
+		"source-requirement": {ID: "source-requirement", Role: "deferred", InterfaceNodeID: "if-command", SurfaceID: "command"},
+	}
+	if !stateFlowDirectSourcesSatisfied(subject, []string{"source-requirement"}, catalog) {
+		t.Fatal("inputless command surface rejected its authenticated deferred source")
+	}
+	catalog["source-argv"] = SemanticSource{ID: "source-argv", Role: "input", InterfaceNodeID: "if-command", SurfaceID: "command"}
+	if stateFlowDirectSourcesSatisfied(subject, []string{"source-requirement"}, catalog) {
+		t.Fatal("deferred source bypassed an available typed input")
+	}
+	if !stateFlowDirectSourcesSatisfied(subject, []string{"source-argv"}, catalog) {
+		t.Fatal("ordinary typed input state-flow was rejected")
+	}
+}
+
 func validPlanningGraph() Graph {
 	profile, _ := ConservativePlanningProfile("fixture", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	return Graph{

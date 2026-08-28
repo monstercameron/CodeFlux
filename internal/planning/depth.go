@@ -71,6 +71,7 @@ var ErrPlanningProfileOmitsResolvingPhase = errors.New("planning: profile omits 
 
 type FeatureEvidence struct {
 	Dimension      RiskDimension
+	Concept        string `json:",omitempty"`
 	State          EvidenceState
 	Evidence       string
 	Origin         AuthorityClass
@@ -247,12 +248,30 @@ func canonicalFeatureVector(features []FeatureEvidence) ([]FeatureEvidence, erro
 		if !ok {
 			return nil, fmt.Errorf("planning feature %q is missing", dimension)
 		}
+		if feature.Concept == "" {
+			feature.Concept = riskConcept(dimension)
+		}
 		canonical = append(canonical, feature)
 	}
 	if err := validateFeatureVector(canonical); err != nil {
 		return nil, err
 	}
 	return canonical, nil
+}
+
+func riskConcept(dimension RiskDimension) string {
+	if concept := map[RiskDimension]string{
+		RiskBoundaries:     "independent-component-boundary-count",
+		RiskState:          "ephemeral-algorithmic-state",
+		RiskPersistence:    "durable-persistent-state",
+		RiskEffects:        "external-side-effect-risk",
+		RiskInteraction:    "interaction-grammar-complexity",
+		RiskPerformance:    "explicit-complexity-or-resource-contract",
+		RiskNovelAlgorithm: "specialized-algorithm-contract",
+	}[dimension]; concept != "" {
+		return concept
+	}
+	return string(dimension)
 }
 
 func insertPhase(phases []PhaseKind, added PhaseKind) []PhaseKind {

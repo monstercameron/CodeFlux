@@ -140,7 +140,9 @@ func (manager transactionalPlanningRepairManager) BuildProjection(ctx context.Co
 		return nil, err
 	}
 	works := make([]repair.FindingWork, 0, len(blocked.Findings))
-	known := make(map[string]bool, len(blocked.Findings))
+	workIndex := make(map[string]int, len(blocked.Findings))
+	workReview := make(map[string]string, len(blocked.Findings))
+	knownRows := make(map[string]bool, len(blocked.Findings))
 	frontierSurface := repair.Surface{Kind: repair.SurfaceInvariant, Name: "planning-frontier"}
 	catalog := canonicalPlanningRepairSurfaces(blocked.Graph)
 	frontierKnown := false
@@ -154,13 +156,20 @@ func (manager transactionalPlanningRepairManager) BuildProjection(ctx context.Co
 	if err != nil {
 		return nil, fmt.Errorf("build canonical planning repair surface catalog: %w", err)
 	}
-	for _, finding := range blocked.Findings {
-		if strings.TrimSpace(finding.FindingID) == "" || known[finding.FindingID] ||
+	for findingIndex, finding := range blocked.Findings {
+		rowIdentity := strings.TrimSpace(finding.ID)
+		if rowIdentity == "" {
+			rowIdentity = strings.TrimSpace(finding.PhaseReviewID) + "\x00" + strings.TrimSpace(finding.FindingID)
+			if rowIdentity == "\x00"+strings.TrimSpace(finding.FindingID) {
+				rowIdentity = fmt.Sprintf("fixture-row-%d", findingIndex)
+			}
+		}
+		if strings.TrimSpace(finding.FindingID) == "" || knownRows[rowIdentity] ||
 			finding.Disposition != "confirmed" || !finding.BlocksSuccessors ||
 			strings.TrimSpace(finding.ArtifactSpanRedacted) == "" {
 			return nil, fmt.Errorf("transactional planning repair has malformed finding %q", finding.FindingID)
 		}
-		known[finding.FindingID] = true
+		knownRows[rowIdentity] = true
 		// Existing planning reviews still carry redacted prose. Resolve only exact
 		// graph identities named by that prose; otherwise serialize conservatively
 		// on the complete frontier until the structured reviewer schema lands.
@@ -204,10 +213,32 @@ func (manager transactionalPlanningRepairManager) BuildProjection(ctx context.Co
 		if err != nil {
 			return nil, err
 		}
-		works = append(works, repair.FindingWork{
-			ID: finding.FindingID, Reads: surface, Writes: surface,
-			Invariants: []string{strings.TrimSpace(finding.InvariantRedacted)},
-		})
+		invariant := strings.TrimSpace(finding.InvariantRedacted)
+		if existing, duplicateAcrossReviews := workIndex[finding.FindingID]; duplicateAcrossReviews {
+			if workReview[finding.FindingID] == strings.TrimSpace(finding.PhaseReviewID) {
+				return nil, fmt.Errorf("transactional planning repair has malformed finding %q", finding.FindingID)
+			}
+			combinedByKey := map[string]repair.Surface{}
+			for _, item := range append(works[existing].Writes.Items(), surface.Items()...) {
+				combinedByKey[item.Key()] = item
+			}
+			combinedItems := make([]repair.Surface, 0, len(combinedByKey))
+			for _, item := range combinedByKey {
+				combinedItems = append(combinedItems, item)
+			}
+			combined, err := repair.NewSurfaceSet(combinedItems...)
+			if err != nil {
+				return nil, err
+			}
+			works[existing].Reads, works[existing].Writes = combined, combined
+			if invariant != "" && !slices.Contains(works[existing].Invariants, invariant) {
+				works[existing].Invariants = append(works[existing].Invariants, invariant)
+			}
+			continue
+		}
+		workIndex[finding.FindingID] = len(works)
+		workReview[finding.FindingID] = strings.TrimSpace(finding.PhaseReviewID)
+		works = append(works, repair.FindingWork{ID: finding.FindingID, Reads: surface, Writes: surface, Invariants: []string{invariant}})
 	}
 	repairGraph, err := repair.BuildDependencyGraph(works, planningRepairSemanticEdges(blocked.Graph, works))
 	if err != nil {

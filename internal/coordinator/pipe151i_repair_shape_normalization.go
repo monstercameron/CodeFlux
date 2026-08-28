@@ -96,6 +96,9 @@ func normalizeRepairAnswerShapes(
 		sort.Strings(fields)
 		for _, field := range fields {
 			value := operation[field]
+			if field == "value_json" && value == "" && operation["op"] == "remove-artifact" {
+				continue
+			}
 			if expectations.droppableAdvisory[field] {
 				delete(operation, field)
 				corrections = append(corrections, fmt.Sprintf(
@@ -121,7 +124,15 @@ func normalizeRepairAnswerShapes(
 					}
 				}
 			case expectations.jsonCarryingString[field]:
-				if _, isString := value.(string); !isString && value != nil {
+				if text, isString := value.(string); isString && !json.Valid([]byte(text)) {
+					encoded, err := json.Marshal(text)
+					if err == nil {
+						operation[field] = string(encoded)
+						corrections = append(corrections, fmt.Sprintf(
+							"operations[%d].%s: a typed string value was encoded into its declared JSON-carrying string",
+							index, field))
+					}
+				} else if !isString && value != nil {
 					encoded, err := json.Marshal(value)
 					if err == nil {
 						operation[field] = string(encoded)

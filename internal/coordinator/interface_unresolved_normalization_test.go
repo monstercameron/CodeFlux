@@ -3,6 +3,8 @@ package coordinator
 import (
 	"strings"
 	"testing"
+
+	"codeflux.dev/codeflux/internal/planning"
 )
 
 // unresolvedFixture is one surface with enough real artifacts that a scope ID
@@ -19,6 +21,21 @@ func unresolvedFixture(entries ...interfaceUnresolvedAnswer) interfacePhaseAnswe
 		Statuses:   []interfaceStatusAnswer{{ID: "status-409"}},
 		Unresolved: entries,
 	}}}
+}
+
+func TestRepairAddedUnresolvedFillsDefinitionalShapeWithoutInventingPolicy(t *testing.T) {
+	entry := interfaceUnresolvedAnswer{ID: "unresolved-error-channel", ScopeID: "if-http", PolicyKind: "other", Constraint: "must not contradict Print nothing else"}
+	normalized, annotations := normalizeRepairAddedUnresolved(planning.Graph{}, unresolvedFixture(entry))
+	got := normalized.Interfaces[0].Unresolved
+	if len(got) != 1 || got[0].PolicyKind != "error-channel" || got[0].Class != "implementation-choice" || got[0].Field != "error channel behavior" || got[0].Constraint != entry.Constraint {
+		t.Fatalf("repair child was not canonically completed: %#v", got)
+	}
+	if len(annotations) != 3 {
+		t.Fatalf("every host-filled scalar must remain auditable, got %+v", annotations)
+	}
+	if err := refusedDroppedInterfaceRepairLeaf(annotations); err != nil {
+		t.Fatalf("definitional scalar completion was treated as a lossy repair: %v", err)
+	}
 }
 
 func soundUnresolved(id, scope, kind string) interfaceUnresolvedAnswer {
@@ -120,6 +137,18 @@ func TestPIPE149a_AnUnsupportedClassIsRetypedToTheWeakestClass(t *testing.T) {
 	}
 	if len(annotations) != 1 || annotations[0].Field != "class" {
 		t.Fatalf("expected one class annotation, got %+v", annotations)
+	}
+}
+
+func TestPIPE149a_PreservedFreedomSurvivesNormalization(t *testing.T) {
+	entry := soundUnresolved("unresolved-output-terminator", "out-login-response", "output-terminator")
+	entry.Class = "preserved-freedom"
+	normalized, annotations := normalizeInterfaceUnresolved(unresolvedFixture(entry))
+	if got := normalized.Interfaces[0].Unresolved[0].Class; got != "preserved-freedom" {
+		t.Fatalf("host-owned retained freedom must not be laundered into an implementation choice, got %q", got)
+	}
+	if len(annotations) != 0 {
+		t.Fatalf("a supported authority class must not produce a correction annotation, got %+v", annotations)
 	}
 }
 

@@ -7,6 +7,8 @@ package coordinator
 import (
 	"strings"
 	"testing"
+
+	"codeflux.dev/codeflux/internal/repair"
 )
 
 // TestPIPE151iSemanticsBareStringMemberListDecodes is the death shape: a
@@ -61,6 +63,37 @@ func TestPIPE151iInterfaceStructuredValueJSONReencodes(t *testing.T) {
 	}
 	if answer.Operations[0].ValueJSON != `["repaired constraint"]` {
 		t.Fatalf("the re-encoding is not the value sent: %q", answer.Operations[0].ValueJSON)
+	}
+}
+
+func TestInterfaceTypedStringValueJSONReencodes(t *testing.T) {
+	raw := `{"operations":[{"op":"replace-field","artifact_id":"input-a",` +
+		`"field":"transport","value_json":"http"}]}`
+	answer, corrections, err := decodeInterfaceRepairAnswer(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Operations[0].ValueJSON != `"http"` || len(corrections) != 1 {
+		t.Fatalf("typed string normalization = %q, %v", answer.Operations[0].ValueJSON, corrections)
+	}
+}
+
+func TestInterfaceAddChildProviderSchemaValidatesNestedWireShape(t *testing.T) {
+	frontier := planningScopeGraph(t)
+	requirement, err := interfaceRepairPhaseSchemaForCandidate(frontier, []repair.Surface{{Kind: repair.SurfaceAPI, Name: "surface-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := string(requirement.Schema)
+	for _, required := range []string{`"field":{"enum":["inputs"]`, `"value_json":{"additionalProperties":false`, `"evidence":{"items"`, `"constraints":{"items"`} {
+		if !strings.Contains(encoded, required) {
+			t.Fatalf("typed add-child schema omitted %s: %s", required, encoded)
+		}
+	}
+	for _, forbidden := range []string{`"required":{"`, `"description":{"`} {
+		if strings.Contains(encoded, forbidden) {
+			t.Fatalf("typed add-child schema admitted alias %s: %s", forbidden, encoded)
+		}
 	}
 }
 

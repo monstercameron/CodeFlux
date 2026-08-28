@@ -84,6 +84,8 @@ var interfaceGatePolicies = []interfaceGatePolicy{
 	{Name: "terminator-not-consumed", Class: interfaceGateSemanticBlock, Site: "literal terminator is not consumed by the next fixed segment"},
 	{Name: "terminator-without-literal-termination", Class: interfaceGateSemanticBlock, Site: "has a terminator input without literal termination"},
 	{Name: "repeated-record", Class: interfaceGateSemanticBlock, Site: "contradicts repeated-record evidence"},
+	{Name: "counted-record-binding", Class: interfaceGateSemanticBlock, Site: "has no preceding integer count binding"},
+	{Name: "counted-record-policy", Class: interfaceGateSemanticBlock, Site: "has count_input_id without counted-by-input occurrence"},
 	{Name: "invents-occurrence", Class: interfaceGateSemanticBlock, Site: "invents occurrence policy"},
 	{Name: "input-order-ungrounded", Class: interfaceGateSemanticBlock, Site: "input order is not grounded"},
 	{Name: "invents-line-ending", Class: interfaceGateSemanticBlock, Site: "invents line-ending policy"},

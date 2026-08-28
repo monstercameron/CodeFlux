@@ -73,6 +73,8 @@ const (
 	ClaimAcceptanceObserved   ClaimProvenanceClass = "acceptance-observed"
 	ClaimImplementationChoice ClaimProvenanceClass = "implementation-choice"
 	ClaimDerivedConsequence   ClaimProvenanceClass = "derived-consequence"
+	ClaimReviewedPlanContract ClaimProvenanceClass = "reviewed-plan-contract"
+	ClaimDerivedBehavior      ClaimProvenanceClass = "derived-behavior-contract"
 )
 
 type ClaimKind string
@@ -147,12 +149,45 @@ type Node struct {
 }
 
 type ProgramSemanticsSpecification struct {
-	SchemaVersion uint32
-	Entities      []SemanticEntity
-	Transitions   []SemanticTransition
-	Effects       []SemanticEffect
-	Invariants    []SemanticInvariant
-	Relations     []SemanticRelation
+	SchemaVersion       uint32
+	Entities            []SemanticEntity
+	Transitions         []SemanticTransition
+	Effects             []SemanticEffect
+	Invariants          []SemanticInvariant
+	Relations           []SemanticRelation
+	ComplexityContracts []ComplexityContract `json:",omitempty"`
+	ResourceContracts   []ResourceContract   `json:",omitempty"`
+}
+
+// ComplexityContract is a host-compiled, reviewable proof target. It keeps
+// construction, steady-state processing, output sensitivity, pass count, and
+// ordering strategy separate so "scan once" cannot be satisfied by a scan
+// followed by an unreviewed global O(M log M) sort.
+type ComplexityContract struct {
+	ID, Subject, Construction, Processing, OutputCost, Memory, OrderingStrategy string
+	PassBound                                                                   uint32
+	GlobalReorderPolicy                                                         string
+	SourceIDs                                                                   []string
+	Provenance                                                                  ClaimProvenanceClass
+}
+
+// ResourceContract makes finite operational bounds visible in the promoted
+// semantic IR. Requirement-authored limits and implementation-selected safety
+// limits share the shape but retain different Provenance values.
+type ResourceContract struct {
+	ID, Subject, Metric, Bound, Scope, Enforcement string
+	SourceIDs                                      []string
+	Provenance                                     ClaimProvenanceClass
+}
+
+// UserRequirementFact is an exact, host-extracted statement whose authority
+// remains the accepted user intent. Providers may project or defer a fact but
+// cannot omit it from the interface frontier.
+type UserRequirementFact struct {
+	ID           string
+	Statement    string
+	Provenance   ClaimProvenanceClass
+	SourceNodeID string
 }
 type SemanticEntity struct{ ID, Meaning, SourceID string }
 type SemanticTransition struct {
@@ -165,13 +200,17 @@ type SemanticInvariant struct{ ID, Statement, SourceID string }
 type SemanticRelation struct {
 	ID, Kind, SubjectSourceID string
 	SourceIDs, RelationIDs    []string
-	Operators                 []string `json:",omitempty"`
+	Operators                 []string             `json:",omitempty"`
+	Provenance                ClaimProvenanceClass `json:",omitempty"`
 }
 
 type SemanticSource struct {
 	ID, Role, Text, OriginalID string
 	InterfaceNodeID, SurfaceID string
 	RelatedIDs                 []string
+	Domain                     InputDomain          `json:",omitempty"`
+	Type                       string               `json:",omitempty"`
+	Provenance                 ClaimProvenanceClass `json:",omitempty"`
 }
 
 type ArchitectureSpecification struct {
@@ -198,6 +237,10 @@ type ArchitectureVerificationAttachment struct{ RelationID, ComponentID string }
 
 func InterfaceSemanticCatalog(nodeID string, spec InterfaceSpecification) map[string]SemanticSource {
 	sources := map[string]SemanticSource{}
+	requirementFacts := map[string]bool{}
+	for _, id := range spec.RepresentedRequirementFactIDs {
+		requirementFacts[id] = true
+	}
 	encode := func(value any) string { body, _ := json.Marshal(value); return string(body) }
 	for _, surface := range spec.Surfaces {
 		prefix := "source-" + nodeID + "-" + surface.ID + "-"
@@ -208,7 +251,18 @@ func InterfaceSemanticCatalog(nodeID string, spec InterfaceSpecification) map[st
 		}
 		for _, output := range surface.Outputs {
 			id := prefix + "output-" + output.ID
-			sources[id] = SemanticSource{ID: id, Role: "output", Text: encode(output), OriginalID: output.ID, InterfaceNodeID: nodeID, SurfaceID: surface.ID}
+			sources[id] = SemanticSource{ID: id, Role: "output", Text: encode(output), OriginalID: output.ID, InterfaceNodeID: nodeID, SurfaceID: surface.ID, Domain: output.Domain, Type: "external<" + string(output.Domain) + ">", Provenance: ClaimDerivedConsequence}
+			internalID := prefix + "internal-value-" + output.ID
+			internal := struct {
+				Domain   InputDomain `json:"domain"`
+				Type     string      `json:"type"`
+				OutputID string      `json:"output_id"`
+			}{
+				Domain: output.Domain, Type: "result<" + string(output.Domain) + ",eval-failure>", OutputID: output.ID,
+			}
+			sources[internalID] = SemanticSource{ID: internalID, Role: "internal-value", Text: encode(internal),
+				OriginalID: "value-" + output.ID, InterfaceNodeID: nodeID, SurfaceID: surface.ID,
+				Domain: output.Domain, Type: internal.Type, Provenance: ClaimDerivedConsequence}
 		}
 		for _, status := range surface.Statuses {
 			id := prefix + "status-" + status.ID
@@ -233,7 +287,12 @@ func InterfaceSemanticCatalog(nodeID string, spec InterfaceSpecification) map[st
 	}
 	for _, semantic := range spec.DeferredSemantics {
 		id := "source-" + nodeID + "-deferred-" + semantic.ID
-		sources[id] = SemanticSource{ID: id, Role: "deferred", Text: semantic.Statement, OriginalID: semantic.ID}
+		provenance := ClaimDerivedConsequence
+		if requirementFacts[semantic.ID] {
+			provenance = ClaimRequirementFact
+		}
+		sources[id] = SemanticSource{ID: id, Role: "deferred", Text: semantic.Statement, OriginalID: semantic.ID,
+			InterfaceNodeID: nodeID, SurfaceID: semantic.ScopeID, Provenance: provenance}
 	}
 	for _, vector := range spec.AcceptanceVectors {
 		id := "source-" + nodeID + "-acceptance-" + vector.ID
@@ -335,17 +394,18 @@ const (
 )
 
 type InterfaceSpecification struct {
-	ID                 string
-	Kind               string
-	Surfaces           []InterfaceSurface
-	Inputs             []InterfaceInput
-	Outputs            []InterfaceOutput
-	Statuses           []InterfaceStatus
-	UnresolvedFields   []string
-	InapplicableReason string
-	EvidenceRecords    []InterfaceEvidence
-	AcceptanceVectors  []InterfaceAcceptanceVector
-	DeferredSemantics  []InterfaceDeferredSemantic
+	ID                            string
+	Kind                          string
+	Surfaces                      []InterfaceSurface
+	Inputs                        []InterfaceInput
+	Outputs                       []InterfaceOutput
+	Statuses                      []InterfaceStatus
+	UnresolvedFields              []string
+	InapplicableReason            string
+	EvidenceRecords               []InterfaceEvidence
+	AcceptanceVectors             []InterfaceAcceptanceVector
+	DeferredSemantics             []InterfaceDeferredSemantic
+	RepresentedRequirementFactIDs []string `json:",omitempty"`
 	// Legacy scalar fields remain readable for schema-v1 retained graphs.
 	Transport       InputTransport
 	Cardinality     InputCardinality
@@ -438,6 +498,7 @@ type InterfaceGrammarSegment struct {
 	RecordDelimiter   string
 	Termination       string
 	TerminatorInputID string
+	CountInputID      string
 	EvidenceIDs       []string
 }
 
@@ -447,6 +508,7 @@ const (
 	ResolutionBlockingAmbiguity       InterfaceResolutionClass = "blocking-ambiguity"
 	ResolutionImplementationChoice    InterfaceResolutionClass = "implementation-choice"
 	ResolutionExplicitlyUnconstrained InterfaceResolutionClass = "explicitly-unconstrained"
+	ResolutionPreservedFreedom        InterfaceResolutionClass = "preserved-freedom"
 	ResolutionRequiresUser            InterfaceResolutionClass = "requires-user"
 )
 
@@ -651,6 +713,7 @@ type Graph struct {
 	Dispositions         []Disposition
 	Expansions           []ExpansionRequest
 	InterfaceResolutions []InterfaceChoiceResolution
+	UserRequirementFacts []UserRequirementFact `json:",omitempty"`
 }
 type InterfaceChoiceResolution struct {
 	ID                  string
@@ -746,6 +809,9 @@ func (graph Graph) Validate() error {
 		return err
 	}
 	if err := validateTypedReferences(graph.Nodes, graph.Edges, nodes, obligations); err != nil {
+		return err
+	}
+	if err := validateRequirementFactCoverage(graph, nodes); err != nil {
 		return err
 	}
 	if err := validateConservation(graph.Nodes, graph.Dispositions, obligations); err != nil {
@@ -852,7 +918,53 @@ func canonicalPlanningSHA256(value string) bool {
 }
 
 func validClaimProvenance(value ClaimProvenanceClass) bool {
-	return slices.Contains([]ClaimProvenanceClass{ClaimRequirementFact, ClaimAcceptanceObserved, ClaimImplementationChoice, ClaimDerivedConsequence}, value)
+	return slices.Contains([]ClaimProvenanceClass{ClaimRequirementFact, ClaimAcceptanceObserved, ClaimImplementationChoice, ClaimDerivedConsequence, ClaimReviewedPlanContract, ClaimDerivedBehavior}, value)
+}
+
+func validateRequirementFactCoverage(graph Graph, nodes map[string]Node) error {
+	if len(graph.UserRequirementFacts) == 0 { // retained schema-v1 frontiers
+		return nil
+	}
+	seen, represented := map[string]bool{}, map[string]bool{}
+	for _, fact := range graph.UserRequirementFacts {
+		source, ok := nodes[fact.SourceNodeID]
+		if cleanID(fact.ID) == "" || seen[fact.ID] || !ok || source.Phase != PhaseIntent ||
+			source.Authority != AuthorityUser || fact.Provenance != ClaimRequirementFact ||
+			strings.TrimSpace(fact.Statement) == "" || !strings.Contains(source.Subject, fact.Statement) {
+			return fmt.Errorf("user requirement fact %q is invalid or loses exact USER authority", fact.ID)
+		}
+		seen[fact.ID] = true
+	}
+	acceptedInterface := false
+	for _, node := range graph.Nodes {
+		if node.State != NodeAccepted || node.Interface == nil {
+			continue
+		}
+		acceptedInterface = true
+		deferred := map[string]InterfaceDeferredSemantic{}
+		for _, item := range node.Interface.DeferredSemantics {
+			deferred[item.ID] = item
+		}
+		for _, id := range node.Interface.RepresentedRequirementFactIDs {
+			if !seen[id] || represented[id] {
+				return fmt.Errorf("interface %q has an unknown or duplicate represented requirement fact %q", node.ID, id)
+			}
+			fact := slices.IndexFunc(graph.UserRequirementFacts, func(value UserRequirementFact) bool { return value.ID == id })
+			item, deferredOK := deferred[id]
+			if fact < 0 || !deferredOK || item.Statement != graph.UserRequirementFacts[fact].Statement {
+				return fmt.Errorf("interface %q does not preserve exact text for requirement fact %q", node.ID, id)
+			}
+			represented[id] = true
+		}
+	}
+	if acceptedInterface {
+		for id := range seen {
+			if !represented[id] {
+				return fmt.Errorf("interface promotion dropped user requirement fact %q", id)
+			}
+		}
+	}
+	return nil
 }
 
 func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Node, obligations map[string]Obligation) error {
@@ -976,6 +1088,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 			for _, item := range node.Semantics.Relations {
 				roles := map[string]int{}
 				subject, subjectOK := semanticSources[item.SubjectSourceID]
+				covered[item.SubjectSourceID] = covered[item.SubjectSourceID] || subjectOK
 				for _, sourceID := range item.SourceIDs {
 					source, ok := checkSource(sourceID)
 					if !ok {
@@ -988,7 +1101,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				case "coupled-record":
 					valid = subjectOK && subject.Role == "segment" && slices.Equal(item.SourceIDs, subject.RelatedIDs)
 				case "constraint":
-					valid = subjectOK && subject.Role == "deferred" && len(item.SourceIDs) >= 1 && relationLayeringSatisfied(item.RelationIDs, relations, "coupled-record", "state-flow")
+					valid = subjectOK && subject.Role == "deferred" && len(item.SourceIDs) >= 1 && relationLayeringSatisfied(item.RelationIDs, relations, "coupled-record", "state-flow", "supported-operators")
 				case "feasibility":
 					valid = subjectOK && subject.Role == "deferred" && roles["input"] >= 2 && relationLayeringSatisfied(item.RelationIDs, relations, "constraint", "coupled-record")
 				case "objective":
@@ -998,7 +1111,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				case "acceptance-oracle":
 					valid = subjectOK && subject.Role == "acceptance" && slices.Equal(item.SourceIDs, subject.RelatedIDs) && relationLayeringSatisfied(item.RelationIDs, relations, "output-binding")
 				case "state-flow":
-					valid = subjectOK && subject.Role == "output" && roles["input"] >= 1 && allSemanticSourcesShareSurface(subject, item.SourceIDs, semanticSources)
+					valid = subjectOK && subject.Role == "internal-value" && stateFlowDirectSourcesSatisfied(subject, item.SourceIDs, semanticSources)
 				case "supported-operators":
 					valid = subjectOK && subject.Role == "input" && len(item.SourceIDs) == 0 && len(item.RelationIDs) == 0
 				}
@@ -1072,6 +1185,8 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 					requiredKind = "subject"
 				case source.Role == "output":
 					requiredKind = "output"
+				case source.Role == "internal-value":
+					requiredKind = "state-flow"
 				}
 				if requiredKind == "" {
 					continue
@@ -1516,6 +1631,33 @@ func allSemanticSourcesShareSurface(subject SemanticSource, sourceIDs []string, 
 		}
 	}
 	return true
+}
+
+// stateFlowDirectSourcesSatisfied keeps the ordinary rule strict while making
+// inputless command surfaces representable. A command that starts and drives a
+// service can have no argv/stdin source by explicit contract; in that case its
+// authenticated deferred requirements are the only honest direct inputs to
+// the internal result. Requiring an interface input that cannot exist made the
+// semantic phase unsatisfiable at rung 150.
+func stateFlowDirectSourcesSatisfied(subject SemanticSource, sourceIDs []string, catalog map[string]SemanticSource) bool {
+	if len(sourceIDs) == 0 || !allSemanticSourcesShareSurface(subject, sourceIDs, catalog) {
+		return false
+	}
+	directInputs, directDeferred, availableInputs := 0, 0, 0
+	for _, sourceID := range sourceIDs {
+		switch catalog[sourceID].Role {
+		case "input":
+			directInputs++
+		case "deferred":
+			directDeferred++
+		}
+	}
+	for _, source := range catalog {
+		if source.Role == "input" && source.InterfaceNodeID == subject.InterfaceNodeID && source.SurfaceID == subject.SurfaceID {
+			availableInputs++
+		}
+	}
+	return directInputs > 0 || availableInputs == 0 && directDeferred > 0
 }
 
 // describeStateFlowSurfaceMismatch turns a failed containment predicate into
@@ -2123,11 +2265,22 @@ func validInterfaceSpecification(specification InterfaceSpecification) bool {
 				}
 				seenOrder, seenSegment, covered := map[int32]bool{}, map[string]bool{}, map[string]bool{}
 				for _, segment := range grammar.Segments {
-					if cleanID(segment.ID) == "" || seenSegment[segment.ID] || segment.Order != int32(len(seenSegment)) || seenOrder[segment.Order] || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.EvidenceIDs) == 0 {
+					if cleanID(segment.ID) == "" || seenSegment[segment.ID] || segment.Order != int32(len(seenSegment)) || seenOrder[segment.Order] || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "counted-by-input", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.EvidenceIDs) == 0 {
 						return false
 					}
 					repeatedField := segment.Packing == "single-record-repeated-field"
 					if (segment.Termination == "before-literal-input") != (segment.TerminatorInputID != "") {
+						return false
+					}
+					if segment.OccurrencePolicy == "counted-by-input" {
+						count, ok := inputByID[segment.CountInputID]
+						precedes := slices.ContainsFunc(grammar.Segments, func(prior InterfaceGrammarSegment) bool {
+							return prior.Order < segment.Order && slices.Contains(prior.InputIDs, segment.CountInputID)
+						})
+						if !ok || count.Domain != "integer" || !precedes || (!slices.Contains([]InputCardinality{CardinalityRepeated, CardinalityVariadic}, segment.Cardinality)) {
+							return false
+						}
+					} else if segment.CountInputID != "" {
 						return false
 					}
 					if segment.Termination == "fixed" && (segment.OccurrencePolicy != "exactly-one" || (!repeatedField && segment.Cardinality != CardinalityRequiredOne) || len(segment.InputIDs) != 1) {
@@ -2496,7 +2649,7 @@ func interfaceUnresolvedDefect(values []InterfaceUnresolved) string {
 			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed id", value.ID)
 		case cleanID(value.ScopeID) == "":
 			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed scope_id", value.ID)
-		case !slices.Contains([]string{"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "arithmetic-overflow", "division-rounding", "division-by-zero", "integer-domain", "final-stack-cardinality", "other"}, value.PolicyKind):
+		case !slices.Contains([]string{"missing", "malformed", "range", "occurrence", "field-delimiter", "record-delimiter", "final-terminator", "output-terminator", "error-channel", "exit-status", "extra-input", "eof", "blank-line", "trailing-data", "incomplete-record", "arithmetic-overflow", "division-rounding", "division-by-zero", "integer-domain", "final-stack-cardinality", "position-domain", "empty-pattern", "duplicate-pattern", "ordering-comparator", "resource-limits", "occurrence-order-strategy", "rate-limit-scope", "rate-limit-window", "other"}, value.PolicyKind):
 			return fmt.Sprintf("unresolved entry %q has unsupported policy_kind %q", value.ID, value.PolicyKind)
 		case strings.TrimSpace(value.Field) == "":
 			return fmt.Sprintf("unresolved entry %q has an empty field", value.ID)
@@ -2506,7 +2659,7 @@ func interfaceUnresolvedDefect(values []InterfaceUnresolved) string {
 			return fmt.Sprintf("unresolved id %q is declared twice", value.ID)
 		case seenPolicy[policyKey]:
 			return fmt.Sprintf("unresolved entry %q duplicates policy_kind %q for scope_id %q; each scope_id/policy_kind pair must be unique", value.ID, value.PolicyKind, value.ScopeID)
-		case !slices.Contains([]InterfaceResolutionClass{ResolutionBlockingAmbiguity, ResolutionImplementationChoice, ResolutionExplicitlyUnconstrained, ResolutionRequiresUser}, value.Class):
+		case !slices.Contains([]InterfaceResolutionClass{ResolutionBlockingAmbiguity, ResolutionImplementationChoice, ResolutionExplicitlyUnconstrained, ResolutionPreservedFreedom, ResolutionRequiresUser}, value.Class):
 			return fmt.Sprintf("unresolved entry %q has unsupported class %q", value.ID, value.Class)
 		}
 		seen[value.ID] = true
@@ -2562,6 +2715,32 @@ func validProgramSemantics(spec ProgramSemanticsSpecification) bool {
 		}
 		for _, relationID := range relation.RelationIDs {
 			if cleanID(relationID) == "" {
+				return false
+			}
+		}
+	}
+	for _, contract := range spec.ComplexityContracts {
+		if cleanID(contract.ID) == "" || seen[contract.ID] || strings.TrimSpace(contract.Subject) == "" ||
+			strings.TrimSpace(contract.Processing) == "" || contract.PassBound == 0 ||
+			!validClaimProvenance(contract.Provenance) || hasDuplicateStrings(contract.SourceIDs) {
+			return false
+		}
+		seen[contract.ID] = true
+		for _, sourceID := range contract.SourceIDs {
+			if !validSource(sourceID) {
+				return false
+			}
+		}
+	}
+	for _, contract := range spec.ResourceContracts {
+		if cleanID(contract.ID) == "" || seen[contract.ID] || strings.TrimSpace(contract.Subject) == "" ||
+			strings.TrimSpace(contract.Metric) == "" || strings.TrimSpace(contract.Bound) == "" ||
+			!validClaimProvenance(contract.Provenance) || hasDuplicateStrings(contract.SourceIDs) {
+			return false
+		}
+		seen[contract.ID] = true
+		for _, sourceID := range contract.SourceIDs {
+			if !validSource(sourceID) {
 				return false
 			}
 		}
@@ -3258,11 +3437,22 @@ func interfaceGrammarDefect(surface InterfaceSurface, grammar InterfaceGrammar) 
 	}
 	seenOrder, seenSegment, covered := map[int32]bool{}, map[string]bool{}, map[string]bool{}
 	for _, segment := range grammar.Segments {
-		if cleanID(segment.ID) == "" || seenSegment[segment.ID] || segment.Order != int32(len(seenSegment)) || seenOrder[segment.Order] || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.EvidenceIDs) == 0 {
+		if cleanID(segment.ID) == "" || seenSegment[segment.ID] || segment.Order != int32(len(seenSegment)) || seenOrder[segment.Order] || len(segment.InputIDs) == 0 || !slices.Contains([]string{"", "fields-once", "single-record-repeated-field"}, segment.Packing) || !slices.Contains([]string{"exactly-one", "zero-or-one", "zero-or-more", "one-or-more", "counted-by-input", "unspecified"}, segment.OccurrencePolicy) || !slices.Contains([]string{"line", "newline", "crlf", "eof", "unspecified"}, segment.RecordDelimiter) || !slices.Contains([]string{"", "fixed", "before-literal-input", "eof", "unspecified"}, segment.Termination) || len(segment.EvidenceIDs) == 0 {
 			return fmt.Sprintf("segment %q in grammar %q has invalid identity, order, inputs, packing, occurrence, delimiter, termination, or evidence", segment.ID, grammar.ID)
 		}
 		seenOrder[segment.Order], seenSegment[segment.ID] = true, true
 		repeatedField := segment.Packing == "single-record-repeated-field"
+		if segment.OccurrencePolicy == "counted-by-input" {
+			count, ok := stdinIDs[segment.CountInputID]
+			precedes := slices.ContainsFunc(grammar.Segments, func(prior InterfaceGrammarSegment) bool {
+				return prior.Order < segment.Order && slices.Contains(prior.InputIDs, segment.CountInputID)
+			})
+			if !ok || count.Domain != "integer" || !precedes || !slices.Contains([]InputCardinality{CardinalityRepeated, CardinalityVariadic}, segment.Cardinality) {
+				return fmt.Sprintf("counted segment %q in grammar %q has no preceding integer count binding", segment.ID, grammar.ID)
+			}
+		} else if segment.CountInputID != "" {
+			return fmt.Sprintf("segment %q in grammar %q has a count input without counted occurrence", segment.ID, grammar.ID)
+		}
 		for _, inputID := range segment.InputIDs {
 			input, ok := stdinIDs[inputID]
 			if !ok {
@@ -3416,7 +3606,7 @@ func semanticRelationRule(kind string) string {
 	case "constraint":
 		return `subject_source_id must be a source with role "deferred", ` +
 			`source_ids must name at least one source, and relation_ids must ` +
-			`name at least one relation of kind "coupled-record" or "state-flow"`
+			`name at least one relation of kind "coupled-record", "state-flow", or "supported-operators"`
 	case "feasibility":
 		return `subject_source_id must be a source with role "deferred", ` +
 			`source_ids must include at least two sources with role "input", and ` +
@@ -3437,8 +3627,10 @@ func semanticRelationRule(kind string) string {
 			`ids, in order, and relation_ids must name a relation of kind ` +
 			`"output-binding"`
 	case "state-flow":
-		return `subject_source_id must be a source with role "output", ` +
-			`source_ids must include at least one source with role "input", and ` +
+		return `subject_source_id must be a source with role "internal-value", ` +
+			`source_ids must include at least one source with role "input"; only ` +
+			`when the subject surface has no input source at all, one or more ` +
+			`authenticated "deferred" sources are used instead; and ` +
 			`every source must belong to the same interface surface as the subject`
 	case "supported-operators":
 		return `subject_source_id must be a source with role "input", ` +
