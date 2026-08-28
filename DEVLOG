@@ -20536,3 +20536,74 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-042
+Date: 2026-08-28
+Status: Complete -- family-wide feasibility layer implemented; r12 authorized
+Change-ID: CL-20260828-006
+Commit: pending
+Request-or-TODO: Operator directive after the r9-r11 one-trap-per-run ascent:
+  "make the planner resilient for all 250 rung sample prompts." Diagnose r11.
+Goal: Replace corner-by-corner hardening with a structural guarantee: every
+  completeness obligation the host demands must be host-provably
+  dischargeable under the composition rules, for the whole rung family, at
+  zero provider cost.
+Assumptions: The overfitting lives in the completeness/composition rule
+  conjunction, not the soundness rules: fail-closed rules maintained
+  separately can define an empty feasible set for catalog shapes nobody has
+  minted, and r9 paid eight bounded attempts proving one such emptiness.
+Decisions: r11 (root 20260828T225527Z-isolated-rung-150-ru-413127743,
+  14m04s, recovery-required at revision 7) validated both r10 fixes -- the
+  echoed-base semantics repair was durably released as a bounded retry with
+  the new message -- then looped five identical rejections on
+  remove-source-id/remove-relation-id naming a member absent from the named
+  relation, and the identical-rejection detector abandoned the cascade.
+  Fix one: remove-* member operations are now idempotent exactly like add-*
+  -- the operation's postcondition already holds -- recorded as a host shape
+  correction; a delta that changes nothing overall still lands in the
+  no-observable-change bounded retry, and a misdiagnosed target is re-raised
+  by the fresh L9 review. Fix two, the structural layer:
+  semanticSourceObligationKind extracted as the single authority both the
+  coverage validator and the new audit read;
+  planning.SemanticObligationInfeasibilities proves each demanded relation
+  expressible (state-flow through the input/same-surface-deferred/same-node-
+  deferred ladder, deferred subjects through citable constraint targets,
+  acceptance oracles through non-empty related lists) and names every
+  starved obligation; runAdaptivePlanningSemanticsPhaseWith refuses a
+  starved catalog as an explicit host defect before any provider dispatch.
+  Output obligations are deliberately not separately reported: every output
+  mints a same-surface internal-value whose diagnostic already names the
+  root cause, and output-binding may cite any state-flow.
+Files-or-schemas: internal/planning/graph.go (obligation kind, audit);
+  internal/coordinator/adaptive_planning.go (dispatch-time audit);
+  internal/coordinator/transactional_planning_atomic_semantics.go
+  (idempotent remove); tests in internal/planning/graph_test.go and the new
+  internal/coordinator/rung_family_feasibility_test.go. No schema change.
+Validation: TestSemanticObligationInfeasibilitiesNamesTheStarvedObligation
+  reproduces the exact r9 catalog both starved and escalation-satisfied;
+  TestSemanticObligationAuditAgreesWithTheStateFlowRule constructs witnesses
+  for all eight surface archetypes and fails on any audit/rule disagreement,
+  in either direction; TestEveryLadderRungMintsFeasibleSemanticObligations
+  drives every one of the 250 rung requirements through NewSeed, trusted
+  screenings, canonical-answer normalization, applyInterfacePhaseAnswer,
+  catalog minting and the audit -- all 250 pass. Acceptance, rung 150,
+  interface-gate, repair, PIPE-149g/151b, semantics and full planning suites
+  pass; gofmt clean. One combined-suite invocation failed once and passed on
+  three consecutive re-runs; treated as environmental interference, not
+  retained as a claim.
+Failures-or-discarded-approaches: The first sweep fixture omitted the
+  disposition evidence, used unescaped stdin as evidence fragments and
+  mismatched segment/input cardinality; all three were sweep-fixture
+  defects, not host defects. Reporting output obligations separately was
+  rejected as duplicate noise over the internal-value diagnostics.
+Known-limitations: The sweep proves the canonical answer shape feasible, not
+  every answer shape a model may produce; the dispatch-time audit is the net
+  for those. The audit mirrors today's composition rules by construction and
+  the archetype consistency test is what keeps them from drifting apart. The
+  run-ending lifecycle gap from DL-20260828-041 remains open.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r12 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted
+  accepted-lineage economics and the Rung 6/50/150 comparison.

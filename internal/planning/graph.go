@@ -1175,19 +1175,7 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				if len(node.Semantics.Relations) == 0 {
 					break
 				}
-				requiredKind := ""
-				switch {
-				case source.Role == "segment" && len(source.RelatedIDs) > 1:
-					requiredKind = "coupled-record"
-				case source.Role == "acceptance":
-					requiredKind = "acceptance-oracle"
-				case source.Role == "deferred":
-					requiredKind = "subject"
-				case source.Role == "output":
-					requiredKind = "output"
-				case source.Role == "internal-value":
-					requiredKind = "state-flow"
-				}
+				requiredKind := semanticSourceObligationKind(source)
 				if requiredKind == "" {
 					continue
 				}
@@ -1631,6 +1619,110 @@ func allSemanticSourcesShareSurface(subject SemanticSource, sourceIDs []string, 
 		}
 	}
 	return true
+}
+
+// semanticSourceObligationKind is the single authority on what typed
+// relationship the completeness rule demands of one semantic source. The
+// coverage validator and the feasibility audit both read it, so a new
+// obligation cannot be demanded without the audit knowing how to prove it
+// dischargeable.
+func semanticSourceObligationKind(source SemanticSource) string {
+	switch {
+	case source.Role == "segment" && len(source.RelatedIDs) > 1:
+		return "coupled-record"
+	case source.Role == "acceptance":
+		return "acceptance-oracle"
+	case source.Role == "deferred":
+		return "subject"
+	case source.Role == "output":
+		return "output"
+	case source.Role == "internal-value":
+		return "state-flow"
+	}
+	return ""
+}
+
+// SemanticObligationInfeasibilities reports every completeness obligation the
+// semantics phase will demand of this catalog that has NO legal witness under
+// the composition rules -- the emptiness the coordinator must detect BEFORE
+// spending a provider turn.
+//
+// The completeness rule and the per-kind composition rules are both
+// fail-closed, and they are maintained separately, so their conjunction can
+// silently define an empty feasible set for a catalog shape nobody has minted
+// before. Rung 150 r9 proved that experimentally at provider prices: the
+// httptest surface's internal-value was REQUIRED to have a state-flow that no
+// same-surface source could legally compose, and the run burned all eight
+// bounded semantics attempts discovering it. This audit is the structural
+// answer: every rule that demands a relation must be paired with a
+// host-computable proof that the relation is expressible, and an empty
+// eligible set is a named host defect costing zero provider turns, never a
+// burned retry budget.
+//
+// The audit must be exactly as permissive as the rules it mirrors -- an audit
+// stricter than the validator would refuse satisfiable catalogs, which is the
+// same defect one layer up. The consistency test constructs a witness for
+// every archetype the audit calls feasible and checks it against the real
+// composition predicates.
+func SemanticObligationInfeasibilities(catalog map[string]SemanticSource) []string {
+	type surfaceKey struct{ node, surface string }
+	surfaceInputs, surfaceDeferred := map[surfaceKey]int{}, map[surfaceKey]int{}
+	nodeDeferred := map[string]int{}
+	anyInput, anyMultiSegment := false, false
+	for _, source := range catalog {
+		key := surfaceKey{source.InterfaceNodeID, source.SurfaceID}
+		switch source.Role {
+		case "input":
+			surfaceInputs[key]++
+			anyInput = true
+		case "deferred":
+			surfaceDeferred[key]++
+			nodeDeferred[source.InterfaceNodeID]++
+		case "segment":
+			anyMultiSegment = anyMultiSegment || len(source.RelatedIDs) > 1
+		}
+	}
+	stateFlowFeasible := func(source SemanticSource) bool {
+		key := surfaceKey{source.InterfaceNodeID, source.SurfaceID}
+		return surfaceInputs[key] > 0 || surfaceDeferred[key] > 0 ||
+			source.InterfaceNodeID != "" && nodeDeferred[source.InterfaceNodeID] > 0
+	}
+	anyFeasibleStateFlow := false
+	for _, source := range catalog {
+		if source.Role == "internal-value" && stateFlowFeasible(source) {
+			anyFeasibleStateFlow = true
+			break
+		}
+	}
+	var infeasible []string
+	for _, source := range catalog {
+		switch semanticSourceObligationKind(source) {
+		case "state-flow":
+			if !stateFlowFeasible(source) {
+				infeasible = append(infeasible, fmt.Sprintf(
+					"%q (internal-value on surface %q) requires a state-flow, but the surface has no input and no deferred source and interface node %q has no deferred source on any surface, so no legal composition exists",
+					source.ID, source.SurfaceID, source.InterfaceNodeID))
+			}
+		case "subject":
+			// A deferred source must be the subject of a constraint,
+			// feasibility, or objective, and a constraint -- the least
+			// demanding of the three -- must cite a coupled-record,
+			// state-flow, or supported-operators relation.
+			if !anyFeasibleStateFlow && !anyMultiSegment && !anyInput {
+				infeasible = append(infeasible, fmt.Sprintf(
+					"%q (deferred) must be a relation subject, but the catalog admits no state-flow, coupled-record, or supported-operators relation for a constraint to cite",
+					source.ID))
+			}
+		case "acceptance-oracle":
+			if len(source.RelatedIDs) == 0 {
+				infeasible = append(infeasible, fmt.Sprintf(
+					"%q (acceptance) requires an acceptance-oracle whose source_ids equal its related source ids exactly, and that list is empty",
+					source.ID))
+			}
+		}
+	}
+	sort.Strings(infeasible)
+	return infeasible
 }
 
 // stateFlowDirectSourcesSatisfied keeps the ordinary rule strict while making

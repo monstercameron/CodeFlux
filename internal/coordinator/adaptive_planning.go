@@ -1374,6 +1374,16 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	if options.RepairReviewID != "" {
 		phase = planning.PhaseSemantics
 	}
+	// Fail-closed rules maintained separately can conjoin into an empty
+	// feasible set for a catalog shape nobody has minted before; rung 150 r9
+	// burned its whole bounded semantics budget proving one such emptiness at
+	// provider prices. Detect it here, before any provider turn, and name the
+	// starved obligation as the host defect it is.
+	if starved := planning.SemanticObligationInfeasibilities(semanticCatalogOfAcceptedInterfaces(frontier)); len(starved) > 0 {
+		return "", fmt.Errorf(
+			"adaptive planning host defect: the accepted interface mints semantic obligations with no legal witness, so no semantics response can be accepted and no provider turn is spent; extend the composition rules or the interface normalization: %s",
+			strings.Join(starved, "; "))
+	}
 	projection, allowed, err := semanticsProjection(frontier)
 	if err != nil {
 		return "", err

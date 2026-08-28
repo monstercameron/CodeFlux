@@ -50,6 +50,36 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-006
+Commit: pending
+Date: 2026-08-28
+Type: Family-wide obligation feasibility and idempotent member removal
+Request-or-TODO: Operator directive: make the planner resilient across all
+  250 rung sample prompts instead of hardening one exposed corner per paid
+  run; diagnose the Rung 150 r11 cold run
+Outcome: r11 validated both r10 fixes (the no-change semantics repair was
+  released as a bounded retry) and then burned five identical rejections on
+  remove-source-id naming a member absent from its relation; remove-* is now
+  idempotent like add-*, recorded as a host correction, with the
+  no-observable-change retry and fresh L9 review as the honesty backstop.
+  Structurally: semanticSourceObligationKind is now the single authority on
+  what the completeness rule demands, SemanticObligationInfeasibilities
+  proves every demanded relation expressible under the composition rules,
+  the semantics dispatcher refuses a starved catalog as a named host defect
+  BEFORE any provider turn, and a family sweep asserts the canonical answer
+  shape mints feasible obligations for every one of the 250 ladder rungs
+Affected-behavior: A catalog whose obligations cannot be discharged now
+  fails in milliseconds with the starved obligation named instead of burning
+  the bounded semantics budget; an audit-rule disagreement is caught by a
+  consistency test that constructs witnesses for every surface archetype
+Compatibility-or-migration: None; no schema change
+Verification: Planning audit unit tests including the exact r9 archetype,
+  the audit/state-flow-rule consistency sweep over all eight surface
+  archetypes, and the 250-rung family feasibility sweep all pass; acceptance,
+  rung 150, interface-gate, repair, PIPE-149g/151b, semantics and full
+  planning suites pass
+Dev-Log: DL-20260828-042
+
 Change-ID: CL-20260828-005
 Commit: pending
 Date: 2026-08-28

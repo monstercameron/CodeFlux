@@ -113,9 +113,21 @@ func applyAtomicSemanticsRepair(frontier planning.Graph, raw string, allowed map
 				}
 			} else {
 				if index < 0 {
-					return semanticsPhaseAnswer{}, corrections, fmt.Errorf("%s member %q does not exist on %q", operation.Op, operation.MemberID, operation.RelationID)
+					// Symmetric with add-: the operation's postcondition -- the
+					// member absent from this relation -- already holds, so the
+					// operation is satisfied, not invalid. Rung 150 r11 burned
+					// five identical rejections and an abandoned cascade on
+					// exactly this refusal. If the model misdiagnosed which
+					// relation holds the wrong member, the delta either still
+					// changes something real, or the no-observable-change
+					// bounded retry and the fresh L9 review catch it -- both
+					// cheaper than a dead cascade.
+					corrections = append(corrections, fmt.Sprintf(
+						"%s: member %q is already absent from %q, so the operation's postcondition holds",
+						operation.Op, operation.MemberID, operation.RelationID))
+				} else {
+					*members = append((*members)[:index:index], (*members)[index+1:]...)
 				}
-				*members = append((*members)[:index:index], (*members)[index+1:]...)
 			}
 		case "replace-kind":
 			if !exists || operation.Kind == "" || operation.MemberID != "" || operation.SubjectSourceID != "" || len(operation.SourceIDs) != 0 || len(operation.RelationIDs) != 0 {

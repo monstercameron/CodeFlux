@@ -614,3 +614,85 @@ func TestALiteralIntroducedInProseIsGroundable(t *testing.T) {
 		t.Error("the closed-clause route regressed")
 	}
 }
+
+// The audit is the structural answer to rung 150's one-trap-per-run ascent:
+// every completeness obligation must be provably dischargeable host-side
+// before a provider turn is spent discovering emptiness experimentally.
+func TestSemanticObligationInfeasibilitiesNamesTheStarvedObligation(t *testing.T) {
+	catalog := map[string]SemanticSource{
+		"source-test-result": {ID: "source-test-result", Role: "internal-value", InterfaceNodeID: "if-inventory", SurfaceID: "if-httpapi-test"},
+		"source-output":      {ID: "source-output", Role: "output", InterfaceNodeID: "if-inventory", SurfaceID: "if-httpapi-test"},
+	}
+	starved := SemanticObligationInfeasibilities(catalog)
+	if len(starved) != 1 || !strings.Contains(starved[0], "source-test-result") || !strings.Contains(starved[0], "no legal composition") {
+		t.Fatalf("the starved state-flow obligation was not named: %#v", starved)
+	}
+	// The exact r9 shape: same catalog plus one deferred fact on ANOTHER
+	// surface of the same node. Under the same-node escalation this is
+	// feasible and the audit must agree.
+	catalog["source-command-drive"] = SemanticSource{ID: "source-command-drive", Role: "deferred", InterfaceNodeID: "if-inventory", SurfaceID: "if-command"}
+	if starved := SemanticObligationInfeasibilities(catalog); len(starved) != 0 {
+		t.Fatalf("the same-node escalation is legal but the audit refuses it: %#v", starved)
+	}
+}
+
+func TestSemanticObligationInfeasibilitiesCoverAcceptanceAndDeferred(t *testing.T) {
+	catalog := map[string]SemanticSource{
+		"source-acceptance": {ID: "source-acceptance", Role: "acceptance", InterfaceNodeID: "if-cli", SurfaceID: "cli"},
+	}
+	starved := SemanticObligationInfeasibilities(catalog)
+	if len(starved) != 1 || !strings.Contains(starved[0], "source-acceptance") {
+		t.Fatalf("the empty acceptance related list was not named: %#v", starved)
+	}
+	deferredOnly := map[string]SemanticSource{
+		"source-rule": {ID: "source-rule", Role: "deferred", InterfaceNodeID: "if-cli", SurfaceID: "cli"},
+	}
+	starved = SemanticObligationInfeasibilities(deferredOnly)
+	if len(starved) != 1 || !strings.Contains(starved[0], "source-rule") {
+		t.Fatalf("the uncitable deferred subject was not named: %#v", starved)
+	}
+	deferredOnly["source-argv"] = SemanticSource{ID: "source-argv", Role: "input", InterfaceNodeID: "if-cli", SurfaceID: "cli"}
+	if starved := SemanticObligationInfeasibilities(deferredOnly); len(starved) != 0 {
+		t.Fatalf("an input admits supported-operators and state-flow citations: %#v", starved)
+	}
+}
+
+// The audit must be exactly as permissive as the composition rules it
+// mirrors: for every surface archetype it calls feasible, a witness citation
+// must exist that stateFlowDirectSourcesSatisfied accepts, and for every one
+// it calls infeasible, every candidate citation must be refused. An audit
+// stricter than the validator refuses satisfiable catalogs, which is the
+// original defect one layer up.
+func TestSemanticObligationAuditAgreesWithTheStateFlowRule(t *testing.T) {
+	for archetype := 0; archetype < 8; archetype++ {
+		hasInput, hasOwnDeferred, hasNodeDeferred := archetype&1 != 0, archetype&2 != 0, archetype&4 != 0
+		subject := SemanticSource{ID: "source-value", Role: "internal-value", InterfaceNodeID: "if-node", SurfaceID: "surface-a"}
+		catalog := map[string]SemanticSource{subject.ID: subject}
+		var candidates []string
+		if hasInput {
+			catalog["source-input"] = SemanticSource{ID: "source-input", Role: "input", InterfaceNodeID: "if-node", SurfaceID: "surface-a"}
+			candidates = append(candidates, "source-input")
+		}
+		if hasOwnDeferred {
+			catalog["source-own"] = SemanticSource{ID: "source-own", Role: "deferred", InterfaceNodeID: "if-node", SurfaceID: "surface-a"}
+			candidates = append(candidates, "source-own")
+		}
+		if hasNodeDeferred {
+			catalog["source-far"] = SemanticSource{ID: "source-far", Role: "deferred", InterfaceNodeID: "if-node", SurfaceID: "surface-b"}
+			candidates = append(candidates, "source-far")
+		}
+		starved := SemanticObligationInfeasibilities(catalog)
+		stateFlowStarved := false
+		for _, message := range starved {
+			stateFlowStarved = stateFlowStarved || strings.Contains(message, "source-value")
+		}
+		witness := false
+		for _, candidate := range candidates {
+			witness = witness || stateFlowDirectSourcesSatisfied(subject, []string{candidate}, catalog)
+		}
+		if stateFlowStarved == witness {
+			t.Fatalf("archetype input=%t own=%t node=%t: audit starved=%t but witness exists=%t; the audit and the rule disagree",
+				hasInput, hasOwnDeferred, hasNodeDeferred, stateFlowStarved, witness)
+		}
+	}
+}
