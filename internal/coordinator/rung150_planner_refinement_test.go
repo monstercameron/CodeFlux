@@ -138,3 +138,66 @@ func TestRung150SemanticDependencyCompilationEliminatesConstraintStateFlowCycle(
 		t.Fatalf("output binding lost its typed value dependency: %#v", byID["relation-output"])
 	}
 }
+
+func TestRung150RepairSynthesizedOutputEvidenceIsHostBound(t *testing.T) {
+	requirement := "Write a program in the module codeflux.test/workspace. The layout is yours: nothing here names a file, a package or a function, and how the work is grouped is part of what is being asked for. One package is a pure store of notes with versions and must not import net/http. httpapi holds the routing and the middleware: bearer-token authorisation, a limit of three requests per second, gzip when the client accepts it, and JSON errors. A test exercises the routes with net/http/httptest rather than a real port. The command starts the server on 127.0.0.1 on a port the operating system chooses and drives it: a GET without a token, a POST creating the note ann with a token, a GET of that note, a PUT with a stale If-Match, a PUT with the current one, enough further requests to be rate-limited, and a GET accepting gzip. Print for them in that order the status and body of the refused GET, the status and new id, the status and name, the status and the word conflict, the status and the new version, the status alone for the refusal, and the content encoding with the status. Then shut down gracefully and print 'shutdown complete'. Nothing may be written to standard error.\n\n<<<ACCEPTANCE\nexpected:\n401 missing token\n201 1\n200 ann\n409 conflict\n200 2\n429\ngzip 200\nshutdown complete\n>>>"
+	driveClause := "The command starts the server on 127.0.0.1 on a port the operating system chooses and drives it: a GET without a token, a POST creating the note ann with a token, a GET of that note, a PUT with a stale If-Match, a PUT with the current one, enough further requests to be rate-limited, and a GET accepting gzip."
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		Outputs: []interfaceOutputAnswer{
+			// The exact r8 inventions, verbatim from the retained stopped-run
+			// report: an exact span extended with invented outcome prose, and
+			// two splices of the enumerating clause's prefix onto later list
+			// members.
+			{ID: "out-refused-get", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "single-line", Condition: "refused GET", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"GET without a token produces `401 missing token`."}},
+			{ID: "out-created-id", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "single-line", Condition: "created note", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"Print for them in that order the status and new id"}},
+			{ID: "out-note-name", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "single-line", Condition: "note read", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"Print for them in that order the status and name"}},
+			{ID: "out-shutdown", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "single-line", Condition: "shutdown", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"print 'shutdown complete'"}},
+			{ID: "out-stderr", Channel: "stderr", Domain: "opaque-string", Cardinality: "required-one", Framing: "prohibited", Condition: "never", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"Nothing may be written to standard error"}},
+		},
+	}}}
+	answer, annotations := normalizeRepairBoundOutputEvidence(requirement, answer)
+	outputs := answer.Interfaces[0].Outputs
+	if outputs[0].Evidence[0] != "GET without a token" || !slices.Contains(outputs[0].Evidence, driveClause) {
+		t.Fatalf("invented outcome prose was not cut at its exact span and bound to the enumerating clause: %#v", outputs[0].Evidence)
+	}
+	if !slices.Contains(outputs[0].Evidence, "401 missing token") {
+		t.Fatalf("the owning output lost its exact acceptance record: %#v", outputs[0].Evidence)
+	}
+	if outputs[1].Evidence[0] != "Print for them in that order the status and body of the refused GET, the status and new id" {
+		t.Fatalf("spliced new-id evidence was not widened to its contiguous covering span: %#v", outputs[1].Evidence)
+	}
+	if outputs[2].Evidence[0] != "Print for them in that order the status and body of the refused GET, the status and new id, the status and name" {
+		t.Fatalf("spliced name evidence was not widened to its contiguous covering span: %#v", outputs[2].Evidence)
+	}
+	if outputs[1].Evidence[0] == outputs[2].Evidence[0] {
+		t.Fatal("per-output ownership collapsed: both records ground on one identical fragment")
+	}
+	if len(outputs[3].Evidence) != 1 || outputs[3].Evidence[0] != "print 'shutdown complete'" {
+		t.Fatalf("already-exact evidence was rewritten: %#v", outputs[3].Evidence)
+	}
+	if err := validateInterfaceEvidence(requirement, answer); err != nil {
+		t.Fatalf("host-bound repair evidence is not admissible: %v", err)
+	}
+	if len(annotations) != 3 {
+		t.Fatalf("expected one mechanical annotation per rebound fragment: %#v", annotations)
+	}
+	for _, annotation := range annotations {
+		if annotation.Gate != "repair-evidence-binding" || annotation.Class != interfaceGateMechanicalCorrectable {
+			t.Fatalf("rebinding must be recorded as a mechanical correction: %#v", annotation)
+		}
+	}
+}
+
+func TestRung150RepairEvidenceWithNoRequirementSpanStaysRefused(t *testing.T) {
+	requirement := "Print for them in that order the status and body of the refused GET, the status and new id. Nothing may be written to standard error."
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		Outputs: []interfaceOutputAnswer{{ID: "out-invented", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "single-line", Condition: "invented", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"The service must be resilient and observable."}}},
+	}}}
+	answer, annotations := normalizeRepairBoundOutputEvidence(requirement, answer)
+	if len(annotations) != 0 || answer.Interfaces[0].Outputs[0].Evidence[0] != "The service must be resilient and observable." {
+		t.Fatalf("pure invention was laundered instead of left for the exact-fragment gate: %#v", answer.Interfaces[0].Outputs[0].Evidence)
+	}
+	if err := validateInterfaceEvidence(requirement, answer); err == nil {
+		t.Fatal("evidence with no requirement span must still be refused")
+	}
+}

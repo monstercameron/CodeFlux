@@ -1254,6 +1254,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			// normalizer remains forbidden here so unrelated repair leases stay
 			// immutable.
 			answer = enforceExplicitNoStderrBoundary(scope.requirement, answer)
+			// Repair-authored output evidence that near-quotes the requirement
+			// is bound host-side to the exact span it matched; r8 spent its
+			// whole interface budget asking the provider to transcribe that.
+			var bound []interfaceGateAnnotation
+			answer, bound = normalizeRepairBoundOutputEvidence(scope.requirement, answer)
+			gateAnnotations = append(gateAnnotations, bound...)
 			// PIPE-149h: only the unresolved entries this repair ADDED. The
 			// ones it inherited belong to artifacts nobody scheduled, and
 			// touching those is the collateral mutation PIPE-146e removed.
@@ -3055,6 +3061,189 @@ func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseA
 		}
 	}
 	return answer
+}
+
+// normalizeRepairBoundOutputEvidence makes repair-added output and status
+// evidence deterministic instead of letting the exact-fragment gate spend
+// bounded provider turns on it. Rung 150's stopped r8 run burned its whole
+// interface budget re-inventing near-quotes for acceptance-owned HTTP
+// outcomes: a splice of the enumerating clause's prefix onto one later list
+// member ("Print for them in that order the status and name"), and an exact
+// span extended with invented outcome prose ("GET without a token produces
+// `401 missing token`."). Both failures carry their own diagnosis -- the
+// longest matching span IS the citation the model was reaching for -- so the
+// host binds it rather than asking the provider to transcribe it:
+//
+//   - A splice whose divergent remainder reappears after the matched span
+//     becomes the complete contiguous requirement span from that prefix
+//     through the remainder. Each owning output keeps its own span end, so
+//     one whole-block fragment never falsely grounds every record.
+//   - Invented prose after an exact span is cut at the span, and the complete
+//     containing requirement sentence -- the enumerating clause -- is bound
+//     alongside it so the owning record stays attached to its authority.
+//
+// Fragments the exact gate already accepts are untouched, which keeps every
+// inherited base fragment outside this pass: only repair-authored synthesis
+// can fail the gate, because the accepted base already passed it. A fragment
+// with no recognisable requirement span keeps its original text and the gate
+// refuses it as before; the host never launders pure invention.
+func normalizeRepairBoundOutputEvidence(requirement string, answer interfacePhaseAnswer) (interfacePhaseAnswer, []interfaceGateAnnotation) {
+	var annotations []interfaceGateAnnotation
+	lower := strings.ToLower(requirement)
+	rebind := func(targetID string, evidence []string) []string {
+		for index, fragment := range evidence {
+			trimmed := trimEvidenceQuotes(strings.TrimSpace(fragment))
+			if strings.Contains(trimmed, `\n`) {
+				if decoded := strings.ReplaceAll(trimmed, `\n`, "\n"); strings.Contains(lower, strings.ToLower(decoded)) {
+					continue
+				}
+			}
+			if trimmed == "" || strings.Contains(lower, strings.ToLower(trimmed)) {
+				continue
+			}
+			bound, ok := bindSynthesizedEvidenceFragment(requirement, trimmed)
+			if !ok {
+				continue
+			}
+			evidence[index] = bound[0]
+			for _, extra := range bound[1:] {
+				if len(evidence) < 8 && !slices.Contains(evidence, extra) {
+					evidence = append(evidence, extra)
+				}
+			}
+			annotations = append(annotations, interfaceGateAnnotation{
+				Gate:     "repair-evidence-binding",
+				Class:    interfaceGateMechanicalCorrectable,
+				TargetID: targetID,
+				Field:    "evidence",
+				Before:   fragment,
+				After:    strings.Join(bound, " | "),
+				Note:     "synthesized repair evidence was bound to the exact requirement span it matched",
+			})
+		}
+		return evidence
+	}
+	for surfaceIndex := range answer.Interfaces {
+		surface := &answer.Interfaces[surfaceIndex]
+		for outputIndex := range surface.Outputs {
+			surface.Outputs[outputIndex].Evidence = rebind(surface.Outputs[outputIndex].ID, surface.Outputs[outputIndex].Evidence)
+		}
+		for statusIndex := range surface.Statuses {
+			surface.Statuses[statusIndex].Evidence = rebind(surface.Statuses[statusIndex].ID, surface.Statuses[statusIndex].Evidence)
+		}
+	}
+	return answer, annotations
+}
+
+// bindSynthesizedEvidenceFragment computes the deterministic exact binding for
+// one rejected evidence fragment, or reports that no honest binding exists and
+// the exact-fragment gate should refuse as before. The result fragments are
+// verbatim requirement substrings by construction.
+func bindSynthesizedEvidenceFragment(requirement, fragment string) ([]string, bool) {
+	lowerRequirement := strings.ToLower(requirement)
+	lowerFragment := strings.ToLower(fragment)
+	matchedLength, at := 0, -1
+	for length := len(lowerFragment); length >= 8; length-- {
+		if index := strings.Index(lowerRequirement, lowerFragment[:length]); index >= 0 {
+			matchedLength, at = length, index
+			break
+		}
+	}
+	if at < 0 {
+		return nil, false
+	}
+	remainder := strings.TrimSpace(fragment[matchedLength:])
+	if len(remainder) >= 3 {
+		// The splice case: the model quoted the clause prefix, skipped the
+		// intervening list members and resumed at its own record. The honest
+		// citation is the contiguous span covering both pieces.
+		tail := lowerRequirement[at+matchedLength:]
+		if relative := strings.Index(tail, strings.ToLower(remainder)); relative >= 0 && relative <= 400 {
+			return []string{requirement[at : at+matchedLength+relative+len(remainder)]}, true
+		}
+	}
+	matched := requirement[at : at+matchedLength]
+	if end := at + matchedLength; end < len(requirement) && isEvidenceWordByte(requirement[end]) && isEvidenceWordByte(matched[len(matched)-1]) {
+		// The match ends mid-word; keep whole requirement words only.
+		cut := strings.LastIndexAny(matched, " \t")
+		if cut < 0 {
+			return nil, false
+		}
+		matched = matched[:cut]
+	}
+	matched = strings.TrimRight(matched, " \t,.;:")
+	if len(matched) < 8 {
+		return nil, false
+	}
+	bound := []string{matched}
+	for _, quoted := range quotedExactSubSpans(requirement, remainder) {
+		if !slices.Contains(bound, quoted) {
+			bound = append(bound, quoted)
+		}
+	}
+	if sentence := containingRequirementSentence(requirement, at); !slices.Contains(bound, sentence) {
+		bound = append(bound, sentence)
+	}
+	return bound, true
+}
+
+// quotedExactSubSpans extracts the delimiter-quoted spans of synthesized
+// prose that are themselves exact requirement fragments. r8's invention
+// "GET without a token produces `401 missing token`." carried the owning
+// output's own acceptance record inside its backticks; binding that span
+// keeps the output attached to exactly its record's line instead of losing
+// it with the discarded prose.
+func quotedExactSubSpans(requirement, prose string) []string {
+	lowerRequirement := strings.ToLower(requirement)
+	var spans []string
+	for _, pair := range [][2]string{{"`", "`"}, {"'", "'"}, {`"`, `"`}, {"“", "”"}} {
+		remaining := prose
+		for {
+			start := strings.Index(remaining, pair[0])
+			if start < 0 {
+				break
+			}
+			rest := remaining[start+len(pair[0]):]
+			end := strings.Index(rest, pair[1])
+			if end < 0 {
+				break
+			}
+			if inner := strings.TrimSpace(rest[:end]); len(inner) >= 3 {
+				if index := strings.Index(lowerRequirement, strings.ToLower(inner)); index >= 0 {
+					spans = append(spans, requirement[index:index+len(inner)])
+				}
+			}
+			remaining = rest[end+len(pair[1]):]
+		}
+	}
+	return spans
+}
+
+func isEvidenceWordByte(value byte) bool {
+	return value == '_' || ('a' <= value && value <= 'z') || ('A' <= value && value <= 'Z') || ('0' <= value && value <= '9')
+}
+
+// containingRequirementSentence expands one requirement position to the
+// complete sentence around it: the enumerating clause the interface prompt
+// already tells the model to quote whole. A terminator only ends a sentence
+// when whitespace or the end of the requirement follows it, so a dotted token
+// such as 127.0.0.1 never splits its own sentence.
+func containingRequirementSentence(requirement string, at int) string {
+	start := 0
+	for index := at - 1; index > 0; index-- {
+		if strings.ContainsRune(".!?", rune(requirement[index])) && (requirement[index+1] == ' ' || requirement[index+1] == '\n' || requirement[index+1] == '\t') {
+			start = index + 1
+			break
+		}
+	}
+	end := len(requirement)
+	for index := at; index < len(requirement); index++ {
+		if strings.ContainsRune(".!?", rune(requirement[index])) && (index+1 == len(requirement) || requirement[index+1] == ' ' || requirement[index+1] == '\n' || requirement[index+1] == '\t') {
+			end = index + 1
+			break
+		}
+	}
+	return strings.TrimSpace(requirement[start:end])
 }
 
 // removeShadowedAggregateInterfacePolicies keeps policy ownership at one

@@ -20236,7 +20236,7 @@ Dev-Log: DL-20260828-038
 Date: 2026-08-28
 Status: Paused by operator -- Rung 150 refinements implemented; cold proof not yet promoted
 Change-ID: CL-20260828-002
-Commit: pending
+Commit: 9ba1b7b
 Request-or-TODO: refine the planner against the remaining Aho-Corasick
   position, empty/duplicate-pattern, ordering, resource, complexity,
   verification-attribution, source-proof and provider-attribution findings,
@@ -20331,3 +20331,68 @@ Next-safe-step: Start a fresh r9 rather than resuming r8. First make repair-adde
   `CODEFLUX_ADAPTIVE_PLANNER_ONLY=1`, a 30m planning wall clock and a 45m test
   timeout. Do not enable coding. On promotion, materialize the full and readable
   plan, trusted accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-039
+Date: 2026-08-28
+Status: Complete -- deterministic repair evidence binding; fresh r9 authorized next
+Change-ID: CL-20260828-003
+Commit: pending
+Request-or-TODO: Execute DL-20260828-038's next-safe-step: bind repair-added
+  interface evidence deterministically, add regressions for the exact r8
+  inventions, then launch a fresh isolated Rung 150 planner-only run.
+Goal: Stop the hostile interface repair loop from spending its whole bounded
+  budget re-inventing near-quotes of the requirement for acceptance-owned
+  HTTP outcomes, without weakening the exact-fragment gate or letting the
+  host launder pure invention.
+Assumptions: The accepted repair base already passed the exact-fragment gate,
+  so any fragment that fails it inside a merged repair candidate is
+  repair-authored. The requirement string the validator sees includes the
+  appended <<<ACCEPTANCE>>> block, so an acceptance record's line is itself
+  an exact requirement fragment.
+Decisions: normalizeRepairBoundOutputEvidence runs only on the atomic-repair
+  branch, after enforceExplicitNoStderrBoundary and before repair-added
+  unresolved normalization, and touches only output and status evidence that
+  fails the exact-fragment containment test. The longest matched span is the
+  diagnosis whereTheQuoteDiverged already computes, so the host binds it
+  instead of asking the provider to transcribe it: a divergent remainder that
+  reappears within 400 bytes after the matched span is a splice and widens to
+  the complete contiguous covering span, which preserves per-output ownership
+  because each owning record terminates its own span; a remainder absent from
+  the requirement is invention, the fragment is cut at the matched span on a
+  whole-word boundary, delimiter-quoted sub-spans of the discarded prose that
+  are exact requirement fragments re-bind the owning acceptance record, and
+  the complete containing requirement sentence -- the enumerating clause --
+  is bound alongside. Fragments shorter than eight matched bytes stay
+  untouched and the gate refuses them as before. Every rebinding is recorded
+  as a mechanical-correctable repair-evidence-binding gate annotation.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (three new
+  functions plus the repair-branch call); regressions in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: New regressions cover the exact retained r8 inventions ("GET
+  without a token produces `401 missing token`." and the spliced "Print for
+  them in that order the status and new id"/"... and name"), assert distinct
+  per-output spans, an untouched already-exact fragment, admissibility of the
+  rebound candidate, and that unrecognizable prose is still refused. Focused
+  suites pass: coordinator Rung 50/150 + interface-gate + atomic repair,
+  planning TestInputlessSurfaceStateFlow/TestSeedRetains/TestCompiledPlan,
+  storage atomic-provenance, provider pricing, and model-tier pricing.
+  gofmt and git diff --check are clean.
+Failures-or-discarded-approaches: The first regression fixture omitted the
+  rejected-stderr boundary output and was refused by the no-stderr gate
+  before evidence validation; the fixture gained the boundary the real
+  candidate must carry. Replacing every failing fragment with the whole
+  enumerating sentence was rejected on design: one whole-block fragment
+  would ground every record, which is the ownership collapse the interface
+  prompt already forbids.
+Known-limitations: Binding operates on outputs and statuses only; input,
+  grammar and deferred-semantic evidence keep the plain exact-fragment gate.
+  The 400-byte splice window and eight-byte minimum span are policy
+  constants, not derived. The known-red
+  TestPlanningRepairIntegrationBaseMergesDisjointSiblingSuccessorWrites
+  remains red and untouched. No live run has yet exercised the binding.
+Next-safe-step: Launch fresh isolated r9 with CODEFLUX_LADDER=isolated,
+  CODEFLUX_LADDER_ONLY=150, CODEFLUX_MODEL_TRANSPORT=codex-exec,
+  CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a 30m planning wall clock and a 45m test
+  timeout; do not enable coding and do not resume r8. On promotion,
+  materialize the full and readable plan, trusted accepted-lineage economics
+  and the Rung 6/50/150 comparison.

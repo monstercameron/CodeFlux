@@ -50,8 +50,31 @@ Dev-Log:
 
 Entries
 -------
-Change-ID: CL-20260828-002
+Change-ID: CL-20260828-003
 Commit: pending
+Date: 2026-08-28
+Type: Deterministic repair evidence binding
+Request-or-TODO: DL-20260828-038 next-safe-step -- make repair-added interface
+  evidence deterministic before launching a fresh Rung 150 cold run
+Outcome: Atomic interface repairs that near-quote the requirement are now
+  host-bound to exact requirement spans instead of burning bounded provider
+  turns: a splice of an enumerating clause's prefix onto a later list member
+  widens to the complete contiguous covering span, and invented outcome prose
+  is cut at its exact matched span with the owning output re-bound to its
+  quoted acceptance record and the complete containing enumerating sentence
+Affected-behavior: Repair-authored output and status evidence only; fragments
+  the exact-fragment gate already accepts are untouched, inherited base
+  fragments never qualify, and prose with no recognisable requirement span is
+  still refused unchanged, so the host never launders pure invention
+Compatibility-or-migration: None; each rebinding is recorded as a
+  mechanical-correctable gate annotation through the existing storage schema
+Verification: New Rung 150 regressions covering the exact retained r8
+  inventions pass; focused coordinator Rung 50/150, interface-gate, atomic
+  repair, planning, storage atomic-provenance and pricing suites pass
+Dev-Log: DL-20260828-039
+
+Change-ID: CL-20260828-002
+Commit: 9ba1b7b
 Date: 2026-08-28
 Type: Planner complexity escalation and authority-safe diagnostics
 Request-or-TODO: Operator-directed Rung 50 and Rung 150 planner refinement;
