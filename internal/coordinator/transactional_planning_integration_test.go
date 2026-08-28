@@ -143,8 +143,15 @@ func TestPlanningRepairIntegrationBaseMergesDisjointSiblingSuccessorWrites(t *te
 	if err := json.Unmarshal([]byte(mergedJSON), &merged); err != nil {
 		t.Fatal(err)
 	}
-	if err := planning.ValidateTransition(accepted, merged, planning.PhaseInterface); err != nil {
-		t.Fatalf("integrated sibling transition: %v", err)
+	// Since rung 150 r13 the fold's contract matches the chain path's: every
+	// patch was transition-validated at staging against its own dispatch
+	// base, the merge's presence rules refuse uncertain overlap, and the
+	// composite -- which legitimately carries recorded supersession no single
+	// step could express -- must be a valid graph on its own after
+	// renumbering to exactly one revision past the batch base.
+	merged.Revision = accepted.Revision + 1
+	if err := merged.Validate(); err != nil {
+		t.Fatalf("integrated sibling composite: %v", err)
 	}
 	var successor planning.InterfaceSurface
 	for _, node := range merged.Nodes {

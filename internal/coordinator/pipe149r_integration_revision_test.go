@@ -45,17 +45,21 @@ func TestPIPE149r_TheNormalizationIsANoOpForASiblingPatch(t *testing.T) {
 	}
 }
 
-// The fix must set the revision from the base it is validated against, and it
-// must do so BEFORE the validation, or the refusal stands.
+// The fix must set the revision from the batch base, and it must do so
+// BEFORE the composite is validated, or the refusal stands. Since rung 150
+// r13 the composite's validation is graph.Validate() for chain and fold
+// alike -- every staged link was transition-validated at staging, and a
+// one-step re-read of recorded supersession refuses legal history -- so the
+// guarded ordering is renumber-then-validate.
 func TestPIPE149r_TheRevisionIsSetFromTheValidatedBase(t *testing.T) {
 	source := readCoordinatorSource(t, "transactional_planning_epoch_finalize.go")
 	assign := strings.Index(source, "graph.Revision = baseGraph.Revision + 1")
 	if assign < 0 {
 		t.Fatal("the integrated candidate's revision is no longer normalized to the batch base")
 	}
-	validate := strings.Index(source, "planning.ValidateTransition(baseGraph, graph, phase)")
+	validate := strings.Index(source, "graph.Validate()")
 	if validate < 0 {
-		t.Fatal("the integrated transition is no longer validated")
+		t.Fatal("the integrated candidate is no longer validated")
 	}
 	if assign > validate {
 		t.Fatal("the revision is normalized AFTER validation, so the refusal still stands")

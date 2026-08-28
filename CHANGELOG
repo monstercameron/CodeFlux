@@ -50,6 +50,38 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-008
+Commit: pending
+Date: 2026-08-28
+Type: Fork-join repair batches merge and finalize honestly
+Request-or-TODO: Diagnose the Rung 150 r13 cold run under the family
+  resilience directive
+Outcome: r13 cleared every previously fixed trap, then died finalizing a
+  fork-join repair batch. Two stacked host defects: the successor rebase
+  took the newest sibling patch alone as the dispatch base -- silently
+  dropping the other sibling's staged surface repair -- and the epoch
+  finalize's fold re-read the composite's recorded supersession as one
+  transition step, refusing "adds unauthorized node if-inventory-r5-c2" for
+  a node whose every state was staged and validated link by link. Sibling
+  predecessor patches now merge three-way against the phase integration
+  base their shared parent defines before a successor dispatches, and the
+  fold validates the renumbered composite as a valid graph on its own --
+  the chain path's PIPE-149x contract extended to the topology it always
+  implied
+Affected-behavior: Single-predecessor and sequential-chain rebases are
+  byte-identical to before; only genuine forks merge. The fold no longer
+  performs a one-step transition check; per-link transition legality is
+  proved at staging, and merge presence rules still refuse uncertain overlap
+Compatibility-or-migration: None; no schema change
+Verification: The long-red sibling-merge integration test passes under the
+  corrected contract; a new fork-join regression reproduces r13's exact
+  topology and asserts no staged repair is lost; sibling detection has its
+  own regression; the PIPE-149r meta-test guards renumber-then-validate.
+  Repair, interface, acceptance, semantics, family-sweep and full planning
+  suites pass. TestPIPE151ch is red at the session-start commit too and is
+  untouched
+Dev-Log: DL-20260828-044
+
 Change-ID: CL-20260828-007
 Commit: pending
 Date: 2026-08-28

@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -307,9 +308,6 @@ func (manager transactionalPlanningRepairManager) rebaseCompletedPlanningRepairS
 		if !ready || len(patches) == 0 {
 			continue
 		}
-		// The last predecessor's patch is the content the successor rebases
-		// onto; the others are recorded as inputs so the guard can see that
-		// their evidence is present.
 		slices.SortFunc(patches, func(a, b domain.CanonicalRepairRevision) int {
 			return strings.Compare(a.ID.String(), b.ID.String())
 		})
@@ -321,6 +319,24 @@ func (manager transactionalPlanningRepairManager) rebaseCompletedPlanningRepairS
 		if err != nil || payload.ContentHash != patch.CandidateHash {
 			return fmt.Errorf("rebase planning repair successor payload: %w", err)
 		}
+		// For one predecessor -- or a sequential chain, where the newest patch
+		// already contains every earlier one -- the newest patch IS the
+		// accumulated content. For genuinely parallel sibling predecessors it
+		// is NOT: rung 150 r13's batch forked two groups off one base, this
+		// rebase took the last patch by ID and "recorded the others as
+		// inputs", and the sibling's staged surface repair silently vanished
+		// from the successor's dispatch base. Siblings are merged three-way
+		// against the phase integration base their shared parent defines, the
+		// same ancestor the epoch finalize uses, so a shared correction node
+		// merges per-field instead of reading as two conflicting adds.
+		integrationJSON, integrationHash := payload.GraphRedactedJSON, patch.CandidateHash
+		if siblings := siblingPredecessorPatches(patches); len(siblings) > 1 {
+			mergedJSON, mergedHash, mergeErr := manager.mergeSiblingPlanningPatches(ctx, projectID, siblings)
+			if mergeErr != nil {
+				return fmt.Errorf("merge sibling planning repair predecessors: %w", mergeErr)
+			}
+			integrationJSON, integrationHash = mergedJSON, mergedHash
+		}
 		integrationID, err := domain.NewStagedRevisionID()
 		if err != nil {
 			return err
@@ -328,12 +344,12 @@ func (manager transactionalPlanningRepairManager) rebaseCompletedPlanningRepairS
 		provenance := planningHash("planning-sequential-group-integration\x00" + epochID.String() + "\x00" + patch.ID.String())
 		integration, err := manager.repositories.RecordOrLoadCanonicalRepairRevision(ctx, projectID, domain.CanonicalRepairRevision{
 			ID: integrationID, EpochID: epochID, RootHash: patch.RootHash, ParentHash: patch.CandidateHash,
-			CandidateHash: patch.CandidateHash, ParentRevisionID: &patch.ID, Kind: domain.StagedRevisionIntegration, ProvenanceHash: provenance,
+			CandidateHash: integrationHash, ParentRevisionID: &patch.ID, Kind: domain.StagedRevisionIntegration, ProvenanceHash: provenance,
 		})
 		if err != nil {
 			return err
 		}
-		if err := manager.repositories.RecordPlanningCandidatePayload(ctx, storage.PlanningCandidatePayload{ProjectID: projectID, StagedRevisionID: integration.ID, ContentHash: patch.CandidateHash, GraphRedactedJSON: payload.GraphRedactedJSON, ProvenanceHash: provenance}); err != nil {
+		if err := manager.repositories.RecordPlanningCandidatePayload(ctx, storage.PlanningCandidatePayload{ProjectID: projectID, StagedRevisionID: integration.ID, ContentHash: integrationHash, GraphRedactedJSON: integrationJSON, ProvenanceHash: provenance}); err != nil {
 			return err
 		}
 		integrationRecordID, err := domain.NewRepairIntegrationID()
@@ -381,4 +397,112 @@ func rebaseInputRevisionIDs(patches []domain.CanonicalRepairRevision) []domain.S
 		ids = append(ids, patch.ID)
 	}
 	return ids
+}
+
+// siblingPredecessorPatches reports the predecessor patches that genuinely
+// forked: more than one patch staged on the same parent revision. A
+// sequential chain -- every patch parented on the previous one's integration
+// -- returns nil, because its newest patch already accumulates the rest.
+func siblingPredecessorPatches(patches []domain.CanonicalRepairRevision) []domain.CanonicalRepairRevision {
+	if len(patches) < 2 {
+		return nil
+	}
+	byParent := map[domain.StagedRevisionID][]domain.CanonicalRepairRevision{}
+	for _, patch := range patches {
+		if patch.ParentRevisionID == nil {
+			return nil
+		}
+		byParent[*patch.ParentRevisionID] = append(byParent[*patch.ParentRevisionID], patch)
+	}
+	for _, group := range byParent {
+		if len(group) > 1 {
+			return group
+		}
+	}
+	return nil
+}
+
+// planningRepairPatchPhase derives the phase a patch repaired by finding the
+// accepted node the patch added over its base -- every phase repair mints a
+// fresh corrected successor node. Empty when the patch added none, in which
+// case the caller falls back to newest-patch content rather than guessing.
+func planningRepairPatchPhase(base, patch planning.Graph) planning.PhaseKind {
+	baseStates := make(map[string]planning.NodeState, len(base.Nodes))
+	for _, node := range base.Nodes {
+		baseStates[node.ID] = node.State
+	}
+	for _, node := range patch.Nodes {
+		if node.State == planning.NodeAccepted && baseStates[node.ID] != planning.NodeAccepted {
+			return node.Phase
+		}
+	}
+	return ""
+}
+
+// mergeSiblingPlanningPatches three-way merges genuinely parallel sibling
+// patches against the phase integration base their shared parent defines --
+// the same ancestor the epoch finalize uses -- so the fresh correction node
+// every sibling independently minted merges per-field instead of reading as
+// conflicting adds. The result is the successor's true dispatch base: rung
+// 150 r13 forked two groups off one base, the rebase took the newest patch
+// alone, and the sibling's staged surface repair silently vanished from
+// everything staged after it.
+func (manager transactionalPlanningRepairManager) mergeSiblingPlanningPatches(
+	ctx context.Context,
+	projectID domain.ProjectID,
+	siblings []domain.CanonicalRepairRevision,
+) (string, domain.ContentHash, error) {
+	parentPayload, err := manager.repositories.LoadPlanningCandidatePayload(ctx, projectID, *siblings[0].ParentRevisionID)
+	if err != nil {
+		return "", domain.ContentHash(""), err
+	}
+	var parentGraph planning.Graph
+	if err := json.Unmarshal([]byte(parentPayload.GraphRedactedJSON), &parentGraph); err != nil {
+		return "", domain.ContentHash(""), err
+	}
+	documents := make([]string, 0, len(siblings))
+	graphs := make([]planning.Graph, 0, len(siblings))
+	for _, sibling := range siblings {
+		payload, err := manager.repositories.LoadPlanningCandidatePayload(ctx, projectID, sibling.ID)
+		if err != nil || payload.ContentHash != sibling.CandidateHash {
+			return "", domain.ContentHash(""), fmt.Errorf("load sibling planning patch %s: %w", sibling.ID, err)
+		}
+		documents = append(documents, payload.GraphRedactedJSON)
+		var graph planning.Graph
+		if err := json.Unmarshal([]byte(payload.GraphRedactedJSON), &graph); err != nil {
+			return "", domain.ContentHash(""), err
+		}
+		graphs = append(graphs, graph)
+	}
+	phase := planning.PhaseKind("")
+	for _, graph := range graphs {
+		if phase = planningRepairPatchPhase(parentGraph, graph); phase != "" {
+			break
+		}
+	}
+	ancestorJSON := parentPayload.GraphRedactedJSON
+	if phase != "" {
+		ancestor, err := planningRepairIntegrationBase(parentGraph, phase)
+		if err != nil {
+			return "", domain.ContentHash(""), err
+		}
+		encoded, err := ancestor.CanonicalJSON()
+		if err != nil {
+			return "", domain.ContentHash(""), err
+		}
+		ancestorJSON = string(encoded)
+	}
+	mergedJSON, err := mergePlanningDocuments(ancestorJSON, documents)
+	if err != nil {
+		return "", domain.ContentHash(""), err
+	}
+	var merged planning.Graph
+	if err := json.Unmarshal([]byte(mergedJSON), &merged); err != nil {
+		return "", domain.ContentHash(""), err
+	}
+	canonical, err := merged.CanonicalJSON()
+	if err != nil {
+		return "", domain.ContentHash(""), err
+	}
+	return string(canonical), planningHash(string(canonical)), nil
 }

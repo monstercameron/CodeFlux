@@ -20656,3 +20656,75 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-044
+Date: 2026-08-28
+Status: Complete -- fork-join repair batches fixed; r14 authorized
+Change-ID: CL-20260828-008
+Commit: pending
+Request-or-TODO: Diagnose the fresh isolated Rung 150 r13 cold run launched
+  per DL-20260828-043.
+Goal: Make parallel repair-group topologies content-correct and finalizable.
+Assumptions: Cold, Codex-authenticated, planner-only, 30m planning wall
+  clock, 45m test timeout, no coding stage.
+Decisions: r13 (root 20260828T233503Z-isolated-rung-150-ru-2029252710,
+  4m02s, recovery-required) staged five interface repair groups cleanly --
+  the idempotent add-child fired instead of looping -- then died in epoch
+  finalize with "planning transition adds unauthorized node
+  if-inventory-r5-c2". The staged topology read out of
+  repair_staged_revisions shows a fork-join: groups g3 and g4 both staged on
+  the batch base, an interim integration whose content hash equals g4
+  exactly, and g5 staged on that. Extracting the payloads proved g3's
+  surface delta was ABSENT from the tip: the successor rebase in
+  rebaseCompletedPlanningRepairSuccessors took the newest patch by ID as the
+  integration content and recorded the others as mere inputs, so a genuinely
+  parallel sibling's staged repair silently vanished from every later
+  dispatch base. The finalize fold -- the one step that would have re-merged
+  it -- then one-step-validated the composite against the batch base and
+  refused the recorded supersession (r5-c2 arriving invalidated because g5
+  superseded it) as an invented node. Fix one: siblingPredecessorPatches
+  detects a genuine fork (multiple patches sharing one staged parent) and
+  mergeSiblingPlanningPatches three-way merges them against the phase
+  integration base the shared parent defines -- planningRepairPatchPhase
+  derives the phase from the corrected node a patch minted -- so the interim
+  integration payload is the true accumulation; chains keep newest-patch
+  content unchanged. Fix two: the finalize fold validates the renumbered
+  composite with graph.Validate exactly as the chain path does; PIPE-149x's
+  argument -- every staged link was transition-validated at staging, and a
+  one-step re-read of recorded supersession refuses legal history -- applies
+  to any accumulated topology, not only linear ones.
+Files-or-schemas: internal/coordinator/transactional_planning_patch_lifecycle.go
+  (sibling merge in the rebase, helpers);
+  internal/coordinator/transactional_planning_epoch_finalize.go (fold
+  validation); updated contracts in
+  internal/coordinator/transactional_planning_integration_test.go and
+  internal/coordinator/pipe149r_integration_revision_test.go; fork-join and
+  sibling-detection regressions in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestPlanningRepairIntegrationBaseMergesDisjointSiblingSuccessorWrites
+  -- red since before this session -- passes under the corrected contract.
+  TestRung150ForkJoinRepairCompositeIsAcceptedAfterRenumbering reproduces
+  r13's exact topology (two corrections, fork, recorded join, superseding
+  third patch) and asserts the composite validates and retains every staged
+  repair. TestRung150SiblingPredecessorPatchDetection covers chain-vs-fork
+  classification. Repair, interface, acceptance, semantics, the 250-rung
+  family sweep and full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: Extending chain-tip detection through
+  recorded integration inputs was set aside: it needs a storage loader for
+  repair_stage_integration_inputs and, with the rebase now merging siblings,
+  the fold already receives correct content. One combined-suite run flaked
+  on a database write conflict in
+  TestSemanticsStagePersistsOneTurnAndStopsForReview; it passes twice in
+  isolation and on the re-run -- SQLite write contention under parallel
+  load, not retained as a claim. TestPIPE151ch fails at the session-start
+  commit too (the retained rung-159 fixture lacks the canonical byte
+  transcript a newer validator demands); pre-existing, untouched, left red.
+Known-limitations: The interim integration parent link still names only the
+  newest sibling; the recorded integration inputs carry the full set. The
+  run-ending lifecycle gap from DL-20260828-041 remains open.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r14 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted
+  accepted-lineage economics and the Rung 6/50/150 comparison.

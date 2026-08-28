@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/planning"
 )
 
@@ -318,5 +320,139 @@ func TestRung150AtomicAddChildOnExistingIDAppliesAsReplacement(t *testing.T) {
 	}
 	if len(corrections) != 1 || !strings.Contains(corrections[0], "existing member id") {
 		t.Fatalf("the replacement was not recorded as a host correction: %#v", corrections)
+	}
+}
+
+// The exact r13 topology: a batch base already carrying one correction
+// (if-inventory-r5 accepted), two sibling groups forking off it -- each
+// minting if-inventory-r5-c2 -- and a third group staged on their join,
+// superseding r5-c2 with r6. The fold's composite legitimately carries
+// r5-c2 arriving invalidated, which no single transition step can express;
+// re-reading that recorded supersession as one step from the batch base
+// refused it as "adds unauthorized node" and killed the run. The composite
+// must instead be a valid graph after renumbering, the chain path's
+// contract.
+func TestRung150ForkJoinRepairCompositeIsAcceptedAfterRenumbering(t *testing.T) {
+	requirement := "read one integer argument and print its square"
+	seed, err := planning.NewSeed(planning.SeedInput{GraphID: "forkjoin", RepositoryRevision: "repo", RequirementRevision: 1, RequirementBody: requirement, RequirementSHA256: textSHA(requirement)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := append([]planning.FeatureEvidence(nil), seed.Profile.Features...)
+	for index := range updates {
+		updates[index].State, updates[index].Screened, updates[index].Confidence = planning.EvidenceAbsent, true, 100
+		updates[index].Evidence, updates[index].ContentSHA256, updates[index].RuleVersion = "fork-join screening", textSHA("fork-join screening"), "fork-join-v1"
+	}
+	frontier, err := planning.ApplyTrustedScreenings(seed, updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := interfacePhaseAnswer{Evidence: "one integer argument", Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli",
+		Inputs:  []interfaceInputAnswer{{ID: "in-value", Name: "value", Transport: "argv", Position: 0, Cardinality: "required-one", Domain: "integer", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"one integer argument"}}},
+		Outputs: []interfaceOutputAnswer{{ID: "out-result", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one line", Condition: "success", AdditionalOutputPolicy: "unspecified", TerminatorPolicy: "unspecified", Evidence: []string{"print its square"}}}}}}
+	accepted, err := applyInterfacePhaseAnswer(frontier, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One promoted correction, so the fork's fresh identities need the -c2 walk.
+	base, err := applyInterfacePhaseAnswer(accepted, interfaceAnswerFromSpecification(*accepted.Nodes[len(accepted.Nodes)-1].Interface))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSpec := interfaceAnswerFromSpecification(*base.Nodes[len(base.Nodes)-1].Interface)
+	leftAnswer, rightAnswer := baseSpec, baseSpec
+	leftAnswer.Interfaces = append([]interfaceAnswer(nil), baseSpec.Interfaces...)
+	rightAnswer.Interfaces = append([]interfaceAnswer(nil), baseSpec.Interfaces...)
+	leftAnswer.Interfaces[0].Inputs = append([]interfaceInputAnswer(nil), baseSpec.Interfaces[0].Inputs...)
+	rightAnswer.Interfaces[0].Outputs = append([]interfaceOutputAnswer(nil), baseSpec.Interfaces[0].Outputs...)
+	leftAnswer.Interfaces[0].Inputs[0].Name = "number"
+	rightAnswer.Interfaces[0].Outputs[0].Condition = "successful square"
+	left, err := applyInterfacePhaseAnswer(base, leftAnswer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := applyInterfacePhaseAnswer(base, rightAnswer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeBase, err := planningRepairIntegrationBase(base, planning.PhaseInterface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseJSON, _ := mergeBase.CanonicalJSON()
+	leftJSON, _ := left.CanonicalJSON()
+	rightJSON, _ := right.CanonicalJSON()
+	joinJSON, err := mergePlanningDocuments(string(baseJSON), []string{string(leftJSON), string(rightJSON)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var join planning.Graph
+	if err := json.Unmarshal([]byte(joinJSON), &join); err != nil {
+		t.Fatal(err)
+	}
+	// The third group supersedes the join's correction, exactly as r13's g5
+	// invalidated r5-c2 and minted r6.
+	thirdAnswer := interfaceAnswerFromSpecification(*newestAcceptedInterface(t, join))
+	thirdAnswer.Interfaces[0].Outputs[0].Framing = "single-line"
+	third, err := applyInterfacePhaseAnswer(join, thirdAnswer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thirdJSON, _ := third.CanonicalJSON()
+	compositeJSON, err := mergePlanningDocuments(string(baseJSON), []string{string(leftJSON), string(rightJSON), string(thirdJSON)})
+	if err != nil {
+		t.Fatalf("fork-join composite merge: %v", err)
+	}
+	var composite planning.Graph
+	if err := json.Unmarshal([]byte(compositeJSON), &composite); err != nil {
+		t.Fatal(err)
+	}
+	composite.Revision = base.Revision + 1
+	if err := composite.Validate(); err != nil {
+		t.Fatalf("fork-join composite is not a valid graph after renumbering: %v", err)
+	}
+	final := newestAcceptedInterface(t, composite)
+	if final.Surfaces[0].Inputs[0].Name != "number" || final.Surfaces[0].Outputs[0].Condition != "successful square" || final.Surfaces[0].Outputs[0].Framing != "single-line" {
+		t.Fatalf("fork-join composite lost a staged repair: %#v", final.Surfaces[0])
+	}
+}
+
+func newestAcceptedInterface(t *testing.T, graph planning.Graph) *planning.InterfaceSpecification {
+	t.Helper()
+	for index := len(graph.Nodes) - 1; index >= 0; index-- {
+		node := graph.Nodes[index]
+		if node.State == planning.NodeAccepted && node.Interface != nil {
+			return node.Interface
+		}
+	}
+	t.Fatal("no accepted interface node")
+	return nil
+}
+
+func TestRung150SiblingPredecessorPatchDetection(t *testing.T) {
+	parentA, err := domain.NewStagedRevisionID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentB, err := domain.NewStagedRevisionID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func(parent domain.StagedRevisionID) domain.CanonicalRepairRevision {
+		id, idErr := domain.NewStagedRevisionID()
+		if idErr != nil {
+			t.Fatal(idErr)
+		}
+		return domain.CanonicalRepairRevision{ID: id, ParentRevisionID: &parent, Kind: domain.StagedRevisionPatch}
+	}
+	chainFirst := patch(parentA)
+	chainSecond := patch(chainFirst.ID)
+	if got := siblingPredecessorPatches([]domain.CanonicalRepairRevision{chainFirst, chainSecond}); got != nil {
+		t.Fatalf("a sequential chain was misread as a fork: %#v", got)
+	}
+	forkLeft, forkRight := patch(parentB), patch(parentB)
+	got := siblingPredecessorPatches([]domain.CanonicalRepairRevision{forkLeft, forkRight, chainSecond})
+	if len(got) != 2 {
+		t.Fatalf("the genuine fork was not detected: %#v", got)
 	}
 }

@@ -201,14 +201,20 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	if err != nil {
 		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
 	}
-	if chainTip < 0 {
-		if err := planning.ValidateTransition(baseGraph, graph, phase); err != nil {
-			return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning transition: %w", err)
-		}
-	} else if err := graph.Validate(); err != nil {
-		// The chain path validated the tip against its staged parent above,
-		// pre-renumbering; the renumbered document still has to be a valid
-		// graph on its own.
+	// PIPE-149x's argument does not stop at linear chains. Every patch in the
+	// fold was ALREADY transition-validated at staging against the exact base
+	// it dispatched on, and the merge's presence rules refuse uncertain
+	// overlap; the composite of a batch whose groups repaired in rounds
+	// legitimately carries recorded supersession -- a correction node arriving
+	// invalidated because a later round superseded it. Re-reading that
+	// history as ONE step from the batch base refuses it as invention: rung
+	// 150 r13's fork-join batch (two sibling groups, then a third staged on
+	// their recorded join) died here with "adds unauthorized node
+	// if-inventory-r5-c2", a node whose every state was staged and validated
+	// link by link. Both paths therefore demand the same thing of the
+	// integrated document: it must be a valid graph on its own; the
+	// transition legality was proved where it is provable, per staged link.
+	if err := graph.Validate(); err != nil {
 		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
 	}
 	candidateHash := planningHash(string(canonicalJSON))
