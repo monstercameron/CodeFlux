@@ -22595,3 +22595,32 @@ Next-safe-step: Re-plan rung 100 cold on the refined planner
   (frontier import NOT used -- the critique targets phase content the
   import would carry over), then re-critique and score; then cycle to
   rung 200.
+
+Dev-Log: DL-20260828-092
+Date: 2026-08-29
+Status: Complete -- r18 retired with four compilations; r19 launched
+Change-ID: CL-20260828-054
+Commit: pending
+Request-or-TODO: Continue the campaign loop after critique #1's
+  refinements landed (CL-20260828-052/053).
+Goal: Produce the critique-#2 plan on the refined planner.
+Decisions: r18's post-compilation audit kept converging (distinct L9
+  findings each round -- terminator policy, empty-stdin status, numeric
+  contract binding, test ownership -- with compilations at revisions 50,
+  51, 56 and 58) but each resume only fits ~35 minutes of epoch work
+  under the harness context window, and the refined planner cannot
+  retrofit contract-level fixes into an already-planned frontier.
+  Cold r19 exercises the refinement batch end to end: the associativity
+  leaf, host conformance tests, decidable preservation/validation
+  contracts, corrected output attribution, per-stage typed identities
+  and the module-scaffolding review clause all bind from the first
+  phase. The r18 root is retained for archaeology.
+Files-or-schemas: None.
+Validation: n/a.
+Failures-or-discarded-approaches: Importing r18's cleared frontier into
+  r19 -- rejected, it would carry the pre-refinement semantics and
+  execution content the critique scored 4-5/10.
+Known-limitations: Cold traversal re-pays all phases under codex-exec.
+Next-safe-step: On r19 compilation, render and run adversarial critique
+  #2; score thesis/decomposition-composition/correctness; cycle to rung
+  200.

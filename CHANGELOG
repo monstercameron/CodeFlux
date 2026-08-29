@@ -50,6 +50,23 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-054
+Commit: pending
+Date: 2026-08-29
+Type: Operational: retire the r18 root; re-plan rung 100 cold as r19
+Request-or-TODO: Campaign loop (DL-20260828-085/089)
+Outcome: The r18 root compiled the rung-100 plan four times (revisions
+  50, 51, 56, 58), each audit round better than the last, and kept
+  hitting the resume harness's 35-minute window mid-epoch. Its plan fed
+  adversarial critique #1 and the CL-20260828-052/053 refinements. Rung
+  100 relaunches cold on the refined planner -- no frontier import, the
+  critique fixes target phase content an import would carry over --
+  producing the plan for critique #2 and the first scored iteration
+Affected-behavior: None (no code change)
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-092
+
 Change-ID: CL-20260828-053
 Commit: 7fdb187
 Date: 2026-08-29
