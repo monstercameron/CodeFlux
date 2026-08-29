@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-016
-Commit: pending
+Commit: 8ae33de
 Date: 2026-08-28
 Type: The review contract protects the canonical stdin tuple
 Request-or-TODO: Diagnose the rung 100 r5 cold run

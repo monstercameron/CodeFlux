@@ -21120,7 +21120,7 @@ Date: 2026-08-28
 Status: Complete -- canonical stdin tuple protected in review; rung 100 r6
   authorized
 Change-ID: CL-20260828-016
-Commit: pending
+Commit: 8ae33de
 Request-or-TODO: Diagnose the rung 100 r5 cold run (root
   20260829T015152Z-isolated-rung-100-ru-2817174269).
 Goal: Stop the reviewer and the host fighting over the canonical free-form
