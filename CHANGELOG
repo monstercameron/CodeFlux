@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-048
-Commit: pending
+Commit: b27fbac
 Date: 2026-08-29
 Type: The epoch-transition trigger learns the demotion arm
 Request-or-TODO: Diagnose the rung 100 r18 sixth resume

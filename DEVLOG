@@ -22404,7 +22404,7 @@ Dev-Log: DL-20260828-086
 Date: 2026-08-29
 Status: Complete -- trigger accepts the demotion; r18 resumed
 Change-ID: CL-20260828-048
-Commit: pending
+Commit: b27fbac
 Request-or-TODO: Diagnose the rung 100 r18 sixth resume (2.7s,
   "transition repair epoch: database constraint: invalid repair epoch
   transition").
