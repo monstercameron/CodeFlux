@@ -21042,7 +21042,7 @@ Date: 2026-08-28
 Status: Complete -- repair-edited stdin tuples re-canonicalize; rung 100 r4
   authorized
 Change-ID: CL-20260828-014
-Commit: pending
+Commit: aadfc68
 Request-or-TODO: Diagnose the rung 100 r3 cold run (root
   20260829T013218Z-isolated-rung-100-ru-3040585484).
 Goal: Close the free-form stdin wedge on the repair path as CL-20260828-012
