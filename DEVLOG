@@ -22696,7 +22696,7 @@ Dev-Log: DL-20260828-095
 Date: 2026-08-29
 Status: Complete -- routing replay is first-write-wins; r19b resumed
 Change-ID: CL-20260828-057
-Commit: pending
+Commit: d831d67
 Request-or-TODO: Diagnose the rung 100 r19b resume (172s: "canonical
   finding changed surfaces: database write conflict").
 Goal: Let a mid-epoch replan of a still-blocked review survive frontier
