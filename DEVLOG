@@ -22986,7 +22986,7 @@ Date: 2026-08-29
 Status: Complete -- creation authority covers cited scheduled sources;
   r20 resumed
 Change-ID: CL-20260828-067
-Commit: pending
+Commit: 79dffa1
 Request-or-TODO: r20 resume2 (979s -- interface cleared entirely,
   including the enumeration, semantics reached revision 12; died on
   three identical lease refusals of the new checker-validation
