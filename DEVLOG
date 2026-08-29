@@ -22491,7 +22491,7 @@ Dev-Log: DL-20260828-089
 Date: 2026-08-29
 Status: In progress -- critique #1 recorded; refinement pass beginning
 Change-ID: CL-20260828-051
-Commit: pending
+Commit: 8224744
 Request-or-TODO: Campaign step (DL-20260828-085): adversarial critique
   of the first compiled rung-100 plan.
 Goal: Record the critique verbatim-in-substance and sequence the
