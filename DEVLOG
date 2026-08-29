@@ -22557,7 +22557,7 @@ Dev-Log: DL-20260828-091
 Date: 2026-08-29
 Status: Complete -- critique batch 2 (P0-1, P0-3, P1-6, P1-7, P0-2)
 Change-ID: CL-20260828-053
-Commit: pending
+Commit: 7fdb187
 Request-or-TODO: DL-20260828-089's sequenced refinement list,
   contract-level batch.
 Goal: Make the vague-contract classes the critique exposed undecidable
