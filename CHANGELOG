@@ -50,6 +50,34 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-012
+Commit: pending
+Date: 2026-08-28
+Type: Free-form stdin documents get a canonical grammar
+Request-or-TODO: Diagnose the rung 100 cold run launched to demonstrate the
+  CL-20260828-011 contracts
+Outcome: r100 burned all eight interface attempts on a lattice wedge: a
+  program-source stdin has no requirement prose naming lines or records, so
+  exactly-one was refused for its termination, eof for its occurrence, line
+  records as invented, and unspecified by the acceptance-compatibility
+  probe. The acceptance parser divides stdin into line records before the
+  grammar consumes them, so the one tuple that parses any free-form
+  document is a variadic line-record stream ending at end of input.
+  normalizeWholeStreamStdinGrammar canonicalizes the ungrounded
+  single-stdin-document shape to that tuple, and the delimiter and
+  occurrence gates accept it as structurally determined -- the acceptance
+  bytes' own newlines force the division, and acceptance binds its own
+  exact bytes -- extending the rung-5 whole-stream precedent
+Affected-behavior: Only single-segment grammars consuming a surface's only
+  stdin input whose structure is not prose-grounded; grounded structures
+  and multi-segment grammars are untouched
+Compatibility-or-migration: None; no schema change
+Verification: A regression reproduces the exact r100 refused shape and
+  asserts canonicalization, gate admission, and acceptance binding of the
+  rung 100 stdin; the 250-rung family sweep, rung 150/50, acceptance,
+  interface-gate, repair and full planning suites pass
+Dev-Log: DL-20260828-049
+
 Change-ID: CL-20260828-011
 Commit: c9eded4
 Date: 2026-08-28

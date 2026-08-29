@@ -2589,6 +2589,7 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
 	answer = ensureExplicitPurePackageInterface(requirement, answer)
 	answer = normalizeExplicitCommandBoundary(requirement, answer)
+	answer = normalizeWholeStreamStdinGrammar(answer)
 	matchedCLI, hasMatchedCLI := uniqueAcceptanceCLI(requirement, answer)
 	rateLimitSurfaceID := ""
 	if lower := strings.ToLower(requirementProse(requirement)); strings.Contains(lower, "requests per second") {
@@ -3084,6 +3085,86 @@ func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseA
 		}
 	}
 	return answer
+}
+
+// normalizeWholeStreamStdinGrammar canonicalizes the grammar for a surface
+// whose stdin is one free-form document -- a program source, a JSON body --
+// rather than structured records. The rung-5 fix already recognized that a
+// single-segment, single-stdin-input grammar has DETERMINED framing (one
+// record, ending at end of input) and admitted "eof" without prose; but the
+// occurrence gate still demanded the exact tuple {exactly-one, fixed,
+// required-one}, so rung 100 burned all eight interface attempts walking the
+// lattice: exactly-one refused for its termination, eof refused for its
+// occurrence, line records refused as invented, unspecified refused by the
+// acceptance-compatibility probe. The host knows the one canonical tuple, so
+// when the shape matches and the model's structure is not prose-grounded, the
+// host sets it instead of selling the model a maze.
+func normalizeWholeStreamStdinGrammar(answer interfacePhaseAnswer) interfacePhaseAnswer {
+	for surfaceIndex := range answer.Interfaces {
+		surface := &answer.Interfaces[surfaceIndex]
+		stdinIndexes := []int{}
+		for index, input := range surface.Inputs {
+			if input.Transport == "stdin" {
+				stdinIndexes = append(stdinIndexes, index)
+			}
+		}
+		if len(stdinIndexes) != 1 || len(surface.Grammars) != 1 || len(surface.Grammars[0].Segments) != 1 {
+			continue
+		}
+		input := &surface.Inputs[stdinIndexes[0]]
+		grammar := &surface.Grammars[0]
+		segment := &grammar.Segments[0]
+		if len(segment.InputIDs) != 1 || segment.InputIDs[0] != input.ID {
+			continue
+		}
+		evidence := interfaceSegmentStructuralEvidence(*surface, *grammar, *segment)
+		grounded := segmentOccurrenceGrounded(*segment, evidence) &&
+			(segment.RecordDelimiter == "unspecified" || recordDelimiterGrounded(segment.RecordDelimiter, evidence))
+		if grounded {
+			// The model stated a structure its own evidence carries; keep it.
+			continue
+		}
+		// The acceptance parser divides stdin into line records before the
+		// grammar consumes them, so the one tuple that parses ANY free-form
+		// document -- one line or many -- is a variadic line-record stream
+		// ending at end of input. A single-line document parses under it as
+		// one record, so no case is lost by canonicalizing to it.
+		input.Cardinality = "variadic"
+		segment.Cardinality = "variadic"
+		segment.OccurrencePolicy = "zero-or-more"
+		segment.Termination = "eof"
+		segment.RecordDelimiter = "line"
+		segment.FieldDelimiter = "none"
+		segment.CountInputID = ""
+		segment.TerminatorInputID = ""
+	}
+	return answer
+}
+
+// freeFormLineStreamSegment reports the structurally determined shape a
+// single-segment, single-stdin-input grammar canonicalizes to: a variadic
+// line-record stream ending at end of input. Its division into lines is
+// forced by the acceptance bytes' own newlines -- acceptance binds only its
+// own exact bytes -- so demanding that requirement PROSE say "line" or
+// "zero or more" for it re-creates the rung-100 wedge where every point of
+// the grammar lattice was refused by one gate or another.
+func freeFormLineStreamSegment(surface interfaceAnswer, grammar interfaceGrammarAnswer, segment interfaceGrammarSegmentAnswer) bool {
+	if len(grammar.Segments) != 1 || len(segment.InputIDs) != 1 {
+		return false
+	}
+	if (segment.Cardinality != "variadic" && segment.Cardinality != "repeated") ||
+		segment.OccurrencePolicy != "zero-or-more" || segment.Termination != "eof" {
+		return false
+	}
+	stdinInputs := 0
+	consumed := false
+	for _, input := range surface.Inputs {
+		if input.Transport == "stdin" {
+			stdinInputs++
+			consumed = consumed || input.ID == segment.InputIDs[0]
+		}
+	}
+	return stdinInputs == 1 && consumed
 }
 
 // restoreRepresentedRequirementFacts re-derives the deferred semantics that
@@ -3763,6 +3844,7 @@ func validateInterfaceEvidenceWithAnnotations(requirement string, answer interfa
 				}
 				if segment.RecordDelimiter != "unspecified" &&
 					!(segment.RecordDelimiter == "eof" && wholeStreamDocument) &&
+					!(segment.RecordDelimiter == "line" && freeFormLineStreamSegment(surface, grammar, segment)) &&
 					!recordDelimiterGrounded(segment.RecordDelimiter, structuralEvidence) {
 					return nil, fmt.Errorf("grammar segment %q invents record delimiter %q", segment.ID, segment.RecordDelimiter)
 				}
@@ -3810,7 +3892,7 @@ func validateInterfaceEvidenceWithAnnotations(requirement string, answer interfa
 				} else if segment.CountInputID != "" {
 					return nil, fmt.Errorf("grammar segment %q has count_input_id without counted-by-input occurrence", segment.ID)
 				}
-				if !segmentOccurrenceGrounded(segment, structuralEvidence) {
+				if !segmentOccurrenceGrounded(segment, structuralEvidence) && !freeFormLineStreamSegment(surface, grammar, segment) {
 					return nil, fmt.Errorf("grammar segment %q invents occurrence policy %q", segment.ID, segment.OccurrencePolicy)
 				}
 				if !interfaceFieldOrderGrounded(segment.InputIDs, inputNames, structuralEvidence) {

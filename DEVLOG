@@ -20937,3 +20937,50 @@ Known-limitations: Planner latency (11m45s for rung 37) is unprofiled;
   the same table.
 Next-safe-step: Launch a fresh random rung cold through Codex auth with the
   refined contracts and render its plan through tools/plan_report.py.
+
+Dev-Log: DL-20260828-049
+Date: 2026-08-28
+Status: Complete -- free-form stdin canonical grammar; rung 100 r2 authorized
+Change-ID: CL-20260828-012
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 cold run (root
+  20260829T010418Z-isolated-rung-100-ru-3717278390) launched to demonstrate
+  the CL-20260828-011 contracts on a fresh random rung.
+Goal: Make free-form textual stdin -- a program source, any document without
+  record prose -- representable under the grammar gates.
+Assumptions: Cold, Codex-authenticated, planner-only, 30m planning wall
+  clock, 45m test timeout.
+Decisions: r100 (6m28s, recovery-required, retry budget exhausted at an
+  unchanged frontier) alternated eight interface rejections between the
+  occurrence gate, the delimiter gate and the acceptance-compatibility
+  probe: the grammar lattice had no admissible point for "reads a program
+  from standard input". The first fix attempt canonicalized to the rung-5
+  whole-stream tuple and the family sweep refuted it in one run: the
+  acceptance parser splits stdin into line records first, so exactly-one/eof
+  consumed 1 of N records on 67 rungs. The surviving design: canonicalize
+  the ungrounded single-stdin-document shape to the variadic line-record
+  stream (zero-or-more line records, eof termination) -- which parses one
+  line or many -- in normalizeInterfaceUncertainty, and extend the delimiter
+  and occurrence gates with freeFormLineStreamSegment, accepting that tuple
+  as structurally determined exactly as wholeStreamDocument admits eof.
+  Grounded structures are kept; multi-segment grammars are untouched.
+Files-or-schemas: internal/coordinator/adaptive_planning.go
+  (normalizeWholeStreamStdinGrammar, freeFormLineStreamSegment, two gate
+  conditions); regression in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung100FreeFormStdinCanonicalizesToALineStream reproduces
+  the exact refused shape and asserts canonical tuple, gate admission, and
+  full acceptance-stdin consumption. The 250-rung family sweep -- which
+  refuted the first design -- passes, as do rung 150/50, acceptance,
+  interface-gate, repair, contracts and full planning suites; gofmt clean.
+Failures-or-discarded-approaches: The whole-stream exactly-one tuple as the
+  canonical form -- refuted by the family sweep (67 rungs, "stdin grammar
+  consumed 1 of N records") before any provider turn was spent on it, which
+  is the sweep doing exactly the job it was built for.
+Known-limitations: The canonicalization keys on structure (single segment,
+  single stdin input), not on prose classification of "free-form"; a
+  grounded structured single-input grammar is preserved by the groundedness
+  check.
+Next-safe-step: Rebuild the staged coordinator binary and relaunch rung 100
+  planner-only cold as r2; on compilation, render the plan through
+  tools/plan_report.py and present it.

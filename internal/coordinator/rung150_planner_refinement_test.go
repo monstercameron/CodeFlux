@@ -564,3 +564,34 @@ func TestReviewContractHuntsBoundaryIncoherence(t *testing.T) {
 		}
 	}
 }
+
+// The exact r100 wedge: a free-form program-source stdin has no requirement
+// prose naming lines or records, so every point of the grammar lattice was
+// refused -- exactly-one for its termination, eof for its occurrence, line
+// records as invented, and unspecified by the acceptance-compatibility
+// probe -- across all eight interface attempts. The host canonicalizes the
+// ungrounded single-stdin-document shape to the variadic line-record stream
+// the acceptance parser can actually parse, and the gates accept that tuple
+// as structurally determined.
+func TestRung100FreeFormStdinCanonicalizesToALineStream(t *testing.T) {
+	requirement := "Write a program in the module codeflux.test/workspace. The command reads a program from standard input, runs it through the whole pipeline, and prints each print statement's value on its own line and nothing else.\n\n<<<ACCEPTANCE\nstdin: fun add(a, b) = a + b\nprint add(2, 3) * 7\n\nexpected:\n35\n>>>"
+	answer := interfacePhaseAnswer{Evidence: "reads a program from standard input", Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		Inputs:  []interfaceInputAnswer{{ID: "in-program-source", Name: "program source", Transport: "stdin", Position: -1, Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"reads a program from standard input"}}},
+		Outputs: []interfaceOutputAnswer{{ID: "out-print-values", Channel: "stdout", Domain: "integer", Cardinality: "repeated", Framing: "one line per print statement", Condition: "success", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"prints each print statement's value on its own line and nothing else"}}},
+		Grammars: []interfaceGrammarAnswer{{ID: "grammar-stdin", Transport: "stdin", Framing: "ordered-records", FinalTerminatorPolicy: "unspecified", Evidence: []string{"reads a program from standard input"},
+			Segments: []interfaceGrammarSegmentAnswer{{ID: "segment-program-source", Order: 0, Cardinality: "required-one", OccurrencePolicy: "exactly-one", InputIDs: []string{"in-program-source"}, FieldDelimiter: "none", RecordDelimiter: "eof", Termination: "eof", Evidence: []string{"reads a program from standard input"}}},
+		}},
+	}}}
+	answer = normalizeInterfaceUncertainty(requirement, answer)
+	segment := answer.Interfaces[0].Grammars[0].Segments[0]
+	if segment.RecordDelimiter != "line" || segment.OccurrencePolicy != "zero-or-more" || segment.Cardinality != "variadic" || segment.Termination != "eof" {
+		t.Fatalf("ungrounded document grammar was not canonicalized to the line stream: %#v", segment)
+	}
+	if err := validateInterfaceEvidence(requirement, answer); err != nil {
+		t.Fatalf("the canonical line stream is refused by the gates: %v", err)
+	}
+	vector, ok := acceptanceCandidate(acceptanceExample{Stdin: "fun add(a, b) = a + b\nprint add(2, 3) * 7\n", Expected: "35"}, answer.Interfaces[0])
+	if !ok || vector.RawInput == nil || !vector.RawInput.FullyConsumed {
+		t.Fatalf("the acceptance stdin does not bind under the canonical grammar: %+v ok=%t", vector, ok)
+	}
+}
