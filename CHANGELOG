@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-067
+Commit: pending
+Date: 2026-08-29
+Type: Citing a scheduled source authorizes a new relation
+Request-or-TODO: rung 100 r20 semantics epoch lease refusal
+Outcome: The enumeration reached semantics: the hostile reviewer raised
+  checker-rejection-classes-not-defined, leased the enumerated
+  unresolved leaves, and the model minted
+  relation-checker-validation-arity-mismatch and siblings whose SOURCES
+  cite those leaves while the subject is the (unscheduled) language
+  deferred fact -- refused three times because creation authority
+  inspected only the subject. Citing a scheduled source IS discharging
+  the finding; scheduledAddedSemanticRelationIDs now also admits a new
+  relation when any cited source's original id (or the exact source id)
+  is scheduled. Unrelated leases still refuse
+Affected-behavior: Repair creation authority only
+Compatibility-or-migration: None
+Verification: Regression covers the scheduled-source admission and the
+  unrelated-lease refusal; observer, rung and canonical suites pass
+Dev-Log: DL-20260828-105
+
 Change-ID: CL-20260828-066
 Commit: d4cc186
 Date: 2026-08-29

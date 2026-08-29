@@ -1012,3 +1012,46 @@ func TestObservePlanningRepairScopeExtendsScheduledRelationAuthorityToItsSubject
 		t.Fatal("a new relation on an unscheduled sibling subject was authorized")
 	}
 }
+
+// Rung 100 r20: checker-rejection-classes-not-defined leased the enumerated
+// unresolved leaves (unresolved-checker-call-arity and siblings), and the
+// model discharged it with new constraints whose SOURCES cite those leaves
+// while the subject is the unscheduled language deferred fact. Citing a
+// scheduled source is discharging the finding; a new relation citing only
+// unscheduled sources stays refused.
+func TestObservePlanningRepairScopeAuthorizesNewRelationCitingScheduledSource(t *testing.T) {
+	before := planning.Graph{ID: "graph", Nodes: []planning.Node{
+		{ID: "if-node", State: planning.NodeAccepted, Interface: &planning.InterfaceSpecification{ID: "if-spec",
+			DeferredSemantics: []planning.InterfaceDeferredSemantic{{ID: "semantic-language", Statement: "the language has named function definitions and calls"}},
+			Surfaces: []planning.InterfaceSurface{{ID: "if-checker", Kind: "library",
+				Inputs:     []planning.InterfaceInput{{ID: "in-checker-program", Name: "program", Transport: "parameter", Position: -1, Cardinality: planning.CardinalityRequiredOne, Domain: planning.DomainOther, MissingPolicy: "unspecified", MalformedPolicy: "unspecified"}},
+				Unresolved: []planning.InterfaceUnresolved{{ID: "unresolved-checker-call-arity", ScopeID: "if-checker", PolicyKind: "other", Field: "call arity", Class: planning.ResolutionImplementationChoice, Constraint: "preserve acceptance"}}}}}},
+		{ID: "semantics-r1", State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{
+			{ID: "relation-checker-result", Kind: "state-flow", SubjectSourceID: "source-if-node-if-checker-internal-value-out", SourceIDs: []string{"source-if-node-if-checker-input-in-checker-program"}},
+		}}},
+	}}
+	catalog := planning.InterfaceSemanticCatalog("if-node", *before.Nodes[0].Interface)
+	aritySource := ""
+	for id, source := range catalog {
+		if source.OriginalID == "unresolved-checker-call-arity" {
+			aritySource = id
+		}
+	}
+	if aritySource == "" {
+		t.Fatal("fixture minted no unresolved-leaf source; adjust the fixture to the catalog's shape")
+	}
+	after := before
+	after.Nodes = append([]planning.Node(nil), before.Nodes...)
+	spec := *before.Nodes[1].Semantics
+	spec.Relations = append(append([]planning.SemanticRelation(nil), spec.Relations...),
+		planning.SemanticRelation{ID: "relation-checker-validation-arity-mismatch", Kind: "constraint",
+			SubjectSourceID: "source-if-node-deferred-semantic-language", SourceIDs: []string{aritySource}})
+	after.Nodes[1].Semantics = &spec
+	lease := []repair.Surface{{Kind: repair.SurfaceInvariant, Name: "unresolved-checker-call-arity"}}
+	if _, err := observePlanningRepairScope(before, after, lease); err != nil {
+		t.Fatalf("a new relation citing the scheduled leaf was refused: %v", err)
+	}
+	if _, err := observePlanningRepairScope(before, after, []repair.Surface{{Kind: repair.SurfaceInvariant, Name: "unresolved-other-leaf"}}); err == nil {
+		t.Fatal("an unrelated lease authorized the mint")
+	}
+}

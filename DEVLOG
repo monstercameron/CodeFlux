@@ -22980,3 +22980,32 @@ Known-limitations: "other" leaves differing only by field spelling are
   distinct questions; the reviewer owns spotting synonymous duplicates.
 Next-safe-step: Resume the retained r20 root (interface budget has
   three rejections; two attempts remain).
+
+Dev-Log: DL-20260828-105
+Date: 2026-08-29
+Status: Complete -- creation authority covers cited scheduled sources;
+  r20 resumed
+Change-ID: CL-20260828-067
+Commit: pending
+Request-or-TODO: r20 resume2 (979s -- interface cleared entirely,
+  including the enumeration, semantics reached revision 12; died on
+  three identical lease refusals of the new checker-validation
+  relations).
+Goal: Complete the creation-authority closure for the enumeration flow.
+Decisions: Third member of the creation-authority family: CL-20260828-004's
+  subject OriginalID/SurfaceID, CL-20260828-036's scheduled relation's
+  subject, and now any CITED source whose original id is scheduled. The
+  finding leased the enumerated leaves precisely so relations binding
+  them could exist; a subject-only check could never see that.
+Files-or-schemas: internal/coordinator/transactional_planning_scope.go;
+  regression in transactional_planning_scope_test.go (fixture derives
+  the leaf source id from the real InterfaceSemanticCatalog so the
+  test tracks the catalog's minting scheme).
+Validation: New regression green both directions; observer, rung 100,
+  canonical, PIPE-149 suites green; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: Any-cited-source is broader than one-cited-source;
+  hostile review still owns judging whether the minted relation is the
+  RIGHT discharge.
+Next-safe-step: Resume r20; semantics epoch should accept the
+  enumeration constraints.

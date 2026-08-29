@@ -750,6 +750,21 @@ func scheduledAddedSemanticRelationIDs(before, after planning.Graph, allowed map
 			subject, ok := sources[relation.SubjectSourceID]
 			if ok && (allowed[subject.OriginalID] || allowed[subject.SurfaceID]) {
 				result[relation.ID] = true
+				continue
+			}
+			// Rung 100 r20: checker-rejection-classes-not-defined leased the
+			// enumerated unresolved leaves, and the model discharged it with
+			// new constraints whose SOURCES cite those leaves while the
+			// subject is the (unscheduled) language deferred fact. Citing a
+			// scheduled source IS discharging the finding — the lease named
+			// the leaf so relations binding it could exist. Any cited source
+			// whose original id or surface is scheduled authorizes the mint.
+			for _, sourceID := range relation.SourceIDs {
+				if cited, held := sources[sourceID]; held &&
+					(allowed[cited.OriginalID] || allowed[sourceID]) {
+					result[relation.ID] = true
+					break
+				}
 			}
 		}
 	}
