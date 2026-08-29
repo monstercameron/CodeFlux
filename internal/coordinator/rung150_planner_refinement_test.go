@@ -798,3 +798,27 @@ func TestExecutionUnitsMustTraceToReviewedBehavior(t *testing.T) {
 		}
 	}
 }
+
+// r15: the mixed-escaping acceptance-stdin quote landed on an INPUT's
+// evidence, outside the binder's walk, and three near-identical
+// exact-fragment rejections killed the cascade. Inputs and grammar
+// evidence are in the walk now.
+func TestRung100InputEvidenceJoinsTheBinderWalk(t *testing.T) {
+	requirement := "The command reads a program from standard input.\n\n<<<ACCEPTANCE\nstdin: fun add(a, b) = a + b\nprint add(2, 3) * 7\n\nexpected:\n35\n>>>"
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		Inputs: []interfaceInputAnswer{{ID: "in-program-source", Name: "program source", Transport: "stdin", Position: -1, Cardinality: "variadic", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified",
+			Evidence: []string{"The command reads a program from standard input, tokenised line by line."}}},
+	}}}
+	fragment := answer.Interfaces[0].Inputs[0].Evidence[0]
+	t.Logf("contained=%t", strings.Contains(strings.ToLower(requirement), strings.ToLower(fragment)))
+	debugBound, debugOK := bindSynthesizedEvidenceFragment(requirement, fragment, false)
+	t.Logf("bind ok=%t bound=%q", debugOK, debugBound)
+	answer, annotations := normalizeSynthesizedInterfaceEvidence(requirement, answer)
+	if len(annotations) != 1 {
+		t.Fatalf("the input evidence was not rebound: %#v", annotations)
+	}
+	bound := answer.Interfaces[0].Inputs[0].Evidence[0]
+	if !strings.Contains(strings.ToLower(requirement), strings.ToLower(bound)) {
+		t.Fatalf("bound input evidence is not an exact requirement fragment: %q", bound)
+	}
+}

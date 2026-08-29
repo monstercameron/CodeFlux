@@ -50,6 +50,26 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-032
+Commit: pending
+Date: 2026-08-29
+Type: Input and grammar evidence join the binder walk
+Request-or-TODO: Diagnose the rung 100 r15 cold run
+Outcome: r15 died in interface repair on the mixed-escaping
+  acceptance-stdin quote -- the block holds literal backslash-n inside the
+  stdin line and real newlines between lines, and the model cannot
+  reproduce the mix -- landing on an INPUT's evidence, an artifact class
+  the synthesized-evidence binder never walked. Inputs, grammars and
+  grammar segments join the walk (without the acceptance-record
+  extraction), so the exact-span binding that already rescues outputs and
+  deferred semantics rescues them too
+Affected-behavior: Evidence binding coverage only
+Compatibility-or-migration: None
+Verification: A regression covers a divergent input fragment being rebound
+  to an exact span; rung 100/150, family-sweep, acceptance, interface-gate
+  and full planning suites pass
+Dev-Log: DL-20260828-070
+
 Change-ID: CL-20260828-031
 Commit: 3f861ab
 Date: 2026-08-29

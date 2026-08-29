@@ -21776,3 +21776,37 @@ Known-limitations: Typed IR identities and per-stage preservation arrive
 Next-safe-step: Rebuild the staged binary, launch rung 100 fresh audited
   r15, and render the plan through tools/plan_report.py for operator
   comparison against the reviewed r14 plan.
+
+Dev-Log: DL-20260828-070
+Date: 2026-08-29
+Status: Complete -- binder walks inputs and grammars; rung 100 r16
+  authorized
+Change-ID: CL-20260828-032
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r15 cold run (root
+  20260829T103915Z-isolated-rung-100-ru-1990549383, 6m19s, three
+  near-identical exact-fragment rejections in interface repair).
+Goal: Extend the CL-20260828-004 evidence binding to the artifact classes
+  the r15 failure exposed.
+Decisions: The rejected fragments quote the acceptance stdin line with the
+  wrong escaping mix; the binder's walk covered outputs, statuses and
+  deferred semantics only (the classes observed failing when it was
+  built), so a quote on an input's evidence was never rescued.
+  normalizeSynthesizedInterfaceEvidence now walks inputs, grammars and
+  grammar segments with the acceptance-record extraction withheld, the
+  same treatment deferred semantics receive. A first regression fixture
+  accidentally reproduced a VALID mixed-escaping quote (containment held),
+  which is itself a small proof the requirement corpus can host such
+  quotes exactly; the shipped fixture uses a genuinely divergent fragment
+  to test the walk.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (walk);
+  regression in internal/coordinator/rung150_planner_refinement_test.go.
+Validation: TestRung100InputEvidenceJoinsTheBinderWalk covers the rebind;
+  rung 100/150, 250-rung family sweep, acceptance, interface-gate and full
+  planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: The truncate-to-prefix binding loses the divergent tail
+  by design; hostile review owns judging sufficiency.
+Next-safe-step: Rebuild the staged binary, launch rung 100 fresh audited
+  r16 under the decomposition invariants, and render the plan for
+  comparison against the reviewed r14 plan.

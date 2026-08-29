@@ -3450,6 +3450,22 @@ func normalizeSynthesizedInterfaceEvidence(requirement string, answer interfaceP
 		for deferredIndex := range surface.DeferredSemantics {
 			surface.DeferredSemantics[deferredIndex].Evidence = rebind(surface.DeferredSemantics[deferredIndex].ID, surface.DeferredSemantics[deferredIndex].Evidence, false)
 		}
+		// Inputs and grammar evidence joined the walk after rung 100 r15:
+		// the model quoted the acceptance stdin line with the wrong escaping
+		// mix (the block holds literal backslash-n inside the stdin line and
+		// real newlines between lines) on an input's evidence, the binder
+		// never saw it, and three near-identical exact-fragment rejections
+		// killed the cascade.
+		for inputIndex := range surface.Inputs {
+			surface.Inputs[inputIndex].Evidence = rebind(surface.Inputs[inputIndex].ID, surface.Inputs[inputIndex].Evidence, false)
+		}
+		for grammarIndex := range surface.Grammars {
+			grammar := &surface.Grammars[grammarIndex]
+			grammar.Evidence = rebind(grammar.ID, grammar.Evidence, false)
+			for segmentIndex := range grammar.Segments {
+				grammar.Segments[segmentIndex].Evidence = rebind(grammar.Segments[segmentIndex].ID, grammar.Segments[segmentIndex].Evidence, false)
+			}
+		}
 	}
 	return answer, annotations
 }
