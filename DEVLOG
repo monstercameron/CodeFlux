@@ -21374,7 +21374,7 @@ Date: 2026-08-28
 Status: Complete -- ownership rejections carry names; resume-as-finisher is
   the standing rule; r11 root resume #2 authorized
 Change-ID: CL-20260828-022
-Commit: pending
+Commit: 23be548
 Request-or-TODO: Operator: "you know the issues yet you let the system
   confound itself and throw away good efforts, why cant you tune the
   machinery?" Diagnose the first r11-root resume.
