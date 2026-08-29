@@ -506,6 +506,36 @@ func decodeExecutionPhaseAnswer(raw string) (executionPhaseAnswer, error) {
 	if len(answer.Units) < 2 || len(answer.Units) > 64 || len(answer.ImplementationChoices) > 128 {
 		return answer, errors.New("execution decomposition exceeds its bounded shape")
 	}
+	// Module scaffolding is host-owned and the contract says so, but rung 100
+	// r11's resume still planned unit-module-manifest and paid a compile
+	// refusal for it. The host knows the exact corrected value -- the unit
+	// simply does not exist -- so it is stripped, with references scrubbed,
+	// rather than bought back one provider turn at a time.
+	kept := answer.Units[:0]
+	removed := map[string]bool{}
+	for _, unit := range answer.Units {
+		path := strings.ToLower(strings.TrimSpace(unit.Path))
+		if path == "go.mod" || path == "go.sum" {
+			removed[unit.ID] = true
+			continue
+		}
+		kept = append(kept, unit)
+	}
+	if len(removed) > 0 {
+		answer.Units = kept
+		for index := range answer.Units {
+			dependencies := answer.Units[index].DependencyUnitIDs[:0]
+			for _, dependencyID := range answer.Units[index].DependencyUnitIDs {
+				if !removed[dependencyID] {
+					dependencies = append(dependencies, dependencyID)
+				}
+			}
+			answer.Units[index].DependencyUnitIDs = dependencies
+		}
+		if len(answer.Units) < 2 {
+			return answer, errors.New("execution decomposition exceeds its bounded shape")
+		}
+	}
 	return answer, nil
 }
 

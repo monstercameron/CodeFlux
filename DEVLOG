@@ -21441,3 +21441,36 @@ Known-limitations: Any remaining "-r%d" mint outside the execution and
 Next-safe-step: Rebuild the staged binary and resume the r11 root a third
   time; on compilation render the plan through tools/plan_report.py and
   present it.
+
+Dev-Log: DL-20260828-061
+Date: 2026-08-29
+Status: Complete -- scaffolding stripped at decode; r11 root resume #4
+  authorized
+Change-ID: CL-20260828-024
+Commit: pending
+Request-or-TODO: Diagnose r11-root resume #3 (1448s, no promotion, revision
+  held at 20).
+Goal: Remove the scaffolding-unit refusal class from the execution retry
+  budget.
+Assumptions: Resume-as-finisher standing rule; execution is the last
+  uncompiled phase on the r11 root.
+Decisions: Resume #3's retained rejections show two model errors: a planned
+  unit-module-manifest refused at compile ("support unit is not required by
+  an obligation owner" -- go.mod is host-owned and the execution contract
+  says so), and a subsequent decomposition owning zero obligations, for
+  which the CL-20260828-022 diagnostic already names every unowned
+  obligation. The first is mechanical-correctable: decodeExecutionPhaseAnswer
+  now strips units whose path is go.mod or go.sum and scrubs dependency
+  references to them; the minimum-two-units bound re-checks after the
+  strip. The second stays a model-behavior problem bounded by the breaker.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (decode strip). No schema change.
+Validation: Rung 100/150, 250-rung family sweep, execution, acceptance and
+  full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: Codex weather on a seven-package execution decomposition
+  remains the dominant convergence risk; the host has now removed every
+  observed non-model refusal class from the path.
+Next-safe-step: Rebuild the staged binary and resume the r11 root a fourth
+  time; on compilation render the plan through tools/plan_report.py and
+  present it.

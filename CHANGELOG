@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-024
+Commit: pending
+Date: 2026-08-29
+Type: Host-owned module scaffolding is stripped, not refused
+Request-or-TODO: Diagnose r11-root resume #3
+Outcome: Resume #3 spent 24 minutes of execution attempts without
+  converging; among the refusals was a compile rejection of the model's
+  planned unit-module-manifest -- module scaffolding the contract already
+  declares host-owned. The decode now strips go.mod/go.sum units and scrubs
+  their dependency references, since the host knows the exact corrected
+  value: the unit does not exist. The owned=0 regression in the same resume
+  is model behavior the named-obligation diagnostic already addresses
+Affected-behavior: Execution decomposition decode only
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep, execution, acceptance and full
+  planning suites pass
+Dev-Log: DL-20260828-061
+
 Change-ID: CL-20260828-023
 Commit: 2ab7723
 Date: 2026-08-28
