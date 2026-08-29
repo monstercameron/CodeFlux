@@ -20728,3 +20728,62 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-045
+Date: 2026-08-28
+Status: Complete -- review contract owns the boundary encoding; r15 authorized
+Change-ID: CL-20260828-009
+Commit: pending
+Request-or-TODO: Diagnose the fresh isolated Rung 150 r14 cold run launched
+  per DL-20260828-044.
+Goal: Remove the unwinnable-finding class where hostile review demands a
+  change to a host-derived artifact the model cannot alter.
+Assumptions: Cold, Codex-authenticated, planner-only, 30m planning wall
+  clock, 45m test timeout, no coding stage.
+Decisions: r14 (root 20260828T235812Z-isolated-rung-150-ru-1679066913,
+  3m25s, recovery-required) died on three identical "normalized to its
+  unchanged accepted base" rejections. The structured repair schema for the
+  dying group enumerated exactly one target artifact, out-command-stderr,
+  with one replaceable field; the surface-hash mapping proves the group's
+  lease was api:out-command-stderr alone, spawned by review finding
+  stderr-optional-output-contradiction against the host-minted boundary's
+  cardinality=optional-one. The model's operations -- remove-artifact, an
+  additional_output_policy replay, remove-artifact again -- were each undone
+  by enforceExplicitNoStderrBoundary's re-derivation or already true, so no
+  observable change was ever possible. The reviewer's reading was
+  understandable: optional-one does say "may produce one", and the
+  cardinality vocabulary has no zero value. The encoding is nevertheless
+  canonical -- optional-one plus additional_output_policy=rejected is the
+  prohibition stated in the only fields the schema has -- so the review
+  contract now says so explicitly (HOST-CANONICAL ENCODINGS ARE NOT
+  CONTRADICTIONS) and forbids raising the unwinnable finding, mirroring the
+  existing vocabulary-limits clause. The no-change rejection diagnostic now
+  names host boundary re-derivation as a cause alongside the old
+  policy-encoding hint, so a looping model is at least told the truth.
+Files-or-schemas: internal/coordinator/adaptive_planning_review.go (review
+  contract clause); internal/coordinator/adaptive_planning.go (rejection
+  text); regression in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung150ReviewContractDeclaresTheCanonicalStderrEncoding pins
+  the clause. Rung 150, repair, interface-gate, acceptance, semantics,
+  review and family-sweep suites pass twice consecutively; gofmt clean.
+Failures-or-discarded-approaches: Extending the cardinality vocabulary with
+  a zero value was rejected for now: it touches the answer schema, both
+  validators, the catalog and every retained graph, for a distinction the
+  boundary composite already encodes. A host-side breaker for groups whose
+  every operation no-ops remains unbuilt; the review-contract fix removes
+  the observed instance at its source, and the identical-rejection breaker
+  still caps the residual class at three turns.
+  TestSemanticsStagePersistsOneTurnAndStopsForReview flaked twice on
+  "database write conflict" while parallel builds contended for the disk;
+  it passes twice consecutively at HEAD unloaded and at the session-start
+  commit -- environmental, not retained.
+Known-limitations: A reviewer can still invent other unwinnable findings
+  against host-derived artifacts; the contract now names the known one. The
+  run-ending lifecycle gap from DL-20260828-041 remains open.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r15 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted
+  accepted-lineage economics and the Rung 6/50/150 comparison.

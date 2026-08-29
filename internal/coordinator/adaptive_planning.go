@@ -1292,7 +1292,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 				if detail != "" {
 					detail = "; normalization evidence: " + detail
 				}
-				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base; use the exact candidate field vocabulary and do not encode an HTTP outcome inside missing_policy or malformed_policy" + detail)
+				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base: every operation's postcondition already held on the base, or the operations targeted a host-derived boundary the host re-derives after every repair (the explicit no-stderr output cannot be removed or weakened, and HTTP outcomes never belong inside missing_policy or malformed_policy); repair the artifacts the findings actually name using the exact candidate field vocabulary" + detail)
 			}
 		}
 	}

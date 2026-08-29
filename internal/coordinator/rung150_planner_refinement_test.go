@@ -456,3 +456,20 @@ func TestRung150SiblingPredecessorPatchDetection(t *testing.T) {
 		t.Fatalf("the genuine fork was not detected: %#v", got)
 	}
 }
+
+// r14's reviewer flagged the host-minted no-stderr boundary's cardinality as
+// a contradiction, the repair group it spawned could only touch that
+// host-re-derived artifact, and every repair normalized to its unchanged
+// base -- an unwinnable loop the review contract must prevent at the source.
+func TestRung150ReviewContractDeclaresTheCanonicalStderrEncoding(t *testing.T) {
+	instruction := planningReviewInstruction(planning.PhaseInterface, "{}")
+	for _, clause := range []string{
+		"HOST-CANONICAL ENCODINGS ARE NOT CONTRADICTIONS",
+		"cardinality vocabulary has no zero value",
+		"must not be raised",
+	} {
+		if !strings.Contains(instruction, clause) {
+			t.Fatalf("the review contract lost the canonical boundary encoding clause %q", clause)
+		}
+	}
+}

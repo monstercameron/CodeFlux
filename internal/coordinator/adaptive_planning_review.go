@@ -243,6 +243,16 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"still get something wrong is not a defect in this one, and restating " +
 		"the requirement as an invariant this phase does not have the vocabulary " +
 		"to encode blocks work that no repair can unblock.\n\n" +
+		"HOST-CANONICAL ENCODINGS ARE NOT CONTRADICTIONS. An explicitly " +
+		"prohibited output stream -- stderr under 'nothing may be written to " +
+		"standard error' -- is encoded by the host as a rejected boundary " +
+		"output: channel stderr, cardinality optional-one, " +
+		"additional_output_policy rejected, framing 'no output'. The " +
+		"cardinality vocabulary has no zero value, so optional-one WITH " +
+		"rejected additional output IS the prohibition, stated in the only " +
+		"fields this schema has. The host re-derives that boundary after every " +
+		"repair, so a finding demanding its removal or a different cardinality " +
+		"is unwinnable by construction and must not be raised.\n\n" +
 		"The schema this phase answers with is below. If the property you want " +
 		"to require has no field here, it is not this phase's to require.\n" +
 		schema + "\n\n" +

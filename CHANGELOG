@@ -50,6 +50,36 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-009
+Commit: pending
+Date: 2026-08-28
+Type: The review contract owns the canonical boundary encoding
+Request-or-TODO: Diagnose the Rung 150 r14 cold run under the family
+  resilience directive
+Outcome: r14 died in an interface repair group whose lease covered exactly
+  one artifact -- the host-minted no-stderr boundary -- because hostile
+  review flagged that boundary's cardinality=optional-one as a contradiction
+  of the stderr prohibition. The cardinality vocabulary has no zero value,
+  so optional-one WITH additional_output_policy=rejected IS the prohibition;
+  the host re-derives the boundary after every repair, so the finding was
+  unwinnable by construction: remove-artifact and the policy replay both
+  normalized to the unchanged base, three identical rejections, cascade
+  abandoned. The review contract now declares the host-canonical encoding
+  and forbids findings demanding its removal or a different cardinality, and
+  the no-change rejection names the boundary re-derivation as a possible
+  cause instead of blaming an unrelated policy-encoding mistake
+Affected-behavior: Review prompt text and one rejection diagnostic only; no
+  validator or normalization behavior changed
+Compatibility-or-migration: None
+Verification: A regression pins the canonical-encoding clause into the
+  interface review instruction; rung 150, repair, interface-gate,
+  acceptance, semantics, review and family-sweep suites pass twice
+  consecutively. TestSemanticsStagePersistsOneTurnAndStopsForReview flaked
+  twice on database write conflicts while parallel builds contended for the
+  disk and passes cleanly otherwise, at HEAD and at the session-start
+  commit; environmental, not retained as a claim
+Dev-Log: DL-20260828-045
+
 Change-ID: CL-20260828-008
 Commit: pending
 Date: 2026-08-28
