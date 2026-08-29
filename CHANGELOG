@@ -50,6 +50,32 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-010
+Commit: pending
+Date: 2026-08-28
+Type: Represented requirement facts are host-restored through repair
+Request-or-TODO: Diagnose the Rung 150 r15 cold run under the family
+  resilience directive
+Outcome: r15 burned three identical "does not preserve exact text for
+  requirement fact" rejections: an atomic interface repair rewrote a
+  represented requirement fact's deferred statement, the coverage validator
+  refused the candidate naming only the fact's hash, and the model kept
+  resubmitting its rewrite. A represented fact's statement is the user's
+  exact registered text and no repair touching it can ever be accepted, so
+  the host now restores it after every atomic repair -- a mutated statement
+  resets to the registered text, a dropped carrier re-attaches to its
+  original surface, both as recorded mechanical corrections -- and the
+  repair's other operations stand or fall on their own. The no-change
+  rejection also names requirement-fact restoration as a possible cause
+Affected-behavior: Atomic interface repairs only; a repair that leaves the
+  facts alone is untouched, and a restore that empties the delta lands in
+  the bounded no-change retry
+Compatibility-or-migration: None; no schema change
+Verification: A regression covers the mutated, dropped and untouched fact
+  carrier cases; rung 150, repair, interface-gate, acceptance, semantics,
+  review, family-sweep and full planning suites pass
+Dev-Log: DL-20260828-046
+
 Change-ID: CL-20260828-009
 Commit: pending
 Date: 2026-08-28

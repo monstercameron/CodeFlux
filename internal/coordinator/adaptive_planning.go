@@ -1261,6 +1261,12 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			// normalizer remains forbidden here so unrelated repair leases stay
 			// immutable.
 			answer = enforceExplicitNoStderrBoundary(scope.requirement, answer)
+			// Registered user requirement facts are host-owned exact text; a
+			// repair that rewrote or dropped one could only be rejected
+			// forever (r15), so the host restores it.
+			var restoredFacts []interfaceGateAnnotation
+			answer, restoredFacts = restoreRepresentedRequirementFacts(frontier, answer)
+			gateAnnotations = append(gateAnnotations, restoredFacts...)
 			// Repair-authored evidence that near-quotes the requirement is
 			// bound host-side to the exact span it matched; r8 spent its
 			// whole interface budget asking the provider to transcribe that.
@@ -1292,7 +1298,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 				if detail != "" {
 					detail = "; normalization evidence: " + detail
 				}
-				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base: every operation's postcondition already held on the base, or the operations targeted a host-derived boundary the host re-derives after every repair (the explicit no-stderr output cannot be removed or weakened, and HTTP outcomes never belong inside missing_policy or malformed_policy); repair the artifacts the findings actually name using the exact candidate field vocabulary" + detail)
+				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base: every operation's postcondition already held on the base, or the operations targeted a host-derived boundary the host re-derives after every repair (the explicit no-stderr output and represented requirement-fact semantics cannot be removed or rewritten, and HTTP outcomes never belong inside missing_policy or malformed_policy); repair the artifacts the findings actually name using the exact candidate field vocabulary" + detail)
 			}
 		}
 	}
@@ -3078,6 +3084,85 @@ func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseA
 		}
 	}
 	return answer
+}
+
+// restoreRepresentedRequirementFacts re-derives the deferred semantics that
+// carry registered user requirement facts after an atomic repair. A
+// represented fact's statement is the user's exact text, registered at seed
+// with USER authority, and validateRequirementFactCoverage refuses any
+// interface that drops or rewrites it -- so a repair that touches one can
+// never be accepted, only rejected forever. Rung 150 r15 burned three
+// identical "does not preserve exact text for requirement fact" rejections
+// on exactly that: the diagnostic names a fact hash, not the required
+// statement, and the model kept resubmitting its rewrite. Same doctrine as
+// the no-stderr boundary: the host owns the fact, so the host restores it --
+// a mutated statement is reset to the registered text and a dropped carrier
+// is re-attached to its original surface -- and the repair's other
+// operations stand or fall on their own. A restore that leaves the delta
+// with no observable change lands in the bounded no-change retry.
+func restoreRepresentedRequirementFacts(frontier planning.Graph, answer interfacePhaseAnswer) (interfacePhaseAnswer, []interfaceGateAnnotation) {
+	current, err := acceptedInterfaceRepairSource(frontier)
+	if err != nil || current == nil || len(current.RepresentedRequirementFactIDs) == 0 {
+		return answer, nil
+	}
+	base := interfaceAnswerFromSpecification(*current)
+	baseSurface := map[string]string{}
+	baseItem := map[string]interfaceDeferredSemanticAnswer{}
+	for _, surface := range base.Interfaces {
+		for _, item := range surface.DeferredSemantics {
+			baseSurface[item.ID] = surface.ID
+			baseItem[item.ID] = item
+		}
+	}
+	factText := map[string]string{}
+	for _, fact := range frontier.UserRequirementFacts {
+		factText[fact.ID] = fact.Statement
+	}
+	var annotations []interfaceGateAnnotation
+	for _, id := range current.RepresentedRequirementFactIDs {
+		statement, known := factText[id]
+		registered, held := baseItem[id]
+		if !known && held {
+			statement, known = registered.Statement, true
+		}
+		if !known {
+			continue
+		}
+		found := false
+		for surfaceIndex := range answer.Interfaces {
+			surface := &answer.Interfaces[surfaceIndex]
+			for deferredIndex := range surface.DeferredSemantics {
+				item := &surface.DeferredSemantics[deferredIndex]
+				if item.ID != id {
+					continue
+				}
+				found = true
+				if item.Statement != statement {
+					annotations = append(annotations, interfaceGateAnnotation{
+						Gate: "requirement-fact-restore", Class: interfaceGateMechanicalCorrectable,
+						TargetID: id, Field: "statement", Before: item.Statement, After: statement,
+						Note: "a represented requirement fact carries the user's exact registered text; the host restored it",
+					})
+					item.Statement = statement
+				}
+			}
+		}
+		if !found && held {
+			for surfaceIndex := range answer.Interfaces {
+				if answer.Interfaces[surfaceIndex].ID != baseSurface[id] {
+					continue
+				}
+				answer.Interfaces[surfaceIndex].DeferredSemantics = append(answer.Interfaces[surfaceIndex].DeferredSemantics, registered)
+				annotations = append(annotations, interfaceGateAnnotation{
+					Gate: "requirement-fact-restore", Class: interfaceGateMechanicalCorrectable,
+					TargetID: id, Field: "deferred_semantics", Before: "removed", After: registered.Statement,
+					Note: "a represented requirement fact cannot be dropped by an atomic repair; the host restored its carrier",
+				})
+				break
+			}
+		}
+	}
+	return answer, annotations
 }
 
 // normalizeSynthesizedInterfaceEvidence makes near-quoted interface evidence

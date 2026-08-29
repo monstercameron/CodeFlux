@@ -20787,3 +20787,53 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-046
+Date: 2026-08-28
+Status: Complete -- requirement facts host-restored through repair; r16
+  authorized
+Change-ID: CL-20260828-010
+Commit: pending
+Request-or-TODO: Diagnose the fresh isolated Rung 150 r15 cold run launched
+  per DL-20260828-045.
+Goal: Remove the unwinnable-repair class where an atomic repair rewrites or
+  drops host-registered user requirement-fact text.
+Assumptions: Cold, Codex-authenticated, planner-only, 30m planning wall
+  clock, 45m test timeout, no coding stage.
+Decisions: r15 (root 20260829T001211Z-isolated-rung-150-ru-810733629,
+  2m27s, recovery-required) died on three identical rejections of the form
+  "interface if-inventory-r4 does not preserve exact text for requirement
+  fact semantic-requirement-<hash>". validateRequirementFactCoverage
+  compares the fact-carrying deferred semantic's statement byte-for-byte
+  against the registered user fact; the repair had rewritten one (an earlier
+  attempt a different one), and the diagnostic names a hash the model cannot
+  decode into the required text, so every retry resubmitted the rewrite.
+  This is the same disease as r10's oracle order, r13's dropped sibling and
+  r14's boundary encoding: a host-owned fact colliding with model repair
+  authority. The host now owns the restore: after applyAtomicInterfaceRepair
+  and the no-stderr re-derivation, restoreRepresentedRequirementFacts resets
+  any mutated fact statement to the registered text and re-attaches any
+  dropped carrier to its original surface, recording each as a
+  requirement-fact-restore mechanical correction. The bounded no-change
+  retry message now names this restoration as a possible cause.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (restore
+  function, repair-branch call, rejection text); regression in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung150RepairCannotRewriteARepresentedRequirementFact covers
+  the mutated statement, the dropped carrier and the untouched carrier.
+  Rung 150, repair, interface-gate, acceptance, semantics, review,
+  family-sweep and full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: Improving only the diagnostic (naming the
+  required text instead of the hash) was rejected as primary fix: the host
+  knows the exact corrected value, which is the mechanical-correctable
+  criterion, and a diagnostic still spends a provider turn per correction.
+Known-limitations: The restore is scoped to represented requirement facts on
+  the accepted interface; other host-registered exact-text artifacts, if
+  added later, need the same treatment. The run-ending lifecycle gap from
+  DL-20260828-041 remains open.
+Next-safe-step: Rebuild the staged coordinator binary and launch fresh
+  isolated r16 with CODEFLUX_LADDER=isolated, CODEFLUX_LADDER_ONLY=150,
+  CODEFLUX_MODEL_TRANSPORT=codex-exec, CODEFLUX_ADAPTIVE_PLANNER_ONLY=1, a
+  30m planning wall clock and a 45m test timeout. Do not enable coding. On
+  promotion, materialize the full and readable plan, trusted
+  accepted-lineage economics and the Rung 6/50/150 comparison.

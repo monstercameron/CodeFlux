@@ -473,3 +473,49 @@ func TestRung150ReviewContractDeclaresTheCanonicalStderrEncoding(t *testing.T) {
 		}
 	}
 }
+
+// The exact r15 loop: a repair rewrote a represented requirement fact's
+// deferred statement, validateRequirementFactCoverage refused the candidate
+// with a fact hash the model cannot decode, and three identical rejections
+// abandoned the cascade. The user's registered text is host-owned; the host
+// restores it and lets the repair's other operations stand on their own.
+func TestRung150RepairCannotRewriteARepresentedRequirementFact(t *testing.T) {
+	statement := "Nothing may be written to standard error."
+	frontier := planning.Graph{
+		UserRequirementFacts: []planning.UserRequirementFact{{ID: "semantic-requirement-abc", Statement: statement, Provenance: planning.ClaimRequirementFact, SourceNodeID: "n-intent"}},
+		Nodes: []planning.Node{
+			{ID: "n-intent", Phase: planning.PhaseIntent, State: planning.NodeAccepted, Authority: planning.AuthorityUser, Subject: statement},
+			{ID: "if-inventory", State: planning.NodeAccepted, Interface: &planning.InterfaceSpecification{
+				ID:                            "if-inventory",
+				Surfaces:                      []planning.InterfaceSurface{{ID: "if-command", Kind: "cli"}},
+				DeferredSemantics:             []planning.InterfaceDeferredSemantic{{ID: "semantic-requirement-abc", ScopeID: "if-command", Statement: statement, EvidenceIDs: []string{"e-1"}}},
+				EvidenceRecords:               []planning.InterfaceEvidence{{ID: "e-1", Fragment: statement, Start: 0, End: int32(len(statement))}},
+				RepresentedRequirementFactIDs: []string{"semantic-requirement-abc"},
+			}},
+		},
+	}
+	mutated := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		DeferredSemantics: []interfaceDeferredSemanticAnswer{{ID: "semantic-requirement-abc", Statement: "stderr stays empty", Evidence: []string{statement}}},
+	}}}
+	restored, annotations := restoreRepresentedRequirementFacts(frontier, mutated)
+	if got := restored.Interfaces[0].DeferredSemantics[0].Statement; got != statement {
+		t.Fatalf("the rewritten fact statement was not restored: %q", got)
+	}
+	if len(annotations) != 1 || annotations[0].Gate != "requirement-fact-restore" || annotations[0].Class != interfaceGateMechanicalCorrectable {
+		t.Fatalf("the restore was not recorded as a mechanical correction: %#v", annotations)
+	}
+	dropped := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli"}}}
+	restored, annotations = restoreRepresentedRequirementFacts(frontier, dropped)
+	if len(restored.Interfaces[0].DeferredSemantics) != 1 || restored.Interfaces[0].DeferredSemantics[0].Statement != statement {
+		t.Fatalf("the dropped fact carrier was not re-attached: %#v", restored.Interfaces[0].DeferredSemantics)
+	}
+	if len(annotations) != 1 || annotations[0].Before != "removed" {
+		t.Fatalf("the re-attachment was not recorded: %#v", annotations)
+	}
+	untouched := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		DeferredSemantics: []interfaceDeferredSemanticAnswer{{ID: "semantic-requirement-abc", Statement: statement, Evidence: []string{statement}}},
+	}}}
+	if _, annotations = restoreRepresentedRequirementFacts(frontier, untouched); len(annotations) != 0 {
+		t.Fatalf("an exact fact carrier was annotated without cause: %#v", annotations)
+	}
+}
