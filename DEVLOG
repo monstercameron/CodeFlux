@@ -22071,3 +22071,38 @@ Known-limitations: The recovery still routes through the
   DL-20260828-041.
 Next-safe-step: Resume the retained r16 root; architecture should accept
   the per-surface partition under CL-20260828-037.
+
+Dev-Log: DL-20260828-077
+Date: 2026-08-29
+Status: Complete -- r16 root retired at its architecture retry budget;
+  rung 100 relaunched cold as r17
+Change-ID: CL-20260828-039
+Commit: pending
+Request-or-TODO: Continue rung 100 after the sixth resume died in 2.6s.
+Goal: Decide resume-vs-cold for the r16 root.
+Decisions: The CL-20260828-038 recovery gate worked
+  (task.stopped-execution-boundary-recovered fired), and the cascade then
+  stopped honestly: "Adaptive planning retry budget is exhausted at this
+  unchanged frontier. No additional provider call was made" --
+  planningRejectedRetryBudget (8) is met by the eight architecture
+  rejections at revision 13, every one paid to the co-location/
+  over-compression contradiction CL-20260828-037 has since fixed. The
+  budget is a real economic guard; bypassing it or editing retained turn
+  history would be worse than the restart. Resume-as-finisher's
+  cold-economics branch applies: all seven r16 fixes (CL-032..038) are
+  committed and instruction-taught, so a cold run re-pays only the
+  traversal, and a clean cold traversal is itself the campaign's goal.
+  The r16 root produced and validated: evidence binder coverage, the
+  wiring/subject authority closures, collision-free repair mints, the
+  fourth state-flow rung, surface-scoped co-location, and the
+  planner-only recovery route. Its promoted revision-13 semantics is the
+  decomposed typed graph the operator's scorecard demanded.
+Files-or-schemas: None.
+Validation: n/a.
+Failures-or-discarded-approaches: Raising the retry budget (global
+  weakening) and voiding the rejected turns (retained history is
+  immutable) both rejected.
+Known-limitations: r17 re-pays interface and semantics traversal under
+  codex-exec (~2.5x slower than API transport).
+Next-safe-step: Launch rung 100 fresh audited r17 on the fixed binary;
+  on compile, render via tools/plan_report.py and present against r14.

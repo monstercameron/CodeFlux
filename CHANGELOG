@@ -50,6 +50,22 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-039
+Commit: pending
+Date: 2026-08-29
+Type: Operational: retire the r16 root, relaunch rung 100 cold
+Request-or-TODO: Continue rung 100 after the sixth resume stopped
+Outcome: The r16 root's architecture retry budget (8 rejections at one
+  frontier) is exhausted -- every rejection was paid to the co-location/
+  over-compression contradiction CL-20260828-037 has since fixed. The
+  budget is a real economic guard, so the root is retired rather than the
+  budget bypassed or the retained history edited; rung 100 relaunches
+  cold on the fixed binary (resume-as-finisher's cold-economics branch)
+Affected-behavior: None (no code change)
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-077
+
 Change-ID: CL-20260828-038
 Commit: 14efa95
 Date: 2026-08-29
