@@ -23086,7 +23086,7 @@ Dev-Log: DL-20260828-108
 Date: 2026-08-29
 Status: Paused -- Codex quota exhausted; resume at reset or on credits
 Change-ID: CL-20260828-070
-Commit: pending
+Commit: fda0921
 Request-or-TODO: Operator goal campaign (DL-20260828-085), paused by
   the provider.
 Goal: Record the pause point so any session can resume exactly here.
