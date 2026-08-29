@@ -23048,7 +23048,7 @@ Date: 2026-08-29
 Status: Complete -- history shells uniform, prohibition exempt; r20
   retired, r21 cold
 Change-ID: CL-20260828-069
-Commit: pending
+Commit: faed4ed
 Request-or-TODO: r20 resume4 (1005s -- semantics PROMOTED, revision 26,
   architecture reached; died on "planning graph exceeds snapshot bound"
   with the stderr-prohibition component also burning six connectivity
