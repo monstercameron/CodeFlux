@@ -22722,3 +22722,24 @@ Known-limitations: Adopted routing can lag the live frontier within an
   frontier, which bounds the drift to one epoch.
 Next-safe-step: Resume the r19b root; the replayed batch adopts stored
   routing and the cascade continues.
+
+Dev-Log: DL-20260828-096
+Date: 2026-08-29
+Status: Complete -- both replay branches adopt stored routing
+Change-ID: CL-20260828-058
+Commit: pending
+Request-or-TODO: r19b resume leaked "canonical finding surface routing
+  diverged" (76s).
+Goal: Close the second copy of the replay branch.
+Decisions: The finding-replay logic exists twice -- the exported
+  RecordOrLoadCanonicalFindings and the in-transaction
+  recordOrLoadCanonicalFindingsTx used by AppendOrLoadRepairBatch.
+  CL-20260828-057 patched only the first. Patched the second
+  identically. Observation for the backlog: the duplication itself is
+  the defect class; a future CL should collapse the two.
+Files-or-schemas: internal/storage/repair_epoch_durable_repository.go.
+Validation: Storage suites green; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: Duplicate branch bodies remain (ledgered).
+Next-safe-step: Resume r19b; also pre-registered the final-gate rungs
+  (seed 20260829): 11, 15, 18, 88, 106, 155, 168, 169, 241, 246.

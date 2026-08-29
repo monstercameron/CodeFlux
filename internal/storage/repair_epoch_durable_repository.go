@@ -1168,8 +1168,17 @@ func recordOrLoadCanonicalFindingsTx(ctx context.Context, tx *Transaction, proje
 			storedID, _ := domain.ParseFindingID(durableID)
 			finding.ID = storedID
 			finding.AffectedSurfaces = nil
-			if err := verifyCanonicalFindingReplay(ctx, tx, projectID, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID, finding, raw.SurfaceIDs); err != nil {
-				return nil, err
+			replayErr := verifyCanonicalFindingReplay(ctx, tx, projectID, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID, finding, raw.SurfaceIDs)
+			if errors.Is(replayErr, errCanonicalFindingRoutingDiverged) {
+				stored, loadErr := loadCanonicalFindingSurfaceIDs(ctx, tx, finding.ID)
+				if loadErr != nil {
+					return nil, loadErr
+				}
+				raw.SurfaceIDs = stored
+				replayErr = nil
+			}
+			if replayErr != nil {
+				return nil, replayErr
 			}
 			result = append(result, CanonicalFinding{SourcePhaseReviewID: raw.SourcePhaseReviewID, SourceReviewerFindingID: raw.SourceReviewerFindingID, Finding: finding, SurfaceIDs: append([]domain.CanonicalSurfaceID(nil), raw.SurfaceIDs...)})
 			continue
