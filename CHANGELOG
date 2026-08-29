@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-058
-Commit: pending
+Commit: fb808a6
 Date: 2026-08-29
 Type: The batch tx helper adopts stored routing too
 Request-or-TODO: rung 100 r19b resume leaked the routing sentinel

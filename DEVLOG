@@ -22727,7 +22727,7 @@ Dev-Log: DL-20260828-096
 Date: 2026-08-29
 Status: Complete -- both replay branches adopt stored routing
 Change-ID: CL-20260828-058
-Commit: pending
+Commit: fb808a6
 Request-or-TODO: r19b resume leaked "canonical finding surface routing
   diverged" (76s).
 Goal: Close the second copy of the replay branch.
