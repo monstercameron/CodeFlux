@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-016
+Commit: pending
+Date: 2026-08-28
+Type: The review contract protects the canonical stdin tuple
+Request-or-TODO: Diagnose the rung 100 r5 cold run
+Outcome: r5 exposed a reviewer-vs-host loop over the CL-20260828-012 tuple:
+  two findings flagged the canonical zero-or-more occurrence as an invented
+  admission of zero records, the model obeyed them, and the repair-branch
+  re-canonicalization silently reverted the edit -- three identical
+  no-change rejections with no detail. The review contract's host-canonical
+  clause now names the free-form stdin document tuple alongside the stderr
+  boundary and forbids findings demanding unspecified occurrence or a
+  different delimiter for it, and the repair-branch re-canonicalization
+  annotates its revert so any residual loop's rejection names the exact
+  tuple the host restored
+Affected-behavior: Review prompt text plus one mechanical-correctable
+  annotation; no validator behavior changed
+Compatibility-or-migration: None
+Verification: Pins hold the contract clauses and the annotation gate; rung
+  100/150, family-sweep, review-contract, acceptance, interface-gate,
+  repair and full planning suites pass
+Dev-Log: DL-20260828-053
+
 Change-ID: CL-20260828-015
 Commit: 6a53a8d
 Date: 2026-08-28

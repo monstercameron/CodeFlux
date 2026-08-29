@@ -661,3 +661,24 @@ func TestRung100SemanticsNoChangeRejectionNamesSatisfiedOperations(t *testing.T)
 		}
 	}
 }
+
+// r5: the reviewer flagged the host-canonical free-form stdin tuple's
+// zero-or-more occurrence as an invented admission, the model obeyed the
+// finding, and the host silently re-canonicalized -- a reviewer-vs-host
+// loop the review contract must forbid and the annotation must expose.
+func TestRung100ReviewContractProtectsTheCanonicalStdinTuple(t *testing.T) {
+	instruction := planningReviewInstruction(planning.PhaseInterface, "{}")
+	for _, clause := range []string{
+		"free-form stdin document grammar",
+		"not an " + "inferred admission of zero records",
+		"re-canonicalizes after every repair",
+	} {
+		if !strings.Contains(instruction, clause) {
+			t.Fatalf("the review contract lost the stdin-tuple clause %q", clause)
+		}
+	}
+	source := readCoordinatorSource(t, "adaptive_planning.go")
+	if !strings.Contains(source, `Gate: "free-form-stdin-canonical"`) {
+		t.Fatal("the repair-branch re-canonicalization no longer annotates its revert")
+	}
+}

@@ -264,7 +264,17 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"rejected additional output IS the prohibition, stated in the only " +
 		"fields this schema has. The host re-derives that boundary after every " +
 		"repair, so a finding demanding its removal or a different cardinality " +
-		"is unwinnable by construction and must not be raised.\n\n" +
+		"is unwinnable by construction and must not be raised. The same is true " +
+		"of the free-form stdin document grammar: when a surface's only stdin " +
+		"input is one free-form document (a program source, a body with no " +
+		"record prose), the host canonicalizes its single segment to a variadic " +
+		"line-record stream with occurrence zero-or-more ending at end of " +
+		"input, because that is the one tuple the acceptance parser can parse " +
+		"and the acceptance bytes' own newlines force the division. Occurrence " +
+		"zero-or-more on that segment is host-derived structure, not an " +
+		"inferred admission of zero records; a finding demanding unspecified " +
+		"occurrence or a different delimiter for it is unwinnable -- the host " +
+		"re-canonicalizes after every repair -- and must not be raised.\n\n" +
 		"The schema this phase answers with is below. If the property you want " +
 		"to require has no field here, it is not this phase's to require.\n" +
 		schema + "\n\n" +

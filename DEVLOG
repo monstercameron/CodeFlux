@@ -21114,3 +21114,43 @@ Known-limitations: A model that ignores the named operations still caps at
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r5, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-053
+Date: 2026-08-28
+Status: Complete -- canonical stdin tuple protected in review; rung 100 r6
+  authorized
+Change-ID: CL-20260828-016
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r5 cold run (root
+  20260829T015152Z-isolated-rung-100-ru-2817174269).
+Goal: Stop the reviewer and the host fighting over the canonical free-form
+  stdin tuple.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r5's retained findings (invented-zero-record-admission,
+  stdin-zero-occurrence-inferred) demanded occurrence_policy=unspecified on
+  the free-form stdin segment because zero-or-more "is not evidence-backed"
+  -- but zero-or-more IS the host-canonical tuple from CL-20260828-012, and
+  the CL-20260828-014 repair-branch canonicalization reverts any edit to it,
+  silently, so the model's obedient repair produced three identical
+  no-change rejections with no annotation detail. This is the r14 class one
+  encoding over: the review contract's HOST-CANONICAL ENCODINGS clause now
+  names the free-form stdin document tuple explicitly -- occurrence
+  zero-or-more there is host-derived structure forced by the acceptance
+  bytes, not an inferred admission -- and forbids the unwinnable finding.
+  Belt and braces, the repair-branch re-canonicalization now annotates the
+  revert (gate free-form-stdin-canonical, mechanical-correctable), so any
+  residual loop's no-change rejection carries the exact tuple restored.
+Files-or-schemas: internal/coordinator/adaptive_planning_review.go
+  (contract clause); internal/coordinator/adaptive_planning.go (annotated
+  revert); pins in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: TestRung100ReviewContractProtectsTheCanonicalStdinTuple pins
+  both. Rung 100/150, 250-rung family sweep, review-contract, acceptance,
+  interface-gate, atomic-repair and full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: None; the fix pair mirrors CL-20260828-009
+  exactly.
+Known-limitations: Reviewer prompt clauses reduce, not eliminate, unwinnable
+  findings; the annotated revert is what keeps the residual case diagnosable.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r6, and on compilation render the plan through
+  tools/plan_report.py and present it.

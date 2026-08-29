@@ -1273,8 +1273,32 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			// admits; re-completing the canonical tuple is the same
 			// admission-safe normalization the initial path runs, and an
 			// inherited accepted grammar is grounded or already canonical, so
-			// it is untouched.
+			// it is untouched. The revert is ANNOTATED: r5's silent
+			// re-canonicalization left the no-change rejection with no detail,
+			// and the model repeated the reverted edit three times.
+			beforeTuples := map[string]string{}
+			for _, surface := range answer.Interfaces {
+				for _, grammar := range surface.Grammars {
+					for _, segment := range grammar.Segments {
+						beforeTuples[surface.ID+"\x00"+segment.ID] = segment.Cardinality + "/" + segment.OccurrencePolicy + "/" + segment.RecordDelimiter + "/" + segment.Termination
+					}
+				}
+			}
 			answer = normalizeWholeStreamStdinGrammar(answer)
+			for _, surface := range answer.Interfaces {
+				for _, grammar := range surface.Grammars {
+					for _, segment := range grammar.Segments {
+						after := segment.Cardinality + "/" + segment.OccurrencePolicy + "/" + segment.RecordDelimiter + "/" + segment.Termination
+						if before, known := beforeTuples[surface.ID+"\x00"+segment.ID]; known && before != after {
+							gateAnnotations = append(gateAnnotations, interfaceGateAnnotation{
+								Gate: "free-form-stdin-canonical", Class: interfaceGateMechanicalCorrectable,
+								TargetID: segment.ID, Field: "grammar tuple", Before: before, After: after,
+								Note: "the free-form stdin document tuple is host-canonical (variadic line records, zero-or-more, eof) and is re-derived after every repair; it cannot be edited",
+							})
+						}
+					}
+				}
+			}
 			// Repair-authored evidence that near-quotes the requirement is
 			// bound host-side to the exact span it matched; r8 spent its
 			// whole interface budget asking the provider to transcribe that.
