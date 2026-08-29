@@ -21862,7 +21862,7 @@ Dev-Log: DL-20260828-072
 Date: 2026-08-29
 Status: Complete -- repair mints collision-free; r16 root resumed again
 Change-ID: CL-20260828-034
-Commit: pending
+Commit: 1a31fb7
 Request-or-TODO: Diagnose the rung 100 r16 resume (154s, three identical
   semantics rejections: duplicate planning node "semantics-program-r9").
 Goal: Make every phase-repair identity mint collision-safe under resume.
