@@ -394,105 +394,26 @@ func (repositories *Repositories) RecordOrLoadCanonicalFindings(ctx context.Cont
 	if projectID.IsZero() || epochID.IsZero() || len(inputs) == 0 {
 		return nil, domain.ErrInvalidRepairRecord
 	}
+	// One body for the canonical-finding replay doctrine: this wrapper and
+	// AppendOrLoadRepairBatch both run recordOrLoadCanonicalFindingsTx, so the
+	// identity checks and the stored-routing adoption (CL-20260828-057/058)
+	// can never diverge again — the r19b resume died on exactly that split
+	// (DL-20260828-096 observation, discharged here).
 	_, micros := repositories.timestamp()
-	result := make([]CanonicalFinding, 0, len(inputs))
+	var result []CanonicalFinding
 	err := repositories.database.RunInTransaction(ctx, func(tx *Transaction) error {
-		seen := map[string]struct{}{}
-		for _, raw := range inputs {
-			if strings.TrimSpace(raw.SourcePhaseReviewID) == "" || strings.TrimSpace(raw.SourceReviewerFindingID) == "" || len(raw.SurfaceIDs) == 0 {
-				return domain.ErrInvalidRepairRecord
-			}
-			key := raw.SourcePhaseReviewID + "\x00" + raw.SourceReviewerFindingID
-			if _, ok := seen[key]; ok {
-				return domain.ErrInvalidRepairRecord
-			}
-			seen[key] = struct{}{}
-			raw.Finding.EpochID = epochID
-			raw.Finding.AffectedSurfaces = make([]string, len(raw.SurfaceIDs))
-			for i, id := range raw.SurfaceIDs {
-				raw.Finding.AffectedSurfaces[i] = id.String()
-			}
-			finding, err := domain.NewFinding(raw.Finding)
-			if err != nil {
-				return err
-			}
-			var durableID string
-			scanErr := tx.sql.QueryRowContext(ctx, `SELECT id FROM repair_findings WHERE epoch_id=? AND source_phase_review_id=? AND source_reviewer_finding_id=?`, epochID, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID).Scan(&durableID)
-			if scanErr == nil {
-				storedID, _ := domain.ParseFindingID(durableID)
-				finding.ID = storedID
-				finding.AffectedSurfaces = nil
-				replayErr := verifyCanonicalFindingReplay(ctx, tx, projectID, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID, finding, raw.SurfaceIDs)
-				if errors.Is(replayErr, errCanonicalFindingRoutingDiverged) {
-					stored, loadErr := loadCanonicalFindingSurfaceIDs(ctx, tx, finding.ID)
-					if loadErr != nil {
-						return loadErr
-					}
-					raw.SurfaceIDs = stored
-					replayErr = nil
-				}
-				if replayErr != nil {
-					return replayErr
-				}
-				result = append(result, CanonicalFinding{SourcePhaseReviewID: raw.SourcePhaseReviewID, SourceReviewerFindingID: raw.SourceReviewerFindingID, Finding: finding, SurfaceIDs: append([]domain.CanonicalSurfaceID(nil), raw.SurfaceIDs...)})
-				continue
-			}
-			if !errors.Is(scanErr, sql.ErrNoRows) {
-				return classify("load canonical finding", scanErr)
-			}
-			finding.AffectedSurfaces = nil
-			var epochCount int
-			_ = tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM repair_epochs WHERE id=? AND project_id=?`, epochID, projectID).Scan(&epochCount)
-			if epochCount != 1 {
-				return fmt.Errorf("record canonical finding epoch: %w", ErrConflict)
-			}
-			if finding.Disposition == domain.FindingDispositionResolved || finding.Disposition == domain.FindingDispositionStagedClosed || finding.Disposition == domain.FindingDispositionCommittedClosed {
-				return domain.ErrInvalidRepairRecord
-			}
-			var reproducer, recurrence, duplicate any
-			if finding.ReproducerHash != nil {
-				reproducer = finding.ReproducerHash.String()
-			}
-			if finding.RecurrenceOf != nil {
-				recurrence = finding.RecurrenceOf.String()
-			}
-			if finding.DuplicateOf != nil {
-				duplicate = finding.DuplicateOf.String()
-			}
-			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_findings(id,epoch_id,invariant_id,observed_sha256,expected_sha256,counterexample_sha256,reproducer_sha256,regression_oracle_sha256,provenance_sha256,recurrence_of_id,duplicate_of_id,source_phase_review_id,source_reviewer_finding_id,confidence_millionths,disposition,created_at_unix_micros) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, finding.ID, epochID, finding.InvariantID, finding.ObservedHash, finding.ExpectedHash, finding.CounterexampleHash, reproducer, finding.RegressionOracleHash, finding.ProvenanceHash, recurrence, duplicate, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID, finding.ConfidenceMillionths, finding.Disposition, micros); err != nil {
-				return repositoryWriteError("record canonical finding", err)
-			}
-			for _, id := range finding.AuthorityIDs {
-				res, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_finding_authority(finding_id,authority_item_id) SELECT ?,id FROM repair_authority_items WHERE id=? AND project_id=?`, finding.ID, id, projectID)
-				if err != nil {
-					return repositoryWriteError("record canonical finding authority", err)
-				}
-				if n, _ := res.RowsAffected(); n != 1 {
-					return fmt.Errorf("record canonical finding authority: %w", ErrConflict)
-				}
-			}
-			for ordinal, id := range raw.SurfaceIDs {
-				if id.IsZero() {
-					return domain.ErrInvalidRepairRecord
-				}
-				res, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_canonical_finding_surfaces(finding_id,ordinal,surface_id) SELECT ?,?,id FROM repair_canonical_surfaces WHERE id=? AND project_id=?`, finding.ID, ordinal, id, projectID)
-				if err != nil {
-					return repositoryWriteError("record canonical finding surface", err)
-				}
-				if n, _ := res.RowsAffected(); n != 1 {
-					return fmt.Errorf("record canonical finding surface: %w", ErrConflict)
-				}
-			}
-			if _, err := tx.sql.ExecContext(ctx, `INSERT INTO repair_finding_dispositions(finding_id,sequence,from_disposition,to_disposition,evidence_sha256,created_at_unix_micros) VALUES(?,1,NULL,?,?,?)`, finding.ID, finding.Disposition, finding.ProvenanceHash, micros); err != nil {
-				return repositoryWriteError("record canonical finding disposition", err)
-			}
-			result = append(result, CanonicalFinding{SourcePhaseReviewID: raw.SourcePhaseReviewID, SourceReviewerFindingID: raw.SourceReviewerFindingID, Finding: finding, SurfaceIDs: append([]domain.CanonicalSurfaceID(nil), raw.SurfaceIDs...)})
+		stored, err := recordOrLoadCanonicalFindingsTx(ctx, tx, projectID, epochID, inputs, micros)
+		if err != nil {
+			return err
 		}
+		result = stored
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
-
 func verifyCanonicalFindingReplay(ctx context.Context, tx *Transaction, projectID domain.ProjectID, sourceReview, sourceFinding string, want domain.Finding, surfaces []domain.CanonicalSurfaceID) error {
 	var epoch, invariant, observed, expected, counterexample, regression, provenance, disposition, storedReview, storedFinding string
 	var reproducer, recurrence, duplicate sql.NullString

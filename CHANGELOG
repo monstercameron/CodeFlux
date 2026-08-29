@@ -50,6 +50,31 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-071
+Commit: pending
+Date: 2026-08-29
+Type: Consolidate the finding-replay bodies; cleanup and full-suite pass
+Request-or-TODO: Operator: clean up the code, run unit tests, add to
+  devlog, commit and push
+Outcome: RecordOrLoadCanonicalFindings now delegates to
+  recordOrLoadCanonicalFindingsTx inside its transaction, discharging
+  DL-20260828-096's observation -- the duplicated replay branch whose
+  drift cost one full diagnose-fix-resume cycle (CL-20260828-058) can no
+  longer diverge. The migration-000110 schema bump in
+  internal/buildinfo/versions_gen.go (generated, belonged with
+  CL-20260828-048) is committed. Full offline unit pass: storage GREEN
+  in 22m; coordinator green except the pre-existing red cluster, now
+  fully enumerated at twelve (the two LAD050 pricing tests verified red
+  at the 8c53855 pre-campaign baseline join the ten known members);
+  planning, domain, migrations and the rest of internal green; gofmt
+  and vet clean
+Affected-behavior: None intended (behavior-preserving consolidation)
+Compatibility-or-migration: None
+Verification: Full go test ./internal/... ./migrations with -timeout=45m
+  (the default 10m timeout truncates the storage suite); pre-existing
+  reds bisect-verified against 8c53855
+Dev-Log: DL-20260828-109
+
 Change-ID: CL-20260828-070
 Commit: fda0921
 Date: 2026-08-29

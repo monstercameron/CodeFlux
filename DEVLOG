@@ -23118,3 +23118,37 @@ Failures-or-discarded-approaches: None (external blocker).
 Known-limitations: Quota resets Sep 3rd 12:29 PM; purchase at
   chatgpt.com/codex/settings/usage unblocks sooner.
 Next-safe-step: The resume playbook above, step 1.
+
+Dev-Log: DL-20260828-109
+Date: 2026-08-29
+Status: Complete -- cleanup pass during the quota pause
+Change-ID: CL-20260828-071
+Commit: pending
+Request-or-TODO: Operator: "clean up the code, run nit tests, add to
+  devlog, commit and piush."
+Goal: Leave the tree clean, verified and pushed while the provider
+  quota blocks ladder work.
+Decisions: The one safe substantive cleanup was DL-20260828-096's
+  duplicated finding-replay branch: the exported wrapper now runs the
+  same recordOrLoadCanonicalFindingsTx the batch path uses, so the
+  identity checks and stored-routing adoption have one body. Included
+  the stray generated schema bump (versions_gen.go 109 -> 110) from
+  migration 000110. Full offline suite run required -timeout=45m (the
+  default 10m killed both big packages mid-flight and masqueraded as
+  failures); with it, storage is fully green and coordinator's only
+  reds are the pre-existing cluster -- now twelve members, with
+  TestLAD050CodexExecTransportIsShadowPricedAtTierRates and
+  TestLAD050PublishedRatesAreBoundToEveryDefaultModel verified red at
+  the 8c53855 baseline in a throwaway worktree. docs/index.html
+  (untracked, another session's work) left untouched. An hourly Codex
+  quota probe runs in the background and will flag restored access for
+  the DL-20260828-108 resume playbook.
+Files-or-schemas: internal/storage/repair_epoch_durable_repository.go;
+  internal/buildinfo/versions_gen.go (generated).
+Validation: go vet clean on the four core packages; gofmt clean; full
+  unit pass as above.
+Failures-or-discarded-approaches: First full-suite run under the
+  default timeout -- discarded as a measurement artifact.
+Known-limitations: The pre-existing red cluster (twelve tests, 9ba1b7b
+  family plus LAD050 pricing fixtures) remains another lane's work.
+Next-safe-step: On quota restoration, DL-20260828-108 step 1.
