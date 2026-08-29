@@ -21261,7 +21261,7 @@ Date: 2026-08-28
 Status: Complete -- dispatch gate admits the degenerate prerequisite; rung
   100 r9 authorized
 Change-ID: CL-20260828-019
-Commit: pending
+Commit: 13c201e
 Request-or-TODO: Diagnose the rung 100 r8 cold run (root
   20260829T022502Z-isolated-rung-100-ru-3745622986).
 Goal: Let the CL-20260828-018 derivation actually record its turn.
