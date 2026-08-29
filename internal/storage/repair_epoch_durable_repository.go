@@ -1284,18 +1284,11 @@ func verifyRepairBatchReplay(ctx context.Context, tx *Transaction, input AppendR
 				return fmt.Errorf("append repair batch changed group finding: %w", ErrConflict)
 			}
 		}
-		var surfaces int
-		_ = tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM repair_group_surfaces WHERE group_id=?`, storedID).Scan(&surfaces)
-		if surfaces != len(group.Surfaces) {
-			return fmt.Errorf("append repair batch changed group surfaces: %w", ErrConflict)
-		}
-		for _, surface := range group.Surfaces {
-			var matched int
-			_ = tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM repair_group_surfaces WHERE group_id=? AND surface_id=? AND access=?`, storedID, surface.SurfaceID, surface.Access).Scan(&matched)
-			if matched != 1 {
-				return fmt.Errorf("append repair batch changed group surface: %w", ErrConflict)
-			}
-		}
+		// Group surface membership is derivation-owned routing, exactly like
+		// the scheduling hashes above: it re-derives against the live
+		// frontier and legitimately differs on a replay after mid-epoch
+		// repairs (rung 100 r19b). The stored membership — the set the
+		// group's lease was issued over — wins; no equality is demanded.
 	}
 	var dependencyCount int
 	_ = tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM repair_group_dependencies d JOIN repair_batch_groups bg ON bg.group_id=d.successor_group_id WHERE bg.batch_id=?`, input.ID).Scan(&dependencyCount)

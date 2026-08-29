@@ -50,6 +50,22 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-060
+Commit: pending
+Date: 2026-08-29
+Type: Group surface membership joins the derivation-owned side
+Request-or-TODO: rung 100 r19b replay refused one gate further
+Outcome: "append repair batch changed group surfaces" -- the per-group
+  surface membership equality is the same derivation-owned routing as
+  the scheduling hashes (CL-20260828-059) and finding routing
+  (CL-20260828-057/058). On an identity-matched replay the stored
+  membership (the set the group's lease was issued over) wins; the
+  equality checks are removed. Review-derived content remains strict
+Affected-behavior: Repair batch replay verification only
+Compatibility-or-migration: None
+Verification: Repair-family storage suites and coordinator slices green
+Dev-Log: DL-20260828-098
+
 Change-ID: CL-20260828-059
 Commit: 6063d4a
 Date: 2026-08-29

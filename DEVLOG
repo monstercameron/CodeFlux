@@ -22776,3 +22776,25 @@ Known-limitations: Duplicated replay branch bodies remain (DL-096
   observation); consolidation deferred.
 Next-safe-step: Resume r19b toward semantics; on compilation, critique
   #2.
+
+Dev-Log: DL-20260828-098
+Date: 2026-08-29
+Status: Complete -- replay doctrine covers group surfaces; r19b resumed
+Change-ID: CL-20260828-060
+Commit: pending
+Request-or-TODO: r19b resume refused at "append repair batch changed
+  group surfaces" (2.3s).
+Goal: Finish walking the replay verification's derivation-owned checks.
+Decisions: Fourth and (by code reading) final member of the class in
+  verifyRepairBatchReplay: after finding routing, group scheduling
+  hashes, the group-surface membership equality falls to the same
+  identity/derivation split. Remaining strict checks: batch cardinality,
+  finding order, report text, finding context text -- all sealed
+  review-derived content.
+Files-or-schemas: internal/storage/repair_epoch_durable_repository.go.
+Validation: Repair-family storage suites green; coordinator
+  canonical/rung slices green; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: None new.
+Next-safe-step: Resume r19b; the replay now loads the stored batch and
+  the epoch continues.
