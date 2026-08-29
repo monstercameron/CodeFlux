@@ -21291,3 +21291,34 @@ Known-limitations: AcceptPlanningPhase's own transition validation is
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r9, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-057
+Date: 2026-08-28
+Status: Complete -- derived architecture pauses for review; rung 100 r10
+  authorized
+Change-ID: CL-20260828-020
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r9 cold run (root
+  20260829T023538Z-isolated-rung-100-ru-4291842879).
+Goal: Respect the per-revision review discipline in the degenerate
+  architecture flow.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r9's turn ledger shows architecture-r6-derived ACCEPTED at
+  revision 7 through the CL-20260828-019 gate exception -- the derivation
+  works. The immediate behavior dispatch then conflicted: an accepted
+  revision must first clear hostile review, the same pause the behavior and
+  verification derivations already return with. The synthesis now returns
+  the pause message; on the reviewed resume, the runner finds the accepted
+  architecture, skips synthesis, and derives behavior.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (pause after
+  the derived acceptance). No schema change.
+Validation: Rung 100/150, 250-rung family sweep and behavior-phase suites
+  pass; gofmt clean.
+Failures-or-discarded-approaches: None; r9 narrowed the defect to one
+  missing return.
+Known-limitations: The derived architecture's hostile review is a fresh
+  reviewer judgment on a coordinator artifact; the review-contract
+  host-canonical clauses cover its encodings.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r10, and on compilation render the plan through
+  tools/plan_report.py and present it.

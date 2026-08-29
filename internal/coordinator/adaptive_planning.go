@@ -1668,7 +1668,12 @@ func (execution *AgentExecution) runAdaptivePlanningBehaviorPhase(ctx context.Co
 				if err := execution.repositories.AcceptPlanningPhase(ctx, derivedTurnID, frontier.Revision, proposedArchitecture, nil); err != nil {
 					return "", err
 				}
-				frontier = proposedArchitecture
+				// Every accepted revision pauses for hostile review before the
+				// cascade continues -- r9 barreled straight into the behavior
+				// dispatch and conflicted with that discipline. The reviewed
+				// resume re-enters this runner with the architecture accepted,
+				// so the synthesis is skipped and behavior derives normally.
+				return fmt.Sprintf("degenerate architecture revision %d; %d coordinator-derived component(s). Paused before behavior for hostile review.", proposedArchitecture.Revision, len(answer.Components)), nil
 			}
 		}
 	}

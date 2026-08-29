@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-020
+Commit: pending
+Date: 2026-08-28
+Type: The derived architecture pauses for its review
+Request-or-TODO: Diagnose the rung 100 r9 cold run
+Outcome: r9 proved the degenerate derivation end to end -- the dispatch-gate
+  exception admitted the turn and architecture-r6-derived was ACCEPTED at
+  revision 7 -- and then conflicted by dispatching behavior immediately:
+  every accepted revision pauses for hostile review before the cascade
+  continues, exactly as the behavior and verification derivations already
+  do. The synthesis now returns with the review pause; the reviewed resume
+  re-enters the behavior runner with the architecture accepted, skips the
+  synthesis, and derives behavior normally
+Affected-behavior: The degenerate-architecture flow only
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep and behavior-phase suites pass
+Dev-Log: DL-20260828-057
+
 Change-ID: CL-20260828-019
 Commit: 13c201e
 Date: 2026-08-28
