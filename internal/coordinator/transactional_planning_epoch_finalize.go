@@ -340,6 +340,17 @@ func (manager transactionalPlanningRepairManager) advanceRepairEpoch(ctx context
 			return nil
 		}
 		if target == domain.RepairEpochStateReviewing && epoch.Epoch.State == domain.RepairEpochStatePromotable {
+			// Promotable satisfies "reviewing" only for the candidate the epoch
+			// became promotable WITH. When the fold re-integrates to a fresh
+			// candidate hash (rung 100 r18: compaction under a corrected host
+			// rule), the fresh candidate's review cannot record against a
+			// promotable epoch, so the epoch steps back to reviewing.
+			if _, reviewErr := manager.repositories.LoadLatestCanonicalEpochReviewWithPayload(ctx, projectID, epochID, evidence); reviewErr == nil {
+				return nil
+			}
+			if _, err := manager.repositories.TransitionRepairEpoch(ctx, projectID, epochID, domain.RepairEpochStatePromotable, domain.RepairEpochStateReviewing, evidence); err != nil {
+				return err
+			}
 			return nil
 		}
 		var next domain.RepairEpochState

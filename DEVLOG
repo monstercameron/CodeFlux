@@ -22323,3 +22323,37 @@ Known-limitations: The retained r18 epoch sealed its UNPRUNED candidate
   rather than reusing the stale clearance -- one extra review turn.
 Next-safe-step: Resume the retained r18 root; promotion should record
   the pruned frontier and the run proceed to final review/compilation.
+
+Dev-Log: DL-20260828-084
+Date: 2026-08-29
+Status: Complete -- promotable epochs demote for superseded candidates;
+  r18 resumed
+Change-ID: CL-20260828-046
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 fifth resume (39s, "record
+  canonical epoch review with payload freshness: database write
+  conflict").
+Goal: Let the re-folded (compacted) candidate earn its own clearance on
+  a retained epoch that already reached promotable.
+Decisions: DL-20260828-083 predicted the extra review turn but not the
+  state-machine wall: the review INSERT's WHERE clause demands
+  state='reviewing', the epoch stood 'promotable' for the old candidate,
+  and promotable->reviewing was not a legal transition. Added the
+  transition to the domain machine (closed-graph test updated -- that
+  test exists precisely to force this acknowledgement) and scoped
+  advanceRepairEpoch's promotable-satisfies-reviewing shortcut to the
+  exact candidate: it now loads the sealed review for the hash being
+  advanced and demotes when none exists. Promotion itself never demotes.
+Files-or-schemas: internal/domain/repair_epoch.go (+ test);
+  internal/coordinator/transactional_planning_epoch_finalize.go.
+Validation: Domain suite green (closed-graph test enumerates the new
+  pair); coordinator epoch/canonical/rung slices green; storage
+  repair-epoch slice green; gofmt clean.
+Failures-or-discarded-approaches: Recording the fresh review without
+  the state gate -- rejected, the gate is what binds reviews to a
+  reviewing epoch; the state machine was the missing piece.
+Known-limitations: The old candidate's cleared review remains sealed
+  and inert; promotion selects strictly by candidate hash.
+Next-safe-step: Resume the retained r18 root: fold -> demote ->
+  fresh L9 on the pruned candidate -> promote -> final review ->
+  compiled plan.

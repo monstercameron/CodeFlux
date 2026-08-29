@@ -200,6 +200,11 @@ var repairEpochTransitions = transitions(
 	[2]RepairEpochState{RepairEpochStateIntegrating, RepairEpochStateReviewing},
 	[2]RepairEpochState{RepairEpochStateReviewing, RepairEpochStatePatching},
 	[2]RepairEpochState{RepairEpochStateReviewing, RepairEpochStatePromotable},
+	// A promotable epoch whose sealed candidate is superseded before promotion
+	// — rung 100 r18: the fold re-integrated under a corrected host rule and
+	// produced a fresh candidate hash — returns to reviewing so the fresh
+	// candidate can earn its own clearance. Promotion itself never demotes.
+	[2]RepairEpochState{RepairEpochStatePromotable, RepairEpochStateReviewing},
 )
 
 func ValidateRepairEpochTransition(from, to RepairEpochState) error {

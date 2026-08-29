@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-046
+Commit: pending
+Date: 2026-08-29
+Type: A superseded promotable epoch demotes to reviewing
+Request-or-TODO: Diagnose the rung 100 r18 fifth resume
+Outcome: The compacted fold produced a fresh candidate hash while the
+  epoch stood promotable with its cleared review sealed to the old
+  2.1MB candidate, and the fresh candidate's review could not record
+  ("record canonical epoch review with payload freshness") because the
+  insert requires state='reviewing'. advanceRepairEpoch's shortcut had
+  treated promotable as already-reviewing regardless of WHICH candidate
+  was promotable. The shortcut now stands only when a sealed review
+  exists for the exact candidate being advanced; otherwise the epoch
+  takes the new promotable -> reviewing transition, added to the domain
+  state machine and its closed-graph test
+Affected-behavior: Repair epoch state machine; fold re-entry only
+Compatibility-or-migration: None
+Verification: Domain closed-graph test updated and green; coordinator
+  epoch/canonical and storage repair-epoch suites pass
+Dev-Log: DL-20260828-084
+
 Change-ID: CL-20260828-045
 Commit: 59b9157
 Date: 2026-08-29

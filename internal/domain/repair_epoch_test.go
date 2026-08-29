@@ -54,7 +54,11 @@ func TestRepairEnumsRoundTripAndRejectUnknownValues(t *testing.T) {
 }
 
 func TestRepairEpochTransitionGraphIsClosed(t *testing.T) {
-	legal := map[[2]RepairEpochState]bool{{RepairEpochStateOpen, RepairEpochStatePatching}: true, {RepairEpochStatePatching, RepairEpochStateIntegrating}: true, {RepairEpochStateIntegrating, RepairEpochStateReviewing}: true, {RepairEpochStateReviewing, RepairEpochStatePatching}: true, {RepairEpochStateReviewing, RepairEpochStatePromotable}: true}
+	legal := map[[2]RepairEpochState]bool{{RepairEpochStateOpen, RepairEpochStatePatching}: true, {RepairEpochStatePatching, RepairEpochStateIntegrating}: true, {RepairEpochStateIntegrating, RepairEpochStateReviewing}: true, {RepairEpochStateReviewing, RepairEpochStatePatching}: true, {RepairEpochStateReviewing, RepairEpochStatePromotable}: true,
+		// Rung 100 r18: a promotable epoch whose sealed candidate was superseded
+		// by a re-fold demotes to reviewing so the fresh candidate earns its own
+		// clearance.
+		{RepairEpochStatePromotable, RepairEpochStateReviewing}: true}
 	states := []RepairEpochState{RepairEpochStateOpen, RepairEpochStatePatching, RepairEpochStateIntegrating, RepairEpochStateReviewing, RepairEpochStatePromotable}
 	for _, from := range states {
 		for _, to := range states {
