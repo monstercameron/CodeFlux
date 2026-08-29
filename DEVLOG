@@ -22106,3 +22106,48 @@ Known-limitations: r17 re-pays interface and semantics traversal under
   codex-exec (~2.5x slower than API transport).
 Next-safe-step: Launch rung 100 fresh audited r17 on the fixed binary;
   on compile, render via tools/plan_report.py and present against r14.
+
+Dev-Log: DL-20260828-078
+Date: 2026-08-29
+Status: Complete -- quotient edges follow typed dataflow; r17 resumed
+Change-ID: CL-20260828-040
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r17 cold run (8m10s, architecture
+  rejected 7x cycling connectivity / over-compression / co-location).
+Goal: Make the per-surface pipeline partition derivable end to end.
+Decisions: The cold run validated the instruction work: interface and
+  semantics cleared with zero rejections, minting the per-stage typed
+  chain (lexer -> parser -> checker -> optimiser -> codegen -> vm ->
+  command via fourth-rung citations) and both preservation constraints,
+  subjects on the command surface. Architecture then exposed two edge
+  defects: (1) quotient edges derived only from RelationIDs, so the
+  citation-carried dataflow was invisible and every stage component
+  looked stranded; (2) the host wiring pass makes each preservation
+  constraint a prerequisite of the stage state-flow it governs, and
+  quotienting that cross-surface rule edge as a dependency made the
+  honest partition cyclic. Fixes: typed-value owners only (a state-flow
+  owns its internal-value, an output-binding its output -- deferred
+  subjects are shared and derived arbitrary back-edges), citing side
+  restricted to state-flows (a preservation constraint citing the
+  command output is a spec cross-cut, not consumption), owner's
+  output-binding joins the executed path, and cross-surface same-class
+  RelationIDs edges are cuts per the CL-20260828-037 doctrine. Verified
+  by replaying the model's own rejected a5 partition from the run DB:
+  clean derivation, 15 components / 20 dependencies; the a7 misplacement
+  still refuses as actionable co-location.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (edge
+  derivation in deriveArchitectureSpecification); regression
+  TestArchitectureDerivesPipelineDataflowEdges + twoStagePipelineFrontier
+  in internal/coordinator/rung150_planner_refinement_test.go.
+Validation: Regression proves lexer-domain/lexer-output ->
+  command-domain edges derive and the rule edge derives no back-edge;
+  architecture, rung 100/150, family-sweep, semantics, observer and
+  planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: Deferred-subject owners (cycles from
+  shared subjects) and all-kinds citers (cycles from constraint
+  cross-cuts) both refuted by replay before shipping.
+Known-limitations: The r17 root has spent 7 of its 8 architecture
+  rejections; the resume has exactly one attempt in budget, and its last
+  rejection names the exact co-location move whose result now derives.
+Next-safe-step: Resume the retained r17 root; on promotion the cascade
+  proceeds to behavior under the decomposition invariants.

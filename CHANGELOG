@@ -50,6 +50,33 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-040
+Commit: pending
+Date: 2026-08-29
+Type: Typed source citations become the quotient's dataflow edges
+Request-or-TODO: Diagnose the rung 100 r17 cold run
+Outcome: r17 cleared interface and semantics cold in eight minutes -- the
+  taught decomposition worked -- then architecture cycled through three
+  refusals: connectivity (RelationIDs-only edges leave every per-surface
+  component with no path into the verification-attached command
+  component), over-compression on the merge connectivity suggested, and
+  cyclicity once the host-wired cross-surface rule edges were quotiented
+  as dependencies (command -> codegen against codegen -> vm -> command
+  dataflow). Replayed the model's rejected a5 partition against the
+  retained frontier: with the fix it derives 15 components and 20
+  dependencies through every validator. Dataflow edges now come from
+  typed source citations (a state-flow citing an upstream surface's
+  internal-value or output, plus that owner's output-binding component),
+  and a cross-surface same-class RelationIDs edge is the spec-level cut
+  co-location already recognizes, never a runtime dependency
+Affected-behavior: Architecture quotient edge derivation only
+Compatibility-or-migration: None
+Verification: A two-surface pipeline regression proves the dataflow edges
+  derive and the rule edge does not; architecture, rung 100/150,
+  family-sweep and planning suites pass (sole reds remain the two
+  pre-existing 9ba1b7b-family tests)
+Dev-Log: DL-20260828-078
+
 Change-ID: CL-20260828-039
 Commit: c93b797
 Date: 2026-08-29

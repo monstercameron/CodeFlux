@@ -913,3 +913,78 @@ func TestArchitectureCoLocationPermitsCrossSurfaceCuts(t *testing.T) {
 		t.Fatalf("the same-surface same-class split was not refused: %s", rendered)
 	}
 }
+
+// Rung 100 r17 (2026-08-29): the honest per-surface pipeline partition was
+// refused three ways in a cycle — connectivity (RelationIDs-only edges left
+// every stage component with no path into the verification-attached command
+// component), then over-compression on the merge connectivity suggested, then
+// cyclicity once host-wired cross-surface rule edges were quotiented as
+// dependencies. Typed source citations now derive dataflow edges (state-flow
+// citing an upstream surface's internal-value/output, plus that owner's
+// output-binding), and cross-surface same-class RelationIDs edges are the
+// spec-level cut co-location already recognizes, not runtime dependencies.
+func TestArchitectureDerivesPipelineDataflowEdges(t *testing.T) {
+	frontier := twoStagePipelineFrontier(t)
+	answer := architecturePhaseAnswer{Components: []architectureComponentAnswer{
+		{ID: "component-lexer-domain", SemanticRelationIDs: []string{"relation-lexer-result"}},
+		{ID: "component-lexer-output", SemanticRelationIDs: []string{"relation-out-tokens-output-binding"}},
+		{ID: "component-command-domain", SemanticRelationIDs: []string{"relation-command-result", "relation-command-rules"}},
+		{ID: "component-command-output", SemanticRelationIDs: []string{"relation-out-lines-output-binding"}},
+	}}
+	spec, err := deriveArchitectureSpecification(frontier, answer)
+	if err != nil {
+		t.Fatalf("honest per-surface pipeline partition was refused: %v", err)
+	}
+	edges := map[string]bool{}
+	for _, dependency := range spec.Dependencies {
+		edges[dependency.FromComponentID+"->"+dependency.ToComponentID] = true
+	}
+	for _, required := range []string{
+		"component-lexer-domain->component-command-domain",
+		"component-lexer-output->component-command-domain",
+	} {
+		if !edges[required] {
+			t.Fatalf("typed dataflow edge %s was not derived: %v", required, edges)
+		}
+	}
+	if edges["component-command-domain->component-lexer-domain"] {
+		t.Fatalf("a cross-surface rule edge was quotiented as a runtime dependency: %v", edges)
+	}
+}
+
+func twoStagePipelineFrontier(t *testing.T) planning.Graph {
+	t.Helper()
+	seed, err := planning.NewSeed(planning.SeedInput{GraphID: "pipeline-architecture-test", RepositoryRevision: "repo",
+		RequirementRevision: 1, RequirementBody: "tokenize the input and print each token on its own line",
+		RequirementSHA256: textSHA("tokenize the input and print each token on its own line")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := append([]planning.FeatureEvidence(nil), seed.Profile.Features...)
+	for index := range updates {
+		updates[index].State, updates[index].Screened, updates[index].Confidence, updates[index].Evidence, updates[index].ContentSHA256, updates[index].RuleVersion = planning.EvidenceAbsent, true, 100, "test screening", textSHA("test screening"), "test-v1"
+	}
+	frontier, err := planning.ApplyTrustedScreenings(seed, updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontier, err = applyInterfacePhaseAnswer(frontier, interfacePhaseAnswer{Interfaces: []interfaceAnswer{
+		{ID: "if-lexer", Kind: "library", Inputs: []interfaceInputAnswer{{ID: "in-source", Name: "source", Transport: "parameter", Position: 0, Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"tokenize the input"}}},
+			Outputs: []interfaceOutputAnswer{{ID: "out-tokens", Channel: "return", Domain: "opaque-string", Cardinality: "required-one", Framing: "token list", Condition: "tokenize the input", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"tokenize the input"}}}},
+		{ID: "if-command", Kind: "cli", Inputs: []interfaceInputAnswer{{ID: "in-text", Name: "text", Transport: "argv", Position: 0, Cardinality: "required-one", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"the input"}}},
+			Outputs:           []interfaceOutputAnswer{{ID: "out-lines", Channel: "stdout", Domain: "opaque-string", Cardinality: "required-one", Framing: "one token per line", Condition: "print each token on its own line", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"print each token on its own line"}}},
+			DeferredSemantics: []interfaceDeferredSemanticAnswer{{ID: "semantic-order", Statement: "tokens print in input order", Evidence: []string{"print each token on its own line"}}}},
+	}, Evidence: "exact interface"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontier, err = applySemanticsPhaseAnswer(frontier, semanticsPhaseAnswer{Relations: []semanticRelationAnswer{
+		{ID: "relation-lexer-result", Kind: "state-flow", SubjectSourceID: "source-if-inventory-if-lexer-output-out-tokens", SourceIDs: []string{"source-if-inventory-if-lexer-input-in-source"}},
+		{ID: "relation-command-rules", Kind: "constraint", SubjectSourceID: "source-if-inventory-deferred-semantic-order", SourceIDs: []string{"source-if-inventory-if-command-input-in-text"}, RelationIDs: []string{"relation-lexer-result"}},
+		{ID: "relation-command-result", Kind: "state-flow", SubjectSourceID: "source-if-inventory-if-command-output-out-lines", SourceIDs: []string{"source-if-inventory-if-command-input-in-text", "source-if-inventory-if-lexer-internal-value-out-tokens"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frontier
+}
