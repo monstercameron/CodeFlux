@@ -22257,7 +22257,7 @@ Dev-Log: DL-20260828-082
 Date: 2026-08-29
 Status: Complete -- citation dataflow has ports; r18 resumed
 Change-ID: CL-20260828-044
-Commit: pending
+Commit: 12944d4
 Request-or-TODO: Diagnose the rung 100 r18 second resume (455s: behavior
   and verification cleared to revision 15, execution rejected 3x at the
   compile gate, cascade abandoned).
