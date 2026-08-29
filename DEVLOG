@@ -21297,7 +21297,7 @@ Date: 2026-08-28
 Status: Complete -- derived architecture pauses for review; rung 100 r10
   authorized
 Change-ID: CL-20260828-020
-Commit: pending
+Commit: f5564b7
 Request-or-TODO: Diagnose the rung 100 r9 cold run (root
   20260829T023538Z-isolated-rung-100-ru-4291842879).
 Goal: Respect the per-revision review discipline in the degenerate
