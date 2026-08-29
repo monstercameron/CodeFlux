@@ -21080,7 +21080,7 @@ Date: 2026-08-28
 Status: Complete -- no-change rejections carry their evidence; rung 100 r5
   authorized
 Change-ID: CL-20260828-015
-Commit: pending
+Commit: 6a53a8d
 Request-or-TODO: Diagnose the rung 100 r4 cold run (root
   20260829T014158Z-isolated-rung-100-ru-2118786903).
 Goal: Give the all-idempotent repair loop something to act on.
