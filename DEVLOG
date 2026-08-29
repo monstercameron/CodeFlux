@@ -21154,3 +21154,55 @@ Known-limitations: Reviewer prompt clauses reduce, not eliminate, unwinnable
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r6, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-054
+Date: 2026-08-28
+Status: Complete -- identity-correction discharge built; rung 100 r7
+  authorized
+Change-ID: CL-20260828-017
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r6 cold run (root
+  20260829T015948Z-isolated-rung-100-ru-3773381066) and build the
+  already-satisfied discharge DL-20260828-052 deferred.
+Goal: Stop the terminal loop class where a repair group's findings' demanded
+  state already holds and no honest response can produce an observable
+  change.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r6's operations re-added six deferred semantics
+  (deferred-<package>-package-import-direction) that already existed; the
+  r12 idempotent add applied them as replacements, but deferred statements
+  are navigation labels and the evidence was identical, so the authority
+  delta was empty and the scope observer correctly reported no observable
+  change -- three identical rejections, dead cascade, the third instance of
+  the class after r16 and r4. The discharge: observePlanningRepairScope's
+  no-observable-change outcome inside StagePatch now stages the minted
+  supersession as an identity correction with an empty observed write set
+  (textSHA of the empty list), the group completes through the normal
+  transitions, and the fresh L9 review at epoch finalize judges the final
+  candidate; recurrence tracking owns a re-raised real defect, and the
+  byte-identical echo is still refused by the exact-base hash check. The
+  interface and semantics pre-checks convert from rejections to notices
+  that name the already-satisfied operations. DL-20260828-052's blocking
+  reason (a no-op staged-revision form the storage contract forbids) was
+  dissolved by the observation that every phase repair MINTS a
+  revision-suffixed supersession, so the candidate hash always differs and
+  the existing contract admits the identity correction unchanged.
+Files-or-schemas: internal/coordinator/transactional_planning_patch_lifecycle.go
+  (StagePatch discharge);
+  internal/coordinator/adaptive_planning.go (both pre-checks to notices);
+  pins updated in internal/coordinator/rung150_planner_refinement_test.go.
+  No schema change.
+Validation: TestRung100AlreadySatisfiedRepairsStageAsIdentityCorrections
+  pins the discharge and both notices. Rung 100/150, 250-rung family sweep,
+  repair, PIPE-149, interface-gate, acceptance, semantics and full planning
+  suites pass; gofmt clean. The runner's no-change bounded-retry conversion
+  (CL-20260828-005) is retained as the backstop for any residual path.
+Failures-or-discarded-approaches: Completing groups without a staged
+  revision -- the DL-20260828-052 sketch -- was unnecessary once the minted
+  supersession was recognized as a hash-distinct, contract-legal patch.
+Known-limitations: A lazy model can now discharge a real finding as an
+  identity correction; the fresh finalize review plus recurrence tracking
+  is the honesty backstop, and epoch caps bound the ping-pong.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r7, and on compilation render the plan through
+  tools/plan_report.py and present it.

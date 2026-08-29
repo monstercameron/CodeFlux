@@ -50,6 +50,34 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-017
+Commit: pending
+Date: 2026-08-28
+Type: Already-satisfied repairs stage as identity corrections
+Request-or-TODO: Diagnose the rung 100 r6 cold run; build the discharge
+  mechanism DL-20260828-052 deferred
+Outcome: r6 re-added six per-package deferred semantics that already existed
+  with identical authority (statements are navigation labels; the evidence
+  was already there), the delta emptied, and the cascade died on three
+  identical no-change rejections -- the same terminal shape as r16 and r4.
+  The findings' demanded state already held, so no honest response could
+  ever produce an observable change. StagePatch now converts the
+  no-observable-change scope outcome into a staged IDENTITY CORRECTION: the
+  minted supersession's candidate hash differs even when every artifact is
+  content-identical, the observed write set records as empty, the group
+  completes, and the fresh L9 review at epoch finalize judges the final
+  candidate -- a real defect is re-raised with recurrence tracking, a stale
+  finding dies quietly. The interface and semantics pre-checks become
+  notices naming the already-satisfied operations instead of rejections;
+  the byte-identical echo stays refused by the exact-base check
+Affected-behavior: Repair groups whose response normalizes to no observable
+  change; every observable repair is unchanged
+Compatibility-or-migration: None; no schema change
+Verification: Pins hold the discharge in StagePatch and both notices; rung
+  100/150, family-sweep, repair, PIPE-149, interface-gate, acceptance,
+  semantics and full planning suites pass
+Dev-Log: DL-20260828-054
+
 Change-ID: CL-20260828-016
 Commit: 8ae33de
 Date: 2026-08-28

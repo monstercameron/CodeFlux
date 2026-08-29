@@ -645,19 +645,32 @@ func TestRung100RepairEditedStdinTupleRecanonicalizes(t *testing.T) {
 	}
 }
 
-// r16 and rung 100 r4 both died on all-idempotent semantics repairs whose
-// generic no-change refusal never said the operations were already TRUE.
-// The semantics flow must name the already-satisfied operations in its
-// rejection so the next attempt can act.
-func TestRung100SemanticsNoChangeRejectionNamesSatisfiedOperations(t *testing.T) {
-	source := readCoordinatorSource(t, "adaptive_planning.go")
+// r16 and rung 100 r4/r6 all died on repairs whose findings' demanded state
+// already held: no honest response could produce an observable change, and
+// three identical no-change rejections killed the cascade. An identity
+// correction now STAGES -- with the already-satisfied operations named in
+// the notice -- and the fresh L9 review at finalize judges whether the
+// findings were real. StagePatch substitutes the empty observed scope for
+// the no-change case; the byte-identical echo stays refused.
+func TestRung100AlreadySatisfiedRepairsStageAsIdentityCorrections(t *testing.T) {
+	planning := readCoordinatorSource(t, "adaptive_planning.go")
 	for _, clause := range []string{
 		"every operation's postcondition already holds on active_group_base_candidate",
 		"Already-satisfied operations: ",
-		"assert the one change that is genuinely missing",
+		"stages as an identity correction for fresh hostile review",
+		"The identity correction stages for fresh hostile review.",
 	} {
-		if !strings.Contains(source, clause) {
-			t.Fatalf("the semantics no-change rejection lost the clause %q", clause)
+		if !strings.Contains(planning, clause) {
+			t.Fatalf("the identity-correction notice lost the clause %q", clause)
+		}
+	}
+	lifecycle := readCoordinatorSource(t, "transactional_planning_patch_lifecycle.go")
+	for _, clause := range []string{
+		"AN IDENTITY CORRECTION IS A LEGAL DISCHARGE",
+		`planningObservedScope{Hash: textSHA("[]")}, nil`,
+	} {
+		if !strings.Contains(lifecycle, clause) {
+			t.Fatalf("StagePatch lost the identity-correction discharge %q", clause)
 		}
 	}
 }

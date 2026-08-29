@@ -1326,11 +1326,17 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 		}
 		if semanticErr == nil && options.RepairBinding != nil {
 			if _, scopeErr := observePlanningRepairScope(frontier, proposed, planningRepairObservedSurfaces(*options.RepairBinding)); errors.Is(scopeErr, errPlanningRepairNoObservableChange) {
+				// The findings' demanded state already holds on the base:
+				// every operation's postcondition was true, or a host-derived
+				// boundary was re-derived. The identity correction stages and
+				// the fresh L9 review at finalize judges it -- rejecting here
+				// killed r16/r4/r6 on states no response could change.
 				detail := interfaceGateAnnotationSummary(gateAnnotations)
 				if detail != "" {
 					detail = "; normalization evidence: " + detail
 				}
-				semanticErr = errors.New("atomic interface repair normalized to its unchanged accepted base: every operation's postcondition already held on the base, or the operations targeted a host-derived boundary the host re-derives after every repair (the explicit no-stderr output and represented requirement-fact semantics cannot be removed or rewritten, and HTTP outcomes never belong inside missing_policy or malformed_policy); repair the artifacts the findings actually name using the exact candidate field vocabulary" + detail)
+				execution.say(ctx, scope, events.KindMessageFinal,
+					"Atomic interface repair normalized to its unchanged accepted base -- the findings' demanded state already holds -- and stages as an identity correction for fresh hostile review"+detail)
 			}
 		}
 	}
@@ -1547,7 +1553,8 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 				if len(shapeCorrections) > 0 {
 					detail = " Already-satisfied operations: " + strings.Join(shapeCorrections, "; ") + "."
 				}
-				semanticErr = errors.New("atomic semantics repair normalized to its unchanged accepted base: every operation's postcondition already holds on active_group_base_candidate." + detail + " The state the findings demand may already be true; repair what the findings actually name, or assert the one change that is genuinely missing")
+				execution.say(ctx, scope, events.KindMessageFinal,
+					"Atomic semantics repair normalized to its unchanged accepted base: every operation's postcondition already holds on active_group_base_candidate."+detail+" The identity correction stages for fresh hostile review.")
 			}
 		}
 	} else {

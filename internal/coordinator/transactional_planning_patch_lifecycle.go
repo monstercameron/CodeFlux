@@ -67,6 +67,22 @@ func (manager transactionalPlanningRepairManager) StagePatch(
 		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch transition: %w", err)
 	}
 	observed, err := observePlanningRepairScope(binding.BaseGraph, proposed, planningRepairObservedSurfaces(binding))
+	if errors.Is(err, errPlanningRepairNoObservableChange) {
+		// AN IDENTITY CORRECTION IS A LEGAL DISCHARGE. Rung 150 r16 and rung
+		// 100 r4/r6 all died in three identical no-change rejections whose
+		// findings' demanded state ALREADY HELD on the base: the model's
+		// operations were replays of existing members, or edits to
+		// navigation-label prose that carries no authority, and no honest
+		// response could ever produce an observable artifact change. The
+		// minted supersession (candidate hash differs below even when every
+		// artifact is content-identical) stages with an empty observed write
+		// set, the group completes, and the fresh L9 review at epoch finalize
+		// judges the final candidate: a real defect is re-raised there with
+		// recurrence tracking, and a stale finding dies quietly instead of
+		// killing the cascade. A byte-identical echo is still refused by the
+		// exact-base check below.
+		observed, err = planningObservedScope{Hash: textSHA("[]")}, nil
+	}
 	if err != nil {
 		return stagedPlanningRepairPatch{}, fmt.Errorf("stage planning repair patch scope: %w", err)
 	}
