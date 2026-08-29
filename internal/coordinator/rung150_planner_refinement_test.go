@@ -519,3 +519,48 @@ func TestRung150RepairCannotRewriteARepresentedRequirementFact(t *testing.T) {
 		t.Fatalf("an exact fact carrier was annotated without cause: %#v", annotations)
 	}
 }
+
+// Operator critiques of the rung 37 compiled plan, generalized into planner
+// contracts rather than rung-37 patches.
+func TestReachabilityRequirementsCompileATraversalContract(t *testing.T) {
+	catalog := map[string]planning.SemanticSource{
+		"source-reach": {ID: "source-reach", Role: "deferred", Text: "Print the number of objects reachable from the roots and the number that are not", Provenance: planning.ClaimRequirementFact},
+	}
+	complexity, _ := compileSemanticOperationalContracts(catalog)
+	if len(complexity) != 1 || complexity[0].PassBound != 1 {
+		t.Fatalf("reachability traversal contract missing: %#v", complexity)
+	}
+	contract := complexity[0]
+	for _, clause := range []string{"visited-before-expand", "zero-length path", "never count an object twice", "total minus the reachable set"} {
+		if !strings.Contains(contract.Processing+" "+contract.OrderingStrategy, clause) {
+			t.Fatalf("traversal contract lost the %q obligation: %#v", clause, contract)
+		}
+	}
+}
+
+func TestExecutionContractDemandsJointBoundarySatisfiability(t *testing.T) {
+	instruction := executionPhaseInstruction()
+	for _, clause := range []string{"JOINTLY satisfiable", "count=0", "realizing input"} {
+		if !strings.Contains(instruction, clause) {
+			t.Fatalf("execution contract lost the boundary-coherence clause %q", clause)
+		}
+	}
+}
+
+func TestSemanticsContractDemandsConservationAndComposedRecords(t *testing.T) {
+	instruction := semanticsPhaseInstruction()
+	for _, clause := range []string{"conservation law", "DERIVED from the total", "never contribute a member twice", "composed record contract"} {
+		if !strings.Contains(instruction, clause) {
+			t.Fatalf("semantics contract lost the clause %q", clause)
+		}
+	}
+}
+
+func TestReviewContractHuntsBoundaryIncoherence(t *testing.T) {
+	instruction := planningReviewInstruction(planning.PhaseInterface, "{}")
+	for _, clause := range []string{"HUNT BOUNDARY INCOHERENCE", "NO realizable input", "conservation law"} {
+		if !strings.Contains(instruction, clause) {
+			t.Fatalf("review contract lost the boundary lens clause %q", clause)
+		}
+	}
+}

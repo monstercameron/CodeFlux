@@ -50,6 +50,37 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-011
+Commit: pending
+Date: 2026-08-28
+Type: Planner contracts from the rung 37 plan critique
+Request-or-TODO: Operator critique table of the rung 37 compiled plan;
+  generalize each finding into a planner contract, not a rung-37 patch
+Outcome: Four contracts. (1) compileSemanticOperationalContracts gains a
+  reachability traversal contract -- single O(objects+references) pass,
+  visited-before-expand, roots reachable by the zero-length path, set
+  semantics so duplicates/paths/cycles never count twice, complements
+  derived as total minus set size -- compiled for every requirement that
+  speaks of members "reachable from" roots, exactly as the Aho contract is.
+  (2) The semantics phase contract demands a first-class conservation law
+  when outputs partition a counted domain, derived complements, set-identity
+  constraints, and a composed record contract when outputs share one printed
+  line. (3) The execution phase contract demands decisions be JOINTLY
+  satisfiable at degenerate boundaries -- the rung 37 plan admitted count=0
+  on paper while its other decisions made a zero-count input inexpressible
+  -- with the realizing input named in the tightest boundary's test. (4) The
+  hostile review contract gains the matching hunt lens for boundary
+  incoherence and missing conservation. tools/plan_report.py replaces the ad
+  hoc renderer: full untruncated decisions and a verification property
+  matrix, per the audit-report critique
+Affected-behavior: Prompt contracts and one host-compiled contract family;
+  no validator behavior changed
+Compatibility-or-migration: None
+Verification: Regressions pin the traversal contract's obligations and each
+  contract clause; Aho/rate contract expectations unchanged; rung 150/50,
+  acceptance, interface-gate, family-sweep and full planning suites pass
+Dev-Log: DL-20260828-048
+
 Change-ID: CL-20260828-010
 Commit: pending
 Date: 2026-08-28

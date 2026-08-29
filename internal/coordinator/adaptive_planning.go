@@ -521,7 +521,7 @@ The closed role matrix is authoritative:
 - output-binding: subject role=output; source_ids empty; every dependency kind is objective or state-flow. Observable stdout/stderr/status belongs here and consumes the applicable internal state-flow.
 - acceptance-oracle: subject role=acceptance; source_ids exactly equal its related output IDs; every dependency kind is output-binding.
 - state-flow: subject role=internal-value; direct sources contain at least one input from the same surface. Only when that surface has no input source at all, use one or more authenticated deferred sources from the same surface instead; only when it also has no deferred source of its own — an exercising surface such as a required test boundary — use authenticated deferred sources from another surface of the same interface node. Dependencies, when useful, name applicable constraint, coupled-record, or supported-operators relations. Do not use an observable output, grammar, or segment as the subject. The internal-value is typed as result<output-domain,eval-failure> and is the reusable evaluator result.
-All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
+All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. When two or more outputs jointly partition one counted domain (a count of members satisfying a property and a count of those that do not), state the conservation law as its own constraint relation — the partition counts sum to the domain's total — and model the complement as DERIVED from the total and the primary set's size, never as a second independent computation. When a computed collection feeds a count, its identity is a SET: state as a constraint that duplicate members, duplicate records, multiple derivation paths, and cycles never contribute a member twice. When several outputs share one printed record, add a constraint relation that fixes their field order and separator as one composed record contract rather than leaving each output's placement implicit. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
 }
 
 // EVIDENCE MUST BE ABLE TO HOLD THE SENTENCE IT QUOTES.
@@ -6345,6 +6345,27 @@ func compileSemanticOperationalContracts(catalog map[string]planning.SemanticSou
 				Memory: "O(total pattern bytes + automaton states)", PassBound: 1,
 				OrderingStrategy:    "emit positions during the single scan and keep each state's outputs in the selected deterministic pattern order",
 				GlobalReorderPolicy: "no O(matches log matches) global sort unless a reviewed proof shows streaming order cannot satisfy the selected comparator",
+				SourceIDs:           []string{sourceID}, Provenance: planning.ClaimDerivedConsequence,
+			})
+		}
+		if strings.Contains(lower, "reachable from") {
+			// Rung 37's operator critique: a reachability plan without an
+			// explicit traversal contract admits a pathological
+			// rescan-per-object implementation, and without set semantics it
+			// admits counting an object once per path. The contract states
+			// what every graph-reachability requirement means and never
+			// varies by rung: one traversal, a visited representation, roots
+			// reachable by the zero-length path, and duplicates -- of roots,
+			// edges, paths, or cycles -- never counting twice.
+			complexity = append(complexity, planning.ComplexityContract{
+				ID: "complexity-reachability-single-traversal", Subject: "reachability over the described object graph",
+				Construction:        "O(objects + references) adjacency construction from the parsed records",
+				Processing:          "O(objects + references) single traversal; visited-before-expand, so every object is expanded at most once and cycles or self-references terminate",
+				OutputCost:          "O(1) per emitted count",
+				Memory:              "O(objects + references) adjacency plus O(objects) visited representation",
+				PassBound:           1,
+				OrderingStrategy:    "reachability is a SET of object identities: every root is reachable by the zero-length path, and duplicate roots, duplicate references, multiple paths, and cycles never count an object twice; a complement count is derived as total minus the reachable set's size, never computed by a second independent analysis",
+				GlobalReorderPolicy: "no repeated rescans of the reference list; an implementation that re-walks all references per object violates this contract",
 				SourceIDs:           []string{sourceID}, Provenance: planning.ClaimDerivedConsequence,
 			})
 		}

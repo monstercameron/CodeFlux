@@ -20537,6 +20537,44 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
 
+Dev-Log: DL-20260828-047
+Date: 2026-08-28
+Status: Complete -- rung 177 terminal process-loss evidence recorded
+Change-ID: pending
+Commit: pending
+Request-or-TODO: Monitor the newest rung at or above 151 and report only a
+  terminal outcome.
+Goal: Preserve the exact durable blocker and convergence assessment for the
+  isolated rung 177 attempt.
+Assumptions: The artifact is terminal only when its SQLite task and run agree;
+  process inspection is supporting evidence and must not substitute for the
+  durable state.
+Decisions: Root
+  `.artifacts/ladder/20260829T002824Z-isolated-rung-177-ru-2171889934`
+  transitioned both task and attempt-1 run from running/starting to
+  recovery-required after 479 ms. Event sequence 5 records the exact terminal
+  cause as `agent-run-left-active`: the agent process exited while the run was
+  still active. No matching rung-177 coordinator or worker process remains.
+  The first and only blocked declared gate is stage 2 `clarification` ("the
+  request reads two ways and the person was asked"); stages 1 and 38 satisfied,
+  while the other 62 stages are not implemented. All planning-frontier,
+  planning-phase, plan-binding, repair, checkpoint/recovery, promotion, coding,
+  verification, delivery, and rung-progression tables are empty.
+Files-or-schemas: Evidence read from codeflux.sqlite3 tables tasks, runs,
+  task_events, pipeline_stage_records, planning/repair/checkpoint tables, and
+  run_rung_ladder_progressions; stage-log.jsonl confirms the 65 gate verdicts.
+Validation: Durable task=run=recovery-required; attempt=1; matching rung-177
+  process count=0; stage counts are 2 satisfied, 1 blocked, 62 not-implemented;
+  no plan, checkpoint, repair epoch, promotion, or rung-progression row exists.
+Failures-or-discarded-approaches: This is not a code or review convergence
+  failure: the execution agent vanished before any provider turn, plan,
+  implementation, verification, or recovery checkpoint was persisted.
+Known-limitations: No checkpoint or worker report exists from which to recover
+  automatically, and the durable records do not explain why the request was
+  classified as ambiguous.
+Next-safe-step: Diagnose the agent exit and clarification classification before
+  rerunning rung 177; do not repeat the same attempt shape without new evidence.
+
 Dev-Log: DL-20260828-042
 Date: 2026-08-28
 Status: Complete -- family-wide feasibility layer implemented; r12 authorized
@@ -20837,3 +20875,65 @@ Next-safe-step: Rebuild the staged coordinator binary and launch fresh
   30m planning wall clock and a 45m test timeout. Do not enable coding. On
   promotion, materialize the full and readable plan, trusted
   accepted-lineage economics and the Rung 6/50/150 comparison.
+
+Dev-Log: DL-20260828-048
+Date: 2026-08-28
+Status: Complete -- rung 37 critique generalized into planner contracts
+Change-ID: CL-20260828-011
+Commit: pending
+Request-or-TODO: Operator critique table of the rung 37 compiled plan
+  (P0-P2), with the directive to refine the planner with these in mind and
+  run another random rung.
+Goal: Convert each plan-quality finding into a contract that binds every
+  future rung, then demonstrate on a fresh random rung.
+Assumptions: The rung 37 plan (root
+  20260829T003032Z-isolated-rung-37-run-4128797794, plan SHA 2e911bf1...)
+  is the critique's subject; its P0 -- count decided nonnegative while
+  member ranges 1..count and blank-record rejection make count=0
+  inexpressible -- is a decision-coherence defect, not a parse defect.
+Decisions: Boundary coherence is enforced where decisions are made and
+  hunted where they are reviewed: the execution contract now requires joint
+  satisfiability of every admitted degenerate boundary with a realizing
+  input named in the tightest boundary's test, and the review contract
+  gains the matching HUNT BOUNDARY INCOHERENCE lens plus a
+  missing-conservation lens. Set semantics, conservation laws, derived
+  complements and composed output records enter the semantics phase
+  contract. Reachability requirements now compile a host-owned traversal
+  complexity contract (visited-before-expand, zero-length-path roots,
+  never-count-twice, derived complement, no reference rescans) through
+  compileSemanticOperationalContracts, the same mechanism as the Aho and
+  rate-limit contracts, so these invariants are host authority rather than
+  model recollection. The report renderer is promoted to
+  tools/plan_report.py with untruncated decisions and a verification
+  property matrix; dbq's display truncation is bypassed by chunked
+  substr reassembly. Not addressed tonight: per-frontier latency profiling
+  and parallel review dispatch (the 11m45s critique) -- recorded as
+  backlog; distinct-file atom placement was judged already satisfied at the
+  declaration-binding level the critique itself accepts.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (traversal
+  contract, semantics contract text);
+  internal/coordinator/adaptive_planning_execution.go (boundary clause);
+  internal/coordinator/adaptive_planning_review.go (hunt lens);
+  tools/plan_report.py; regressions in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: TestReachabilityRequirementsCompileATraversalContract pins the
+  visited/zero-length/never-twice/derived-complement obligations;
+  TestExecutionContractDemandsJointBoundarySatisfiability,
+  TestSemanticsContractDemandsConservationAndComposedRecords and
+  TestReviewContractHuntsBoundaryIncoherence pin the contract clauses. Aho
+  and rate-limit contract expectations unchanged. Rung 150/50, acceptance,
+  interface-gate, 250-rung family sweep and full planning suites pass;
+  gofmt clean. The rung 37 report regenerated through tools/plan_report.py
+  carries full decisions and the verification matrix.
+Failures-or-discarded-approaches: A host-side coherence checker over
+  free-text decisions was rejected as infeasible to do honestly; the
+  contract-plus-review-lens pair is the enforceable form. A host-compiled
+  conservation invariant was rejected for now: detecting "two counts
+  partition one domain" from prose is heuristic where the semantics phase
+  can state it as a typed relation.
+Known-limitations: Planner latency (11m45s for rung 37) is unprofiled;
+  parallel review dispatch is future work. The traversal contract triggers
+  on the phrase family "reachable from"; other traversal phrasings extend
+  the same table.
+Next-safe-step: Launch a fresh random rung cold through Codex auth with the
+  refined contracts and render its plan through tools/plan_report.py.

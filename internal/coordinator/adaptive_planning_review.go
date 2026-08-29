@@ -243,6 +243,18 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"still get something wrong is not a defect in this one, and restating " +
 		"the requirement as an invariant this phase does not have the vocabulary " +
 		"to encode blocks work that no repair can unblock.\n\n" +
+		"HUNT BOUNDARY INCOHERENCE AND MISSING CONSERVATION. Two decision " +
+		"families deserve deliberate attack. First, jointly unsatisfiable " +
+		"boundaries: policies that are each defensible alone can conjoin so " +
+		"that an admitted degenerate value (a zero count, an empty collection) " +
+		"has NO realizable input -- a nonnegative count whose member fields " +
+		"are all bounded 1..count while blank records are rejected admits " +
+		"count=0 that nothing can express. Name the boundary value and the " +
+		"conjunction as the counterexample. Second, partitioned counts: when " +
+		"outputs partition one counted domain, the artifact must carry the " +
+		"conservation law (the parts sum to the total) and set semantics " +
+		"(duplicates, multiple paths, and cycles never count a member twice); " +
+		"their absence is a finding on the artifact that owns them.\n\n" +
 		"HOST-CANONICAL ENCODINGS ARE NOT CONTRADICTIONS. An explicitly " +
 		"prohibited output stream -- stderr under 'nothing may be written to " +
 		"standard error' -- is encoded by the host as a rejected boundary " +
