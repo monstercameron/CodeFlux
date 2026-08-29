@@ -21618,3 +21618,42 @@ Known-limitations: The r11 root remains beyond even the new ceiling's
 Next-safe-step: Rebuild the staged binary and resume the r13 root a fourth
   time; on compilation render the plan through tools/plan_report.py and
   present it.
+
+Dev-Log: DL-20260828-066
+Date: 2026-08-29
+Status: Complete -- ceiling repriced on epoch evidence; r13 root resume #5
+  authorized
+Change-ID: CL-20260828-029
+Commit: pending
+Request-or-TODO: Diagnose r13-root resume #4 (1519s; retained-history
+  refusal recurred under the 16x ceiling).
+Goal: Find the ceiling's actual trigger instead of guessing multipliers.
+Assumptions: Resume-as-finisher; the current binary's arithmetic could not
+  refuse a 34-node proposal, so something else was being validated.
+Decisions: A throwaway reproduction loaded the promoted frontier (19
+  nodes) and the exact rejected reply, ran applyModelExecutionPhase, and
+  got a 34-node proposal that validates cleanly -- proving the refusal
+  never fired on the frontier lineage. The repair epoch's newest staged
+  candidate tells the real story: internal revision 39, 370 nodes, 352
+  invalidated -- every superseded attempt from four resumes carried as
+  immutable audit inside the working candidate, growing ~30 nodes per
+  execution repair round. Any fixed ceiling sits one round from firing on
+  such an epoch. The multiplier moves to 32 (768 nodes at the default
+  budget), sized to the deepest observed fight with headroom, and the
+  ledger records the principled successor: epoch-candidate compaction --
+  dropping never-promoted attempt corpses at staging under a sanctioned
+  squash that preserves the DB's full audit trail (rejected turns and
+  staged revisions already retain everything).
+Files-or-schemas: internal/planning/graph.go (one bound). The temporary
+  reproduction test was deleted after use.
+Validation: Full planning suite, rung 100/150 and the 250-rung family
+  sweep pass; gofmt clean.
+Failures-or-discarded-approaches: The 16x guess (CL-20260828-028) --
+  superseded within the hour by the measured evidence; kept in history as
+  the cost of tuning before reproducing.
+Known-limitations: Epoch-candidate compaction is the real fix and remains
+  backlog; the 32x bound covers ~13 further repair rounds on an epoch
+  already at 370 nodes.
+Next-safe-step: Rebuild the staged binary and resume the r13 root a fifth
+  time; on compilation render the plan through tools/plan_report.py and
+  present it.

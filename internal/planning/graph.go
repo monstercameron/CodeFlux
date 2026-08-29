@@ -748,14 +748,17 @@ func (graph Graph) Validate() error {
 	if liveNodes > int(graph.MaxPhaseNodes) {
 		return errors.New("planning graph exhausted its phase-node budget")
 	}
-	// The multiplier was 8 until rung 100's r13 root -- a legitimate,
-	// heavily-corrected seven-package run -- hit the ceiling at the LAST
-	// acceptance before compile, twice, with its live shape well within
-	// budget. The ceiling exists to stop runaway malformed growth, not to
-	// price honest correction history; sixteen keeps it hard while leaving
-	// room for the correction density a real multi-package cascade
-	// accumulates.
-	if len(graph.Nodes) > int(graph.MaxPhaseNodes)*16 {
+	// The multiplier was 8, then 16, until rung 100's r13 root exposed the
+	// real growth engine: a repair EPOCH's staged candidate carries every
+	// superseded attempt as invalidated audit nodes -- 370 nodes, 352 of
+	// them corpses, at internal revision 39 -- and each execution repair
+	// round adds ~30 more, so any ceiling sits one round from firing on a
+	// long-fought epoch. Thirty-two prices the deepest observed fight with
+	// headroom while staying a hard anti-runaway bound; the principled
+	// successor is epoch-candidate compaction (drop never-promoted attempt
+	// corpses at staging under a sanctioned squash), recorded in the ledger
+	// as backlog.
+	if len(graph.Nodes) > int(graph.MaxPhaseNodes)*32 {
 		return errors.New("planning graph exhausted its retained-history budget")
 	}
 	nodes := make(map[string]Node, len(graph.Nodes))

@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-029
+Commit: pending
+Date: 2026-08-29
+Type: The history ceiling prices the epoch's real growth engine
+Request-or-TODO: Diagnose r13-root resume #4 and isolate the ceiling's true
+  trigger
+Outcome: A local reproduction (frontier + the exact rejected reply through
+  applyModelExecutionPhase) proved the promoted frontier innocent: 19
+  nodes, proposal 34, Validate nil. The refusal fires on the repair EPOCH's
+  staged candidate -- 370 nodes at internal revision 39, 352 of them
+  invalidated attempt corpses, growing ~30 nodes per repair round -- so any
+  ceiling sits one round from firing on a long-fought epoch. The multiplier
+  moves to 32 with the evidence in the comment; the principled successor,
+  epoch-candidate compaction under a sanctioned squash, is recorded as
+  backlog
+Affected-behavior: One validator bound
+Compatibility-or-migration: None
+Verification: Full planning suite, rung 100/150 and family-sweep pass; the
+  reproduction harness was temporary and is deleted
+Dev-Log: DL-20260828-066
+
 Change-ID: CL-20260828-028
 Commit: df520cc
 Date: 2026-08-29
