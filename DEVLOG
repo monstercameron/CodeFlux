@@ -21447,7 +21447,7 @@ Date: 2026-08-29
 Status: Complete -- scaffolding stripped at decode; r11 root resume #4
   authorized
 Change-ID: CL-20260828-024
-Commit: pending
+Commit: 06df5fd
 Request-or-TODO: Diagnose r11-root resume #3 (1448s, no promotion, revision
   held at 20).
 Goal: Remove the scaffolding-unit refusal class from the execution retry

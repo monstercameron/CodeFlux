@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-024
-Commit: pending
+Commit: 06df5fd
 Date: 2026-08-29
 Type: Host-owned module scaffolding is stripped, not refused
 Request-or-TODO: Diagnose r11-root resume #3
