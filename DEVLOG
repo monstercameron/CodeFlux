@@ -20989,7 +20989,7 @@ Dev-Log: DL-20260828-050
 Date: 2026-08-28
 Status: Complete -- degenerate behavior quotient; rung 100 r3 authorized
 Change-ID: CL-20260828-013
-Commit: pending
+Commit: 63435a9
 Request-or-TODO: Diagnose the rung 100 r2 cold run (root
   20260829T011749Z-isolated-rung-100-ru-4107983048).
 Goal: Make the adaptive-depth architecture skip satisfiable end to end.
