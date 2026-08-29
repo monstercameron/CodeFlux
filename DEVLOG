@@ -22600,7 +22600,7 @@ Dev-Log: DL-20260828-092
 Date: 2026-08-29
 Status: Complete -- r18 retired with four compilations; r19 launched
 Change-ID: CL-20260828-054
-Commit: pending
+Commit: 1ba15f3
 Request-or-TODO: Continue the campaign loop after critique #1's
   refinements landed (CL-20260828-052/053).
 Goal: Produce the critique-#2 plan on the refined planner.

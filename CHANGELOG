@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-054
-Commit: pending
+Commit: 1ba15f3
 Date: 2026-08-29
 Type: Operational: retire the r18 root; re-plan rung 100 cold as r19
 Request-or-TODO: Campaign loop (DL-20260828-085/089)
