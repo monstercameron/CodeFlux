@@ -21590,7 +21590,7 @@ Dev-Log: DL-20260828-065
 Date: 2026-08-29
 Status: Complete -- history ceiling repriced; r13 root resume #4 authorized
 Change-ID: CL-20260828-028
-Commit: pending
+Commit: df520cc
 Request-or-TODO: Diagnose r13-root resume #3 (527s; three identical
   "planning graph exhausted its retained-history budget" refusals; the
   ownership rejections are gone).

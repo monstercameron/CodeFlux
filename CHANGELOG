@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-028
-Commit: pending
+Commit: df520cc
 Date: 2026-08-29
 Type: The retained-history ceiling prices runaway growth, not honest
   correction
