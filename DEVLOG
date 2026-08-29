@@ -21255,3 +21255,39 @@ Known-limitations: The degenerate partition still awaits a live traversal
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r8, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-056
+Date: 2026-08-28
+Status: Complete -- dispatch gate admits the degenerate prerequisite; rung
+  100 r9 authorized
+Change-ID: CL-20260828-019
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r8 cold run (root
+  20260829T022502Z-isolated-rung-100-ru-3745622986).
+Goal: Let the CL-20260828-018 derivation actually record its turn.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r8 validated everything upstream of it -- a repair epoch promoted
+  atomically, semantics revision 6 accepted with 25 relations -- and died on
+  storage's dispatch gate, which requires every non-repair turn's phase to
+  equal NextRequiredWork. The degenerate architecture derivation is
+  deliberately out of phase: the profile omits architecture, so behavior is
+  next, and the derivation is behavior's prerequisite. The gate now admits
+  exactly that turn -- TurnSource coordinator-derivation, DerivationRuleID
+  architecture-degenerate-quotient, next phase behavior -- and nothing else.
+Files-or-schemas: internal/storage/planning_graph_repository.go (dispatch
+  gate exception); pin in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung100DispatchGateAdmitsTheDegeneratePrerequisite pins the
+  exception's three conditions. Storage planning-phase suites, rung 100/150,
+  250-rung family sweep, acceptance, interface-gate and full planning
+  suites pass; gofmt clean.
+Failures-or-discarded-approaches: Labeling the derived turn as behavior
+  phase was rejected: the artifact is architecture and the transition
+  validator would refuse an architecture node on a behavior-phase
+  transition -- honesty and mechanics agree.
+Known-limitations: AcceptPlanningPhase's own transition validation is
+  expected to admit the architecture-phase turn (the node matches the
+  turn's phase and carries model authority); rung 100 r9 is the live proof.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r9, and on compilation render the plan through
+  tools/plan_report.py and present it.

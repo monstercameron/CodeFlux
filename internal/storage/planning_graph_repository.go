@@ -1156,7 +1156,17 @@ func (repositories *Repositories) RecordPlanningPhaseDispatch(
 	}
 	if input.RepairReviewID == "" {
 		next, subject, ok := frontier.NextRequiredWork()
-		if !ok || next != input.Phase || subject != "" && subject != input.Subject {
+		// A profile that omits the architecture phase still needs the
+		// architecture ARTIFACT before behavior can derive: the coordinator's
+		// degenerate-partition derivation is behavior's prerequisite, worked
+		// at the behavior frontier as a zero-cost trusted turn (rung 100 r8;
+		// see architecture-degenerate-quotient-v1). Only that exact derived
+		// rule may dispatch out of phase, and only when behavior is next.
+		degeneratePrerequisite := ok && next == planning.PhaseBehavior &&
+			input.Phase == planning.PhaseArchitecture &&
+			input.TurnSource == "coordinator-derivation" &&
+			input.DerivationRuleID == "architecture-degenerate-quotient"
+		if !degeneratePrerequisite && (!ok || next != input.Phase || subject != "" && subject != input.Subject) {
 			return fmt.Errorf("record planning phase dispatch: phase %q is not next required phase %q: %w", input.Phase, next, ErrConflict)
 		}
 	}

@@ -6,6 +6,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -703,5 +705,26 @@ func TestRung100ReviewContractProtectsTheCanonicalStdinTuple(t *testing.T) {
 	source := readCoordinatorSource(t, "adaptive_planning.go")
 	if !strings.Contains(source, `Gate: "free-form-stdin-canonical"`) {
 		t.Fatal("the repair-branch re-canonicalization no longer annotates its revert")
+	}
+}
+
+// r8: the degenerate architecture derivation was refused by storage's
+// dispatch gate ("phase architecture is not next required phase behavior").
+// The gate now admits exactly one out-of-phase dispatch: the coordinator's
+// degenerate-quotient derivation, as behavior's prerequisite.
+func TestRung100DispatchGateAdmitsTheDegeneratePrerequisite(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "storage", "planning_graph_repository.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(body)
+	for _, clause := range []string{
+		"degeneratePrerequisite := ok && next == planning.PhaseBehavior",
+		`input.DerivationRuleID == "architecture-degenerate-quotient"`,
+		`input.TurnSource == "coordinator-derivation"`,
+	} {
+		if !strings.Contains(source, clause) {
+			t.Fatalf("the dispatch gate lost the degenerate-prerequisite exception %q", clause)
+		}
 	}
 }

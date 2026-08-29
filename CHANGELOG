@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-019
+Commit: pending
+Date: 2026-08-28
+Type: The dispatch gate admits the degenerate prerequisite
+Request-or-TODO: Diagnose the rung 100 r8 cold run
+Outcome: r8 promoted a repair epoch and accepted semantics revision 6, then
+  the degenerate architecture derivation was refused by storage's dispatch
+  gate: phase architecture is not next required phase behavior. The gate now
+  admits exactly one out-of-phase dispatch -- TurnSource
+  coordinator-derivation with rule architecture-degenerate-quotient, only
+  while behavior is the next required phase -- because a profile that omits
+  the architecture PHASE still needs the architecture ARTIFACT as behavior's
+  prerequisite
+Affected-behavior: One narrowly scoped dispatch-gate exception; every other
+  dispatch is checked exactly as before
+Compatibility-or-migration: None; no schema change
+Verification: A pin holds the exception's three conditions; storage
+  planning-phase suites, rung 100/150, family-sweep, acceptance,
+  interface-gate and full planning suites pass
+Dev-Log: DL-20260828-056
+
 Change-ID: CL-20260828-018
 Commit: b359bc5
 Date: 2026-08-28
