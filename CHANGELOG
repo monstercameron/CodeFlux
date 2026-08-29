@@ -50,6 +50,37 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-013
+Commit: pending
+Date: 2026-08-28
+Type: Architecture-less profiles derive the degenerate behavior quotient
+Request-or-TODO: Diagnose the rung 100 r2 cold run
+Outcome: r2 cleared the r1 grammar wedge (interface with 7 surfaces and
+  semantics with 24 relations both accepted with zero-finding hostile
+  reviews), then died on "behavior derivation has no accepted architecture":
+  adaptive depth lawfully skips the architecture phase when every trigger
+  dimension screens absent (PIPE-139co), but the deterministic behavior
+  derivation had no clause for that legal profile -- and the launcher's
+  stage-audit flag had been inserting architecture on every scripted run,
+  masking the gap for the entire retained ladder history. An
+  architecture-less profile now derives the degenerate quotient: one
+  behavior unit holding every accepted semantic relation, molecule-classed
+  by the same relation-count rule the validator re-derives. A profile that
+  REQUIRES architecture and lacks an accepted node still refuses. A first
+  attempt closed the profile over behavior=>architecture instead and was
+  reverted: it deleted the documented adaptive-depth minimality feature its
+  own design tests pin
+Affected-behavior: Only frontiers whose profile omits PhaseArchitecture;
+  every profile requiring it keeps the sequencing guard
+Compatibility-or-migration: None; no schema change
+Verification: A regression covers the degenerate quotient and the preserved
+  sequencing guard; planning (including the PIPE-139co minimality tests the
+  reverted design broke), rung 100/150, family-sweep, acceptance and
+  interface-gate suites pass. TestBehaviorUnitsStayInsideArchitecture... and
+  TestPIPE151ch fail at the committed HEAD before this change -- retained
+  fixtures outrun by newer validators -- and are untouched
+Dev-Log: DL-20260828-050
+
 Change-ID: CL-20260828-012
 Commit: 52987d5
 Date: 2026-08-28

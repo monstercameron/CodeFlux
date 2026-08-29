@@ -595,3 +595,31 @@ func TestRung100FreeFormStdinCanonicalizesToALineStream(t *testing.T) {
 		t.Fatalf("the acceptance stdin does not bind under the canonical grammar: %+v ok=%t", vector, ok)
 	}
 }
+
+// Rung 100 r2: adaptive depth lawfully skipped the architecture phase (every
+// trigger dimension screened absent), and the deterministic behavior
+// derivation had no clause for that legal profile -- the stage-audit flag
+// had been inserting architecture on every scripted run and masking the
+// gap. An architecture-less profile derives the degenerate quotient: one
+// behavior unit holding every accepted semantic relation. A profile that
+// REQUIRES architecture still refuses.
+func TestRung100ArchitectureLessProfileDerivesTheDegenerateQuotient(t *testing.T) {
+	base := planning.Graph{
+		Profile: &planning.PlanningProfile{RequiredPhases: []planning.PhaseKind{planning.PhaseDepth, planning.PhaseIntent, planning.PhaseInterface, planning.PhaseSemantics, planning.PhaseBehavior, planning.PhaseVerification, planning.PhaseExecution}},
+		Nodes: []planning.Node{{ID: "semantics-program", State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{SchemaVersion: 2, Relations: []planning.SemanticRelation{
+			{ID: "relation-a", Kind: "constraint"}, {ID: "relation-b", Kind: "state-flow"},
+		}}}},
+	}
+	spec, err := deriveBehaviorSpecification(base)
+	if err != nil {
+		t.Fatalf("architecture-less profile refused the degenerate quotient: %v", err)
+	}
+	if len(spec.Units) != 1 || spec.Units[0].ID != "behavior-unit-program" || spec.Units[0].Class != "molecule" || len(spec.Units[0].SemanticRelationIDs) != 2 {
+		t.Fatalf("degenerate quotient is malformed: %#v", spec.Units)
+	}
+	requiring := base
+	requiring.Profile = &planning.PlanningProfile{RequiredPhases: append(append([]planning.PhaseKind(nil), base.Profile.RequiredPhases[:4]...), planning.PhaseArchitecture, planning.PhaseBehavior, planning.PhaseVerification, planning.PhaseExecution)}
+	if _, err := deriveBehaviorSpecification(requiring); err == nil {
+		t.Fatal("a profile requiring architecture accepted behavior without it; the sequencing guard is gone")
+	}
+}

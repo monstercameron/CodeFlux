@@ -2472,7 +2472,39 @@ func deriveBehaviorSpecification(frontier planning.Graph) (planning.BehaviorSpec
 		}
 	}
 	if len(spec.Units) == 0 {
-		return spec, errors.New("behavior derivation has no accepted architecture")
+		// Adaptive depth may lawfully skip the architecture phase for a
+		// routine task (PIPE-139co: fewer phases for fully-absent risk), but
+		// this derivation had no clause for that legal profile -- and the
+		// launcher's CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=full flag had been
+		// inserting architecture on every scripted run, masking the gap.
+		// Rung 100 r2 ran without the flag, screened every architecture
+		// trigger absent, cleared interface and semantics review, and died
+		// here with the budget already spent. The degenerate quotient is
+		// what an architecture-less profile means: the program is ONE
+		// behavior unit holding every accepted semantic relation. A profile
+		// that REQUIRES architecture and reaches this point without an
+		// accepted node is still a sequencing defect and still refuses.
+		if frontier.Profile != nil && slices.Contains(frontier.Profile.RequiredPhases, planning.PhaseArchitecture) {
+			return spec, errors.New("behavior derivation has no accepted architecture")
+		}
+		relations := []string{}
+		for _, node := range frontier.Nodes {
+			if node.State == planning.NodeAccepted && node.Semantics != nil {
+				for _, relation := range node.Semantics.Relations {
+					relations = append(relations, relation.ID)
+				}
+			}
+		}
+		if len(relations) == 0 {
+			return spec, errors.New("behavior derivation has no accepted architecture")
+		}
+		slices.Sort(relations)
+		relations = slices.Compact(relations)
+		class := "molecule"
+		if len(relations) == 1 {
+			class = "atom"
+		}
+		spec.Units = append(spec.Units, planning.BehaviorUnit{ID: "behavior-unit-program", ComponentID: "component-program", Class: class, UnitKind: class, SemanticRelationIDs: relations})
 	}
 	slices.SortFunc(spec.Units, func(a, b planning.BehaviorUnit) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(spec.Dependencies, func(a, b planning.BehaviorDependency) int {

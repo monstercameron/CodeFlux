@@ -20984,3 +20984,55 @@ Known-limitations: The canonicalization keys on structure (single segment,
 Next-safe-step: Rebuild the staged coordinator binary and relaunch rung 100
   planner-only cold as r2; on compilation, render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-050
+Date: 2026-08-28
+Status: Complete -- degenerate behavior quotient; rung 100 r3 authorized
+Change-ID: CL-20260828-013
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r2 cold run (root
+  20260829T011749Z-isolated-rung-100-ru-4107983048).
+Goal: Make the adaptive-depth architecture skip satisfiable end to end.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag --
+  matching the r8-lineage launch pedigree, which is exactly why this gap
+  surfaced now: run-rung.sh always set
+  CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=full, which invokes
+  RequireFullCascadeAudit and inserts architecture unconditionally.
+Decisions: r2 validated CL-20260828-012 -- the free-form stdin grammar
+  cleared in one accepted interface revision carrying seven surfaces -- and
+  both hostile reviews cleared with zero findings. NextRequiredWork then
+  returned behavior on a profile whose architecture triggers had all
+  screened absent, and deriveBehaviorSpecification refused. The first fix
+  closed the profile over behavior=>architecture at construction; the
+  design's own tests (TestPIPE139co_SimpleTaskSelectsFewerPhases...,
+  TestFullCascadeAuditAddsArchitectureWithoutInventingRisk) refuted it as
+  deleting the documented minimality feature, so it was reverted. The
+  surviving fix implements what an architecture-less profile has always
+  meant: deriveBehaviorSpecification, finding no accepted architecture AND a
+  profile that does not require one, derives one behavior unit holding
+  every accepted semantic relation (molecule unless a single relation, the
+  validator's own re-derived class rule) with the synthetic
+  component-program identity; a profile that requires architecture still
+  refuses, preserving the sequencing guard.
+Files-or-schemas: internal/coordinator/adaptive_planning.go
+  (deriveBehaviorSpecification fallback); regression in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung100ArchitectureLessProfileDerivesTheDegenerateQuotient
+  covers both branches. Planning (PIPE-139co tests green again), rung
+  100/150, 250-rung family sweep, acceptance and interface-gate suites
+  pass; gofmt clean. Pre-existing reds unchanged and verified pre-existing
+  at the committed HEAD: TestPIPE151ch (retained rung-159 fixture lacks a
+  canonical byte transcript) and
+  TestBehaviorUnitsStayInsideArchitectureAndDeriveDependencies (fixture
+  architecture typing outrun by a newer validator).
+Failures-or-discarded-approaches: The behavior=>architecture profile
+  closure -- refuted by the design's own minimality tests before any run
+  was spent on it. Recorded so the next reader does not re-derive it.
+Known-limitations: The degenerate quotient has not yet been carried through
+  verification/execution compilation in a live run; rung 100 r3 is that
+  proof. Downstream consumers that assume a non-empty architecture list in
+  the compiled implementation (tools/plan_report.py indexes it) may need a
+  guard if r3 compiles.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r3, and on compilation render the plan through
+  tools/plan_report.py and present it.
