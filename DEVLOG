@@ -23157,7 +23157,7 @@ Dev-Log: DL-20260828-110
 Date: 2026-08-29
 Status: Complete -- single-authority audit pass one
 Change-ID: CL-20260828-072
-Commit: pending
+Commit: 3df89ba
 Request-or-TODO: Operator: "what about unit tests to make sure the
   planner code is bug free and flow analysis to avoid confounded code
   paths."
