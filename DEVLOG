@@ -21990,7 +21990,7 @@ Dev-Log: DL-20260828-075
 Date: 2026-08-29
 Status: Complete -- co-location is surface-scoped; r16 root resumed again
 Change-ID: CL-20260828-037
-Commit: pending
+Commit: 6e0b9fd
 Request-or-TODO: Diagnose the rung 100 r16 fourth resume (406s, semantics
   epoch promoted at revision 13, architecture rejected 8x alternating).
 Goal: Resolve the contradiction between co-location and over-compression
