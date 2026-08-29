@@ -23123,7 +23123,7 @@ Dev-Log: DL-20260828-109
 Date: 2026-08-29
 Status: Complete -- cleanup pass during the quota pause
 Change-ID: CL-20260828-071
-Commit: pending
+Commit: 19092b1
 Request-or-TODO: Operator: "clean up the code, run nit tests, add to
   devlog, commit and piush."
 Goal: Leave the tree clean, verified and pushed while the provider
