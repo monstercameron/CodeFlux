@@ -23190,3 +23190,36 @@ Known-limitations: validArchitectureSpecification (5.6%),
   provider work resumes and can arbitrate disagreements.
 Next-safe-step: Remaining coverage targets, or DL-20260828-108 step 1
   on quota restoration.
+
+Dev-Log: DL-20260828-111
+Date: 2026-08-29
+Status: Complete -- the path is modeled; fixes now design against it
+Change-ID: CL-20260828-073
+Commit: pending
+Request-or-TODO: Operator: "before you start fixing explore the path
+  the code should take first, model the proper path them make the
+  changes, you are making too many discontigous changes."
+Goal: Convert the day's 39 reactive fixes into one written model that
+  future changes are designed against.
+Decisions: The model lives as the coordinator package document
+  (transactional_planning_doc.go) so it ships with the code, is read
+  where changes are made, and drifts loudly. It encodes: the
+  five-step phase turn (decode -> canonicalize -> apply/compile ->
+  validate-transition -> review); the epoch lifecycle
+  (plan/dispatch/fold/replay/promote) with each stage's rule and its
+  CL provenance; the identity-vs-derivation replay classification; the
+  three-layer epoch transition table; the size/history invariants; and
+  the single-authority table with consumers. The flow analysis also
+  names the residual duplications deliberately left (ports mirror of
+  the citation rule; diagnostic-vs-boolean interface walks) so the
+  next change to either is made coherently or unifies them first.
+Files-or-schemas: internal/coordinator/transactional_planning_doc.go.
+Validation: Build and vet clean; no behavior change.
+Failures-or-discarded-approaches: Putting the model in docs/plan.md --
+  rejected for drift risk; the package doc lives with the code it
+  describes.
+Known-limitations: The model reflects 2026-08-29's understanding;
+  entries that change a listed authority must update the map in the
+  same commit.
+Next-safe-step: Remaining coverage targets under the modeled path, or
+  DL-20260828-108 step 1 on quota restoration.

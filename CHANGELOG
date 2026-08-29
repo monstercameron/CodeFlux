@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-073
+Commit: pending
+Date: 2026-08-29
+Type: The canonical planner path is a written model
+Request-or-TODO: Operator directive: explore and model the proper path
+  before making changes; stop making discontiguous fixes
+Outcome: internal/coordinator/transactional_planning_doc.go is the
+  modeled end-to-end path for the planner-only flow: the phase
+  cascade's five-step turn shape, the repair epoch lifecycle with each
+  stage's load-bearing rule, the replay identity/derivation doctrine,
+  the epoch state table's three layers, the size/history invariants,
+  and the single-authority table naming every consumer that must move
+  together -- including the two KNOWN residual duplications the flow
+  analysis surfaced (compileUnitPorts mirrors the citation-dataflow
+  rule instead of sharing it; the interface diagnostic walk can
+  disagree with the boolean validator). Future changes are designed
+  against this map first
+Affected-behavior: None (documentation compiled into the package)
+Compatibility-or-migration: None
+Verification: Build and vet clean
+Dev-Log: DL-20260828-111
+
 Change-ID: CL-20260828-072
 Commit: 3df89ba
 Date: 2026-08-29
