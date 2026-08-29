@@ -21212,7 +21212,7 @@ Date: 2026-08-28
 Status: Complete -- degenerate architecture partition derived; rung 100 r8
   authorized
 Change-ID: CL-20260828-018
-Commit: pending
+Commit: b359bc5
 Request-or-TODO: Diagnose the rung 100 r7 cold run (root
   20260829T021227Z-isolated-rung-100-ru-2215935514).
 Goal: Complete the adaptive-depth architecture skip so behavior derivation,
