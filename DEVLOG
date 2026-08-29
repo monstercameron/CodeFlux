@@ -20880,7 +20880,7 @@ Dev-Log: DL-20260828-048
 Date: 2026-08-28
 Status: Complete -- rung 37 critique generalized into planner contracts
 Change-ID: CL-20260828-011
-Commit: pending
+Commit: c9eded4
 Request-or-TODO: Operator critique table of the rung 37 compiled plan
   (P0-P2), with the directive to refine the planner with these in mind and
   run another random rung.
