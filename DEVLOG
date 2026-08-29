@@ -22329,7 +22329,7 @@ Date: 2026-08-29
 Status: Complete -- promotable epochs demote for superseded candidates;
   r18 resumed
 Change-ID: CL-20260828-046
-Commit: pending
+Commit: a1e1284
 Request-or-TODO: Diagnose the rung 100 r18 fifth resume (39s, "record
   canonical epoch review with payload freshness: database write
   conflict").
