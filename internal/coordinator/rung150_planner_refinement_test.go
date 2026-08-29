@@ -1037,3 +1037,36 @@ func TestEpochCompositeCompactionPrunesIntraEpochScaffolding(t *testing.T) {
 		t.Fatalf("unexpected pruning breadth: %d edges %d dispositions", len(compact.Edges), len(compact.Dispositions))
 	}
 }
+
+// Adversarial critique #1, P0-1: import-direction and purity shipped as
+// deferred prose attested only by blanket review bundles — no mechanical
+// test could fail when a package imported downstream or a pure stage did
+// I/O. The host now compiles a static conformance test for each class into
+// the test-source unit; a model answer already covering the class keeps its
+// own wording.
+func TestHostCompilesConformanceTestsForImportDirectionAndPurity(t *testing.T) {
+	frontier := planning.Graph{Nodes: []planning.Node{
+		{ID: "if-inventory", State: planning.NodeAccepted, Interface: &planning.InterfaceSpecification{ID: "if-spec", DeferredSemantics: []planning.InterfaceDeferredSemantic{
+			{ID: "semantic-lexer-import-direction", Statement: "no package may import one later in that order"},
+			{ID: "semantic-lexer-purity", Statement: "Every package but vm must be pure."},
+		}}},
+	}}
+	units := []executionUnitAnswer{
+		{ID: "unit-lexer", Path: "lexer/lexer.go", Role: planning.FileProductionSource},
+		{ID: "unit-command-test", Path: "cmd/workspace/main_test.go", Role: planning.FileTestSource,
+			RequiredTests: []string{"acceptance: stdin program prints 35"}},
+	}
+	result := injectHostConformanceRequiredTests(frontier, units)
+	tests := strings.Join(result[1].RequiredTests, "\n")
+	if !strings.Contains(tests, "conformance-import-direction") || !strings.Contains(tests, "conformance-purity") {
+		t.Fatalf("host conformance tests missing: %v", result[1].RequiredTests)
+	}
+	preCovered := []executionUnitAnswer{
+		{ID: "unit-command-test", Path: "cmd/workspace/main_test.go", Role: planning.FileTestSource,
+			RequiredTests: []string{"assert import graph order", "assert purity of packages"}},
+	}
+	kept := injectHostConformanceRequiredTests(frontier, preCovered)
+	if len(kept[0].RequiredTests) != 2 {
+		t.Fatalf("model-covered classes must keep their own wording: %v", kept[0].RequiredTests)
+	}
+}

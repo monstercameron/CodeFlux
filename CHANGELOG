@@ -50,6 +50,34 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-053
+Commit: pending
+Date: 2026-08-29
+Type: Critique #1 refinement batch 2: decidable contracts
+Request-or-TODO: Fold adversarial critique #1 (DL-20260828-089) into the
+  planner, contract-level batch
+Outcome: P0-1: the host compiles static conformance required tests
+  (import-direction and purity) into the test-source unit whenever the
+  accepted interface carries deferred facts of those classes -- the
+  structural constraints stop shipping as review-bundle prose. P0-3: a
+  requirement invoking operator precedence mints a canonical
+  operator-associativity leaf the choice pipeline must resolve with a
+  same-precedence chain test. P1-6: the execution contract demands a
+  DISTINGUISHING positive-path test for every direction-class choice
+  (rounding, associativity, ordering); error paths never pin one. P1-7 +
+  P0-2: the semantics contract defines preservation as the decidable
+  equivalence (identical accept/reject verdict and identical observable
+  output) and requires validation stages to enumerate their rejection
+  classes; the reviewer gains the ATTACK UNDECIDABLE CONTRACTS lens
+  covering all three families
+Affected-behavior: Execution answer normalization, interface leaf
+  minting, execution/semantics/review contracts
+Compatibility-or-migration: None
+Verification: TestHostCompilesConformanceTestsForImportDirectionAndPurity;
+  rung, interface-gate, acceptance and execution slices green; planning
+  suite green
+Dev-Log: DL-20260828-091
+
 Change-ID: CL-20260828-052
 Commit: 51fe669
 Date: 2026-08-29

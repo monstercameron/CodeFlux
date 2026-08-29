@@ -76,6 +76,8 @@ Return every supplied implementation choice exactly once. Set claim_authority to
 
 Decisions and tests must stay inside the requirement's authority. Choose the narrowest decision retained evidence supports: bind output formatting to the retained acceptance expectation instead of decreeing general policy, and do not introduce capabilities or dependencies (for example arbitrary-precision arithmetic) that retained evidence does not require. Every required test must be executable as a black-box assertion naming concrete input (exact argv or stdin) and the exact expected stdout, stderr, and exit status; never emit structural inspect-the-source tests.
 
+A choice that selects between OBSERVABLY DIFFERENT alternatives -- rounding direction, associativity, ordering, tie-breaks -- must carry a required test whose input DISTINGUISHES the alternatives: integer division rounding toward zero is pinned by a negative operand case (print -7 / 2 expecting -3), not by division-by-zero error paths; left-associativity is pinned by a same-precedence chain (10 - 4 - 3). An error-path test never pins a direction choice.
+
 Decisions must be JOINTLY satisfiable at every degenerate boundary, not merely defensible one at a time. Before returning, take each boundary value the decisions admit (an admitted count of zero, an admitted empty collection or empty record, an admitted minimum or maximum) and confirm some concrete input realizes it under ALL the decisions together. A count decided as nonnegative while every member field is decided as 1..count and blank records are decided as rejected admits count=0 on paper while no zero-count input can exist -- that conjunction is a defect: either narrow the count to the range the other decisions can realize, or explicitly decide the degenerate form (an empty member record, an empty set) that makes the boundary real. Name the realizing input for the tightest boundary in that decision's required test.`
 }
 
@@ -679,6 +681,7 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		result.InterfaceResolutions = nil
 	}
 	result.Revision++
+	answer.Units = injectHostConformanceRequiredTests(frontier, answer.Units)
 
 	floorIndex := int(frontier.Profile.RouteRiskFloor) - 1
 	if floorIndex < 0 {
@@ -1498,4 +1501,61 @@ func executionChoiceSubject(answered, total int, dropped []string) string {
 		}
 	}
 	return subject
+}
+
+// injectHostConformanceRequiredTests compiles the requirement's structural
+// constraints into mechanical test obligations. Rung 100 r18's compiled plan
+// carried import-direction and purity as deferred prose attested only by
+// blanket review bundles, so an implementation could import downstream
+// packages or do I/O in a pure stage and no test would fail (adversarial
+// critique #1, P0-1). When the accepted interface carries deferred facts of
+// those classes, the test-source unit gains a static conformance test for
+// each; a model answer that already covers the class keeps its own wording.
+func injectHostConformanceRequiredTests(frontier planning.Graph, units []executionUnitAnswer) []executionUnitAnswer {
+	importDirection, purity := false, false
+	for _, source := range semanticCatalogOfAcceptedInterfaces(frontier) {
+		if source.Role != "deferred" {
+			continue
+		}
+		text := strings.ToLower(source.Text)
+		if strings.Contains(text, "import") {
+			importDirection = true
+		}
+		if strings.Contains(text, "pure") {
+			purity = true
+		}
+	}
+	if !importDirection && !purity {
+		return units
+	}
+	covered := func(needle string) bool {
+		for _, unit := range units {
+			for _, test := range unit.RequiredTests {
+				if strings.Contains(strings.ToLower(test), needle) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	target := -1
+	for index, unit := range units {
+		if unit.Role == planning.FileTestSource {
+			target = index
+			break
+		}
+	}
+	if target < 0 {
+		return units
+	}
+	if importDirection && !covered("import") {
+		units[target].RequiredTests = append(units[target].RequiredTests,
+			"conformance-import-direction: statically read every planned package's import list and assert no package imports a package declared later in the required order; the test enumerates each package's imports and fails on any forbidden edge")
+	}
+	if purity && !covered("pur") {
+		units[target].RequiredTests = append(units[target].RequiredTests,
+			"conformance-purity: assert every package declared pure imports no I/O, OS, process, network, time, or unsafe packages and declares no mutable package-level state; the test statically reads each pure package's imports and top-level declarations")
+	}
+	slices.Sort(units[target].RequiredTests)
+	return units
 }

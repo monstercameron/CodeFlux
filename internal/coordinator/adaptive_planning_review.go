@@ -250,6 +250,21 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"interface carries several library surfaces, each surface's typed " +
 		"transformation must map to its own reviewed component and behavior " +
 		"unit; raise a merge as blocking and name the surfaces it collapses.\n\n" +
+		"ATTACK UNDECIDABLE CONTRACTS. Three families of vagueness that " +
+		"survive review become divergent implementations. First, a validation " +
+		"stage whose whole contract is 'rejects invalid X' with no enumerated " +
+		"rejection classes is a no-op in disguise -- a checker must name what " +
+		"it checks (undefined references, arity mismatches, duplicate " +
+		"definitions, and every class the language admits); raise the missing " +
+		"enumeration as blocking on the artifact that owns the stage. Second, " +
+		"a preservation constraint that only NAMES preservation is not a " +
+		"contract: it must state the decidable equivalence -- for every valid " +
+		"input, an identical accept/reject verdict and identical observable " +
+		"output before and after the stage. Third, a resolved choice that " +
+		"selects between observably different alternatives (rounding " +
+		"direction, associativity, ordering, tie-breaks) pinned only by " +
+		"error-path tests is unpinned -- demand the distinguishing " +
+		"positive-path input.\n\n" +
 		"HUNT BOUNDARY INCOHERENCE AND MISSING CONSERVATION. Two decision " +
 		"families deserve deliberate attack. First, jointly unsatisfiable " +
 		"boundaries: policies that are each defensible alone can conjoin so " +

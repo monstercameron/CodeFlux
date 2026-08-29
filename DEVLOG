@@ -22552,3 +22552,46 @@ Known-limitations: Batch 2 (P0-1 import/purity mechanical obligations,
   P0-3 associativity, P1-6 choice-derived positive tests, P1-7
   preservation assertions, P0-2 checker rejection domain) remains.
 Next-safe-step: Batch 2, then re-plan rung 100 and re-critique.
+
+Dev-Log: DL-20260828-091
+Date: 2026-08-29
+Status: Complete -- critique batch 2 (P0-1, P0-3, P1-6, P1-7, P0-2)
+Change-ID: CL-20260828-053
+Commit: pending
+Request-or-TODO: DL-20260828-089's sequenced refinement list,
+  contract-level batch.
+Goal: Make the vague-contract classes the critique exposed undecidable
+  to SHIP rather than merely inadvisable.
+Decisions: Split by mechanism. Host-mechanical (P0-1):
+  injectHostConformanceRequiredTests scans accepted deferred facts for
+  import/purity classes and appends static conformance tests to the
+  test-source unit, idempotent against model answers that already cover
+  the class. Host-mechanical (P0-3): normalizeInterfaceUncertainty
+  mints unresolved-operator-associativity (policy 'other') when the
+  requirement mentions precedence -- the closed policy_kind enum made a
+  new kind a schema migration, deliberately avoided. Contract-level
+  (P1-6/P1-7/P0-2): the execution instruction demands distinguishing
+  positive-path tests for direction-class choices; the semantics
+  instruction defines preservation decidably and requires validation
+  stages to enumerate rejection classes; the shared review brief gains
+  ATTACK UNDECIDABLE CONTRACTS so the hostile reviewer blocks all three
+  families at their owning artifact.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (injection + instruction), internal/coordinator/adaptive_planning.go
+  (leaf + semantics instruction),
+  internal/coordinator/adaptive_planning_review.go (lens); regression in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: New regression green; rung/interface/acceptance/execution
+  slices green; planning suite green; the only red surfaced by the run
+  was the pre-existing TestNormalizerOwnsOutputTerminator... (8c53855
+  baseline family).
+Failures-or-discarded-approaches: A validator refusing rounding choices
+  without distinguishing tests was considered and deferred -- the text
+  matching would be fragile; the reviewer lens owns the judgment.
+Known-limitations: P0-2's enumeration demand reaches new plans through
+  the contracts; the compiled r18 plan retains its shallow checker
+  contract until re-planned.
+Next-safe-step: Re-plan rung 100 cold on the refined planner
+  (frontier import NOT used -- the critique targets phase content the
+  import would carry over), then re-critique and score; then cycle to
+  rung 200.
