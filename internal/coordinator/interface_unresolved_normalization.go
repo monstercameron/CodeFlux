@@ -426,14 +426,10 @@ func answerUnresolvedContentKey(entry interfaceUnresolvedAnswer) string {
 		entry.Field, entry.Class, entry.Constraint)
 }
 
-// unresolvedPolicyIdentity mirrors the typed validator's uniqueness key: the
-// (scope, policy_kind) pair, extended by the FIELD for the open-ended "other"
-// kind, whose enumerated questions (a validation stage's rejection classes,
-// rung 100 r20) are distinct per field on one scope.
+// unresolvedPolicyIdentity delegates to the typed validator's single
+// authority so the normalizer's dedupe and the validator's uniqueness rule
+// can never drift apart again — they were two implementations once, and
+// two-copy rules are how rung 100 r19b lost a full diagnose-fix-resume cycle.
 func unresolvedPolicyIdentity(scopeID, policyKind, field string) string {
-	key := strings.TrimSpace(scopeID) + "\x00" + strings.TrimSpace(policyKind)
-	if strings.TrimSpace(policyKind) == "other" {
-		key += "\x00" + strings.ToLower(strings.TrimSpace(field))
-	}
-	return key
+	return planning.UnresolvedPolicyIdentity(scopeID, policyKind, field)
 }

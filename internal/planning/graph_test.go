@@ -743,3 +743,80 @@ func TestStateFlowAcceptsTypedPipelineDataflowCitations(t *testing.T) {
 		t.Fatal("an internal-value from another interface node crossed the boundary")
 	}
 }
+
+// ArchitectureQuotientEdges is the single authority the derivation, the
+// architecture validator, and the behavior validator all read; it had zero
+// direct coverage in this package (2026-08-29 coverage audit) despite being
+// the campaign's most load-bearing shared function. These cases pin its three
+// rules independently of any caller.
+func TestArchitectureQuotientEdgesAuthority(t *testing.T) {
+	catalog := map[string]SemanticSource{
+		"source-lexer-value":   {Role: "internal-value", InterfaceNodeID: "if-node", SurfaceID: "if-lexer"},
+		"source-lexer-output":  {Role: "output", InterfaceNodeID: "if-node", SurfaceID: "if-lexer"},
+		"source-parser-value":  {Role: "internal-value", InterfaceNodeID: "if-node", SurfaceID: "if-parser"},
+		"source-parser-input":  {Role: "input", InterfaceNodeID: "if-node", SurfaceID: "if-parser"},
+		"source-parser-rule":   {Role: "deferred", InterfaceNodeID: "if-node", SurfaceID: "if-parser"},
+		"source-command-value": {Role: "internal-value", InterfaceNodeID: "if-node", SurfaceID: "if-command"},
+	}
+	relations := map[string]SemanticRelation{
+		"relation-lexer-result":  {ID: "relation-lexer-result", Kind: "state-flow", SubjectSourceID: "source-lexer-value"},
+		"relation-lexer-output":  {ID: "relation-lexer-output", Kind: "output-binding", SubjectSourceID: "source-lexer-output", RelationIDs: []string{"relation-lexer-result"}},
+		"relation-parser-rule":   {ID: "relation-parser-rule", Kind: "constraint", SubjectSourceID: "source-parser-rule"},
+		"relation-parser-result": {ID: "relation-parser-result", Kind: "state-flow", SubjectSourceID: "source-parser-value", SourceIDs: []string{"source-parser-input", "source-lexer-value"}, RelationIDs: []string{"relation-parser-rule"}},
+	}
+	component := map[string]string{
+		"relation-lexer-result":  "component-lexer",
+		"relation-lexer-output":  "component-lexer-out",
+		"relation-parser-rule":   "component-parser",
+		"relation-parser-result": "component-parser",
+	}
+	edges, err := ArchitectureQuotientEdges(catalog, relations, component)
+	if err != nil {
+		t.Fatalf("honest per-surface partition refused: %v", err)
+	}
+	for _, want := range []string{
+		"component-lexer\x00component-lexer-out",  // same-surface cross-class RelationIDs edge
+		"component-lexer\x00component-parser",     // citation dataflow: owner state-flow -> citer
+		"component-lexer-out\x00component-parser", // output-binding hop joins the executed path
+	} {
+		if !edges[want] {
+			t.Fatalf("expected edge %q missing: %v", want, edges)
+		}
+	}
+	if len(edges) != 3 {
+		t.Fatalf("edges = %v, want exactly the three derived", edges)
+	}
+
+	// Same-surface same-class split is a cut violation, not an edge.
+	component["relation-parser-rule"] = "component-parser-rules"
+	if _, err := ArchitectureQuotientEdges(catalog, relations, component); err == nil {
+		t.Fatal("a same-surface same-class split must be refused")
+	}
+	component["relation-parser-rule"] = "component-parser"
+
+	// A cross-surface same-class dependency is a permitted cut: no edge, no
+	// violation.
+	relations["relation-parser-result"] = SemanticRelation{ID: "relation-parser-result", Kind: "state-flow", SubjectSourceID: "source-parser-value", SourceIDs: []string{"source-parser-input"}, RelationIDs: []string{"relation-lexer-result"}}
+	edges, err = ArchitectureQuotientEdges(catalog, relations, component)
+	if err != nil {
+		t.Fatalf("cross-surface same-class dependency must be a silent cut: %v", err)
+	}
+	if edges["component-lexer\x00component-parser"] {
+		t.Fatalf("a cut must not become a runtime edge: %v", edges)
+	}
+}
+
+// UnresolvedPolicyIdentity is shared by the typed validator and the
+// coordinator's normalizer; its contract is field-scoped identity for "other"
+// and the strict pair for every closed kind.
+func TestUnresolvedPolicyIdentityContract(t *testing.T) {
+	if UnresolvedPolicyIdentity("if-x", "other", "Arity") == UnresolvedPolicyIdentity("if-x", "other", "recursion") {
+		t.Fatal("distinct other fields must have distinct identities")
+	}
+	if UnresolvedPolicyIdentity("if-x", "other", " arity ") != UnresolvedPolicyIdentity("if-x", "other", "ARITY") {
+		t.Fatal("field comparison must be case- and space-insensitive")
+	}
+	if UnresolvedPolicyIdentity("if-x", "missing", "a") != UnresolvedPolicyIdentity("if-x", "missing", "b") {
+		t.Fatal("closed kinds must keep the strict scope/kind pair")
+	}
+}

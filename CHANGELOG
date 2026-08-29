@@ -50,6 +50,32 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-072
+Commit: pending
+Date: 2026-08-29
+Type: Single-authority audit: identity consolidation and direct
+  authority coverage
+Request-or-TODO: Operator: unit tests for planner bug-freedom and flow
+  analysis against confounded code paths
+Outcome: A coverage audit of the planning package found the campaign's
+  most load-bearing shared function, ArchitectureQuotientEdges, at ZERO
+  direct coverage (exercised only through coordinator integration), and
+  a live two-copy rule: the unresolved-leaf question identity existed
+  inline in the typed validator and again as a coordinator helper --
+  exactly the split-brain class that cost a full diagnose-fix-resume
+  cycle at r19b. planning.UnresolvedPolicyIdentity is now the exported
+  single authority (validator inline key replaced; coordinator helper
+  delegates), and direct authority tests pin the quotient's three rules
+  (same-surface cut violation, cross-surface silent cut, citation
+  dataflow with the output-binding hop) plus the identity contract.
+  ArchitectureQuotientEdges 0% -> 95.3% direct; UnresolvedPolicyIdentity
+  100%
+Affected-behavior: None intended (consolidation + tests)
+Compatibility-or-migration: None
+Verification: Full planning suite green; coordinator normalization/rung
+  slices green; coverage measured before and after
+Dev-Log: DL-20260828-110
+
 Change-ID: CL-20260828-071
 Commit: 19092b1
 Date: 2026-08-29

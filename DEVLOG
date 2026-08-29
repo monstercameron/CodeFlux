@@ -23152,3 +23152,41 @@ Failures-or-discarded-approaches: First full-suite run under the
 Known-limitations: The pre-existing red cluster (twelve tests, 9ba1b7b
   family plus LAD050 pricing fixtures) remains another lane's work.
 Next-safe-step: On quota restoration, DL-20260828-108 step 1.
+
+Dev-Log: DL-20260828-110
+Date: 2026-08-29
+Status: Complete -- single-authority audit pass one
+Change-ID: CL-20260828-072
+Commit: pending
+Request-or-TODO: Operator: "what about unit tests to make sure the
+  planner code is bug free and flow analysis to avoid confounded code
+  paths."
+Goal: Turn the day's hardest-won lesson -- multi-copy rules drift and
+  burn live provider cycles -- into measured, locked-down structure.
+Decisions: Honest framing first: the campaign's tests are
+  regression-shaped (each pins a defect a live run exposed), not proof
+  of bug-freedom; systematic assurance needs coverage measurement plus
+  single-authority consolidation. The planning coverage snapshot
+  (69.8% statements) indicted ArchitectureQuotientEdges at 0% direct
+  coverage and validArchitectureSpecification at 5.6%. The audit also
+  caught a two-copy rule I introduced myself the same day: the
+  unresolved-leaf identity lived in graph.go's validator AND the
+  coordinator's normalizer helper. Consolidated to exported
+  planning.UnresolvedPolicyIdentity with both callers delegating, and
+  wrote direct authority tests: quotient edge rules pinned three ways
+  and the identity contract (field-scoped for "other",
+  case/space-insensitive, strict pair for closed kinds).
+Files-or-schemas: internal/planning/graph.go (exported authority),
+  internal/coordinator/interface_unresolved_normalization.go
+  (delegation), internal/planning/graph_test.go (authority tests).
+Validation: Planning suite green; coordinator slices green;
+  ArchitectureQuotientEdges 95.3% direct, UnresolvedPolicyIdentity
+  100%; gofmt/vet clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: validArchitectureSpecification (5.6%),
+  validateCompiledUnitContracts (25.9%) and validProgramSemantics
+  (27.7%) remain the next coverage targets; a generative
+  derivation-vs-validator agreement test is the natural follow-up once
+  provider work resumes and can arbitrate disagreements.
+Next-safe-step: Remaining coverage targets, or DL-20260828-108 step 1
+  on quota restoration.

@@ -2829,19 +2829,25 @@ func validInterfaceUnresolved(values []InterfaceUnresolved) bool {
 	return interfaceUnresolvedDefect(values) == ""
 }
 
+// UnresolvedPolicyIdentity is the single authority on an unresolved leaf's
+// question identity: the (scope, policy_kind) pair, extended by the FIELD for
+// the open-ended "other" kind, whose enumerated questions (a validation
+// stage's rejection classes, rung 100 r20) are distinct per field on one
+// scope while closed kinds keep the strict pair so aggregates still collapse.
+// The typed validator here and the coordinator's answer normalizer both call
+// it — the two had drifted into separate implementations once already.
+func UnresolvedPolicyIdentity(scopeID, policyKind, field string) string {
+	key := strings.TrimSpace(scopeID) + "\x00" + strings.TrimSpace(policyKind)
+	if strings.TrimSpace(policyKind) == "other" {
+		key += "\x00" + strings.ToLower(strings.TrimSpace(field))
+	}
+	return key
+}
+
 func interfaceUnresolvedDefect(values []InterfaceUnresolved) string {
 	seen, seenPolicy := map[string]bool{}, map[string]bool{}
 	for _, value := range values {
-		policyKey := value.ScopeID + "\x00" + value.PolicyKind
-		// "other" is the open-ended kind: a validation stage's enumerated
-		// rejection classes are several DISTINCT questions on one scope, each
-		// distinguished by its field (rung 100 r20: undefined references,
-		// arity mismatches and duplicate definitions all scoped to the
-		// checker's input). The field joins the identity for "other" only;
-		// closed kinds keep the strict pair so aggregates still collapse.
-		if value.PolicyKind == "other" {
-			policyKey += "\x00" + strings.ToLower(strings.TrimSpace(value.Field))
-		}
+		policyKey := UnresolvedPolicyIdentity(value.ScopeID, value.PolicyKind, value.Field)
 		switch {
 		case cleanID(value.ID) == "":
 			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed id", value.ID)
