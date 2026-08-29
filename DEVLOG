@@ -22652,3 +22652,42 @@ Failures-or-discarded-approaches: None.
 Known-limitations: Spared sources bound the compaction's floor; an
   epoch churning many still-active obligations compacts less.
 Next-safe-step: Relaunch rung 100 cold as r19b on the fixed binary.
+
+Dev-Log: DL-20260828-094
+Date: 2026-08-29
+Status: Complete -- chain dedupe + batchless-epoch resume; r19b resumed
+Change-ID: CL-20260828-056
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r19b cold run (4m45s; interface
+  epoch promoted at revision 6, then "persist canonical planning repair
+  plan: invalid repair record").
+Goal: Name and fix the refusal, and make the resulting partial state
+  resumable.
+Decisions: Diagnosis was error-archaeology by annotation: the bare
+  ErrInvalidRepairRecord could have come from a dozen constructors, so
+  the persist chain's anonymous returns got stage names and the root
+  was resumed twice (host-side failure, seconds each) until the layer
+  named itself. Root cause: LoadBlockedPlanningRepair returns the whole
+  same-phase chain, a finding id legitimately recurs across revisions,
+  and the canonical batch stamps all with the latest review id --
+  colliding on (review, finding) uniqueness. dedupePlanningChainFindings
+  keeps the LAST occurrence (chain is revision-ordered; the last is
+  written against the current frontier) and feeds both the finding
+  inputs and the batch context so their lengths agree. Second defect en
+  route: the first failure left an epoch-open row with no batch, and
+  resumeCanonicalPlanningRepair died on ErrNotFound instead of falling
+  through to ordinary replanning; it now returns unhandled for exactly
+  that state.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_durable_plan.go (dedupe + annotations),
+  transactional_planning_runner.go (fallthrough);
+  internal/storage/repair_epoch_durable_repository.go (annotated
+  preconditions); regression in rung150_planner_refinement_test.go.
+Validation: Dedupe regression green; canonical/rung suites green;
+  gofmt clean.
+Failures-or-discarded-approaches: Guessing the failing constructor from
+  reading -- three wrong candidates before annotation named it.
+Known-limitations: A finding whose work has no write surfaces would
+  still refuse bare (len(SurfaceIDs)==0); not observed, left strict.
+Next-safe-step: Resume the r19b root; the open epoch replans its batch
+  deduped and the cascade continues.

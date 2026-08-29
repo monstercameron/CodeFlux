@@ -14,6 +14,7 @@ import (
 
 	"codeflux.dev/codeflux/internal/domain"
 	"codeflux.dev/codeflux/internal/planning"
+	"codeflux.dev/codeflux/internal/storage"
 )
 
 func TestRung50AmbiguitiesCompileAsOrthogonalChoices(t *testing.T) {
@@ -1075,5 +1076,26 @@ func TestHostCompilesConformanceTestsForImportDirectionAndPurity(t *testing.T) {
 	kept := injectHostConformanceRequiredTests(frontier, preCovered)
 	if len(kept[0].RequiredTests) != 2 {
 		t.Fatalf("model-covered classes must keep their own wording: %v", kept[0].RequiredTests)
+	}
+}
+
+// Rung 100 r19b: the interface chain confirmed missing-required-library-
+// interfaces at revisions 5 AND 6; both rows were stamped with the latest
+// review id, collided on the storage layer's (review, finding) uniqueness,
+// and the whole repair batch was refused as an invalid record. The chain
+// dedupes to each finding id's LAST occurrence — the one written against
+// the current frontier.
+func TestPlanningChainFindingsDedupeToLatestOccurrence(t *testing.T) {
+	findings := []storage.RecordPlanningHostileReview{
+		{FindingID: "stderr-prohibition", FrontierRevision: 4, ArtifactSpanRedacted: "r4"},
+		{FindingID: "missing-required-library-interfaces", FrontierRevision: 5, ArtifactSpanRedacted: "r5"},
+		{FindingID: "missing-required-library-interfaces", FrontierRevision: 6, ArtifactSpanRedacted: "r6"},
+	}
+	deduped := dedupePlanningChainFindings(findings)
+	if len(deduped) != 2 {
+		t.Fatalf("deduped = %d, want 2", len(deduped))
+	}
+	if deduped[0].FindingID != "stderr-prohibition" || deduped[1].ArtifactSpanRedacted != "r6" {
+		t.Fatalf("dedup kept the wrong occurrences: %+v", deduped)
 	}
 }

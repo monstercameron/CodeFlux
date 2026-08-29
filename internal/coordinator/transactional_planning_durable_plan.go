@@ -165,18 +165,18 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 	slices.Sort(surfaceKeys)
 	candidate, err := domain.ParseContentHash(candidateHash)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, fmt.Errorf("parse candidate hash: %w", err)
 	}
 	canonicalInputs := make([]domain.CanonicalSurface, 0, len(surfaceKeys))
 	for _, key := range surfaceKeys {
 		surface := allSurfaces[key]
 		kind, err := canonicalSurfaceKind(surface.Kind)
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, fmt.Errorf("canonical surface kind: %w", err)
 		}
 		id, err := domain.NewCanonicalSurfaceID()
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, fmt.Errorf("mint canonical surface id: %w", err)
 		}
 		canonicalInputs = append(canonicalInputs, domain.CanonicalSurface{
 			ID: id, ProjectID: request.ProjectID, Kind: kind, Revision: blocked.Graph.Revision,
@@ -186,22 +186,30 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 	}
 	canonicalSurfaces, err := manager.repositories.EnsureCanonicalSurfaces(ctx, canonicalInputs, nil)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, fmt.Errorf("ensure canonical surfaces: %w", err)
 	}
 	canonicalByKey := make(map[string]domain.CanonicalSurface, len(surfaceKeys))
 	for index, key := range surfaceKeys {
 		canonicalByKey[key] = canonicalSurfaces[index]
 	}
 
-	findingInputs := make([]storage.CanonicalFinding, 0, len(blocked.Findings))
-	for _, source := range blocked.Findings {
+	// A phase repair chain may re-raise ONE finding id at successive frontier
+	// revisions (rung 100 r19b: missing-required-library-interfaces confirmed
+	// at revisions 5 and 6). The canonical batch stamps every finding with the
+	// latest review's id, so duplicates collide on the storage layer's
+	// (review, finding) uniqueness and the whole batch is refused. The latest
+	// occurrence carries the text written against the current frontier; it is
+	// the live one.
+	chainFindings := dedupePlanningChainFindings(blocked.Findings)
+	findingInputs := make([]storage.CanonicalFinding, 0, len(chainFindings))
+	for _, source := range chainFindings {
 		work, ok := workByID[source.FindingID]
 		if !ok {
 			continue
 		}
 		findingID, err := domain.NewFindingID()
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, fmt.Errorf("mint finding id: %w", err)
 		}
 		surfaceIDs := make([]domain.CanonicalSurfaceID, 0, work.Writes.Len())
 		for _, surface := range work.Writes.Items() {
@@ -240,7 +248,7 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 	for _, sourceGroup := range plan.Groups {
 		groupID, err := domain.NewRepairGroupID()
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, fmt.Errorf("mint repair group id: %w", err)
 		}
 		localGroupID[sourceGroup.ID] = groupID
 		stable := stablePlanningGroupHash(blocked.ReviewID, sourceGroup.FindingIDs)
@@ -334,7 +342,7 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 		batchReport = "The sealed hostile review returned confirmed blocking findings."
 	}
 	batchContext := storage.RepairBatchContext{Phase: string(blocked.Phase), ReportRedacted: batchReport, ReportHash: planningHash(batchReport)}
-	for _, source := range blocked.Findings {
+	for _, source := range chainFindings {
 		finding, ok := findingBySource[source.FindingID]
 		if !ok {
 			continue
@@ -355,7 +363,7 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 		Findings:       findingInputs, Groups: compileGroups, Dependencies: dependencies, Context: &batchContext,
 	})
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, fmt.Errorf("ensure canonical findings and groups: %w", err)
 	}
 	compiled := batch.Groups
 	compiledByStable := make(map[domain.ContentHash]storage.CompiledRepairGroup, len(compiled))
@@ -407,12 +415,12 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 			err = fmt.Errorf("selected repair group %s is in non-dispatchable state %s", actual.ID, actual.State)
 		}
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, fmt.Errorf("load repair batches: %w", err)
 		}
 	}
 	loadedBatch, err := manager.repositories.ListRepairBatches(ctx, request.ProjectID, epoch.Epoch.ID)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, fmt.Errorf("list repair groups: %w", err)
 	}
 	compiled = nil
 	for _, candidateBatch := range loadedBatch {
@@ -471,4 +479,21 @@ func (manager transactionalPlanningRepairManager) ensureCanonicalRepairPlan(
 	slices.Sort(deferredIDs)
 	_ = emptyHash // retained until typed forbidden/oracle manifests replace the bootstrap constant.
 	return projections, readyIDs, activeProjection, deferredIDs, nil
+}
+
+// dedupePlanningChainFindings keeps the LAST occurrence of each reviewer
+// finding id in chain order: the chain is ordered by frontier revision, so
+// the last occurrence is the one written against the current frontier.
+func dedupePlanningChainFindings(findings []storage.RecordPlanningHostileReview) []storage.RecordPlanningHostileReview {
+	lastIndex := make(map[string]int, len(findings))
+	for index, source := range findings {
+		lastIndex[source.FindingID] = index
+	}
+	result := make([]storage.RecordPlanningHostileReview, 0, len(findings))
+	for index, source := range findings {
+		if lastIndex[source.FindingID] == index {
+			result = append(result, source)
+		}
+	}
+	return result
 }

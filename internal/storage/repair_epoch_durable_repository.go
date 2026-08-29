@@ -940,20 +940,20 @@ type LoadedRepairBatch struct {
 // stable key. The ownership and epoch reopen checks are committed together.
 func (repositories *Repositories) AppendOrLoadRepairBatch(ctx context.Context, input AppendRepairBatch) (LoadedRepairBatch, error) {
 	if strings.TrimSpace(input.ID) == "" || input.ProjectID.IsZero() || input.EpochID.IsZero() || strings.TrimSpace(input.SourceReviewID) == "" || input.StableKeyHash.IsZero() || input.ProvenanceHash.IsZero() || input.BaseRevisionID.IsZero() || input.BaseCandidateHash.IsZero() || len(input.Findings) == 0 || len(input.Groups) == 0 {
-		return LoadedRepairBatch{}, domain.ErrInvalidRepairRecord
+		return LoadedRepairBatch{}, fmt.Errorf("batch identity or empty findings/groups (findings=%d groups=%d): %w", len(input.Findings), len(input.Groups), domain.ErrInvalidRepairRecord)
 	}
 	for _, finding := range input.Findings {
 		if finding.SourcePhaseReviewID != input.SourceReviewID {
-			return LoadedRepairBatch{}, domain.ErrInvalidRepairRecord
+			return LoadedRepairBatch{}, fmt.Errorf("finding %q review binding: %w", finding.SourceReviewerFindingID, domain.ErrInvalidRepairRecord)
 		}
 	}
 	if input.Context != nil {
 		if strings.TrimSpace(input.Context.Phase) == "" || input.Context.ReportRedacted == "" || planningBodySHA(input.Context.ReportRedacted) != input.Context.ReportHash.String() || len(input.Context.Findings) != len(input.Findings) {
-			return LoadedRepairBatch{}, domain.ErrInvalidRepairRecord
+			return LoadedRepairBatch{}, fmt.Errorf("batch context shape (context=%d findings=%d): %w", len(input.Context.Findings), len(input.Findings), domain.ErrInvalidRepairRecord)
 		}
 		for _, finding := range input.Context.Findings {
 			if finding.FindingID.IsZero() || finding.ArtifactSpanRedacted == "" || finding.InvariantRedacted == "" || finding.CounterexampleRedacted == "" || finding.RegressionRedacted == "" || planningBodySHA(finding.ArtifactSpanRedacted) != finding.ArtifactSpanHash.String() || planningBodySHA(finding.InvariantRedacted) != finding.InvariantHash.String() || planningBodySHA(finding.CounterexampleRedacted) != finding.CounterexampleHash.String() || planningBodySHA(finding.RegressionRedacted) != finding.RegressionHash.String() {
-				return LoadedRepairBatch{}, domain.ErrInvalidRepairRecord
+				return LoadedRepairBatch{}, fmt.Errorf("batch context finding evidence: %w", domain.ErrInvalidRepairRecord)
 			}
 		}
 	}

@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-056
+Commit: pending
+Date: 2026-08-29
+Type: Chain findings dedupe to their latest occurrence
+Request-or-TODO: Diagnose the rung 100 r19b cold run
+Outcome: r19b promoted its interface epoch cleanly, then died planning
+  the next: the phase repair chain confirmed
+  missing-required-library-interfaces at revisions 5 AND 6, the batch
+  stamps every finding with the latest review id, and the storage
+  layer's (review, finding) uniqueness refused the whole batch as one
+  bare "invalid repair record". Three fixes: the chain now dedupes to
+  each finding id's latest occurrence before batching; a batchless
+  epoch-open root falls through to ordinary batch replanning instead of
+  dying on "load latest open repair batch context: not found"; and the
+  persist path's anonymous error returns carry stage names so the next
+  refusal is named on first sight
+Affected-behavior: Canonical repair batch planning and resume
+Compatibility-or-migration: None
+Verification: TestPlanningChainFindingsDedupeToLatestOccurrence;
+  canonical and rung suites pass
+Dev-Log: DL-20260828-094
+
 Change-ID: CL-20260828-055
 Commit: d9368fd
 Date: 2026-08-29

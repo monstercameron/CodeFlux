@@ -189,6 +189,14 @@ func (execution *AgentExecution) resumeCanonicalPlanningRepair(
 		return "", workErr, true
 	}
 	latest, latestErr := execution.repositories.LoadLatestRepairBatchContext(ctx, scope.projectID, epoch.Epoch.ID)
+	if errors.Is(latestErr, storage.ErrNotFound) && epoch.Epoch.State == domain.RepairEpochStateOpen {
+		// The epoch row was durably opened but the process died before its
+		// first batch persisted (rung 100 r19b: ensureCanonicalRepairPlan
+		// refused mid-write). There is nothing to resume — the ordinary
+		// blocked-phase-review path replans the batch against the same open
+		// epoch, which RecordOrLoad reuses.
+		return "", nil, false
+	}
 	if latestErr != nil {
 		return "", latestErr, true
 	}
