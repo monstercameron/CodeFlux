@@ -21900,7 +21900,7 @@ Dev-Log: DL-20260828-073
 Date: 2026-08-29
 Status: Complete -- fourth state-flow rung; r16 root resumed again
 Change-ID: CL-20260828-035
-Commit: pending
+Commit: b0127da
 Request-or-TODO: Diagnose the rung 100 r16 second resume (374s, five
   semantics rejections, cascade abandoned on relation-checker-value
   state-flow refusals).
