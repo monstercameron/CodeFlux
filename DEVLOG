@@ -22077,7 +22077,7 @@ Date: 2026-08-29
 Status: Complete -- r16 root retired at its architecture retry budget;
   rung 100 relaunched cold as r17
 Change-ID: CL-20260828-039
-Commit: pending
+Commit: c93b797
 Request-or-TODO: Continue rung 100 after the sixth resume died in 2.6s.
 Goal: Decide resume-vs-cold for the r16 root.
 Decisions: The CL-20260828-038 recovery gate worked
