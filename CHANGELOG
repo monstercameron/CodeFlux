@@ -50,6 +50,30 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-059
+Commit: pending
+Date: 2026-08-29
+Type: Batch group identity is its stable key, not its scheduling
+Request-or-TODO: rung 100 r19b replay refused on re-derived scheduling
+Outcome: After CL-20260828-058 the replay advanced one gate and refused
+  at "append repair batch changed group": the deep replay verification
+  demanded byte-equal scheduling hashes (reads, writes, forbidden set,
+  budget, provenance) that are DERIVED from the live frontier and
+  legitimately differ once mid-epoch repairs move it. A group's identity
+  is its stable key (review + finding set) at the batch's base
+  candidate; on an identity-matched replay the stored scheduling wins --
+  it is what leases and attempts were issued against. Review-derived
+  content (report text, finding contexts, finding order, cardinality)
+  stays strict. The restart-convergence test's changed-budget arm now
+  asserts adoption of stored scheduling instead of refusal
+Affected-behavior: Repair batch replay verification only
+Compatibility-or-migration: None
+Verification: TestCanonicalFindingRestartConvergesAndAuthenticatesHostSurfaces
+  updated and green; repair-family storage suites green; full storage
+  suite green on rerun (one parallel-load flake); coordinator slices
+  green
+Dev-Log: DL-20260828-097
+
 Change-ID: CL-20260828-058
 Commit: fb808a6
 Date: 2026-08-29

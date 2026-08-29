@@ -22743,3 +22743,36 @@ Failures-or-discarded-approaches: None.
 Known-limitations: Duplicate branch bodies remain (ledgered).
 Next-safe-step: Resume r19b; also pre-registered the final-gate rungs
   (seed 20260829): 11, 15, 18, 88, 106, 155, 168, 169, 241, 246.
+
+Dev-Log: DL-20260828-097
+Date: 2026-08-29
+Status: Complete -- replay identity/derivation split finished; r19b
+  resumed
+Change-ID: CL-20260828-059
+Commit: pending
+Request-or-TODO: r19b resume refused at "append repair batch changed
+  group" (2.2s, deterministic).
+Goal: Finish the identity-vs-derivation split across the replay stack.
+Decisions: Three layers deep, one doctrine: a canonical record's
+  IDENTITY (evidence hashes, stable keys, review bindings, report and
+  context text sealed from the review) is immutable and verified
+  strictly on replay; everything DERIVED from the live frontier
+  (finding surface routing, group scheduling hashes) is first-write-wins
+  because the epoch's leases and attempts were issued against the first
+  derivation. CL-057 fixed finding routing in one branch, CL-058 the
+  twin branch, and this entry the group scheduling equality. The
+  restart-convergence test's changed-budget expectation was updated --
+  its anti-corruption intent is preserved by the changed-report arm,
+  which still refuses.
+Files-or-schemas: internal/storage/repair_epoch_durable_repository.go
+  (+ test).
+Validation: Restart-convergence green with the new adoption assertion;
+  repair-family suites green; full storage green on rerun; coordinator
+  canonical/rung/epoch slices green; gofmt clean.
+Failures-or-discarded-approaches: Wholesale skip of deep replay
+  verification -- refuted by the changed-report test arm, which
+  correctly demands review-derived text stay strict.
+Known-limitations: Duplicated replay branch bodies remain (DL-096
+  observation); consolidation deferred.
+Next-safe-step: Resume r19b toward semantics; on compilation, critique
+  #2.

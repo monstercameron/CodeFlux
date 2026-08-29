@@ -773,8 +773,12 @@ func TestCanonicalFindingRestartConvergesAndAuthenticatesHostSurfaces(t *testing
 	}
 	changedBatch = retryBatch
 	changedBatch.Groups[0].Group.PatchBudgetHash = repairContentHash("f")
-	if _, err := fixture.repositories.AppendOrLoadRepairBatch(t.Context(), changedBatch); !errors.Is(err, ErrConflict) {
-		t.Fatalf("changed batch replay=%v", err)
+	// Scheduling hashes are derivation-owned and re-derive against the live
+	// frontier; an identity-matched replay adopts the STORED scheduling
+	// (rung 100 r19b) rather than refusing.
+	adopted, err := fixture.repositories.AppendOrLoadRepairBatch(t.Context(), changedBatch)
+	if err != nil || adopted.Groups[0].Group.PatchBudgetHash != batch.Groups[0].Group.PatchBudgetHash {
+		t.Fatalf("identity-matched replay must adopt stored scheduling: %#v err=%v", adopted.Groups[0].Group, err)
 	}
 	secondGroup := batch.Groups[0].Group.ID
 	if err := fixture.repositories.TransitionRepairGroup(t.Context(), fixture.projectID, secondGroup, domain.RepairGroupPending, domain.RepairGroupReady, repairContentHash("1")); err != nil {

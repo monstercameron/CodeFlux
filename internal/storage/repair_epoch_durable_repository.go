@@ -1260,7 +1260,14 @@ func verifyRepairBatchReplay(ctx context.Context, tx *Transaction, input AppendR
 	actualGroups := map[domain.RepairGroupID]domain.RepairGroupID{}
 	for ordinal, group := range groups {
 		var storedID string
-		if err := tx.sql.QueryRowContext(ctx, `SELECT bg.group_id FROM repair_batch_groups bg JOIN repair_groups g ON g.id=bg.group_id WHERE bg.batch_id=? AND bg.ordinal=? AND g.stable_key_sha256=? AND g.base_candidate_sha256=? AND g.scheduled_read_sha256=? AND g.scheduled_write_sha256=? AND g.forbidden_write_sha256=? AND g.patch_budget_sha256=? AND g.provenance_sha256=?`, input.ID, ordinal, group.Group.StableKeyHash, input.BaseCandidateHash, group.Group.ScheduledReadHash, group.Group.ScheduledWriteHash, group.Group.ForbiddenWriteHash, group.Group.PatchBudgetHash, group.Group.ProvenanceHash).Scan(&storedID); err != nil {
+		// A group's IDENTITY is its stable key (review + finding set) at the
+		// batch's base candidate. Its scheduling hashes (reads, writes,
+		// forbidden set, budget, provenance) are DERIVED from the live
+		// frontier and legitimately differ when a replay's derivation ran
+		// after repairs moved that frontier (rung 100 r19b). The stored
+		// scheduling wins — it is what leases and attempts were issued
+		// against; only an identity mismatch refuses.
+		if err := tx.sql.QueryRowContext(ctx, `SELECT bg.group_id FROM repair_batch_groups bg JOIN repair_groups g ON g.id=bg.group_id WHERE bg.batch_id=? AND bg.ordinal=? AND g.stable_key_sha256=? AND g.base_candidate_sha256=?`, input.ID, ordinal, group.Group.StableKeyHash, input.BaseCandidateHash).Scan(&storedID); err != nil {
 			return fmt.Errorf("append repair batch changed group: %w", ErrConflict)
 		}
 		var links int
