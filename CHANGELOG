@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-029
-Commit: pending
+Commit: 668d0f0
 Date: 2026-08-29
 Type: The history ceiling prices the epoch's real growth engine
 Request-or-TODO: Diagnose r13-root resume #4 and isolate the ceiling's true
