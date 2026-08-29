@@ -21410,3 +21410,34 @@ Known-limitations: The run-ending lifecycle gap (DL-20260828-041) still
 Next-safe-step: Rebuild the staged coordinator binary and resume the r11
   root again; on compilation render the plan through tools/plan_report.py
   and present it.
+
+Dev-Log: DL-20260828-060
+Date: 2026-08-28
+Status: Complete -- shared collision walk; r11 root resume #3 authorized
+Change-ID: CL-20260828-023
+Commit: pending
+Request-or-TODO: Diagnose r11-root resume #2 (157s, died on duplicate
+  planning node verification-interface-choices-r23 while retrying the
+  execution decomposition).
+Goal: Close the whole re-mint collision family at once instead of one site
+  per resume.
+Assumptions: Resume-as-finisher standing rule (DL-20260828-059).
+Decisions: Third instance of the identical defect (interface corrections on
+  live rung-6, verification on r11, choice-conformance on resume #2) made
+  the per-site fix pattern itself the defect. planningNodeIDsTaken and
+  collisionFreeNodeID are now one shared primitive, applied to
+  execution-main, execution-main-test, per-unit execution node IDs, and
+  both verification-interface-choices mints; the verification mint's own
+  walk from CL-20260828-021 stands.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (helper + three
+  mints); internal/coordinator/adaptive_planning_execution.go (two mints).
+  No schema change.
+Validation: Rung 100/150, 250-rung family sweep, execution, acceptance and
+  full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: Any remaining "-r%d" mint outside the execution and
+  verification families keeps its own behavior; the shared primitive makes
+  porting one line.
+Next-safe-step: Rebuild the staged binary and resume the r11 root a third
+  time; on compilation render the plan through tools/plan_report.py and
+  present it.

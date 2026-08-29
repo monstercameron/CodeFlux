@@ -605,6 +605,7 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 	}
 
 	unitByID := map[string]executionUnitAnswer{}
+	takenExecutionNodeIDs := planningNodeIDsTaken(result.Nodes)
 	nodeIDByUnit := map[string]string{}
 	pathSeen := map[string]bool{}
 	owned := map[string]bool{}
@@ -662,7 +663,7 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		}
 		pathSeen[strings.ToLower(unit.Path)] = true
 		unitByID[unit.ID] = unit
-		nodeIDByUnit[unit.ID] = fmt.Sprintf("execution-%s-r%d", strings.TrimPrefix(unit.ID, "unit-"), result.Revision)
+		nodeIDByUnit[unit.ID] = collisionFreeNodeID(takenExecutionNodeIDs, fmt.Sprintf("execution-%s-r%d", strings.TrimPrefix(unit.ID, "unit-"), result.Revision))
 		answer.Units[index] = unit
 	}
 	if len(productionUnitIDs) == 1 && len(ownedBehavior) == 0 {
@@ -904,7 +905,7 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 	// it; and a node with no assertions at all is equally invalid, so the node
 	// appears only when at least one choice was answered.
 	if len(choiceAnswers) != 0 {
-		choiceVerificationID = fmt.Sprintf("verification-interface-choices-r%d", result.Revision)
+		choiceVerificationID = collisionFreeNodeID(takenExecutionNodeIDs, fmt.Sprintf("verification-interface-choices-r%d", result.Revision))
 		assertions := make([]planning.VerificationChoiceAssertion, 0, len(choiceAnswers))
 		ids := make([]string, 0, len(choiceAnswers))
 		for id := range choiceAnswers {

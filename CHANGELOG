@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-023
+Commit: pending
+Date: 2026-08-28
+Type: One shared collision walk for every phase re-mint
+Request-or-TODO: Diagnose r11-root resume #2
+Outcome: Resume #2 died on "duplicate planning node
+  verification-interface-choices-r23" -- the same FRESH MEANS
+  COLLISION-FREE defect as the interface and verification mints, in a third
+  site. The walk is now one shared primitive (planningNodeIDsTaken /
+  collisionFreeNodeID) applied to every execution-family mint:
+  execution-main, execution-main-test, the per-unit execution nodes, and
+  both verification-interface-choices sites
+Affected-behavior: Identity minting only; first-round mints unchanged
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep, execution and acceptance suites
+  and full planning pass
+Dev-Log: DL-20260828-060
+
 Change-ID: CL-20260828-022
 Commit: 23be548
 Date: 2026-08-28

@@ -1893,9 +1893,10 @@ func deriveDeterministicExecutionPhase(frontier planning.Graph, ladder []string)
 	if floorIndex >= len(ladder) {
 		return planning.Graph{}, errors.New("execution route floor exceeds ladder")
 	}
-	nodeID := fmt.Sprintf("execution-main-r%d", result.Revision)
-	testNodeID := fmt.Sprintf("execution-main-test-r%d", result.Revision)
-	choiceVerificationID := fmt.Sprintf("verification-interface-choices-r%d", result.Revision)
+	takenNodeIDs := planningNodeIDsTaken(result.Nodes)
+	nodeID := collisionFreeNodeID(takenNodeIDs, fmt.Sprintf("execution-main-r%d", result.Revision))
+	testNodeID := collisionFreeNodeID(takenNodeIDs, fmt.Sprintf("execution-main-test-r%d", result.Revision))
+	choiceVerificationID := collisionFreeNodeID(takenNodeIDs, fmt.Sprintf("verification-interface-choices-r%d", result.Revision))
 	choiceAssertions := []planning.VerificationChoiceAssertion{}
 	choiceTests := []string{}
 	resolutions := []planning.InterfaceChoiceResolution{}
@@ -6861,6 +6862,31 @@ func requirementBearingNode(frontier planning.Graph) planning.Node {
 // one component (chunked only past the 32-relation schema bound, which no
 // retained rung reaches). It reports not-feasible when the frontier offers no
 // partitionable relations, leaving the caller's plain refusal to say so.
+// planningNodeIDsTaken and collisionFreeNodeID are the FRESH MEANS
+// COLLISION-FREE walk as one shared primitive: every phase re-mint that
+// computes "…-r%d" identities can arrive at a revision number the frontier
+// already holds (interface corrections proved it on live rung-6,
+// verification on rung 100 r11, execution and choice-conformance on the r11
+// resumes), and each mint that lacks the walk dies on "duplicate planning
+// node" three identical times. The walk depends only on frontier contents,
+// so determinism is preserved.
+func planningNodeIDsTaken(nodes []planning.Node) map[string]bool {
+	taken := make(map[string]bool, len(nodes))
+	for _, node := range nodes {
+		taken[node.ID] = true
+	}
+	return taken
+}
+
+func collisionFreeNodeID(taken map[string]bool, base string) string {
+	id := base
+	for ordinal := 2; taken[id]; ordinal++ {
+		id = fmt.Sprintf("%s-c%d", base, ordinal)
+	}
+	taken[id] = true
+	return id
+}
+
 func deriveDegenerateArchitectureAnswer(frontier planning.Graph) (architecturePhaseAnswer, bool, error) {
 	_, allowed, err := architectureProjection(frontier)
 	if err != nil {
