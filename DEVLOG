@@ -21368,3 +21368,45 @@ Next-safe-step: On operator direction, relaunch rung 100 on the audited
   configuration (r12) with this fix staged; on compilation render the plan
   through tools/plan_report.py and present it. The skip-path track resumes
   afterward.
+
+Dev-Log: DL-20260828-059
+Date: 2026-08-28
+Status: Complete -- ownership rejections carry names; resume-as-finisher is
+  the standing rule; r11 root resume #2 authorized
+Change-ID: CL-20260828-022
+Commit: pending
+Request-or-TODO: Operator: "you know the issues yet you let the system
+  confound itself and throw away good efforts, why cant you tune the
+  machinery?" Diagnose the first r11-root resume.
+Goal: Stop discarding cleared phases; make the execution ownership
+  rejection actionable.
+Assumptions: Resume-as-finisher (CODEFLUX_AGENT_RESUME_ROOT +
+  TestResumeRetainedAgentExecution) grants a fresh attempt budget on a
+  recovery-required root, per the proven rungs 151-154 loop.
+Decisions: The operator's critique was correct and specific: every dead run
+  tonight ended recovery-required -- resumable by design -- and the
+  operating loop kept launching cold, re-buying cleared phases. The
+  DL-20260828-038 "start fresh rather than resume r8" instruction was a
+  one-time call about mid-dispatch diagnostic state, wrongly calcified into
+  ritual. STANDING RULE: diagnose, fix, RESUME the retained root with the
+  fixed binary; go cold only for cold-economics series or when retained
+  state is itself suspect. The first resume proved the rule immediately:
+  r11's root advanced revision 10 -> 20, verification cleared (ten accepted
+  turns, the CL-20260828-021 collision walk holding), fifteen repair groups
+  complete, execution planning entered -- then three identical "execution
+  decomposition does not exactly own all active obligations: owned=4
+  active=5" rejections abandoned the cascade. The counts name nothing; the
+  rejection now enumerates unowned active obligations and owned-but-
+  inactive inventions, the whereTheQuoteDiverged doctrine applied to
+  ownership.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (diagnostic). No schema change.
+Validation: Rung 100/150, 250-rung family sweep and execution suites pass;
+  gofmt clean.
+Failures-or-discarded-approaches: None; the resume itself was the corrected
+  approach.
+Known-limitations: The run-ending lifecycle gap (DL-20260828-041) still
+  leaves abandoned cascades without an ending record; resume tolerates it.
+Next-safe-step: Rebuild the staged coordinator binary and resume the r11
+  root again; on compilation render the plan through tools/plan_report.py
+  and present it.

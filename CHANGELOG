@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-022
+Commit: pending
+Date: 2026-08-28
+Type: Obligation ownership rejections name what is missing
+Request-or-TODO: Diagnose the rung 100 r11 resume; adopt resume-as-finisher
+  as the standing operating rule
+Outcome: The first resume of the session carried r11's retained root from
+  revision 10 to revision 20 -- verification cleared with ten accepted
+  turns, fifteen repair groups completed, and execution planning entered --
+  preserving every cleared phase instead of re-buying them cold. It stopped
+  on three identical "owned=4 active=5" execution rejections: the counts
+  name no obligation, so the model resubmitted the same decomposition. The
+  rejection now enumerates the unowned active obligations and any
+  owned-but-inactive inventions, making the retry a transcription. Standing
+  operating rule recorded: a recovery-required root is resumed with the
+  fixed binary; cold relaunches are reserved for cold-economics runs or
+  suspect retained state
+Affected-behavior: One rejection diagnostic; no validator behavior changed
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep and execution suites pass
+Dev-Log: DL-20260828-059
+
 Change-ID: CL-20260828-021
 Commit: 4d99cad
 Date: 2026-08-28

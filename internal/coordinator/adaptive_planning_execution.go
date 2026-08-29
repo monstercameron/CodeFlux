@@ -679,7 +679,32 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 		}
 	}
 	if !hasProduction || !hasTest || len(owned) != len(active) {
-		return planning.Graph{}, fmt.Errorf("execution decomposition does not exactly own all active obligations: owned=%d active=%d", len(owned), len(active))
+		// The counts alone are a dare, not a diagnosis (rung 100 r11 resume:
+		// three identical owned=4 active=5 rejections, cascade abandoned).
+		// Name exactly what is missing or invented so the retry is a
+		// transcription.
+		missing, invented := []string{}, []string{}
+		for id := range active {
+			if !owned[id] {
+				missing = append(missing, fmt.Sprintf("%q", id))
+			}
+		}
+		for id := range owned {
+			if _, ok := active[id]; !ok {
+				invented = append(invented, fmt.Sprintf("%q", id))
+			}
+		}
+		slices.Sort(missing)
+		slices.Sort(invented)
+		if len(missing) == 0 {
+			missing = append(missing, "none")
+		}
+		if len(invented) == 0 {
+			invented = append(invented, "none")
+		}
+		return planning.Graph{}, fmt.Errorf(
+			"execution decomposition does not exactly own all active obligations: owned=%d active=%d; unowned active obligation(s): %s; owned but not active: %s; every unowned obligation must appear in exactly one non-test unit's obligation_ids",
+			len(owned), len(active), strings.Join(missing, ", "), strings.Join(invented, ", "))
 	}
 	if len(ownedBehavior) != len(behaviorUniverse) {
 		return planning.Graph{}, fmt.Errorf("execution decomposition does not exactly bind behavior units to source: bound=%d behavior=%d", len(ownedBehavior), len(behaviorUniverse))
