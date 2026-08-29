@@ -21160,7 +21160,7 @@ Date: 2026-08-28
 Status: Complete -- identity-correction discharge built; rung 100 r7
   authorized
 Change-ID: CL-20260828-017
-Commit: pending
+Commit: 9b3892b
 Request-or-TODO: Diagnose the rung 100 r6 cold run (root
   20260829T015948Z-isolated-rung-100-ru-3773381066) and build the
   already-satisfied discharge DL-20260828-052 deferred.
