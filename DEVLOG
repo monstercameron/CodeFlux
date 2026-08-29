@@ -22184,7 +22184,7 @@ Dev-Log: DL-20260828-080
 Date: 2026-08-29
 Status: Complete -- quotient edges have one authority; r18 resumed
 Change-ID: CL-20260828-042
-Commit: pending
+Commit: 52c70f5
 Request-or-TODO: Diagnose the rung 100 r18 run (1m46s after import,
   cascade abandoned on three identical co-location rejections).
 Goal: End the split-brain between the coordinator's quotient rules and
