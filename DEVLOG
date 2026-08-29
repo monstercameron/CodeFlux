@@ -22252,3 +22252,37 @@ Known-limitations: Verification/execution phases have their own derived
   the shared authority if a twin walk surfaces.
 Next-safe-step: Resume the retained r18 root; behavior should project
   and the cascade proceeds to verification/execution.
+
+Dev-Log: DL-20260828-082
+Date: 2026-08-29
+Status: Complete -- citation dataflow has ports; r18 resumed
+Change-ID: CL-20260828-044
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 second resume (455s: behavior
+  and verification cleared to revision 15, execution rejected 3x at the
+  compile gate, cascade abandoned).
+Goal: Give every consumer of the citation dataflow the same typed story.
+Decisions: Fourth consumer of the quotient in as many phases: after the
+  derivation (CL-20260828-040), the architecture validator
+  (CL-20260828-042) and the behavior validator (CL-20260828-043), the
+  plan compiler's typed-flow check demanded a value port for every
+  behavior dependency while compileUnitPorts still only minted ports for
+  RelationIDs references. The citation rule is mirrored: for a target
+  state-flow citing a foreign subject, the owning state-flow contributes
+  a port typed on the cited internal-value, and its output-binding
+  contributes a port typed on the externalized output. Ports dedupe by
+  ID after sorting.
+Files-or-schemas: internal/planning/unit_contracts.go.
+Validation: Replayed the retained revision-15 frontier plus the model's
+  exact rejected execution answer through applyModelExecutionPhase
+  (which runs planning.Compile as its admission gate): applies to
+  revision 16. Planning suite green; coordinator slice green except the
+  five pre-existing reds (9ba1b7b family and the three verification
+  repair tests); gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: The compiled UnitContract port list now includes
+  citation ports for multi-surface plans; single-surface plans are
+  byte-identical.
+Next-safe-step: Resume the retained r18 root; execution should admit and
+  the frontier proceed to final review and compilation, then render the
+  plan against r14.

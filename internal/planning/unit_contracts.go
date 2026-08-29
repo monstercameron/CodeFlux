@@ -188,8 +188,67 @@ func compileUnitPorts(unitID string, context ImplementationContext, sources map[
 			}
 		}
 	}
+	// Citation-carried dataflow (rung 100 r18): a downstream state-flow cites
+	// the upstream surface's internal-value in its SourceIDs, and the quotient
+	// authority derives dependencies from exactly that (plus the owner's
+	// output-binding). Deriving ports only from RelationIDs references left
+	// those dependencies portless, and the compiler refused every one as
+	// having no typed semantic value port. The typed value crossing the edge
+	// is the cited source itself.
+	subjectOwner := map[string]string{}
+	for id, relation := range relations {
+		if (relation.Kind == "state-flow" || relation.Kind == "output-binding") && relation.SubjectSourceID != "" {
+			subjectOwner[relation.SubjectSourceID] = id
+		}
+	}
+	outputBindingOf := map[string]string{}
+	for id, relation := range relations {
+		if relation.Kind != "output-binding" {
+			continue
+		}
+		for _, prerequisite := range relation.RelationIDs {
+			if relations[prerequisite].Kind == "state-flow" {
+				outputBindingOf[prerequisite] = id
+			}
+		}
+	}
+	appendCitationPort := func(dependency BehaviorDependency, ownedRelationID string, valueSource SemanticSource) {
+		portType := semanticRelationPortType(valueSource, relations[ownedRelationID], sources)
+		baseID := "port-" + dependency.FromUnitID + "-to-" + dependency.ToUnitID + "-" + ownedRelationID
+		if unitID == dependency.FromUnitID {
+			outputs = append(outputs, UnitPort{ID: baseID, Direction: "output", Domain: semanticSourceDomain(valueSource), SourceID: valueSource.ID, RelationID: ownedRelationID, PeerUnitID: dependency.ToUnitID, Type: portType})
+		}
+		if unitID == dependency.ToUnitID {
+			inputs = append(inputs, UnitPort{ID: baseID, Direction: "input", Domain: semanticSourceDomain(valueSource), SourceID: valueSource.ID, RelationID: ownedRelationID, PeerUnitID: dependency.FromUnitID, Type: portType})
+		}
+	}
+	for _, dependency := range context.BehaviorDependencies {
+		if dependency.FromUnitID != unitID && dependency.ToUnitID != unitID {
+			continue
+		}
+		for targetRelationID := range unitRelations[dependency.ToUnitID] {
+			target := relations[targetRelationID]
+			if target.Kind != "state-flow" {
+				continue
+			}
+			for _, sourceID := range target.SourceIDs {
+				ownerID, owned := subjectOwner[sourceID]
+				if !owned || ownerID == targetRelationID {
+					continue
+				}
+				if unitRelations[dependency.FromUnitID][ownerID] {
+					appendCitationPort(dependency, ownerID, sources[sourceID])
+				}
+				if bindingID, bound := outputBindingOf[ownerID]; bound && unitRelations[dependency.FromUnitID][bindingID] {
+					appendCitationPort(dependency, bindingID, sources[relations[bindingID].SubjectSourceID])
+				}
+			}
+		}
+	}
 	slices.SortFunc(inputs, func(a, b UnitPort) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(outputs, func(a, b UnitPort) int { return strings.Compare(a.ID, b.ID) })
+	inputs = slices.CompactFunc(inputs, func(a, b UnitPort) bool { return a.ID == b.ID })
+	outputs = slices.CompactFunc(outputs, func(a, b UnitPort) bool { return a.ID == b.ID })
 	return inputs, outputs
 }
 

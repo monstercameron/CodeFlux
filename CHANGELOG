@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-044
+Commit: pending
+Date: 2026-08-29
+Type: Citation-carried dataflow compiles typed value ports
+Request-or-TODO: Diagnose the rung 100 r18 second resume
+Outcome: The cascade cleared behavior and verification (revision 15) and
+  the model's execution answer then failed the compile gate three times:
+  compileUnitPorts derived ports only from RelationIDs references, so a
+  dependency carried by a typed source citation (checker-output ->
+  optimiser-transform) had no ports and the compiler refused it as having
+  no typed semantic value port. Ports now also derive from the citation
+  rule the quotient authority uses -- the cited internal-value or output
+  IS the typed value crossing the edge, and the owner's output-binding
+  contributes its externalized output port
+Affected-behavior: Unit contract port compilation only
+Compatibility-or-migration: Legacy single-surface graphs cite no foreign
+  subjects, so their port sets are unchanged
+Verification: The retained r15 frontier and the model's rejected
+  execution answer replay through applyModelExecutionPhase (which runs
+  planning.Compile) to revision 16; planning and coordinator suites pass
+  with only the five pre-existing reds
+Dev-Log: DL-20260828-082
+
 Change-ID: CL-20260828-043
 Commit: 528142d
 Date: 2026-08-29
