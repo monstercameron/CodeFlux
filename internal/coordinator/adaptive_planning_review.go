@@ -256,7 +256,14 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"rejection classes is a no-op in disguise -- a checker must name what " +
 		"it checks (undefined references, arity mismatches, duplicate " +
 		"definitions, and every class the language admits); raise the missing " +
-		"enumeration as blocking on the artifact that owns the stage. Second, " +
+		"enumeration as blocking on the artifact that owns the stage — and " +
+		"demand it be discharged as CHOICES: one unresolved " +
+		"implementation-choice leaf (or resolved choice with a distinguishing " +
+		"test) per rejection class. The classes derive from the language's " +
+		"constructs; the requirement need not restate them verbatim, so never " +
+		"demand new deferred prose or evidence quotes for them — deferred " +
+		"evidence must be exact requirement spans and a demand for " +
+		"non-quotable text is unwinnable. Second, " +
 		"a preservation constraint that only NAMES preservation is not a " +
 		"contract: it must state the decidable equivalence -- for every valid " +
 		"input, an identical accept/reject verdict and identical observable " +

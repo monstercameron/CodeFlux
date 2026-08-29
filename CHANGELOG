@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-064
+Commit: pending
+Date: 2026-08-29
+Type: Rejection-class enumeration is choice territory, not evidence
+Request-or-TODO: rung 100 r19b epoch rejected 3x on invented evidence
+Outcome: The ATTACK UNDECIDABLE CONTRACTS lens (CL-20260828-053) made
+  the reviewer demand the checker's rejection classes, and the model
+  discharged the finding as deferred-semantics EVIDENCE quoting the
+  reviewer's own sentence -- refused three times by the evidence-
+  exactness gate, correctly, because no part of it appears in the
+  requirement. The classes derive from the language's constructs and
+  have no quotable span; the lens now demands they be discharged as
+  unresolved implementation-choice leaves (or resolved choices with
+  distinguishing tests) and explicitly forbids demanding new deferred
+  prose for them, and the interface contract routes the enumeration to
+  choice leaves whose field names the class
+Affected-behavior: Review and interface contracts only
+Compatibility-or-migration: None
+Verification: Rung, family-sweep, interface-gate and lattice suites pass
+Dev-Log: DL-20260828-102
+
 Change-ID: CL-20260828-063
 Commit: 09bd9bc
 Date: 2026-08-29

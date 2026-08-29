@@ -22889,3 +22889,36 @@ Known-limitations: An epoch that re-mints one giant phase node many
   times keeps every re-mint (each carries an obligation); the 1MiB
   headroom absorbs realistic rounds.
 Next-safe-step: Resume r19b.
+
+Dev-Log: DL-20260828-102
+Date: 2026-08-29
+Status: Complete -- enumeration routed to choices; r19b resumed
+Change-ID: CL-20260828-064
+Commit: pending
+Request-or-TODO: r19b resume (801s -- longest yet, frontier 8 -> 12
+  with interface epochs promoting; died on three identical
+  evidence-exactness rejections).
+Goal: Reconcile the P0-2 enumeration demand with the evidence-exactness
+  gate it collided with.
+Decisions: A refinement-on-refinement: CL-20260828-053's reviewer lens
+  demanded enumeration and the model reached for the only artifact the
+  finding named -- deferred semantics -- whose evidence must be exact
+  requirement spans. "Undefined references, arity mismatches, duplicate
+  definitions" appear nowhere in the requirement text; they derive from
+  "named function definitions and calls". The critique's own smallest
+  fix (resolved choices with concrete vectors) was the right vehicle
+  all along: choice-leaf constraints are free-form. The lens now says
+  so explicitly and forbids demanding non-quotable prose; the interface
+  contract enumerates validation rejection classes as unresolved
+  implementation-choice leaves.
+Files-or-schemas: internal/coordinator/adaptive_planning_review.go;
+  internal/coordinator/adaptive_planning.go.
+Validation: Contract-only change; rung/family/interface suites green;
+  gofmt clean.
+Failures-or-discarded-approaches: Binder rescue -- impossible, the
+  fragment shares no span with the requirement.
+Known-limitations: The retained epoch's blocked finding still carries
+  the old demand text; the resumed model sees the corrected lens only
+  in fresh reviews. If the current epoch loops on the stale finding,
+  the cold re-plan inherits the fix regardless.
+Next-safe-step: Resume r19b.
