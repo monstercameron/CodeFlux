@@ -23014,7 +23014,7 @@ Dev-Log: DL-20260828-106
 Date: 2026-08-29
 Status: Complete -- spared shells strip payloads; r20 resumed
 Change-ID: CL-20260828-068
-Commit: pending
+Commit: e72d928
 Request-or-TODO: r20 resume3 (127s): semantics epoch 4/5 -> 5/5,
   promotion refused by the 1MiB frontier CHECK at 1,051,419 bytes.
 Goal: Keep the compaction's floor bounded when every intra-epoch

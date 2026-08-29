@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-068
-Commit: pending
+Commit: e72d928
 Date: 2026-08-29
 Type: Spared obligation-source shells drop their phase payloads
 Request-or-TODO: rung 100 r20 semantics promotion hit the 1MiB CHECK
