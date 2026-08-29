@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-032
-Commit: pending
+Commit: 54538f1
 Date: 2026-08-29
 Type: Input and grammar evidence join the binder walk
 Request-or-TODO: Diagnose the rung 100 r15 cold run
