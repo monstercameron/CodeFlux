@@ -22156,7 +22156,7 @@ Dev-Log: DL-20260828-079
 Date: 2026-08-29
 Status: Complete -- r17 retired; r18 running with imported frontier
 Change-ID: CL-20260828-041
-Commit: pending
+Commit: 891d73e
 Request-or-TODO: Continue rung 100 after the r17 resume spent its final
   architecture attempt (43s, over-compression on a merged partition).
 Goal: Restart architecture without re-paying the cleared phases.
