@@ -243,6 +243,13 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"still get something wrong is not a defect in this one, and restating " +
 		"the requirement as an invariant this phase does not have the vocabulary " +
 		"to encode blocks work that no repair can unblock.\n\n" +
+		"ATTACK OVER-COMPRESSION. An architecture or behavior quotient that maps " +
+		"several independent library-surface transformations into one component " +
+		"or one behavior atom destroys per-stage verification, per-stage source " +
+		"identity, and reuse -- the decomposition thesis itself. When the " +
+		"interface carries several library surfaces, each surface's typed " +
+		"transformation must map to its own reviewed component and behavior " +
+		"unit; raise a merge as blocking and name the surfaces it collapses.\n\n" +
 		"HUNT BOUNDARY INCOHERENCE AND MISSING CONSERVATION. Two decision " +
 		"families deserve deliberate attack. First, jointly unsatisfiable " +
 		"boundaries: policies that are each defensible alone can conjoin so " +

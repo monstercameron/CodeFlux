@@ -21720,3 +21720,59 @@ Known-limitations: The architecture is a single component for a six-package
   compaction (DL-20260828-066) remains the structural backlog item.
 Next-safe-step: Operator review of the plan; the rung 150 campaign resumes
   on direction, inheriting every fix.
+
+Dev-Log: DL-20260828-069
+Date: 2026-08-29
+Status: Complete -- decomposition invariants enforced; rung 100 r15
+  authorized
+Change-ID: CL-20260828-031
+Commit: pending
+Request-or-TODO: Operator review of the rung 100 compiled plan: the
+  hourglass (7 surfaces / 30 relations -> 1 component / 1 atom -> 7
+  modules) is an IR discontinuity that destroys per-stage verification,
+  purity evidence attachment, independent certification, versioned
+  contracts, source identity for six of seven modules, and reuse; fix and
+  rerun.
+Goal: Make the 1-component/1-atom/7-module contradiction structurally
+  unpromotable, exactly per the reviewer's two closing invariants.
+Decisions: Invariant one lands in deriveArchitectureSpecification as
+  architectureSurfaceMerges: a component may carry the state-flow and
+  output-binding relations of at most one interface surface, with the
+  merged surfaces named in the refusal; per-surface constraints ride with
+  their transformation. deriveDegenerateArchitectureAnswer now groups by
+  subject surface so the host's own skip-path derivation obeys the same
+  law. Invariant two lands in applyModelExecutionPhase: on fresh
+  decompositions with a multi-unit behavior IR, every production-source
+  unit must bind at least one reviewed behavior unit -- enforced where
+  satisfiable, since the architecture gate upstream guarantees per-surface
+  atoms for multi-surface interfaces; migrations and manifests are exempt,
+  and repair of retained single-atom graphs is not re-litigated. Contract
+  text: the architecture instruction states the separation rule and warns
+  the one-component quotient will be refused; the semantics instruction
+  demands typed intermediate identities and per-stage preservation
+  constraints (optimiser observational equivalence, codegen semantic
+  preservation); the review contract opens its quotient section with
+  ATTACK OVER-COMPRESSION. Also folded from the review: the per-package
+  purity/import-direction duplication and decision-text normalization are
+  recorded as P2 backlog, not tonight's scope.
+Files-or-schemas: internal/coordinator/adaptive_planning.go
+  (architectureSurfaceMerges, degenerate per-surface, two contracts);
+  internal/coordinator/adaptive_planning_execution.go (trace invariant);
+  internal/coordinator/adaptive_planning_review.go (lens); regressions in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema
+  change.
+Validation: TestArchitectureRefusesSurfaceTransformationMerges covers the
+  refused merge, the accepted split, and the degenerate derivation;
+  TestExecutionUnitsMustTraceToReviewedBehavior pins the execution
+  invariant. Rung 100/150, 250-rung family sweep, contracts, acceptance,
+  interface-gate, execution and full planning suites pass; gofmt clean.
+  Two legacy repair fixtures initially refused by an over-broad first cut
+  of invariant two drove the satisfiability scoping recorded above.
+Known-limitations: Typed IR identities and per-stage preservation arrive
+  through contract text and the review lens rather than a typed schema
+  field; checker completeness and function-call semantics remain
+  model-content quality the lens now hunts. P2s (constraint dedup,
+  decision normalization) are backlog.
+Next-safe-step: Rebuild the staged binary, launch rung 100 fresh audited
+  r15, and render the plan through tools/plan_report.py for operator
+  comparison against the reviewed r14 plan.

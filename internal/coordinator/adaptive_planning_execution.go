@@ -857,6 +857,33 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 			"execution decomposition does not exactly own all active obligations: owned=%d active=%d; unowned active obligation(s): %s; owned but not active: %s; every unowned obligation must appear in exactly one non-test unit's obligation_ids",
 			len(owned), len(active), strings.Join(missing, ", "), strings.Join(invented, ", "))
 	}
+	// EVERY PRODUCTION EXECUTION UNIT TRACES TO REVIEWED BEHAVIOR. Rung
+	// 100's first compiled plan carried seven production modules of which
+	// six bound zero behavior units -- execution invented a decomposition
+	// the reviewed behavior IR never represented, and six modules had no
+	// identity chain (operator review, 2026-08-29). The invariant is
+	// enforced where it is satisfiable: on fresh decompositions whose
+	// reviewed behavior IR carries several units (the architecture
+	// over-compression gate upstream guarantees that for multi-surface
+	// interfaces), every production-source unit must realize at least one.
+	// Migrations, configurations and manifests carry none by nature, and a
+	// retained single-atom graph under repair is history, not a new
+	// promotion.
+	if !repair && len(behaviorUniverse) >= 2 {
+		unbound := []string{}
+		for _, unitID := range productionUnitIDs {
+			unit := unitByID[unitID]
+			if unit.Role == planning.FileProductionSource && len(unit.BehaviorUnitIDs) == 0 {
+				unbound = append(unbound, fmt.Sprintf("%q", unitID))
+			}
+		}
+		if len(unbound) > 0 && len(productionUnitIDs) > 1 {
+			slices.Sort(unbound)
+			return planning.Graph{}, fmt.Errorf(
+				"production unit(s) %s bind no reviewed behavior unit; every production-source execution unit must trace to at least one behavior_unit_id from the reviewed partition",
+				strings.Join(unbound, ", "))
+		}
+	}
 	if len(ownedBehavior) != len(behaviorUniverse) {
 		return planning.Graph{}, fmt.Errorf("execution decomposition does not exactly bind behavior units to source: bound=%d behavior=%d", len(ownedBehavior), len(behaviorUniverse))
 	}

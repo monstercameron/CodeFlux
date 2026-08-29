@@ -50,6 +50,38 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-031
+Commit: pending
+Date: 2026-08-29
+Type: The decomposition invariants make over-compression unpromotable
+Request-or-TODO: Operator review of the first rung 100 compiled plan (7/10:
+  excellent interface and semantic discovery, over-aggressive architecture
+  quotient) with the directive to fix the architecture issues and run again
+Outcome: The reviewer's two closing invariants are now host law. One:
+  deriveArchitectureSpecification refuses any component carrying the
+  state-flow or output-binding relations of more than one interface
+  surface, naming the merged surfaces -- every independently meaningful
+  typed transformation maps to its own component, the future UnitRecord.
+  The host's own degenerate derivation partitions per surface under the
+  same rule. Two: on fresh decompositions whose reviewed behavior IR
+  carries several units, every production-source execution unit must trace
+  to at least one behavior_unit_id; migrations/configs are exempt by
+  nature and retained single-atom graphs under repair are history, not new
+  promotions. The architecture contract states the separation rule and
+  names a one-component quotient over a multi-surface interface as refused;
+  the semantics contract demands typed intermediate identities and
+  per-stage preservation constraints (optimiser observational equivalence,
+  codegen semantics preservation); the review contract gains the ATTACK
+  OVER-COMPRESSION lens
+Affected-behavior: Architecture derivation, fresh execution decompositions,
+  three contracts; retained graphs under repair unchanged
+Compatibility-or-migration: None; no schema change
+Verification: Regressions cover the refused merge, the accepted per-surface
+  partition, the degenerate derivation's compliance, and the execution
+  invariant's pins; rung 100/150, family-sweep, review/semantics contracts,
+  acceptance, interface-gate, execution and full planning suites pass
+Dev-Log: DL-20260828-069
+
 Change-ID: CL-20260828-030
 Commit: a5a4227
 Date: 2026-08-29

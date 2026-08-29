@@ -521,7 +521,7 @@ The closed role matrix is authoritative:
 - output-binding: subject role=output; source_ids empty; every dependency kind is objective or state-flow. Observable stdout/stderr/status belongs here and consumes the applicable internal state-flow.
 - acceptance-oracle: subject role=acceptance; source_ids exactly equal its related output IDs; every dependency kind is output-binding.
 - state-flow: subject role=internal-value; direct sources contain at least one input from the same surface. Only when that surface has no input source at all, use one or more authenticated deferred sources from the same surface instead; only when it also has no deferred source of its own — an exercising surface such as a required test boundary — use authenticated deferred sources from another surface of the same interface node. Dependencies, when useful, name applicable constraint, coupled-record, or supported-operators relations. Do not use an observable output, grammar, or segment as the subject. The internal-value is typed as result<output-domain,eval-failure> and is the reusable evaluator result.
-All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. When two or more outputs jointly partition one counted domain (a count of members satisfying a property and a count of those that do not), state the conservation law as its own constraint relation — the partition counts sum to the domain's total — and model the complement as DERIVED from the total and the primary set's size, never as a second independent computation. When a computed collection feeds a count, its identity is a SET: state as a constraint that duplicate members, duplicate records, multiple derivation paths, and cycles never contribute a member twice. When several outputs share one printed record, add a constraint relation that fixes their field order and separator as one composed record contract rather than leaving each output's placement implicit. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
+All named dependencies must exist, the graph must be acyclic, and relation array order is irrelevant. A grammar with several scalar segments does not need a synthetic state-flow aggregation: retain each coupled-record relation, then connect authenticated deferred rules directly to their applicable input sources and relation prerequisites. Every multi-field segment, deferred clause, acceptance vector, and observable output must be covered. Use objective—not a generic constraint—to preserve exact minimum/maximum/greatest/smallest requirements. When two or more outputs jointly partition one counted domain (a count of members satisfying a property and a count of those that do not), state the conservation law as its own constraint relation — the partition counts sum to the domain's total — and model the complement as DERIVED from the total and the primary set's size, never as a second independent computation. When a computed collection feeds a count, its identity is a SET: state as a constraint that duplicate members, duplicate records, multiple derivation paths, and cycles never contribute a member twice. When several outputs share one printed record, add a constraint relation that fixes their field order and separator as one composed record contract rather than leaving each output's placement implicit. When surfaces form a staged transformation pipeline, treat each stage's output as a distinct typed intermediate identity rather than a generic representation, and state each transforming stage's preservation contract as its own constraint: a stage whose purpose permits rewriting (an optimiser) must preserve observable behavior of every valid program, and a translating stage (code generation) must preserve the checked semantics under execution. Do not choose algorithms, data structures, packages, files, functions, tests, architecture, concurrency, performance bounds, error defaults, effect kinds, persistence, external calls, or unresolved interface policies.`
 }
 
 // EVIDENCE MUST BE ABLE TO HOLD THE SENTENCE IT QUOTES.
@@ -5828,6 +5828,22 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 		}
 	}
 	slices.SortFunc(spec.Components, func(a, b planning.ArchitectureComponent) int { return strings.Compare(a.ID, b.ID) })
+	// EVERY INDEPENDENTLY MEANINGFUL TYPED TRANSFORMATION MAPS TO ITS OWN
+	// COMPONENT. Rung 100's first compiled plan promoted a seven-surface
+	// interface and a thirty-relation semantic graph quotiented into ONE
+	// component and ONE behavior atom -- execution then re-invented the
+	// seven-module split ad hoc, six modules lost their source-identity
+	// chains, and every oracle attested one mega-atom (operator review,
+	// 2026-08-29). The mechanical form of the invariant: a component may
+	// carry the state-flow and output-binding relations of at most ONE
+	// interface surface; cross-surface constraints ride with whichever
+	// transformation they govern, and composition constraints belong to the
+	// composing surface's component.
+	if merges := architectureSurfaceMerges(frontier, relations, spec.Components); len(merges) > 0 {
+		return planning.ArchitectureSpecification{}, fmt.Errorf(
+			"architecture over-compression; every independently meaningful typed transformation must map to its own component: %s",
+			strings.Join(merges, "; "))
+	}
 	if violations := architectureCoLocationViolations(relations, relationComponent); len(violations) > 0 {
 		return planning.ArchitectureSpecification{}, fmt.Errorf(
 			"architecture co-location violations; repair every listed violation in the same response: %s",
@@ -6900,14 +6916,81 @@ func deriveDegenerateArchitectureAnswer(frontier planning.Graph) (architecturePh
 		return architecturePhaseAnswer{}, false, nil
 	}
 	slices.Sort(relations)
-	answer := architecturePhaseAnswer{}
-	for start := 0; start < len(relations); start += 32 {
-		end := min(start+32, len(relations))
-		id := "component-program"
-		if start > 0 {
-			id = fmt.Sprintf("component-program-%d", start/32+1)
+	// The degenerate partition is per-SURFACE, not one mega-component: the
+	// over-compression invariant binds the host's own derivation exactly as
+	// it binds a model answer, so each surface's transformation keeps its
+	// identity even on the architecture-skip path. Relations whose subject
+	// has no surface ride in the shared program component.
+	catalog := semanticCatalogOfAcceptedInterfaces(frontier)
+	relationSubjects := map[string]string{}
+	for _, node := range frontier.Nodes {
+		if node.State == planning.NodeAccepted && node.Semantics != nil {
+			for _, relation := range node.Semantics.Relations {
+				relationSubjects[relation.ID] = relation.SubjectSourceID
+			}
 		}
-		answer.Components = append(answer.Components, architectureComponentAnswer{ID: id, SemanticRelationIDs: relations[start:end]})
+	}
+	groups := map[string][]string{}
+	order := []string{}
+	for _, relationID := range relations {
+		key := "program"
+		if subject, held := catalog[relationSubjects[relationID]]; held && subject.SurfaceID != "" {
+			key = strings.TrimPrefix(subject.SurfaceID, "if-")
+		}
+		if _, seen := groups[key]; !seen {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], relationID)
+	}
+	slices.Sort(order)
+	answer := architecturePhaseAnswer{}
+	for _, key := range order {
+		members := groups[key]
+		for start := 0; start < len(members); start += 32 {
+			end := min(start+32, len(members))
+			id := "component-" + key
+			if start > 0 {
+				id = fmt.Sprintf("component-%s-%d", key, start/32+1)
+			}
+			answer.Components = append(answer.Components, architectureComponentAnswer{ID: id, SemanticRelationIDs: members[start:end]})
+		}
 	}
 	return answer, true, nil
+}
+
+// architectureSurfaceMerges reports every component that carries the
+// state-flow or output-binding relations of more than one interface surface
+// -- the over-compression that collapses independent transformations into
+// one behavior atom. The subject source's surface is the transformation's
+// identity; constraints and records are free to co-locate with the
+// transformation they govern.
+func architectureSurfaceMerges(frontier planning.Graph, relations map[string]planning.SemanticRelation, components []planning.ArchitectureComponent) []string {
+	catalog := semanticCatalogOfAcceptedInterfaces(frontier)
+	merges := []string{}
+	for _, component := range components {
+		surfaces := map[string]bool{}
+		for _, relationID := range component.SemanticRelationIDs {
+			relation, known := relations[relationID]
+			if !known || (relation.Kind != "state-flow" && relation.Kind != "output-binding") {
+				continue
+			}
+			subject, held := catalog[relation.SubjectSourceID]
+			if !held || subject.SurfaceID == "" {
+				continue
+			}
+			surfaces[subject.SurfaceID] = true
+		}
+		if len(surfaces) > 1 {
+			names := make([]string, 0, len(surfaces))
+			for surfaceID := range surfaces {
+				names = append(names, surfaceID)
+			}
+			slices.Sort(names)
+			merges = append(merges, fmt.Sprintf(
+				"component %q merges the transformations of surfaces %s; give each surface's state-flow and output-binding their own component",
+				component.ID, strings.Join(names, ", ")))
+		}
+	}
+	slices.Sort(merges)
+	return merges
 }

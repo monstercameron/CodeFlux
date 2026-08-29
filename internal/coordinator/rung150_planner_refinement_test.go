@@ -745,3 +745,56 @@ func TestRung100VerificationMintWalksPastCollisions(t *testing.T) {
 		}
 	}
 }
+
+// Operator review of the first rung 100 compiled plan: seven surfaces and
+// thirty relations quotiented into ONE component and ONE behavior atom,
+// with execution re-inventing the seven-module split ad hoc. The two
+// invariants that make that contradiction unpromotable:
+func TestArchitectureRefusesSurfaceTransformationMerges(t *testing.T) {
+	frontier := planning.Graph{Nodes: []planning.Node{
+		{ID: "if-inventory", State: planning.NodeAccepted, Interface: &planning.InterfaceSpecification{
+			ID: "if-inventory",
+			Surfaces: []planning.InterfaceSurface{
+				{ID: "if-lexer", Kind: "library", Outputs: []planning.InterfaceOutput{{ID: "out-lexer-tokens", Channel: "return", Domain: planning.DomainOther, Cardinality: planning.CardinalityRequiredOne, Framing: "tokens", Condition: "ok", AdditionalOutputPolicy: planning.PolicyNotApplicable, TerminatorPolicy: "unspecified", EvidenceIDs: []string{"e-1"}}}},
+				{ID: "if-parser", Kind: "library", Outputs: []planning.InterfaceOutput{{ID: "out-parser-program", Channel: "return", Domain: planning.DomainOther, Cardinality: planning.CardinalityRequiredOne, Framing: "program", Condition: "ok", AdditionalOutputPolicy: planning.PolicyNotApplicable, TerminatorPolicy: "unspecified", EvidenceIDs: []string{"e-1"}}}},
+			},
+			EvidenceRecords: []planning.InterfaceEvidence{{ID: "e-1", Fragment: "pipeline", Start: 0, End: 8}},
+		}},
+		{ID: "semantics-program", State: planning.NodeAccepted, Phase: planning.PhaseSemantics, Authority: planning.AuthorityModel, Semantics: &planning.ProgramSemanticsSpecification{SchemaVersion: 2, Relations: []planning.SemanticRelation{
+			{ID: "relation-lexer-state", Kind: "state-flow", SubjectSourceID: "source-if-inventory-if-lexer-internal-value-out-lexer-tokens"},
+			{ID: "relation-parser-state", Kind: "state-flow", SubjectSourceID: "source-if-inventory-if-parser-internal-value-out-parser-program"},
+		}}},
+	}}
+	merged := architecturePhaseAnswer{Components: []architectureComponentAnswer{{ID: "component-pipeline", SemanticRelationIDs: []string{"relation-lexer-state", "relation-parser-state"}}}}
+	if _, err := deriveArchitectureSpecification(frontier, merged); err == nil || !strings.Contains(err.Error(), "over-compression") {
+		t.Fatalf("the surface-transformation merge was not refused: %v", err)
+	}
+	split := architecturePhaseAnswer{Components: []architectureComponentAnswer{
+		{ID: "component-lexer", SemanticRelationIDs: []string{"relation-lexer-state"}},
+		{ID: "component-parser", SemanticRelationIDs: []string{"relation-parser-state"}},
+	}}
+	if _, err := deriveArchitectureSpecification(frontier, split); err != nil {
+		t.Fatalf("the per-surface partition was refused: %v", err)
+	}
+	// The host's own degenerate derivation obeys the same invariant.
+	answer, feasible, err := deriveDegenerateArchitectureAnswer(frontier)
+	if err != nil || !feasible || len(answer.Components) < 2 {
+		t.Fatalf("degenerate derivation still mints the mega-component: feasible=%t err=%v components=%#v", feasible, err, answer.Components)
+	}
+}
+
+func TestExecutionUnitsMustTraceToReviewedBehavior(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("adaptive_planning_execution.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, clause := range []string{
+		"EVERY PRODUCTION EXECUTION UNIT TRACES TO REVIEWED BEHAVIOR",
+		"!repair && len(behaviorUniverse) >= 2",
+		"must trace to at least one behavior_unit_id from the reviewed partition",
+	} {
+		if !strings.Contains(string(source), clause) {
+			t.Fatalf("the execution trace invariant lost %q", clause)
+		}
+	}
+}
