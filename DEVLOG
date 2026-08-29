@@ -21036,3 +21036,41 @@ Known-limitations: The degenerate quotient has not yet been carried through
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r3, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-051
+Date: 2026-08-28
+Status: Complete -- repair-edited stdin tuples re-canonicalize; rung 100 r4
+  authorized
+Change-ID: CL-20260828-014
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r3 cold run (root
+  20260829T013218Z-isolated-rung-100-ru-3040585484).
+Goal: Close the free-form stdin wedge on the repair path as CL-20260828-012
+  closed it on the initial path.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r3's retained operations show a repair replacing
+  occurrence_policy with "unspecified" on segment-program-source while
+  record_delimiter stayed "line"; the partial tuple fails
+  freeFormLineStreamSegment's structural predicate, the delimiter gate
+  refused it identically three times, and the cascade was abandoned at
+  interface revision 3. The repair branch now calls
+  normalizeWholeStreamStdinGrammar after the requirement-fact restore --
+  admission-safe by the same argument as the initial path: only ungrounded
+  single-stdin-document grammars are rewritten, and an inherited accepted
+  grammar is grounded or already canonical, so it is untouched or the
+  rewrite is a no-op.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (repair-branch
+  call); regression in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: TestRung100RepairEditedStdinTupleRecanonicalizes re-completes
+  the exact r3 partial tuple and asserts gate admissibility. Rung 100/150,
+  250-rung family sweep, acceptance, interface-gate, atomic-repair and full
+  planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: None beyond r3 itself; the fix is the
+  initial-path normalization applied where the wedge reappeared.
+Known-limitations: The degenerate behavior quotient (CL-20260828-013) still
+  awaits its first live traversal through verification and execution
+  compilation; rung 100 r4 is that proof.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r4, and on compilation render the plan through
+  tools/plan_report.py and present it.

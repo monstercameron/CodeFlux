@@ -1267,6 +1267,14 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 			var restoredFacts []interfaceGateAnnotation
 			answer, restoredFacts = restoreRepresentedRequirementFacts(frontier, answer)
 			gateAnnotations = append(gateAnnotations, restoredFacts...)
+			// A repair that edits one field of the canonical free-form stdin
+			// tuple (rung 100 r3: occurrence_policy set to unspecified while
+			// record_delimiter stayed "line") leaves a partial tuple no gate
+			// admits; re-completing the canonical tuple is the same
+			// admission-safe normalization the initial path runs, and an
+			// inherited accepted grammar is grounded or already canonical, so
+			// it is untouched.
+			answer = normalizeWholeStreamStdinGrammar(answer)
 			// Repair-authored evidence that near-quotes the requirement is
 			// bound host-side to the exact span it matched; r8 spent its
 			// whole interface budget asking the provider to transcribe that.

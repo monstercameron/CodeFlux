@@ -623,3 +623,24 @@ func TestRung100ArchitectureLessProfileDerivesTheDegenerateQuotient(t *testing.T
 		t.Fatal("a profile requiring architecture accepted behavior without it; the sequencing guard is gone")
 	}
 }
+
+// r3's loop: a repair set occurrence_policy=unspecified on the canonical
+// free-form stdin segment while record_delimiter stayed "line", and the
+// partial tuple was refused three identical times. The repair branch runs
+// the same canonicalization the initial path does.
+func TestRung100RepairEditedStdinTupleRecanonicalizes(t *testing.T) {
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		Inputs: []interfaceInputAnswer{{ID: "in-program-source", Name: "program source", Transport: "stdin", Position: -1, Cardinality: "variadic", Domain: "opaque-string", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"reads a program from standard input"}}},
+		Grammars: []interfaceGrammarAnswer{{ID: "grammar-stdin", Transport: "stdin", Framing: "ordered-records", FinalTerminatorPolicy: "unspecified", Evidence: []string{"reads a program from standard input"},
+			Segments: []interfaceGrammarSegmentAnswer{{ID: "segment-program-source", Order: 0, Cardinality: "variadic", OccurrencePolicy: "unspecified", InputIDs: []string{"in-program-source"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "eof", Evidence: []string{"reads a program from standard input"}}},
+		}},
+	}}}
+	answer = normalizeWholeStreamStdinGrammar(answer)
+	segment := answer.Interfaces[0].Grammars[0].Segments[0]
+	if segment.OccurrencePolicy != "zero-or-more" || segment.RecordDelimiter != "line" || segment.Termination != "eof" {
+		t.Fatalf("the partial tuple was not re-completed: %#v", segment)
+	}
+	if !freeFormLineStreamSegment(answer.Interfaces[0], answer.Interfaces[0].Grammars[0], segment) {
+		t.Fatal("the re-completed tuple is not gate-admissible")
+	}
+}
