@@ -22428,3 +22428,34 @@ Known-limitations: Transition legality now asserted in three layers;
   table, ledgered as an observation only.
 Next-safe-step: Resume the retained r18 root: demote -> fresh L9 on
   the pruned candidate -> promote -> final review -> compiled plan.
+
+Dev-Log: DL-20260828-087
+Date: 2026-08-29
+Status: Complete -- compaction baselines on the epoch root; r18 resumed
+Change-ID: CL-20260828-049
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 seventh resume (692s: the
+  demotion and fresh L9 rounds worked, promotion failed the 1MiB CHECK
+  again at 2,437,961 bytes).
+Goal: Make the compaction hold across arbitrarily many review->patch
+  rounds of one epoch.
+Decisions: CL-20260828-045 pruned invalidated nodes absent from the
+  BATCH base. Each demoted round's batch base is the previous round's
+  fold output, which carries that round's corrections as accepted
+  nodes; when the next round invalidates them they are "present in
+  base" and survive. Four rounds regrew the composite to 2.4MB. The
+  baseline is now the epoch ROOT payload (frontier at epoch start), so
+  every node minted anywhere inside the epoch and since invalidated is
+  scaffolding regardless of round. Replay of the retained composite:
+  327 -> 42 nodes, 2438KB -> 482KB, Validate() green.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_epoch_finalize.go.
+Validation: Real-payload replay; compaction regression, epoch,
+  canonical, PIPE-149 and rung 100 suites pass; gofmt clean.
+Failures-or-discarded-approaches: Batch-relative baseline, refuted by
+  the measured regrowth.
+Known-limitations: An epoch whose ACCEPTED surface content itself
+  exceeds 1MiB would still refuse; that is a genuine plan-size limit,
+  not scaffolding.
+Next-safe-step: Resume the retained r18 root; the re-fold compacts to
+  ~482KB, earns its L9, and promotion records the frontier.

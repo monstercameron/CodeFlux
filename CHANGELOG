@@ -50,6 +50,23 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-049
+Commit: pending
+Date: 2026-08-29
+Type: Epoch compaction baselines on the root, not the batch base
+Request-or-TODO: Diagnose the rung 100 r18 seventh resume
+Outcome: The demotion worked and fresh L9 rounds ran, but promotion hit
+  the 1MiB CHECK again at 2.4MB: a review->patch round's batch base
+  already carries the previous round's scaffolding as then-accepted
+  nodes, so the batch-relative prune (CL-20260828-045) kept regrowing.
+  The prune baseline is now the epoch ROOT payload; replayed against the
+  retained 2.44MB composite: 327 -> 42 nodes, 482KB, Validate() green
+Affected-behavior: Epoch final-candidate compaction baseline only
+Compatibility-or-migration: None
+Verification: Real-payload replay green; compaction, epoch, canonical
+  and rung suites pass
+Dev-Log: DL-20260828-087
+
 Change-ID: CL-20260828-048
 Commit: b27fbac
 Date: 2026-08-29

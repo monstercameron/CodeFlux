@@ -203,10 +203,17 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	// promotion. Every intra-epoch state is already durably retained link by
 	// link in repair_planning_candidate_payloads and the staged-revision
 	// chain, so the promoted frontier does not need the epoch's scaffolding:
-	// invalidated nodes absent from the epoch BASE are pruned, along with
-	// their edges and dispositions. Pre-epoch history is untouched, and
-	// graph.Validate() below stays the gate on the pruned composite.
-	graph = compactPlanningEpochComposite(baseGraph, graph)
+	// invalidated nodes absent from the epoch ROOT are pruned, along with
+	// their edges and dispositions. The baseline is the ROOT, not the batch
+	// base — a review→patch round's base already carries the previous
+	// round's scaffolding as then-accepted nodes, so a batch-relative prune
+	// regrew to 2.4MB across four rounds of the same epoch. Pre-epoch
+	// history is untouched, and graph.Validate() below stays the gate.
+	compactionBaseline := baseGraph
+	if rootPayload, rootErr := manager.repositories.LoadPlanningCandidatePayload(ctx, projectID, epoch.RootRevisionID); rootErr == nil {
+		compactionBaseline = mustDecodePlanningGraph(rootPayload.GraphRedactedJSON)
+	}
+	graph = compactPlanningEpochComposite(compactionBaseline, graph)
 	canonicalJSON, err := graph.CanonicalJSON()
 	if err != nil {
 		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
