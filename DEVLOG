@@ -22291,7 +22291,7 @@ Dev-Log: DL-20260828-083
 Date: 2026-08-29
 Status: Complete -- epoch composites compact at the fold; r18 resumed
 Change-ID: CL-20260828-045
-Commit: pending
+Commit: 59b9157
 Request-or-TODO: Diagnose the rung 100 r18 fourth resume (35m of real
   progress: one epoch promoted, the second died recording its promoted
   frontier on the 1MiB CHECK).
