@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-048
+Commit: pending
+Date: 2026-08-29
+Type: The epoch-transition trigger learns the demotion arm
+Request-or-TODO: Diagnose the rung 100 r18 sixth resume
+Outcome: CL-20260828-046's promotable -> reviewing demotion passed the
+  domain machine and died at the database layer: migration 000077's
+  BEFORE UPDATE trigger enforces its own transition table and aborted
+  with "invalid repair epoch transition". Migration 000110 recreates the
+  trigger with 'reviewing' added to the legal successors of
+  'promotable'; every other clause is byte-identical
+Affected-behavior: repair_epochs transition trigger only
+Compatibility-or-migration: Migration 000110 (applied automatically to
+  retained roots on resume)
+Verification: Catalog regenerated via codeflux-dev generate; migrations,
+  storage repair-epoch and coordinator epoch/canonical suites pass
+Dev-Log: DL-20260828-086
+
 Change-ID: CL-20260828-047
 Commit: 61ff6a4
 Date: 2026-08-29

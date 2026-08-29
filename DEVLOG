@@ -22399,3 +22399,32 @@ Known-limitations: Plan 1 (rung 100, r18 root) is mid-cascade at
   have been fixed off rungs 100 r15-r18 before the first compiled plan.
 Next-safe-step: On r18 promotion, render the compiled plan and run the
   adversarial critique; then cycle to rung 200.
+
+Dev-Log: DL-20260828-086
+Date: 2026-08-29
+Status: Complete -- trigger accepts the demotion; r18 resumed
+Change-ID: CL-20260828-048
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 sixth resume (2.7s,
+  "transition repair epoch: database constraint: invalid repair epoch
+  transition").
+Goal: Teach the storage-layer twin of the epoch state machine the same
+  demotion the domain machine learned in CL-20260828-046.
+Decisions: The transition legality lives in three places -- domain
+  (ValidateRepairEpochTransition), the storage UPDATE guard, and
+  migration 000077's BEFORE UPDATE trigger. The first two passed; the
+  trigger aborted. Migration 000110 drops and recreates the trigger
+  with (OLD.state='promotable' AND NEW.state='reviewing') admitted;
+  every other clause is unchanged byte for byte. Catalog regenerated
+  with codeflux-dev generate.
+Files-or-schemas: migrations/000110_repair_epoch_demotion.sql;
+  migrations/catalog_gen.go (generated).
+Validation: migrations suite, storage repair-epoch slice and
+  coordinator epoch/canonical slices pass; the retained r18 root will
+  apply 000110 on resume startup.
+Failures-or-discarded-approaches: None.
+Known-limitations: Transition legality now asserted in three layers;
+  a future consolidation could derive the trigger from the domain
+  table, ledgered as an observation only.
+Next-safe-step: Resume the retained r18 root: demote -> fresh L9 on
+  the pruned candidate -> promote -> final review -> compiled plan.
