@@ -22951,7 +22951,7 @@ Dev-Log: DL-20260828-104
 Date: 2026-08-29
 Status: Complete -- "other" identity includes the field; r20 resumed
 Change-ID: CL-20260828-066
-Commit: pending
+Commit: d4cc186
 Request-or-TODO: Diagnose the rung 100 r20 cold run (300s; the model
   enumerated unresolved-checker-undefined-parameter-reference and
   siblings exactly as the corrected contract asked, and the duplicate
