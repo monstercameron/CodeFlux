@@ -22859,3 +22859,33 @@ Known-limitations: Single-record acceptance stdins keep grounded fixed
   tuples; a future rung with a one-line acceptance and a genuinely
   repeated grammar keeps its model-stated shape, as intended.
 Next-safe-step: Resume r19b; interface epoch should finally accept.
+
+Dev-Log: DL-20260828-101
+Date: 2026-08-29
+Status: Complete -- compaction spares all obligation sources; r19b
+  resumed
+Change-ID: CL-20260828-063
+Commit: pending
+Request-or-TODO: r19b resume (100s): repair ACCEPTED under the closed
+  lattice, fold refused "interface-obligation-inventory-r10 has no
+  active source".
+Goal: Make compaction sound against the validator's unconditional
+  source-existence demand.
+Decisions: Validate()'s obligation rule is `!exists || (active &&
+  invalidated)` -- the source node must exist for EVERY obligation
+  state. CL-20260828-055's active-only sparing was refuted by the
+  superseded chain a multi-round epoch accumulates. All obligation
+  sources now survive; measured against the retained r18 composite the
+  compaction result is byte-identical (482KB) because folded composites
+  retain only current-phase obligations.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_epoch_finalize.go; regression extended.
+Validation: Extended unit regression green; real-payload replay under
+  cap; rung 100/epoch/PIPE-149 slices green; gofmt clean.
+Failures-or-discarded-approaches: Pruning superseded obligations with
+  their nodes -- rejected, dispositions reference obligation IDs and
+  the supersession chain is audit history.
+Known-limitations: An epoch that re-mints one giant phase node many
+  times keeps every re-mint (each carries an obligation); the 1MiB
+  headroom absorbs realistic rounds.
+Next-safe-step: Resume r19b.
