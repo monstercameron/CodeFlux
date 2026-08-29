@@ -5981,7 +5981,7 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 	// behavior is a deterministic projection of this specification. Reject
 	// it here instead, where the grouping lever exists and a rejection
 	// re-prompts the same phase turn.
-	if stranded := architectureStrandedComponents(spec); len(stranded) > 0 {
+	if stranded := architectureStrandedComponents(spec, relations, semanticCatalogOfAcceptedInterfaces(frontier)); len(stranded) > 0 {
 		return planning.ArchitectureSpecification{}, fmt.Errorf(
 			"architecture connectivity violation: component(s) %s have no dependency path into any "+
 				"verification-attached component, so nothing forces the finished program to execute them; "+
@@ -5995,7 +5995,29 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 // architectureStrandedComponents lists components (sorted, quoted) that
 // cannot reach a verification-attached component through the derived
 // dependency edges. Attached components trivially reach themselves.
-func architectureStrandedComponents(spec planning.ArchitectureSpecification) []string {
+func architectureStrandedComponents(spec planning.ArchitectureSpecification, relations map[string]planning.SemanticRelation, catalog map[string]planning.SemanticSource) []string {
+	// A prohibition boundary executes by NOT writing: the host encodes
+	// "nothing may be written to stderr" as a rejected stderr output whose
+	// output-binding has no runtime path by construction, and demanding a
+	// dependency path for it wedged rung 100 r20 for six architecture
+	// attempts. A component whose every relation is an output-binding of a
+	// stderr output is that boundary and is exempt from connectivity.
+	prohibition := func(component planning.ArchitectureComponent) bool {
+		if len(component.SemanticRelationIDs) == 0 {
+			return false
+		}
+		for _, relationID := range component.SemanticRelationIDs {
+			relation, known := relations[relationID]
+			if !known || relation.Kind != "output-binding" {
+				return false
+			}
+			subject := catalog[relation.SubjectSourceID]
+			if subject.Role != "output" || !strings.Contains(strings.ToLower(subject.Text), `"channel":"stderr"`) {
+				return false
+			}
+		}
+		return true
+	}
 	forward := map[string][]string{}
 	for _, dependency := range spec.Dependencies {
 		forward[dependency.FromComponentID] = append(forward[dependency.FromComponentID], dependency.ToComponentID)
@@ -6027,7 +6049,7 @@ func architectureStrandedComponents(spec planning.ArchitectureSpecification) []s
 	}
 	stranded := []string{}
 	for _, component := range spec.Components {
-		if !reaches(component.ID) {
+		if !reaches(component.ID) && !prohibition(component) {
 			stranded = append(stranded, fmt.Sprintf("%q", component.ID))
 		}
 	}

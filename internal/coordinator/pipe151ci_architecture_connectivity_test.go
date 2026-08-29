@@ -34,7 +34,7 @@ func TestPIPE151ci_StrandedComponentIsNamed(t *testing.T) {
 	if spec == nil {
 		t.Fatal("fixture holds no accepted architecture")
 	}
-	stranded := architectureStrandedComponents(*spec)
+	stranded := architectureStrandedComponents(*spec, map[string]planning.SemanticRelation{}, map[string]planning.SemanticSource{})
 	if len(stranded) != 1 || stranded[0] != `"component-http-output-interaction"` {
 		t.Fatalf("the disconnected HTTP component must be named, got %v", stranded)
 	}
@@ -53,12 +53,12 @@ func TestPIPE151ci_ConnectedArchitecturePasses(t *testing.T) {
 			{RelationID: "relation-acceptance-oracle", ComponentID: "component-demo"},
 		},
 	}
-	if stranded := architectureStrandedComponents(spec); len(stranded) != 0 {
+	if stranded := architectureStrandedComponents(spec, map[string]planning.SemanticRelation{}, map[string]planning.SemanticSource{}); len(stranded) != 0 {
 		t.Fatalf("a transitively connected architecture must pass, got %v", stranded)
 	}
 	// No attachments at all: the rule abstains rather than stranding everything.
 	spec.VerificationAttachments = nil
-	if stranded := architectureStrandedComponents(spec); len(stranded) != 0 {
+	if stranded := architectureStrandedComponents(spec, map[string]planning.SemanticRelation{}, map[string]planning.SemanticSource{}); len(stranded) != 0 {
 		t.Fatalf("without attachments the rule must abstain, got %v", stranded)
 	}
 }

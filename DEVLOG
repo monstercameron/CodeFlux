@@ -23042,3 +23042,42 @@ Known-limitations: The committed frontier itself accretes across
   answer, ledgered as an observation.
 Next-safe-step: Resume r20; semantics promotes and the cascade
   proceeds to architecture.
+
+Dev-Log: DL-20260828-107
+Date: 2026-08-29
+Status: Complete -- history shells uniform, prohibition exempt; r20
+  retired, r21 cold
+Change-ID: CL-20260828-069
+Commit: pending
+Request-or-TODO: r20 resume4 (1005s -- semantics PROMOTED, revision 26,
+  architecture reached; died on "planning graph exceeds snapshot bound"
+  with the stderr-prohibition component also burning six connectivity
+  rejections).
+Goal: Bound the committed frontier's growth and stop demanding runtime
+  paths from prohibition encodings.
+Decisions: DL-20260828-106's ledgered observation became the blocker
+  within one resume: the frontier itself (1.04MB of pre-strip history)
+  left no headroom for ANY accept. The strip is now uniform on
+  invalidated non-interface nodes wherever the fold sees them --
+  committed history included -- because every payload is durably
+  retained in the staged-revision chain and the probe showed only
+  interface nodes anchor validation. Separately,
+  architectureStrandedComponents exempts components made solely of
+  stderr output-bindings: the rejected-stderr boundary is the host's
+  own prohibition encoding and has no runtime path by design. The r20
+  root is retired (its committed frontier carries the pre-strip bloat
+  permanently; the strip only applies at future folds and the next
+  accept dies first); r21 runs cold with the lean regime from turn one.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_epoch_finalize.go,
+  internal/coordinator/adaptive_planning.go,
+  internal/coordinator/pipe151ci_architecture_connectivity_test.go
+  (signature).
+Validation: Real-payload replay green; slices green except the two
+  pre-existing 9ba1b7b reds; gofmt clean.
+Failures-or-discarded-approaches: Hand-compacting the retained root's
+  frontier row (breaks the graph_sha256 audit binding); raising the
+  snapshot bound (the frontier would grow to any constant).
+Known-limitations: r21's committed frontier still accretes shells
+  (small); node-count ceiling remains the backstop.
+Next-safe-step: r21 cold; on compilation, critique #2 and scoring.

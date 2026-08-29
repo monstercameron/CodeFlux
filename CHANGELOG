@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-069
+Commit: pending
+Date: 2026-08-29
+Type: Uniform history shells and the prohibition-boundary exemption
+Request-or-TODO: rung 100 r20 died on the snapshot bound at revision 26
+Outcome: Two fixes. First, the fold's shell-stripping is now uniform
+  over ALL invalidated non-interface nodes (base history included): the
+  committed frontier had accreted to 1.04MB of pre-CL-20260828-068
+  payloads and any phase accept died on the snapshot bound; replayed,
+  the composite compacts 1052KB -> 164KB and validates, with interface
+  nodes keeping payloads (typing anchors evidence; the full-strip probe
+  refused). Second, a component whose every relation is an
+  output-binding of a stderr output is the host's prohibition boundary
+  -- it executes by NOT writing -- and is exempt from the connectivity
+  rule that demanded a runtime path for it six attempts in a row
+Affected-behavior: Epoch composite compaction; architecture
+  connectivity validation
+Compatibility-or-migration: None; payloads remain in the staged chain
+Verification: Real-payload replay 1052KB -> 164KB green; architecture,
+  PIPE-151, rung, epoch and canonical suites pass (pre-existing reds
+  only)
+Dev-Log: DL-20260828-107
+
 Change-ID: CL-20260828-068
 Commit: e72d928
 Date: 2026-08-29
