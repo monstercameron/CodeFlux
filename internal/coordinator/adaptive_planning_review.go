@@ -281,7 +281,14 @@ func planningReviewInstruction(phase planning.PhaseKind, schema string) string {
 		"zero-or-more on that segment is host-derived structure, not an " +
 		"inferred admission of zero records; a finding demanding unspecified " +
 		"occurrence or a different delimiter for it is unwinnable -- the host " +
-		"re-canonicalizes after every repair -- and must not be raised.\n\n" +
+		"re-canonicalizes after every repair -- and must not be raised. The " +
+		"same is true of Go module scaffolding: go.mod and go.sum are " +
+		"HOST-OWNED. The coordinator provides the module manifest outside the " +
+		"unit inventory and strips any model-authored copy after every repair, " +
+		"so the manifest's absence from the execution units is canonical " +
+		"structure. A finding demanding a manifest unit, a module-identity " +
+		"file, or 'every file needed to build' beyond the host-provided " +
+		"scaffolding is unwinnable by construction and must not be raised.\n\n" +
 		"The schema this phase answers with is below. If the property you want " +
 		"to require has no field here, it is not this phase's to require.\n" +
 		schema + "\n\n" +

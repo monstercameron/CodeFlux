@@ -22459,3 +22459,30 @@ Known-limitations: An epoch whose ACCEPTED surface content itself
   not scaffolding.
 Next-safe-step: Resume the retained r18 root; the re-fold compacts to
   ~482KB, earns its L9, and promotion records the frontier.
+
+Dev-Log: DL-20260828-088
+Date: 2026-08-29
+Status: Complete -- module scaffolding declared in the review contract
+Change-ID: CL-20260828-050
+Commit: pending
+Request-or-TODO: While r18's eighth resume ran, its L9 findings were
+  read ahead: missing-required-go-module-manifest and
+  invented-general-output-terminator-policy.
+Goal: Break the unwinnable loop before it burns the epoch's budget.
+Decisions: Finding 2 (terminator policy promotion) is a legitimate
+  model defect the repair machinery can fix. Finding 1 is the
+  reviewer-vs-host-canonical class: the execution phase strips
+  model-authored go.mod/go.sum and completes the manifest obligation
+  host-side, so no repair can ever satisfy a reviewer demanding a
+  manifest unit. Per the established template (stderr boundary, stdin
+  tuple), the canonical decision is now DECLARED in the shared review
+  contract rather than discovered through refusals. The fix is staged
+  ahead of need: the running resume still carries the old text, and if
+  its epoch dies on this loop the next resume inherits the clause.
+Files-or-schemas: internal/coordinator/adaptive_planning_review.go.
+Validation: Build green; review and rung 100 slices pass; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: The reviewer may still spend the current epoch's
+  remaining rounds on the stale contract until the next binary swap.
+Next-safe-step: When the running resume ends, stage the new binary and
+  resume; the L9 contract then excludes the manifest demand.

@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-050
+Commit: pending
+Date: 2026-08-29
+Type: The review contract owns host-provided module scaffolding
+Request-or-TODO: Anticipate the rung 100 r18 L9 loop
+Outcome: The live epoch's L9 raised missing-required-go-module-manifest,
+  demanding a go.mod manifest unit in the execution inventory -- but
+  module manifests are host-owned (CL-20260828-024..026 strip
+  model-authored copies and complete the obligation host-side), so the
+  demand is unwinnable by construction and the epoch would loop. The
+  HOST-CANONICAL ENCODINGS clause in planningReviewInstruction (shared
+  by phase hostile review and the canonical L9) now declares Go module
+  scaffolding host-provided: a finding demanding a manifest unit or
+  'every file needed to build' beyond host scaffolding must not be
+  raised. Third instance of the reviewer-vs-host-canonical template
+  (stderr boundary, stdin tuple, now module scaffolding)
+Affected-behavior: Reviewer contract text only
+Compatibility-or-migration: None
+Verification: Build green; review and rung suites pass
+Dev-Log: DL-20260828-088
+
 Change-ID: CL-20260828-049
 Commit: 0e08ea2
 Date: 2026-08-29
