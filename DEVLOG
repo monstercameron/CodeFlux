@@ -22749,7 +22749,7 @@ Date: 2026-08-29
 Status: Complete -- replay identity/derivation split finished; r19b
   resumed
 Change-ID: CL-20260828-059
-Commit: pending
+Commit: 6063d4a
 Request-or-TODO: r19b resume refused at "append repair batch changed
   group" (2.2s, deterministic).
 Goal: Finish the identity-vs-derivation split across the replay stack.

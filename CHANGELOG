@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-059
-Commit: pending
+Commit: 6063d4a
 Date: 2026-08-29
 Type: Batch group identity is its stable key, not its scheduling
 Request-or-TODO: rung 100 r19b replay refused on re-derived scheduling
