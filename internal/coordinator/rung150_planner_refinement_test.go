@@ -1099,3 +1099,22 @@ func TestPlanningChainFindingsDedupeToLatestOccurrence(t *testing.T) {
 		t.Fatalf("dedup kept the wrong occurrences: %+v", deduped)
 	}
 }
+
+// Rung 100 r19b: the model's interface repair stated a grounded variadic
+// line-stream segment over a required-one stdin document input. The
+// canonicalizer's grounded path kept the segment untouched and never aligned
+// the input, so the typing rule (segment cardinality must match input
+// cardinality) refused three identical times and killed the cascade. A
+// grounded segment now pulls the input's cardinality into agreement.
+func TestWholeStreamGroundedSegmentAlignsInputCardinality(t *testing.T) {
+	answer := interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-command", Kind: "cli",
+		Inputs: []interfaceInputAnswer{{ID: "in-program-source", Name: "program", Transport: "stdin", Cardinality: "required-one", Domain: "stream", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"reads a program from standard input"}}},
+		Grammars: []interfaceGrammarAnswer{{ID: "grammar-stdin", Evidence: []string{"reads a program from standard input"}, Segments: []interfaceGrammarSegmentAnswer{{
+			ID: "segment-program-source-lines", InputIDs: []string{"in-program-source"}, Cardinality: "variadic", OccurrencePolicy: "zero-or-more", Termination: "eof", RecordDelimiter: "line", FieldDelimiter: "none",
+			Evidence: []string{"prints each print statement's value on its own line"}}}}},
+	}}}
+	normalized := normalizeWholeStreamStdinGrammar(answer)
+	if got := normalized.Interfaces[0].Inputs[0].Cardinality; got != "variadic" {
+		t.Fatalf("input cardinality = %q, want aligned to the grounded segment", got)
+	}
+}

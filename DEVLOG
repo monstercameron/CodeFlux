@@ -22798,3 +22798,28 @@ Failures-or-discarded-approaches: None.
 Known-limitations: None new.
 Next-safe-step: Resume r19b; the replay now loads the stored batch and
   the epoch continues.
+
+Dev-Log: DL-20260828-099
+Date: 2026-08-29
+Status: Complete -- grounded tuples align their inputs; r19b resumed
+Change-ID: CL-20260828-061
+Commit: pending
+Request-or-TODO: r19b resume (86s): epoch dispatched cleanly at last,
+  then three identical "segment cardinality variadic does not match
+  input cardinality required-one" rejections killed the cascade.
+Goal: Remove the last known interface host-vs-host squeeze.
+Decisions: The whole-stream canonicalizer has two branches: ungrounded
+  tuples canonicalize input AND segment together to the variadic line
+  stream; grounded tuples were preserved verbatim -- including a model
+  pair (grounded segment, divergent input) that the typing rule can
+  never accept and the canonicalizer will never rewrite. The grounded
+  branch now aligns input.Cardinality to the preserved segment,
+  mirroring the rule it must satisfy.
+Files-or-schemas: internal/coordinator/adaptive_planning.go; regression
+  in internal/coordinator/rung150_planner_refinement_test.go.
+Validation: New regression green; rung 100/150, family sweep,
+  interface-gate suites green; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: None new.
+Next-safe-step: Resume r19b; the interface repair epoch should accept
+  and the cascade proceed to semantics.

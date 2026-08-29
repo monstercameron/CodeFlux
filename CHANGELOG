@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-061
+Commit: pending
+Date: 2026-08-29
+Type: A grounded stdin segment aligns its input's cardinality
+Request-or-TODO: rung 100 r19b epoch rejected 3x on interface typing
+Outcome: With the replay stack clear, the epoch dispatched and the
+  model's repair stated a GROUNDED variadic line-stream segment over a
+  required-one stdin document input. The canonicalizer's grounded path
+  kept the segment untouched but never aligned the input, and the typing
+  rule (segment cardinality must match input cardinality) refused three
+  identical times. The grounded branch now pulls the input's cardinality
+  into agreement with the segment it preserves
+Affected-behavior: Whole-stream stdin canonicalization only
+Compatibility-or-migration: None
+Verification: TestWholeStreamGroundedSegmentAlignsInputCardinality; rung,
+  family-sweep and interface-gate suites pass
+Dev-Log: DL-20260828-099
+
 Change-ID: CL-20260828-060
 Commit: 51b8b64
 Date: 2026-08-29

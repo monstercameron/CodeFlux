@@ -3262,7 +3262,17 @@ func normalizeWholeStreamStdinGrammar(answer interfacePhaseAnswer) interfacePhas
 		grounded := segmentOccurrenceGrounded(*segment, evidence) &&
 			(segment.RecordDelimiter == "unspecified" || recordDelimiterGrounded(segment.RecordDelimiter, evidence))
 		if grounded {
-			// The model stated a structure its own evidence carries; keep it.
+			// The model stated a structure its own evidence carries; keep it —
+			// but the typing rule demands the INPUT's multiplicity mirror the
+			// segment's, and a grounded segment paired with a divergent input
+			// cardinality (rung 100 r19b: variadic line stream over a
+			// required-one document input) is an inconsistency no repair can
+			// resolve, because this canonicalizer preserves the segment and
+			// the validator refuses the pair. The input aligns to the
+			// grounded segment.
+			if input.Cardinality != segment.Cardinality {
+				input.Cardinality = segment.Cardinality
+			}
 			continue
 		}
 		// The acceptance parser divides stdin into line records before the
