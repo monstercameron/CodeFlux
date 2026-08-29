@@ -22927,7 +22927,7 @@ Dev-Log: DL-20260828-103
 Date: 2026-08-29
 Status: Complete -- r19b retired; r20 cold launched
 Change-ID: CL-20260828-065
-Commit: pending
+Commit: 5416d45
 Request-or-TODO: Continue after r19b looped on its sealed stale finding
   (20s, durable rejection count 4, interface budget spent).
 Goal: Give iteration 2 a clean traversal under the fully corrected
