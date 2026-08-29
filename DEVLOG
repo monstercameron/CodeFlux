@@ -22031,3 +22031,43 @@ Next-safe-step: Resume the retained r16 root; architecture should now
   accept a per-surface partition, then behavior/verification/execution
   proceed under the decomposition invariants; render the compiled plan
   against r14.
+
+Dev-Log: DL-20260828-076
+Date: 2026-08-29
+Status: Complete -- planner-only pairs recover; r16 root resumed again
+Change-ID: CL-20260828-038
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r16 fifth resume (2.4s,
+  deterministic: "execution boundary is live, ambiguous, or unplanned").
+Goal: Give the stopped planner-only pair a recovery route.
+Decisions: The four earlier resumes recovered through
+  task.canonical-planning-repair-boundary-recovered, which requires a
+  live canonical repair epoch. The semantics epoch promoting (the
+  milestone) removed that route; the graph is mid-architecture-cascade in
+  state 'planning', so the awaiting-review route does not claim it
+  either; the checkpoint assessment is 'unrecoverable/checkpoint-missing';
+  and the terminal fallback, RecoverStoppedExecutionBoundary, refuses
+  when no coding plan is bound -- which is every planner-only run. Gate
+  extended: when run_plan_bindings is empty, an active planning graph for
+  the exact pair satisfies the planned-ness requirement. Live worker
+  leases and unresolved tool effects still fail closed. This is the
+  narrow end of DL-20260828-041's lifecycle gap; the full run-ending
+  redesign stays in the backlog.
+Files-or-schemas: internal/storage/task_control_repository.go; regression
+  TestRecoverStoppedExecutionBoundaryAcceptsActivePlanningGraphAsPlan in
+  internal/storage/task_control_repository_test.go (fixture avoids
+  BindRunPlan; run_plan_bindings rows are immutable by trigger, so a
+  bound fixture cannot be unbound after the fact).
+Validation: Regression covers refusal-without-graph and
+  recovery-with-graph; full storage suite passes (35m background run);
+  gofmt clean.
+Failures-or-discarded-approaches: First fixture attempt deleted
+  run_plan_bindings and hit the immutability trigger; second collided
+  test event IDs with the fixture's base range (createAgentPlanFixture
+  consumes nearby ordinals) -- moved to a distant range.
+Known-limitations: The recovery still routes through the
+  execution-boundary event type for a planning pair; a dedicated
+  planning-cascade recovery route remains future work under
+  DL-20260828-041.
+Next-safe-step: Resume the retained r16 root; architecture should accept
+  the per-surface partition under CL-20260828-037.

@@ -292,6 +292,18 @@ func (repositories *Repositories) RecoverStoppedExecutionBoundary(ctx context.Co
 			if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM run_plan_bindings binding JOIN agent_plan_steps step ON step.task_id=binding.task_id AND step.plan_revision=binding.plan_revision WHERE binding.task_id=? AND binding.run_id=?`, input.TaskID, input.RunID).Scan(&boundPlans); err != nil {
 				return err
 			}
+			// A planner-only run never binds a coding plan: its plan IS the
+			// active adaptive planning graph. Rung 100 r16's fifth resume
+			// stopped mid-architecture-cascade with both repair epochs
+			// promoted, so no epoch-recovery route claimed the pair and this
+			// gate refused the only remaining one as "unplanned" (2026-08-29).
+			// An active planning graph makes the pair recoverable; a coding
+			// run without a bound plan still fails closed.
+			if boundPlans == 0 {
+				if err := transaction.sql.QueryRowContext(ctx, `SELECT count(*) FROM planning_graphs WHERE task_id=? AND run_id=? AND state='planning'`, input.TaskID, input.RunID).Scan(&boundPlans); err != nil {
+					return err
+				}
+			}
 			if activeLeases != 0 || unresolvedTools != 0 || boundPlans == 0 {
 				return typedError(ErrConflict, "recover stopped execution boundary", errors.New("execution boundary is live, ambiguous, or unplanned"))
 			}

@@ -292,6 +292,73 @@ func TestRecoverStoppedExecutionBoundaryRequiresStoppedUnambiguousPlan(t *testin
 	}
 }
 
+// Rung 100 r16's fifth resume (2026-08-29): a planner-only run stopped
+// mid-architecture-cascade with both repair epochs promoted, so no
+// epoch-recovery route claimed the pair, and this gate refused the last one
+// as "unplanned" -- a planner-only run never binds a coding plan. An active
+// planning graph is the pair's plan; without one the gate still fails closed.
+func TestRecoverStoppedExecutionBoundaryAcceptsActivePlanningGraphAsPlan(t *testing.T) {
+	fixture := createAgentPlanFixture(t, 7360)
+	task := transitionTaskFixtureToReady(t, fixture.repositories, fixture.task, 7390)
+	preflight, err := fixture.repositories.PrepareTaskExecution(t.Context(), PrepareTaskExecution{
+		TaskID: task.ID, ExpectedTaskRevision: task.Revision,
+		PolicyRevision: fixture.policyRevision, ForecastRevision: fixture.forecastRevision,
+		BudgetID: fixture.budgetID, BudgetLimitRevision: 0,
+		IdempotencyKey: "planner-only-preflight",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, err := domain.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.StartPreparedTaskRun(t.Context(), StartPreparedTaskRun{
+		RunID: runID, EventID: testEventID(t, 8463), TaskID: task.ID,
+		PreflightRevision: preflight.Revision, ExpectedTaskRevision: task.Revision, Attempt: 1,
+		IdempotencyKey: "planner-only-run", EventIdempotencyKey: "planner-only-run-event",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, micros := fixture.repositories.timestamp()
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE tasks SET state='recovery-required', revision=revision+1, updated_at_unix_micros=? WHERE id=?`, micros, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repositories.database.sql.ExecContext(t.Context(),
+		`UPDATE runs SET state='recovery-required', revision=revision+1, updated_at_unix_micros=? WHERE id=?`, micros, runID); err != nil {
+		t.Fatal(err)
+	}
+	control, err := fixture.repositories.ReadTaskControl(t.Context(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := RecoverStoppedExecutionBoundary{
+		EventID: testEventID(t, 8461), TaskID: task.ID, RunID: runID,
+		ExpectedTaskRevision: control.TaskRevision, ExpectedRunRevision: control.RunRevision,
+		ProducedTreeSHA256: strings.Repeat("b", 64), ReasonRedacted: "operator retained exact stopped planner tree",
+		IdempotencyKey: "recover-stopped-execution/planner-only",
+	}
+	if _, err := fixture.repositories.RecoverStoppedExecutionBoundary(t.Context(), request); err == nil {
+		t.Fatal("an unplanned pair without a planning graph was recovered")
+	}
+	if err := fixture.repositories.CreatePlanningGraph(t.Context(), CreatePlanningGraph{
+		TaskID: task.ID, RunID: runID, GraphID: "planning-recovery-gate",
+		RepositoryRevision: "repo-rev", RequirementRevision: fixture.requirement.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request.EventID = testEventID(t, 8462)
+	request.IdempotencyKey = "recover-stopped-execution/planner-only-2"
+	recovered, err := fixture.repositories.RecoverStoppedExecutionBoundary(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Disposition != TaskControlPaused || recovered.TaskState != domain.TaskStatePaused || recovered.RunState != domain.RunStatePaused {
+		t.Fatalf("recovered = %#v", recovered)
+	}
+}
+
 func createRunningTaskControlFixture(
 	t *testing.T,
 	base int,

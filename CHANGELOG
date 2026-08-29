@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-038
+Commit: pending
+Date: 2026-08-29
+Type: An active planning graph is a planner-only pair's plan
+Request-or-TODO: Diagnose the rung 100 r16 fifth resume refusal
+Outcome: With both repair epochs promoted and the architecture phase a
+  plain mid-cascade, no epoch-recovery route claimed the stopped pair, and
+  RecoverStoppedExecutionBoundary refused it as "unplanned" -- its gate
+  demands a bound coding plan, which a planner-only run never has. The
+  gate now accepts an active planning graph (state 'planning' for the
+  exact task/run pair) as the plan; a coding run without a bound plan
+  still fails closed, as do live leases and unresolved tool effects
+Affected-behavior: Stopped-execution recovery eligibility only
+Compatibility-or-migration: None
+Verification: A regression proves the unplanned refusal without a graph
+  and the recovery with one; the full storage suite passes
+Dev-Log: DL-20260828-076
+
 Change-ID: CL-20260828-037
 Commit: 6e0b9fd
 Date: 2026-08-29
