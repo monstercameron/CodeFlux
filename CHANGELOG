@@ -50,6 +50,25 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-041
+Commit: pending
+Date: 2026-08-29
+Type: Operational: retire the r17 root, relaunch as r18 with frontier
+  import
+Request-or-TODO: Continue rung 100 after r17's last architecture attempt
+Outcome: The resumed r17 spent its eighth and final in-budget attempt on
+  a merged partition (over-compression refused it) before the fixed edge
+  derivation could see a per-surface proposal. The root is retired at its
+  budget like r16. r18 launches with
+  CODEFLUX_PLANNING_FRONTIER_IMPORT pointing at the r17 database
+  (PIPE-151e: cleared stages stand for the byte-identical requirement),
+  so the review-cleared interface and semantics import and architecture
+  restarts with a fresh attempt budget on the CL-20260828-040 derivation
+Affected-behavior: None (no code change)
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-079
+
 Change-ID: CL-20260828-040
 Commit: 9db3fb2
 Date: 2026-08-29

@@ -22151,3 +22151,31 @@ Known-limitations: The r17 root has spent 7 of its 8 architecture
   rejection names the exact co-location move whose result now derives.
 Next-safe-step: Resume the retained r17 root; on promotion the cascade
   proceeds to behavior under the decomposition invariants.
+
+Dev-Log: DL-20260828-079
+Date: 2026-08-29
+Status: Complete -- r17 retired; r18 running with imported frontier
+Change-ID: CL-20260828-041
+Commit: pending
+Request-or-TODO: Continue rung 100 after the r17 resume spent its final
+  architecture attempt (43s, over-compression on a merged partition).
+Goal: Restart architecture without re-paying the cleared phases.
+Decisions: The model's last-attempt proposal merged surfaces into
+  component-execution-domain instead of replaying its own a5 split; with
+  0 of 8 attempts left the root is budget-terminal, same as r16.
+  PIPE-151e's frontier import is the designed tool for exactly this:
+  cleared stages stand, and the requirement is byte-identical. r18 cold
+  with CODEFLUX_PLANNING_FRONTIER_IMPORT=<r17>/codeflux.sqlite3 imports
+  the reviewed interface+semantics frontier (the decomposed typed chain
+  and preservation contracts) and dispatches architecture first, with the
+  full rejected-retry budget and the taught per-surface instruction.
+Files-or-schemas: None.
+Validation: n/a.
+Failures-or-discarded-approaches: Resuming the r17 root (budget conflict,
+  same as DL-20260828-077).
+Known-limitations: Import carries only review-cleared revisions; if the
+  import declines, r18 replans from zero, which last took eight clean
+  minutes.
+Next-safe-step: On architecture promotion, behavior/verification/
+  execution proceed under the decomposition invariants; render the
+  compiled plan against r14.
