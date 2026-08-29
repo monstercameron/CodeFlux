@@ -21415,7 +21415,7 @@ Dev-Log: DL-20260828-060
 Date: 2026-08-28
 Status: Complete -- shared collision walk; r11 root resume #3 authorized
 Change-ID: CL-20260828-023
-Commit: pending
+Commit: 2ab7723
 Request-or-TODO: Diagnose r11-root resume #2 (157s, died on duplicate
   planning node verification-interface-choices-r23 while retrying the
   execution decomposition).
