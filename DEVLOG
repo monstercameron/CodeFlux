@@ -22179,3 +22179,46 @@ Known-limitations: Import carries only review-cleared revisions; if the
 Next-safe-step: On architecture promotion, behavior/verification/
   execution proceed under the decomposition invariants; render the
   compiled plan against r14.
+
+Dev-Log: DL-20260828-080
+Date: 2026-08-29
+Status: Complete -- quotient edges have one authority; r18 resumed
+Change-ID: CL-20260828-042
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 run (1m46s after import,
+  cascade abandoned on three identical co-location rejections).
+Goal: End the split-brain between the coordinator's quotient rules and
+  the planning validator's.
+Decisions: The frontier import worked exactly as designed (7 cleared
+  revisions through revision 9 stood; architecture dispatched first).
+  The failure then alternated between the coordinator's surface-scoped
+  co-location (preservation constraints belong with command-surface
+  siblings) and internal/planning's surface-BLIND copy of the same rule
+  ("cuts same-class semantic relations" -- preservation constraints
+  belong with the stage state-flows the wiring pass appended them to),
+  with over-compression refusing the merged escape. Beyond the cut rule,
+  the validator recomputes expected edges from RelationIDs alone and
+  requires exact equality with the spec's dependency list, so any
+  derivation improvement without a validator twin is unshippable by
+  construction. Extracted planning.ArchitectureQuotientEdges as the one
+  authority (surface-scoped same-class co-location with typed cut
+  violations, state-flow citation dataflow edges, owner output-binding
+  hop) and pointed both sides at it. The validator builds its catalog
+  from the accepted interface nodes it already walks.
+Files-or-schemas: internal/planning/graph.go (shared helper + validator
+  rewiring); internal/coordinator/adaptive_planning.go (derivation calls
+  the shared helper).
+Validation: Replayed the r18 model's refused a5 partition from the run
+  DB through applyArchitecturePhaseAnswer: applies and validates to
+  revision 10. TestArchitectureDerivesPipelineDataflowEdges and the
+  co-location suite pass; planning suite passes; broad coordinator slice
+  green except the three pre-existing 9ba1b7b-family reds
+  (TestPIPE151ch now visibly in that cluster); gofmt clean.
+Failures-or-discarded-approaches: Patching the validator's cut rule
+  in place without sharing the edge derivation -- refuted immediately by
+  the byte-equality check on Dependencies.
+Known-limitations: The r18 root has 2 of 8 architecture attempts left;
+  its last-seen rejection names the co-location placement whose result
+  now validates.
+Next-safe-step: Resume the retained r18 root; on architecture promotion
+  the cascade proceeds to behavior.

@@ -50,6 +50,35 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-042
+Commit: pending
+Date: 2026-08-29
+Type: One shared authority for architecture quotient edges
+Request-or-TODO: Diagnose the rung 100 r18 run
+Outcome: r18 imported the seven cleared revisions and died in
+  architecture on a second, surface-blind copy of the same-class rule:
+  the graph validator ("cuts same-class semantic relations") demanded the
+  preservation constraints ride with the stage state-flows the host wired
+  them to, the coordinator's surface-scoped rule demanded they ride with
+  their command-surface siblings, and over-compression forbade the only
+  partition satisfying both. The validator also re-derives expected
+  quotient edges from RelationIDs alone and demands byte equality, so the
+  CL-20260828-040 dataflow edges could never validate.
+  planning.ArchitectureQuotientEdges is now the single authority --
+  surface-scoped same-class cuts, cut violations, and typed dataflow
+  citation edges -- called by both the coordinator derivation and the
+  graph validator
+Affected-behavior: Architecture quotient derivation and validation
+Compatibility-or-migration: Single-surface (legacy) graphs derive
+  identical edge sets: no cross-surface pairs exist and citation owners
+  resolve to no new edges
+Verification: The r18 model's own refused co-located partition replays
+  through applyArchitecturePhaseAnswer (derivation + full graph
+  validation) to revision 10; pipeline-edge, co-location, architecture,
+  rung 100/150, family-sweep and planning suites pass; sole reds remain
+  the three pre-existing 9ba1b7b-family tests
+Dev-Log: DL-20260828-080
+
 Change-ID: CL-20260828-041
 Commit: 891d73e
 Date: 2026-08-29

@@ -5880,93 +5880,13 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 			"architecture co-location violations; repair every listed violation in the same response: %s",
 			strings.Join(violations, "; "))
 	}
-	edges := map[string]bool{}
-	for _, relation := range relations {
-		if relation.Kind == "acceptance-oracle" {
-			continue
-		}
-		for _, prerequisite := range relation.RelationIDs {
-			// A cross-surface same-class dependency is the permitted cut the
-			// co-location rule recognizes — a spec-level rule edge, not a
-			// runtime dependency. Rung 100 r17: the host wiring pass makes
-			// each preservation constraint (command surface) a prerequisite
-			// of the stage state-flow it governs, and quotienting that edge
-			// as a dependency put command → codegen against the codegen →
-			// vm → command dataflow, so the honest per-surface partition was
-			// refused as cyclic. Runtime dataflow enters through the typed
-			// source-citation edges below instead.
-			if dependency, known := relations[prerequisite]; known &&
-				coordinatorArchitectureRelationClass(dependency.Kind) == coordinatorArchitectureRelationClass(relation.Kind) &&
-				relationSurface[prerequisite] != "" && relationSurface[relation.ID] != "" &&
-				relationSurface[prerequisite] != relationSurface[relation.ID] {
-				continue
-			}
-			from, to := relationComponent[prerequisite], relationComponent[relation.ID]
-			if from != to {
-				edges[from+"\x00"+to] = true
-			}
-		}
-	}
-	// Cross-surface dataflow is carried by SOURCE citations, not RelationIDs:
-	// a downstream stage's state-flow cites the upstream surface's
-	// internal-value (the fourth state-flow rung). Rung 100 r17: deriving
-	// edges from RelationIDs alone left every per-surface component with no
-	// path into the verification-attached command component, so the
-	// connectivity rule demanded exactly the merge over-compression refuses —
-	// seven attempts cycled among three refusals. A citation of another
-	// relation's subject is a consumption edge (owner → citer); when the
-	// owner is a state-flow, its output-binding externalizes the consumed
-	// value, so that component joins the same executed path.
-	// Only typed value producers own their subjects here: a state-flow owns
-	// its internal-value and an output-binding its output, each unique by
-	// construction. Deferred and input subjects are SHARED by several
-	// relations (three constraints carry deferred-semantic-command-pipeline
-	// on rung 100 r17), and treating those as dataflow owners derived
-	// arbitrary back-edges that made the honest per-surface quotient cyclic.
-	subjectOwner := map[string]string{}
-	for _, relation := range relations {
-		if (relation.Kind == "state-flow" || relation.Kind == "output-binding") && relation.SubjectSourceID != "" {
-			subjectOwner[relation.SubjectSourceID] = relation.ID
-		}
-	}
-	outputBindingOf := map[string]string{}
-	for _, relation := range relations {
-		if relation.Kind != "output-binding" {
-			continue
-		}
-		for _, prerequisite := range relation.RelationIDs {
-			if relations[prerequisite].Kind == "state-flow" {
-				outputBindingOf[prerequisite] = relation.ID
-			}
-		}
-	}
-	// Only a state-flow's citations are runtime dataflow. A preservation
-	// CONSTRAINT legitimately cites both a stage's value and the command's
-	// observable output — a spec-level cross-cut whose edges made the honest
-	// pipeline quotient cyclic (command → optimiser → codegen → vm → command
-	// on rung 100 r17); rules consume no values at runtime.
-	for _, relation := range relations {
-		if relation.Kind != "state-flow" {
-			continue
-		}
-		to := relationComponent[relation.ID]
-		if to == "" {
-			continue
-		}
-		for _, sourceID := range relation.SourceIDs {
-			ownerID, owned := subjectOwner[sourceID]
-			if !owned || ownerID == relation.ID {
-				continue
-			}
-			if from := relationComponent[ownerID]; from != "" && from != to {
-				edges[from+"\x00"+to] = true
-			}
-			if bindingID, bound := outputBindingOf[ownerID]; bound {
-				if from := relationComponent[bindingID]; from != "" && from != to {
-					edges[from+"\x00"+to] = true
-				}
-			}
-		}
+	// planning.ArchitectureQuotientEdges is the single authority on quotient
+	// edges — the validator re-derives the same set and demands byte equality,
+	// so the derivation must not have a private opinion (rung 100 r18).
+	edges, quotientErr := planning.ArchitectureQuotientEdges(
+		semanticCatalogOfAcceptedInterfaces(frontier), relations, relationComponent)
+	if quotientErr != nil {
+		return planning.ArchitectureSpecification{}, fmt.Errorf("architecture %s", quotientErr)
 	}
 	keys := make([]string, 0, len(edges))
 	for key := range edges {

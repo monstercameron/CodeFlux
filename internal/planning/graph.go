@@ -1467,20 +1467,18 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 			if len(available) == 0 || len(covered) != len(available) {
 				return fmt.Errorf("architecture node %q does not partition its semantic relations", node.ID)
 			}
-			expected := map[string]bool{}
-			for _, relation := range relations {
-				if relation.Kind == "acceptance-oracle" {
+			architectureCatalog := map[string]SemanticSource{}
+			for _, candidate := range nodeList {
+				if candidate.Interface == nil || candidate.State != NodeAccepted {
 					continue
 				}
-				for _, prerequisite := range relation.RelationIDs {
-					if architectureRelationClass(relations[prerequisite].Kind) == architectureRelationClass(relation.Kind) && relationComponent[prerequisite] != relationComponent[relation.ID] {
-						return fmt.Errorf("architecture node %q cuts same-class semantic relations %q and %q", node.ID, prerequisite, relation.ID)
-					}
-					from, to := relationComponent[prerequisite], relationComponent[relation.ID]
-					if from != to {
-						expected[from+"\x00"+to] = true
-					}
+				for id, source := range InterfaceSemanticCatalog(candidate.ID, *candidate.Interface) {
+					architectureCatalog[id] = source
 				}
+			}
+			expected, quotientErr := ArchitectureQuotientEdges(architectureCatalog, relations, relationComponent)
+			if quotientErr != nil {
+				return fmt.Errorf("architecture node %q %s", node.ID, quotientErr)
 			}
 			actual := map[string]bool{}
 			for _, dependency := range node.Architecture.Dependencies {
@@ -2991,6 +2989,96 @@ func validArchitectureSpecification(spec ArchitectureSpecification) bool {
 		seenAttachments[attachment.RelationID] = true
 	}
 	return true
+}
+
+// ArchitectureQuotientEdges is the single authority on which cross-component
+// edges an architecture partition induces, shared by the coordinator's
+// derivation and this package's validator so the two can never disagree
+// (rung 100 r18: the coordinator derived typed dataflow edges while the
+// validator re-derived RelationIDs-only edges and refused every honest
+// partition as non-derived).
+//
+// Three rules, all downstream of the surface-scoped cut doctrine:
+//   - a same-class dependency inside one interface surface must be
+//     co-located, and crossing components is returned as a cut violation;
+//   - a same-class dependency ACROSS surfaces is a spec-level cut — no edge,
+//     no violation (for a staged pipeline it is the module boundary);
+//   - runtime dataflow is carried by a state-flow citing another typed value
+//     producer's subject (an internal-value or output), which induces edges
+//     from the owner's component and from the output-binding that
+//     externalizes the owner's value.
+//
+// Edge keys are FromComponentID + "\x00" + ToComponentID.
+func ArchitectureQuotientEdges(
+	catalog map[string]SemanticSource,
+	relations map[string]SemanticRelation,
+	relationComponent map[string]string,
+) (map[string]bool, error) {
+	surfaceOf := func(relationID string) string {
+		return catalog[relations[relationID].SubjectSourceID].SurfaceID
+	}
+	edges := map[string]bool{}
+	for _, relation := range relations {
+		if relation.Kind == "acceptance-oracle" {
+			continue
+		}
+		for _, prerequisite := range relation.RelationIDs {
+			if architectureRelationClass(relations[prerequisite].Kind) == architectureRelationClass(relation.Kind) {
+				left, right := surfaceOf(prerequisite), surfaceOf(relation.ID)
+				if left != "" && right != "" && left != right {
+					continue
+				}
+				if relationComponent[prerequisite] != relationComponent[relation.ID] {
+					return nil, fmt.Errorf("cuts same-class semantic relations %q and %q", prerequisite, relation.ID)
+				}
+			}
+			from, to := relationComponent[prerequisite], relationComponent[relation.ID]
+			if from != to {
+				edges[from+"\x00"+to] = true
+			}
+		}
+	}
+	subjectOwner := map[string]string{}
+	for _, relation := range relations {
+		if (relation.Kind == "state-flow" || relation.Kind == "output-binding") && relation.SubjectSourceID != "" {
+			subjectOwner[relation.SubjectSourceID] = relation.ID
+		}
+	}
+	outputBindingOf := map[string]string{}
+	for _, relation := range relations {
+		if relation.Kind != "output-binding" {
+			continue
+		}
+		for _, prerequisite := range relation.RelationIDs {
+			if relations[prerequisite].Kind == "state-flow" {
+				outputBindingOf[prerequisite] = relation.ID
+			}
+		}
+	}
+	for _, relation := range relations {
+		if relation.Kind != "state-flow" {
+			continue
+		}
+		to := relationComponent[relation.ID]
+		if to == "" {
+			continue
+		}
+		for _, sourceID := range relation.SourceIDs {
+			ownerID, owned := subjectOwner[sourceID]
+			if !owned || ownerID == relation.ID {
+				continue
+			}
+			if from := relationComponent[ownerID]; from != "" && from != to {
+				edges[from+"\x00"+to] = true
+			}
+			if bindingID, bound := outputBindingOf[ownerID]; bound {
+				if from := relationComponent[bindingID]; from != "" && from != to {
+					edges[from+"\x00"+to] = true
+				}
+			}
+		}
+	}
+	return edges, nil
 }
 
 func architectureRelationClass(kind string) string {
