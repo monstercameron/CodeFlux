@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -596,31 +597,40 @@ func TestRung100FreeFormStdinCanonicalizesToALineStream(t *testing.T) {
 	}
 }
 
-// Rung 100 r2: adaptive depth lawfully skipped the architecture phase (every
-// trigger dimension screened absent), and the deterministic behavior
-// derivation had no clause for that legal profile -- the stage-audit flag
-// had been inserting architecture on every scripted run and masking the
-// gap. An architecture-less profile derives the degenerate quotient: one
-// behavior unit holding every accepted semantic relation. A profile that
-// REQUIRES architecture still refuses.
+// Rung 100 r2/r7: adaptive depth lawfully skips the architecture phase, but
+// behavior units are compiled FROM architecture components and every
+// behavior validator binds them there -- r7's unit-level shortcut was
+// refused as "not the exact unit for component". The skip means no PROVIDER
+// architecture turn: the host derives the degenerate partition through the
+// same applyArchitecturePhaseAnswer every model answer uses, and behavior
+// derives normally. deriveBehaviorSpecification keeps its plain refusal.
 func TestRung100ArchitectureLessProfileDerivesTheDegenerateQuotient(t *testing.T) {
-	base := planning.Graph{
+	frontier := planning.Graph{
 		Profile: &planning.PlanningProfile{RequiredPhases: []planning.PhaseKind{planning.PhaseDepth, planning.PhaseIntent, planning.PhaseInterface, planning.PhaseSemantics, planning.PhaseBehavior, planning.PhaseVerification, planning.PhaseExecution}},
-		Nodes: []planning.Node{{ID: "semantics-program", State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{SchemaVersion: 2, Relations: []planning.SemanticRelation{
+		Nodes: []planning.Node{{ID: "semantics-program", State: planning.NodeAccepted, Phase: planning.PhaseSemantics, Authority: planning.AuthorityModel, Semantics: &planning.ProgramSemanticsSpecification{SchemaVersion: 2, Relations: []planning.SemanticRelation{
 			{ID: "relation-a", Kind: "constraint"}, {ID: "relation-b", Kind: "state-flow"},
 		}}}},
 	}
-	spec, err := deriveBehaviorSpecification(base)
-	if err != nil {
-		t.Fatalf("architecture-less profile refused the degenerate quotient: %v", err)
+	answer, feasible, err := deriveDegenerateArchitectureAnswer(frontier)
+	if err != nil || !feasible {
+		t.Fatalf("degenerate partition was not derivable: feasible=%t err=%v", feasible, err)
 	}
-	if len(spec.Units) != 1 || spec.Units[0].ID != "behavior-unit-program" || spec.Units[0].Class != "molecule" || len(spec.Units[0].SemanticRelationIDs) != 2 {
-		t.Fatalf("degenerate quotient is malformed: %#v", spec.Units)
+	if len(answer.Components) != 1 || answer.Components[0].ID != "component-program" || len(answer.Components[0].SemanticRelationIDs) != 2 {
+		t.Fatalf("degenerate partition is malformed: %#v", answer.Components)
 	}
-	requiring := base
-	requiring.Profile = &planning.PlanningProfile{RequiredPhases: append(append([]planning.PhaseKind(nil), base.Profile.RequiredPhases[:4]...), planning.PhaseArchitecture, planning.PhaseBehavior, planning.PhaseVerification, planning.PhaseExecution)}
-	if _, err := deriveBehaviorSpecification(requiring); err == nil {
-		t.Fatal("a profile requiring architecture accepted behavior without it; the sequencing guard is gone")
+	if _, err := deriveBehaviorSpecification(frontier); err == nil {
+		t.Fatal("behavior derivation without any architecture must still refuse")
+	}
+	wide := frontier
+	wide.Nodes = append([]planning.Node(nil), frontier.Nodes...)
+	relations := make([]planning.SemanticRelation, 0, 40)
+	for index := 0; index < 40; index++ {
+		relations = append(relations, planning.SemanticRelation{ID: fmt.Sprintf("relation-x-%02d", index), Kind: "constraint"})
+	}
+	wide.Nodes[0].Semantics = &planning.ProgramSemanticsSpecification{SchemaVersion: 2, Relations: relations}
+	chunked, feasible, err := deriveDegenerateArchitectureAnswer(wide)
+	if err != nil || !feasible || len(chunked.Components) != 2 || len(chunked.Components[0].SemanticRelationIDs) != 32 || len(chunked.Components[1].SemanticRelationIDs) != 8 {
+		t.Fatalf("the 32-relation chunking is wrong: feasible=%t err=%v components=%d", feasible, err, len(chunked.Components))
 	}
 }
 

@@ -21206,3 +21206,52 @@ Known-limitations: A lazy model can now discharge a real finding as an
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r7, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-055
+Date: 2026-08-28
+Status: Complete -- degenerate architecture partition derived; rung 100 r8
+  authorized
+Change-ID: CL-20260828-018
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r7 cold run (root
+  20260829T021227Z-isolated-rung-100-ru-2215935514).
+Goal: Complete the adaptive-depth architecture skip so behavior derivation,
+  its validators, and the compile chain all hold.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r7 refuted the CL-20260828-013 unit-level fallback exactly where
+  its Known-limitations predicted: the behavior-phase validator demands each
+  unit be THE unit of an accepted architecture component
+  (sameStringSet(unit.SemanticRelationIDs,
+  componentRelations[unit.ComponentID])), and synthetic component-program
+  had no architecture node behind it. The surviving design synthesizes the
+  ARCHITECTURE, not the units: runAdaptivePlanningBehaviorPhase, on a
+  profile omitting PhaseArchitecture with no accepted architecture node,
+  derives deriveDegenerateArchitectureAnswer (all partitionable relations
+  from architectureProjection, sorted, one component-program, chunked at
+  the 32-relation schema bound), applies it through
+  applyArchitecturePhaseAnswer -- the exact code path every model
+  architecture answer takes, including host-derived dependencies and
+  verification attachments -- and records the zero-cost coordinator
+  derivation before deriving behavior normally.
+  deriveBehaviorSpecification's plain refusal is restored, keeping the
+  sequencing guard for profiles that DO require architecture.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (runner
+  synthesis, deriveDegenerateArchitectureAnswer, fallback revert);
+  regression rewritten in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung100ArchitectureLessProfileDerivesTheDegenerateQuotient
+  covers the partition, the preserved refusal, and the chunking. Rung
+  100/150, 250-rung family sweep, acceptance, interface-gate, repair,
+  semantics and full planning suites pass; gofmt clean.
+  TestSemanticsStagePersistsOneTurnAndStopsForReview flaked once on the
+  known SQLite write-contention class and passes in isolation and on rerun.
+Failures-or-discarded-approaches: The unit-level fallback (CL-20260828-013)
+  -- refuted live by r7; its revert is part of this change. Chunked
+  multi-component connectivity under PIPE-151ci is untested past 32
+  relations; no retained rung reaches the bound.
+Known-limitations: The degenerate partition still awaits a live traversal
+  through verification and execution compilation; rung 100 r8 is that
+  proof.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r8, and on compilation render the plan through
+  tools/plan_report.py and present it.

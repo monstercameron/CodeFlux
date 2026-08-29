@@ -50,6 +50,33 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-018
+Commit: pending
+Date: 2026-08-28
+Type: The architecture skip derives its degenerate partition
+Request-or-TODO: Diagnose the rung 100 r7 cold run
+Outcome: r7 cleared semantics (29 relations) and refuted CL-20260828-013's
+  unit-level shortcut: every behavior validator binds units to accepted
+  ARCHITECTURE components, so "behavior-unit-program" was refused as not the
+  exact unit for its synthetic component. The adaptive-depth skip therefore
+  means no PROVIDER architecture turn, not no architecture artifact: when
+  the profile omits the phase and no accepted architecture exists, the host
+  derives the degenerate partition -- one component-program owning every
+  partitionable relation, chunked only past the 32-relation schema bound --
+  through the SAME applyArchitecturePhaseAnswer every model answer uses,
+  records it as a zero-cost coordinator derivation
+  (architecture-degenerate-quotient-v1), and behavior derives normally.
+  deriveBehaviorSpecification's plain refusal is restored
+Affected-behavior: Only frontiers whose profile omits PhaseArchitecture and
+  which hold no accepted architecture; every other flow is byte-identical
+Compatibility-or-migration: None; no schema change
+Verification: The regression covers the single-component partition, the
+  preserved behavior refusal, and the 32-relation chunking; rung 100/150,
+  family-sweep, acceptance, interface-gate, repair, semantics and full
+  planning suites pass (one known SQLite-contention flake passed in
+  isolation and on rerun)
+Dev-Log: DL-20260828-055
+
 Change-ID: CL-20260828-017
 Commit: 9b3892b
 Date: 2026-08-28

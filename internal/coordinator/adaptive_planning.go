@@ -1628,6 +1628,50 @@ func (execution *AgentExecution) runAdaptivePlanningBehaviorPhase(ctx context.Co
 	if !ok || phase != planning.PhaseBehavior {
 		return "", fmt.Errorf("expected behavior work, got %q", phase)
 	}
+	// Adaptive depth may lawfully omit the architecture PHASE for a routine
+	// task (PIPE-139co), but behavior units are compiled FROM architecture
+	// components and every behavior validator binds them there -- r7's
+	// unit-level shortcut was refused as "not the exact unit for component".
+	// The skip therefore means no PROVIDER architecture turn, not no
+	// architecture artifact: the host derives the degenerate partition (one
+	// component holding every partitionable relation) through the same
+	// applyArchitecturePhaseAnswer every model answer uses, records it as a
+	// zero-cost coordinator derivation, and behavior derives normally.
+	if frontier.Profile != nil && !slices.Contains(frontier.Profile.RequiredPhases, planning.PhaseArchitecture) {
+		hasArchitecture := false
+		for _, node := range frontier.Nodes {
+			if node.State == planning.NodeAccepted && node.Architecture != nil {
+				hasArchitecture = true
+			}
+		}
+		if !hasArchitecture {
+			answer, feasible, deriveErr := deriveDegenerateArchitectureAnswer(frontier)
+			if deriveErr != nil {
+				return "", deriveErr
+			}
+			if feasible {
+				proposedArchitecture, applyErr := applyArchitecturePhaseAnswer(frontier, answer)
+				if applyErr != nil {
+					return "", fmt.Errorf("derive degenerate architecture: %w", applyErr)
+				}
+				body, _ := json.Marshal(answer)
+				derivedTurnID := graphID + "-architecture-r" + fmt.Sprint(frontier.Revision) + "-derived"
+				derivedPrompt := "Deterministically compile the degenerate architecture partition for a profile that omits the architecture phase: one component owning every partitionable semantic relation."
+				derivedSchema := `{"kind":"codeflux-deterministic-architecture-derivation","version":1}`
+				derivedEvent := `{"source":"codeflux-coordinator","rule":"architecture-degenerate-quotient-v1"}`
+				if err := execution.repositories.RecordPlanningPhaseDispatch(ctx, storage.RecordPlanningPhaseDispatch{ID: derivedTurnID, GraphID: graphID, PredecessorRevision: frontier.Revision, Phase: planning.PhaseArchitecture, Subject: "degenerate architecture partition", DispatchKey: "architecture-at-frontier-" + fmt.Sprint(frontier.Revision) + "-derived", ModelIdentifier: "codeflux-coordinator", ProducerProvider: "deterministic-local", ProducerLineage: "architecture-degenerate-quotient-v1", ProducerRank: 1, ModelEffort: "deterministic", RouteBasisRedacted: "trusted degenerate partition for a profile omitting the architecture phase", ProviderPromptSHA256: textSHA(derivedPrompt), ProviderPromptRedacted: derivedPrompt, ReplayPromptSHA256: textSHA(derivedPrompt), ReplayPromptRedacted: derivedPrompt, SchemaSHA256: textSHA(derivedSchema), SchemaRedactedJSON: derivedSchema, TurnSource: "coordinator-derivation", DerivationRuleID: "architecture-degenerate-quotient", DerivationRuleVersion: "v1"}); err != nil {
+					return "", err
+				}
+				if err := execution.repositories.RecordPlanningPhaseResponse(ctx, storage.RecordPlanningPhaseResponse{ID: derivedTurnID, ReplySHA256: textSHA(string(body)), ReplyRedacted: string(body), EventSHA256: textSHA(derivedEvent), EventRedacted: derivedEvent, UsageRedactedJSON: `{}`, DecodeAccepted: true, SemanticAccepted: true}); err != nil {
+					return "", err
+				}
+				if err := execution.repositories.AcceptPlanningPhase(ctx, derivedTurnID, frontier.Revision, proposedArchitecture, nil); err != nil {
+					return "", err
+				}
+				frontier = proposedArchitecture
+			}
+		}
+	}
 	proposed, prompt, schema, reply, eventBody, err := deterministicBehaviorEvidence(frontier)
 	if err != nil {
 		return "", err
@@ -2528,39 +2572,7 @@ func deriveBehaviorSpecification(frontier planning.Graph) (planning.BehaviorSpec
 		}
 	}
 	if len(spec.Units) == 0 {
-		// Adaptive depth may lawfully skip the architecture phase for a
-		// routine task (PIPE-139co: fewer phases for fully-absent risk), but
-		// this derivation had no clause for that legal profile -- and the
-		// launcher's CODEFLUX_ADAPTIVE_PLANNER_STAGE_AUDIT=full flag had been
-		// inserting architecture on every scripted run, masking the gap.
-		// Rung 100 r2 ran without the flag, screened every architecture
-		// trigger absent, cleared interface and semantics review, and died
-		// here with the budget already spent. The degenerate quotient is
-		// what an architecture-less profile means: the program is ONE
-		// behavior unit holding every accepted semantic relation. A profile
-		// that REQUIRES architecture and reaches this point without an
-		// accepted node is still a sequencing defect and still refuses.
-		if frontier.Profile != nil && slices.Contains(frontier.Profile.RequiredPhases, planning.PhaseArchitecture) {
-			return spec, errors.New("behavior derivation has no accepted architecture")
-		}
-		relations := []string{}
-		for _, node := range frontier.Nodes {
-			if node.State == planning.NodeAccepted && node.Semantics != nil {
-				for _, relation := range node.Semantics.Relations {
-					relations = append(relations, relation.ID)
-				}
-			}
-		}
-		if len(relations) == 0 {
-			return spec, errors.New("behavior derivation has no accepted architecture")
-		}
-		slices.Sort(relations)
-		relations = slices.Compact(relations)
-		class := "molecule"
-		if len(relations) == 1 {
-			class = "atom"
-		}
-		spec.Units = append(spec.Units, planning.BehaviorUnit{ID: "behavior-unit-program", ComponentID: "component-program", Class: class, UnitKind: class, SemanticRelationIDs: relations})
+		return spec, errors.New("behavior derivation has no accepted architecture")
 	}
 	slices.SortFunc(spec.Units, func(a, b planning.BehaviorUnit) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(spec.Dependencies, func(a, b planning.BehaviorDependency) int {
@@ -6820,4 +6832,34 @@ func requirementBearingNode(frontier planning.Graph) planning.Node {
 		return frontier.Nodes[0]
 	}
 	return planning.Node{}
+}
+
+// deriveDegenerateArchitectureAnswer builds the partition an architecture-less
+// profile has always implied: every partitionable semantic relation owned by
+// one component (chunked only past the 32-relation schema bound, which no
+// retained rung reaches). It reports not-feasible when the frontier offers no
+// partitionable relations, leaving the caller's plain refusal to say so.
+func deriveDegenerateArchitectureAnswer(frontier planning.Graph) (architecturePhaseAnswer, bool, error) {
+	_, allowed, err := architectureProjection(frontier)
+	if err != nil {
+		return architecturePhaseAnswer{}, false, err
+	}
+	relations := make([]string, 0, len(allowed))
+	for relationID := range allowed {
+		relations = append(relations, relationID)
+	}
+	if len(relations) == 0 {
+		return architecturePhaseAnswer{}, false, nil
+	}
+	slices.Sort(relations)
+	answer := architecturePhaseAnswer{}
+	for start := 0; start < len(relations); start += 32 {
+		end := min(start+32, len(relations))
+		id := "component-program"
+		if start > 0 {
+			id = fmt.Sprintf("component-program-%d", start/32+1)
+		}
+		answer.Components = append(answer.Components, architectureComponentAnswer{ID: id, SemanticRelationIDs: relations[start:end]})
+	}
+	return answer, true, nil
 }
