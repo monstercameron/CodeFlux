@@ -696,3 +696,42 @@ func TestSemanticObligationAuditAgreesWithTheStateFlowRule(t *testing.T) {
 		}
 	}
 }
+
+// Rung 100 r16 resumes (2026-08-29): the hostile reviewer demanded the
+// pipeline stage identities be connected, the model cited the upstream
+// surface's internal-value from the downstream stage's state-flow, and the
+// same-surface rule refused the only encoding the schema offers — six
+// attempts died between the contract and the validator. The fourth rung
+// admits additional cross-surface internal-value/output citations on the
+// same interface node while the local anchors stay mandatory.
+func TestStateFlowAcceptsTypedPipelineDataflowCitations(t *testing.T) {
+	catalog := map[string]SemanticSource{
+		"source-checker-value": {Role: "internal-value", InterfaceNodeID: "if-inventory", SurfaceID: "if-checker"},
+		"source-checker-input": {Role: "input", InterfaceNodeID: "if-inventory", SurfaceID: "if-checker"},
+		"source-checker-rule":  {Role: "deferred", InterfaceNodeID: "if-inventory", SurfaceID: "if-checker"},
+		"source-parser-value":  {Role: "internal-value", InterfaceNodeID: "if-inventory", SurfaceID: "if-parser"},
+		"source-parser-output": {Role: "output", InterfaceNodeID: "if-inventory", SurfaceID: "if-parser"},
+		"source-parser-input":  {Role: "input", InterfaceNodeID: "if-inventory", SurfaceID: "if-parser"},
+		"source-parser-rule":   {Role: "deferred", InterfaceNodeID: "if-inventory", SurfaceID: "if-parser"},
+		"source-foreign-value": {Role: "internal-value", InterfaceNodeID: "if-other", SurfaceID: "if-parser"},
+	}
+	subject := catalog["source-checker-value"]
+	if !stateFlowDirectSourcesSatisfied(subject, []string{"source-checker-input", "source-parser-value"}, catalog) {
+		t.Fatal("upstream internal-value citation alongside the local input anchor was refused")
+	}
+	if !stateFlowDirectSourcesSatisfied(subject, []string{"source-checker-input", "source-parser-output"}, catalog) {
+		t.Fatal("upstream output citation alongside the local input anchor was refused")
+	}
+	if stateFlowDirectSourcesSatisfied(subject, []string{"source-parser-value"}, catalog) {
+		t.Fatal("the local input anchor must stay mandatory")
+	}
+	if stateFlowDirectSourcesSatisfied(subject, []string{"source-checker-input", "source-parser-input"}, catalog) {
+		t.Fatal("a foreign input crossed the surface boundary")
+	}
+	if stateFlowDirectSourcesSatisfied(subject, []string{"source-checker-input", "source-parser-rule"}, catalog) {
+		t.Fatal("a foreign deferred fact crossed the surface boundary while local sources exist")
+	}
+	if stateFlowDirectSourcesSatisfied(subject, []string{"source-checker-input", "source-foreign-value"}, catalog) {
+		t.Fatal("an internal-value from another interface node crossed the boundary")
+	}
+}

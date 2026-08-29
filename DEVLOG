@@ -21895,3 +21895,49 @@ Known-limitations: TestArchitecturePartitionDerivesDeterministicExactEdges
   touched in this lane.
 Next-safe-step: Resume the retained r16 root with the fixed binary and
   render the compiled plan against r14.
+
+Dev-Log: DL-20260828-073
+Date: 2026-08-29
+Status: Complete -- fourth state-flow rung; r16 root resumed again
+Change-ID: CL-20260828-035
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r16 second resume (374s, five
+  semantics rejections, cascade abandoned on relation-checker-value
+  state-flow refusals).
+Goal: Resolve the host self-contradiction between the decomposition
+  contract and the state-flow shape rule.
+Decisions: This failure is the campaign working as designed: the hostile
+  reviewer raised exactly the operator's P1 critiques as findings
+  (pipeline-stage-identities-not-connected,
+  transform-preservation-contracts-absent), the model added the
+  preservation constraints and tried to connect the typed IR chain by
+  citing source-...-if-parser-internal-value-out-parser-program from
+  relation-checker-value -- and stateFlowDirectSourcesSatisfied's
+  same-surface rule refused it. The contract demanded what the validator
+  forbade; no model response could satisfy both. Fourth rung added:
+  cross-surface sources are admissible only as ADDITIONAL typed dataflow
+  citations (same interface node, role internal-value or output) with the
+  local anchoring rules unchanged; foreign inputs/deferred stay refused
+  when local sources exist. allSemanticSourcesShareSurface inlined into
+  the rule and deleted. Rule text and the semantics instruction teach the
+  encoding so a cold run reaches it without a repair epoch.
+Files-or-schemas: internal/planning/graph.go (rule + rejection text);
+  internal/coordinator/adaptive_planning.go (instruction);
+  regression TestStateFlowAcceptsTypedPipelineDataflowCitations in
+  internal/planning/graph_test.go.
+Validation: Regression covers upstream internal-value and output
+  citations plus four refusal forms (missing local anchor, foreign input,
+  foreign deferred with local sources, other interface node); full
+  planning suite and coordinator slices pass;
+  TestSemanticsStagePersistsOneTurnAndStopsForReview flaked once and
+  passed 3x in isolation (documented environmental flake); gofmt clean.
+Failures-or-discarded-approaches: Considered having the reviewer route
+  stage-connection findings to constraints instead of state-flows;
+  rejected -- dataflow is what state-flow MEANS, and pushing typed
+  dataflow into prose constraints would recreate the generic-IR defect
+  the scorecard called out.
+Known-limitations: The rung admits any same-node upstream citation;
+  whether the cited chain is the right one stays hostile review's
+  question, consistent with every shape rule in the ladder.
+Next-safe-step: Resume the retained r16 root and render the compiled
+  plan against r14.

@@ -1618,19 +1618,6 @@ func relationLayeringSatisfied(ids []string, relations map[string]SemanticRelati
 	return true
 }
 
-func allSemanticSourcesShareSurface(subject SemanticSource, sourceIDs []string, catalog map[string]SemanticSource) bool {
-	if subject.InterfaceNodeID == "" || subject.SurfaceID == "" {
-		return false
-	}
-	for _, sourceID := range sourceIDs {
-		source, ok := catalog[sourceID]
-		if !ok || source.InterfaceNodeID != subject.InterfaceNodeID || source.SurfaceID != subject.SurfaceID {
-			return false
-		}
-	}
-	return true
-}
-
 // semanticSourceObligationKind is the single authority on what typed
 // relationship the completeness rule demands of one semantic source. The
 // coverage validator and the feasibility audit both read it, so a new
@@ -1754,6 +1741,17 @@ func SemanticObligationInfeasibilities(catalog map[string]SemanticSource) []stri
 // same-surface rule stands untouched. Whether the cited cross-surface facts
 // are the RIGHT ones stays hostile review's question, as it is for every
 // shape rule here.
+//
+// The fourth rung (rung 100 r16): surfaces forming a staged transformation
+// pipeline hand typed intermediate identities from one surface to the next,
+// and connecting them is a reviewed decomposition invariant, not collateral.
+// The hostile reviewer demanded pipeline-stage-identities-not-connected be
+// repaired, the model cited the upstream surface's internal-value from the
+// downstream stage's state-flow, and this rule refused the only encoding the
+// schema offers — six attempts died between the contract and the validator.
+// Additional "internal-value"/"output" sources from another surface of the
+// same interface node are therefore admissible alongside the still-mandatory
+// local anchors.
 func stateFlowDirectSourcesSatisfied(subject SemanticSource, sourceIDs []string, catalog map[string]SemanticSource) bool {
 	if len(sourceIDs) == 0 {
 		return false
@@ -1771,16 +1769,36 @@ func stateFlowDirectSourcesSatisfied(subject SemanticSource, sourceIDs []string,
 		}
 	}
 	if availableInputs > 0 || availableDeferred > 0 {
-		if !allSemanticSourcesShareSurface(subject, sourceIDs, catalog) {
+		if subject.InterfaceNodeID == "" || subject.SurfaceID == "" {
 			return false
 		}
 		directInputs, directDeferred := 0, 0
 		for _, sourceID := range sourceIDs {
-			switch catalog[sourceID].Role {
-			case "input":
-				directInputs++
-			case "deferred":
-				directDeferred++
+			source, ok := catalog[sourceID]
+			if !ok {
+				return false
+			}
+			if source.InterfaceNodeID == subject.InterfaceNodeID && source.SurfaceID == subject.SurfaceID {
+				switch source.Role {
+				case "input":
+					directInputs++
+				case "deferred":
+					directDeferred++
+				}
+				continue
+			}
+			// Fourth rung (rung 100 r16): surfaces forming a staged pipeline
+			// carry typed intermediate identities across surface boundaries —
+			// the checker's state-flow consumes the parser's program. A
+			// cross-surface source is admissible only as an ADDITIONAL typed
+			// dataflow citation: same interface node, role "internal-value" or
+			// "output", with the subject's own local anchoring rules still
+			// enforced below. Foreign inputs and deferred facts stay refused
+			// here; whether the cited chain is the RIGHT one stays hostile
+			// review's question, as for every shape rule in this ladder.
+			if source.InterfaceNodeID != subject.InterfaceNodeID ||
+				(source.Role != "internal-value" && source.Role != "output") {
+				return false
 			}
 		}
 		return directInputs > 0 || availableInputs == 0 && directDeferred > 0
@@ -3797,7 +3815,10 @@ func semanticRelationRule(kind string) string {
 			`source_ids must include at least one source with role "input"; only ` +
 			`when the subject surface has no input source at all, one or more ` +
 			`authenticated "deferred" sources are used instead; every source must ` +
-			`belong to the same interface surface as the subject; and only when ` +
+			`belong to the same interface surface as the subject, except that ` +
+			`additional "internal-value" or "output" sources from another ` +
+			`surface of the same interface node may be cited to connect a ` +
+			`staged pipeline's typed intermediate identities; and only when ` +
 			`the subject surface has no input source AND no deferred source of ` +
 			`its own, "deferred" sources from another surface of the same ` +
 			`interface node are used instead`

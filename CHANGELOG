@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-035
+Commit: pending
+Date: 2026-08-29
+Type: State-flow admits typed pipeline dataflow citations
+Request-or-TODO: Diagnose the rung 100 r16 second resume
+Outcome: The repair epoch reached the decomposition findings the operator's
+  scorecard demanded (pipeline-stage-identities-not-connected,
+  transform-preservation-contracts-absent) and the model answered them
+  correctly -- citing the upstream surface's internal-value from the
+  downstream stage's state-flow -- but the same-surface rule refused the
+  only encoding the schema offers, and six attempts died between the
+  contract and the validator. The state-flow ladder gains a fourth rung:
+  additional internal-value/output sources from another surface of the
+  same interface node are admissible while the local input anchor stays
+  mandatory; foreign inputs and deferred facts remain refused. The
+  semantics instruction and the rejection rule text teach the encoding
+Affected-behavior: State-flow shape rule; semantics phase instruction
+Compatibility-or-migration: None
+Verification: A rule regression covers both upstream citation forms and
+  four refusal forms; planning suite and coordinator slices pass
+Dev-Log: DL-20260828-073
+
 Change-ID: CL-20260828-034
 Commit: 1a31fb7
 Date: 2026-08-29
