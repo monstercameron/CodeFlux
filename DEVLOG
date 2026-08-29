@@ -21553,7 +21553,7 @@ Dev-Log: DL-20260828-064
 Date: 2026-08-29
 Status: Complete -- coordinator completion; r13 root resume #3 authorized
 Change-ID: CL-20260828-027
-Commit: pending
+Commit: 79e6266
 Request-or-TODO: Diagnose r13-root resume #2 (500s, revision held at 11,
   behavior-obligation-program unowned after the architecture relocation
   held).
