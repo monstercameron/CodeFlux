@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-026
-Commit: pending
+Commit: a1d532b
 Date: 2026-08-29
 Type: Stranded scaffolding obligations relocate to a production unit
 Request-or-TODO: Diagnose the r13-root resume
