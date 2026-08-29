@@ -21479,7 +21479,7 @@ Dev-Log: DL-20260828-062
 Date: 2026-08-29
 Status: Complete -- strip guarded; r13 root resume authorized
 Change-ID: CL-20260828-025
-Commit: pending
+Commit: c6dd505
 Request-or-TODO: Diagnose the rung 100 r13 audited cold run (root
   20260829T041245Z-isolated-rung-100-ru-3384936729, 24m34s, revision 11, no
   compilation).
