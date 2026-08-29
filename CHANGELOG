@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-049
-Commit: pending
+Commit: 0e08ea2
 Date: 2026-08-29
 Type: Epoch compaction baselines on the root, not the batch base
 Request-or-TODO: Diagnose the rung 100 r18 seventh resume

@@ -22433,7 +22433,7 @@ Dev-Log: DL-20260828-087
 Date: 2026-08-29
 Status: Complete -- compaction baselines on the epoch root; r18 resumed
 Change-ID: CL-20260828-049
-Commit: pending
+Commit: 0e08ea2
 Request-or-TODO: Diagnose the rung 100 r18 seventh resume (692s: the
   demotion and fresh L9 rounds worked, promotion failed the 1MiB CHECK
   again at 2,437,961 bytes).
