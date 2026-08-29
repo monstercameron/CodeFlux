@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-038
-Commit: pending
+Commit: 14efa95
 Date: 2026-08-29
 Type: An active planning graph is a planner-only pair's plan
 Request-or-TODO: Diagnose the rung 100 r16 fifth resume refusal
