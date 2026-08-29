@@ -21663,7 +21663,7 @@ Date: 2026-08-29
 Status: Complete -- execution repairs inherit by omission; r13 root resume
   #7 authorized
 Change-ID: CL-20260828-030
-Commit: pending
+Commit: a5a4227
 Request-or-TODO: Diagnose r13-root resume #6 (1527s; repeated owned=0
   ownership rejections on repair turns).
 Goal: Stop execution repair rounds from losing the base decomposition's
