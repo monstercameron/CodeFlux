@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-026
+Commit: pending
+Date: 2026-08-29
+Type: Stranded scaffolding obligations relocate to a production unit
+Request-or-TODO: Diagnose the r13-root resume
+Outcome: The CL-20260828-025 refusal was honest and the model would not
+  take it: seventeen more minutes of re-planning the go.mod unit with
+  architecture-obligation-program on it, because codex reads "the module
+  codeflux.test/workspace" as a go.mod deliverable. The strip now PRESERVES
+  the stranded obligations by moving them to the production-source unit
+  carrying the most behavior units -- ownership, review, and compile checks
+  judge the relocation like any other assignment -- while behavior-unit
+  bindings on scaffolding still refuse. The execution contract gains the
+  positive clause the model was missing: the module phrase is satisfied by
+  host-owned scaffolding, and the architecture obligation belongs to a
+  production .go unit
+Affected-behavior: Execution decode and one contract sentence
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep, execution, acceptance and
+  contract suites pass
+Dev-Log: DL-20260828-063
+
 Change-ID: CL-20260828-025
 Commit: c6dd505
 Date: 2026-08-29

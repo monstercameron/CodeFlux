@@ -66,7 +66,7 @@ func executionPhaseSchema() *providers.StructuredOutputRequirement {
 func executionPhaseInstruction() string {
 	return `Decompose the reviewed program into the smallest complete file-level implementation DAG. The LLM chooses the implementation shape; the host authenticates authority and validates it.
 
-This repository's toolchain is Go: every production-source and test-source unit path MUST be a repository-relative .go file (for example main.go and main_test.go), never another language's source file. Module scaffolding (go.mod, go.sum) is host-owned; do not plan it as a unit.
+This repository's toolchain is Go: every production-source and test-source unit path MUST be a repository-relative .go file (for example main.go and main_test.go), never another language's source file. Module scaffolding (go.mod, go.sum) is host-owned; do not plan it as a unit. The requirement phrase "the module <path>" is satisfied by that host-owned scaffolding and creates no unit; the architecture obligation belongs to a production .go unit, never to module scaffolding.
 
 Each unit is exactly one repository-relative slash-separated path. Order units topologically: every dependency_unit_id must name an earlier unit. Use production-source for ordinary implementation, test-source for executable tests, migration for startup schema migrations, configuration or manifest only when the task requires them. Do not collapse an explicitly multi-package program into main.go. Represent required packages, database schema/migrations, drivers, manifests, and tests as their own paths when the requirement calls for them.
 
@@ -513,6 +513,7 @@ func decodeExecutionPhaseAnswer(raw string) (executionPhaseAnswer, error) {
 	// rather than bought back one provider turn at a time.
 	kept := answer.Units[:0]
 	removed := map[string]bool{}
+	strandedObligationIDs := []string{}
 	for _, unit := range answer.Units {
 		path := strings.ToLower(strings.TrimSpace(unit.Path))
 		if path == "go.mod" || path == "go.sum" {
@@ -524,10 +525,21 @@ func decodeExecutionPhaseAnswer(raw string) (executionPhaseAnswer, error) {
 			// host's own making. A bare scaffolding unit is still stripped;
 			// one carrying obligations or behavior units is refused with the
 			// move spelled out.
-			if len(unit.ObligationIDs) > 0 || len(unit.BehaviorUnitIDs) > 0 {
+			if len(unit.BehaviorUnitIDs) > 0 {
 				return answer, fmt.Errorf(
-					"unit %q plans host-owned module scaffolding (%s) and carries obligation_ids %v; go.mod and go.sum are host-owned and cannot own obligations or behavior units -- assign them to a real production-source unit and omit the scaffolding unit entirely",
-					unit.ID, unit.Path, unit.ObligationIDs)
+					"unit %q plans host-owned module scaffolding (%s) and carries behavior_unit_ids; go.mod and go.sum are host-owned -- bind behavior to a real production-source unit and omit the scaffolding unit entirely",
+					unit.ID, unit.Path)
+			}
+			if len(unit.ObligationIDs) > 0 {
+				// The refusal was tried and the model would not take it: two
+				// resumes and forty minutes of "assign them to a real unit"
+				// while codex kept reading "the module codeflux.test/workspace"
+				// as a go.mod deliverable owning the architecture obligation.
+				// The obligation is PRESERVED, not eaten (the r13 lesson):
+				// it moves to the production-source unit carrying the most
+				// behavior units, where downstream ownership, review, and
+				// compile checks judge it like any other assignment.
+				strandedObligationIDs = append(strandedObligationIDs, unit.ObligationIDs...)
 			}
 			removed[unit.ID] = true
 			continue
@@ -548,6 +560,25 @@ func decodeExecutionPhaseAnswer(raw string) (executionPhaseAnswer, error) {
 		if len(answer.Units) < 2 {
 			return answer, errors.New("execution decomposition exceeds its bounded shape")
 		}
+	}
+	if len(strandedObligationIDs) > 0 {
+		target := -1
+		for index, unit := range answer.Units {
+			if unit.Role != planning.FileTestSource &&
+				(target < 0 || len(unit.BehaviorUnitIDs) > len(answer.Units[target].BehaviorUnitIDs) ||
+					(len(unit.BehaviorUnitIDs) == len(answer.Units[target].BehaviorUnitIDs) && unit.ID < answer.Units[target].ID)) {
+				target = index
+			}
+		}
+		if target < 0 {
+			return answer, errors.New("stranded scaffolding obligations have no production-source unit to move to")
+		}
+		for _, obligationID := range strandedObligationIDs {
+			if !slices.Contains(answer.Units[target].ObligationIDs, obligationID) {
+				answer.Units[target].ObligationIDs = append(answer.Units[target].ObligationIDs, obligationID)
+			}
+		}
+		slices.Sort(answer.Units[target].ObligationIDs)
 	}
 	return answer, nil
 }

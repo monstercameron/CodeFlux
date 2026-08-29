@@ -21511,3 +21511,40 @@ Known-limitations: The lesson generalizes -- every mechanical correction
 Next-safe-step: Rebuild the staged binary and resume the r13 root (young
   budget, all phases through verification cleared); on compilation render
   the plan through tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-063
+Date: 2026-08-29
+Status: Complete -- stranded obligations relocate; r13 root resume #2
+  authorized
+Change-ID: CL-20260828-026
+Commit: pending
+Request-or-TODO: Diagnose the r13-root resume (1011s, revision held at 11,
+  two identical guarded-strip refusals retained).
+Goal: End the go.mod fixation loop without eating assignments.
+Assumptions: Resume-as-finisher; execution is the only uncompiled phase on
+  the r13 root.
+Decisions: The DL-20260828-062 refusal told the model the exact move and
+  the model repeated the scaffolding unit anyway -- the requirement's
+  opening "Write a program in the module codeflux.test/workspace" reads to
+  codex as a go.mod deliverable owning the architecture obligation, and no
+  diagnostic breaks that prior. Resolution holds the r13 lesson while
+  ending the loop: obligations found on stripped scaffolding are PRESERVED
+  by relocation to the production-source unit carrying the most behavior
+  units (ties lexicographic), where the ownership validator, hostile
+  review, and the compile chain judge the assignment exactly as if the
+  model had written it there; behavior-unit bindings on scaffolding still
+  refuse, and a decomposition with no production unit still refuses. The
+  execution contract gains the positive sentence naming where the module
+  phrase and the architecture obligation each belong.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (relocation + contract clause). No schema change.
+Validation: Rung 100/150, 250-rung family sweep, execution, acceptance and
+  contract suites pass; gofmt clean.
+Failures-or-discarded-approaches: The pure refusal (CL-20260828-025) --
+  kept for behavior bindings, empirically insufficient for obligations
+  against this fixation.
+Known-limitations: The relocation target heuristic (most behavior units) is
+  a host choice; downstream review owns judging it, and the annotation
+  trail in the decode makes it auditable.
+Next-safe-step: Rebuild the staged binary and resume the r13 root again; on
+  compilation render the plan through tools/plan_report.py and present it.
