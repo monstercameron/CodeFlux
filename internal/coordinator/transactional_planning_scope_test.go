@@ -980,3 +980,35 @@ func TestObservePlanningRepairScopeAdmitsHostRecompiledWiringOnly(t *testing.T) 
 		t.Fatalf("a source edit on the unscheduled sibling must fail closed, got %v", err)
 	}
 }
+
+// Rung 100 r16 (2026-08-29): missing-codegen-execution-preservation-contract
+// scheduled exactly relation-codegen-order, and the model discharged it with a
+// NEW constraint on that relation's own subject — refused three times until
+// the group died, because creation authority knew only the subject's
+// OriginalID and SurfaceID. Authority over a scheduled relation extends to a
+// sibling relation on the same exact subject; other subjects stay refused.
+func TestObservePlanningRepairScopeExtendsScheduledRelationAuthorityToItsSubject(t *testing.T) {
+	before := planning.Graph{ID: "graph", Nodes: []planning.Node{
+		{ID: "semantics-r1", State: planning.NodeAccepted, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{
+			{ID: "relation-codegen-order", Kind: "constraint", SubjectSourceID: "source-deferred-codegen-order", SourceIDs: []string{"source-in-codegen"}},
+			{ID: "relation-vm-order", Kind: "constraint", SubjectSourceID: "source-deferred-vm-order", SourceIDs: []string{"source-in-vm"}},
+		}}},
+	}}
+	repaired := func(subject string) planning.Graph {
+		after := before
+		after.Nodes = append([]planning.Node(nil), before.Nodes...)
+		spec := *before.Nodes[0].Semantics
+		spec.Relations = append(append([]planning.SemanticRelation(nil), spec.Relations...),
+			planning.SemanticRelation{ID: "relation-codegen-execution-preservation", Kind: "constraint",
+				SubjectSourceID: subject, SourceIDs: []string{"source-in-codegen"}})
+		after.Nodes[0].Semantics = &spec
+		return after
+	}
+	lease := []repair.Surface{{Kind: repair.SurfaceDependency, Name: "relation-codegen-order"}}
+	if _, err := observePlanningRepairScope(before, repaired("source-deferred-codegen-order"), lease); err != nil {
+		t.Fatalf("a new relation on the scheduled relation's own subject was refused: %v", err)
+	}
+	if _, err := observePlanningRepairScope(before, repaired("source-deferred-vm-order"), lease); err == nil {
+		t.Fatal("a new relation on an unscheduled sibling subject was authorized")
+	}
+}

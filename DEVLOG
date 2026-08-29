@@ -21941,3 +21941,47 @@ Known-limitations: The rung admits any same-node upstream citation;
   question, consistent with every shape rule in the ladder.
 Next-safe-step: Resume the retained r16 root and render the compiled
   plan against r14.
+
+Dev-Log: DL-20260828-074
+Date: 2026-08-29
+Status: Complete -- creation authority reaches the scheduled subject;
+  r16 root resumed again
+Change-ID: CL-20260828-036
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r16 third resume (429s, epoch
+  five-sixths complete, group rpg_...96cc retryable-failed at its cap,
+  run stopped without an ending).
+Goal: Let a leased repair mint the new contract its finding demands.
+Decisions: The resume validated CL-20260828-035 -- the decomposition
+  groups (pipeline-stage-identities-not-connected after 12 bounded
+  attempts, transform-preservation-contracts-absent, and two others)
+  completed, with typed cross-stage citations accepted. The last group
+  carried one finding, missing-codegen-execution-preservation-contract,
+  leased relation-codegen-order, and the model answered with add-relation
+  relation-codegen-execution-preservation on
+  source-...-deferred-semantic-codegen-order -- the leased relation's own
+  subject. scheduledAddedSemanticRelationIDs knew only
+  allowed[OriginalID]/allowed[SurfaceID], so the mint was charged as an
+  unscheduled write (surfacing as "relation-command-print-value" -- the
+  host wiring toward the unauthorized new relation). Diagnosed by
+  extracting the group's retained base candidate and exact a3 reply from
+  the run DB and replaying apply -> phase repair -> scope observation in
+  a debug test: apply and repair clean, scope refused; after the fix all
+  three pass. Authority over a scheduled relation now extends to minting
+  a sibling relation on the SAME exact subject.
+Files-or-schemas: internal/coordinator/transactional_planning_scope.go;
+  regression in
+  internal/coordinator/transactional_planning_scope_test.go.
+Validation: Replay of the retained payload passes end-to-end; regression
+  covers same-subject admission and unscheduled-sibling refusal;
+  observer, rung 100/150, family sweep, semantics and planning suites
+  pass; gofmt clean.
+Failures-or-discarded-approaches: Considered widening to the scheduled
+  relation's whole surface; rejected -- the exact-subject rule is the
+  narrowest authority that discharges the finding class.
+Known-limitations: The run again stopped without recording an ending when
+  the group hit its cap (DL-20260828-041's lifecycle gap, still open in
+  the backlog).
+Next-safe-step: Resume the retained r16 root; on epoch completion the
+  candidate goes to fresh hostile review and promotion, then render the
+  compiled plan against r14.

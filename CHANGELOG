@@ -50,6 +50,31 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-036
+Commit: pending
+Date: 2026-08-29
+Type: Scheduled-relation authority extends to its exact subject
+Request-or-TODO: Diagnose the rung 100 r16 third resume
+Outcome: The epoch closed five of six groups -- the fourth state-flow rung
+  carried the pipeline-identity repairs through -- and died on the last:
+  missing-codegen-execution-preservation-contract scheduled exactly
+  relation-codegen-order, the model discharged it with a NEW constraint on
+  that relation's own subject (the codegen-order deferred fact), and
+  creation authority, which knew only the subject's OriginalID and
+  SurfaceID, refused it three times until the group hit its attempt cap.
+  Reproduced against the retained base candidate and the model's exact
+  reply. scheduledAddedSemanticRelationIDs now also admits a new relation
+  whose subject equals a scheduled relation's exact subject; unrelated
+  subjects stay refused, and the CL-20260828-033 wiring authorization
+  then admits the host-recompiled edges toward the new relation
+Affected-behavior: Repair creation authority only
+Compatibility-or-migration: None
+Verification: The retained r16 payload passes apply, phase repair and
+  scope observation locally; a regression covers the same-subject
+  admission and the unscheduled-sibling refusal; observer, rung 100/150,
+  family-sweep and planning suites pass
+Dev-Log: DL-20260828-074
+
 Change-ID: CL-20260828-035
 Commit: b0127da
 Date: 2026-08-29

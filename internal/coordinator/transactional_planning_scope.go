@@ -714,6 +714,26 @@ func scheduledAddedSemanticRelationIDs(before, after planning.Graph, allowed map
 			sources[id] = source
 		}
 	}
+	// Rung 100 r16 (2026-08-29): a hostile finding can demand a NEW contract
+	// on a subject the reviewer leased only through an existing relation.
+	// missing-codegen-execution-preservation-contract scheduled exactly
+	// relation-codegen-order, and the model's add-relation used that
+	// relation's own subject (the codegen-order deferred fact) — refused
+	// three times until the group died, because creation authority knew only
+	// the subject's OriginalID and SurfaceID. Authority over a scheduled
+	// relation extends to minting a sibling relation on the SAME exact
+	// subject; unrelated subjects still require their own scheduling.
+	scheduledSubjects := map[string]bool{}
+	for _, node := range before.Nodes {
+		if node.Semantics == nil {
+			continue
+		}
+		for _, relation := range node.Semantics.Relations {
+			if allowed[relation.ID] && relation.SubjectSourceID != "" {
+				scheduledSubjects[relation.SubjectSourceID] = true
+			}
+		}
+	}
 	result := map[string]bool{}
 	for _, node := range after.Nodes {
 		if node.Semantics == nil {
@@ -721,6 +741,10 @@ func scheduledAddedSemanticRelationIDs(before, after planning.Graph, allowed map
 		}
 		for _, relation := range node.Semantics.Relations {
 			if existing[relation.ID] {
+				continue
+			}
+			if scheduledSubjects[relation.SubjectSourceID] {
+				result[relation.ID] = true
 				continue
 			}
 			subject, ok := sources[relation.SubjectSourceID]
