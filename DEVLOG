@@ -22803,7 +22803,7 @@ Dev-Log: DL-20260828-099
 Date: 2026-08-29
 Status: Complete -- grounded tuples align their inputs; r19b resumed
 Change-ID: CL-20260828-061
-Commit: pending
+Commit: 8ffa83a
 Request-or-TODO: r19b resume (86s): epoch dispatched cleanly at last,
   then three identical "segment cardinality variadic does not match
   input cardinality required-one" rejections killed the cascade.

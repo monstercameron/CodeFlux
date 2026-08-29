@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-061
-Commit: pending
+Commit: 8ffa83a
 Date: 2026-08-29
 Type: A grounded stdin segment aligns its input's cardinality
 Request-or-TODO: rung 100 r19b epoch rejected 3x on interface typing
