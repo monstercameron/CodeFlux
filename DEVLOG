@@ -22362,7 +22362,7 @@ Dev-Log: DL-20260828-085
 Date: 2026-08-29
 Status: In progress -- campaign running; plan 1 mid-cascade
 Change-ID: CL-20260828-047
-Commit: pending
+Commit: 61ff6a4
 Request-or-TODO: Operator goal (2026-08-29): pick the three most
   challenging plans, plan one at a time and cycle; run each completed
   plan past an adversarial reviewer; fold critiques into the planner;
