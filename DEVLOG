@@ -22523,7 +22523,7 @@ Dev-Log: DL-20260828-090
 Date: 2026-08-29
 Status: Complete -- critique batch 1 (P1-5, P2-8, P1-4, P2-10)
 Change-ID: CL-20260828-052
-Commit: pending
+Commit: 51fe669
 Request-or-TODO: DL-20260828-089's sequenced refinement list, mechanical
   batch.
 Goal: Close the critique findings that are pure host defects.
