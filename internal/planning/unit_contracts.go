@@ -93,7 +93,7 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 			UnitID: unit.ID, ComponentID: unit.ComponentID, Class: unit.Class, UnitKind: unit.UnitKind,
 		}
 		buckets := map[string]map[string]bool{}
-		admit := func(sourceID, relationKind string) {
+		admit := func(sourceID, relationKind string, subject bool) {
 			source, ok := sources[sourceID]
 			if !ok || source.Text == "" {
 				return
@@ -111,8 +111,18 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 			if role == "deferred" {
 				role = "acceptance"
 			}
+			// An internal value is this unit's OUTPUT only when the relation
+			// OWNS it as its subject. A cited internal value is a consumed
+			// upstream value (the fourth state-flow rung's typed dataflow) —
+			// rung 100 r18's compiled contracts listed every prior stage's
+			// output as the downstream unit's own, one stage off across the
+			// whole pipeline (adversarial critique #1, P1-5).
 			if role == "internal-value" {
-				role = "output"
+				if subject {
+					role = "output"
+				} else {
+					role = "input"
+				}
 			}
 			if buckets[role] == nil {
 				buckets[role] = map[string]bool{}
@@ -124,9 +134,9 @@ func CompileUnitContracts(context ImplementationContext) []UnitContract {
 			if !ok {
 				continue
 			}
-			admit(relation.SubjectSourceID, relation.Kind)
+			admit(relation.SubjectSourceID, relation.Kind, true)
 			for _, sourceID := range relation.SourceIDs {
-				admit(sourceID, relation.Kind)
+				admit(sourceID, relation.Kind, false)
 			}
 		}
 		contract.Inputs = sortedBucket(buckets["input"])
@@ -266,6 +276,14 @@ func semanticRelationPortType(source SemanticSource, relation SemanticRelation, 
 	}
 	if domain := semanticSourceDomain(source); domain != DomainOther {
 		return string(domain)
+	}
+	// A pipeline intermediate with no declared domain still has a NAME. Typing
+	// every stage handoff "semantic<state-flow>" collapsed tokens, parsed
+	// programs, checked programs and generated code into one anonymous bucket
+	// (adversarial critique #1, P1-4); the owned identity keeps each stage's
+	// value distinct so two implementers cannot silently interchange them.
+	if (source.Role == "internal-value" || source.Role == "output") && source.OriginalID != "" {
+		return "value<" + source.OriginalID + ">"
 	}
 	return "semantic<" + relation.Kind + ">"
 }

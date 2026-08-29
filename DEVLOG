@@ -22518,3 +22518,37 @@ Known-limitations: Scores gate the campaign loop; rung 100 will be
   re-planned and re-critiqued after the refinement pass.
 Next-safe-step: Fix P1-5 (unit contract output attribution) with a
   regression, then walk the sequenced list.
+
+Dev-Log: DL-20260828-090
+Date: 2026-08-29
+Status: Complete -- critique batch 1 (P1-5, P2-8, P1-4, P2-10)
+Change-ID: CL-20260828-052
+Commit: pending
+Request-or-TODO: DL-20260828-089's sequenced refinement list, mechanical
+  batch.
+Goal: Close the critique findings that are pure host defects.
+Decisions: P1-5 was the sharpest: the one-stage-off output attribution
+  in every compiled -transform contract came from admit() bucketing
+  internal-value sources identically whether the relation OWNED the
+  value (subject) or CITED it (fourth-rung dataflow); the flag now
+  distinguishes produced from consumed. P2-8 rejects relocate-to-one
+  for whole-program obligations: the umbrella binds every
+  production-source unit. P1-4 gives domainless stage handoffs their
+  owned identity (value<out-parser-program>) instead of one anonymous
+  bucket. P2-10 pins UTF-8 on the dbq subprocess decode.
+Files-or-schemas: internal/planning/unit_contracts.go (+ regression);
+  internal/coordinator/adaptive_planning_execution.go;
+  tools/plan_report.py.
+Validation: New regression TestCitedUpstreamValuesAreInputsNotOutputs;
+  planning suite green; full coordinator suite run surfaced four MORE
+  pre-existing reds (TestNormalizerOwnsOutputTerminator...,
+  TestBlockedArchitectureRepairSupersedes...,
+  TestModelVerificationBinds..., TestModelVerificationRefuses...) all
+  verified red at the 8c53855 pre-campaign baseline in a throwaway
+  worktree -- the known-red cluster is now ten tests plus one flake,
+  none touched by this campaign.
+Failures-or-discarded-approaches: None.
+Known-limitations: Batch 2 (P0-1 import/purity mechanical obligations,
+  P0-3 associativity, P1-6 choice-derived positive tests, P1-7
+  preservation assertions, P0-2 checker rejection domain) remains.
+Next-safe-step: Batch 2, then re-plan rung 100 and re-critique.

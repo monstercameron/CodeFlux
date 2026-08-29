@@ -50,6 +50,33 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-052
+Commit: pending
+Date: 2026-08-29
+Type: Critique #1 refinement batch 1: attribution, wiring, identity,
+  encoding
+Request-or-TODO: Fold adversarial critique #1 (DL-20260828-089) into the
+  planner
+Outcome: Four findings closed mechanically. P1-5: CompileUnitContracts
+  bucketed a state-flow's cited upstream internal-value as the unit's own
+  output, so every -transform contract listed the prior stage's product
+  one stage off; a cited value is consumed (input) and only the owned
+  subject is produced. P2-8: stranded scaffolding obligations (the
+  semantics umbrella carried by the stripped go.mod unit) now attach to
+  every production-source unit instead of relocating to one. P1-4: a
+  pipeline intermediate with no declared domain types its ports
+  value<original-id> instead of the anonymous semantic<state-flow>
+  bucket, so each stage handoff has a distinct named identity. P2-10:
+  tools/plan_report.py decodes dbq output as UTF-8 explicitly (Windows
+  locale decoding produced mojibake em-dashes)
+Affected-behavior: Unit contract compilation, execution obligation
+  attachment, plan rendering
+Compatibility-or-migration: None
+Verification: TestCitedUpstreamValuesAreInputsNotOutputs; planning and
+  coordinator suites green except the pre-existing red cluster (now
+  fully enumerated: four more members verified red at 8c53855)
+Dev-Log: DL-20260828-090
+
 Change-ID: CL-20260828-051
 Commit: 8224744
 Date: 2026-08-29

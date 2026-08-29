@@ -562,23 +562,28 @@ func decodeExecutionPhaseAnswer(raw string) (executionPhaseAnswer, error) {
 		}
 	}
 	if len(strandedObligationIDs) > 0 {
-		target := -1
-		for index, unit := range answer.Units {
-			if unit.Role != planning.FileTestSource &&
-				(target < 0 || len(unit.BehaviorUnitIDs) > len(answer.Units[target].BehaviorUnitIDs) ||
-					(len(unit.BehaviorUnitIDs) == len(answer.Units[target].BehaviorUnitIDs) && unit.ID < answer.Units[target].ID)) {
-				target = index
+		// A stranded scaffolding obligation (the semantics umbrella carried by
+		// the stripped go.mod unit) binds the WHOLE program, so it attaches to
+		// every production-source unit. Relocating it to a single unit left
+		// "did unit X honor its semantics obligation" unanswerable for every
+		// other unit — rung 100 r18's compiled plan wired the umbrella to
+		// unit-lexer alone (adversarial critique #1, P2-8).
+		attached := false
+		for index := range answer.Units {
+			if answer.Units[index].Role == planning.FileTestSource {
+				continue
 			}
+			attached = true
+			for _, obligationID := range strandedObligationIDs {
+				if !slices.Contains(answer.Units[index].ObligationIDs, obligationID) {
+					answer.Units[index].ObligationIDs = append(answer.Units[index].ObligationIDs, obligationID)
+				}
+			}
+			slices.Sort(answer.Units[index].ObligationIDs)
 		}
-		if target < 0 {
+		if !attached {
 			return answer, errors.New("stranded scaffolding obligations have no production-source unit to move to")
 		}
-		for _, obligationID := range strandedObligationIDs {
-			if !slices.Contains(answer.Units[target].ObligationIDs, obligationID) {
-				answer.Units[target].ObligationIDs = append(answer.Units[target].ObligationIDs, obligationID)
-			}
-		}
-		slices.Sort(answer.Units[target].ObligationIDs)
 	}
 	return answer, nil
 }

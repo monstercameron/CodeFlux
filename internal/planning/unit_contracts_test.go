@@ -173,3 +173,45 @@ func TestPIPE151g_TheContextAssemblyMintsContracts(t *testing.T) {
 		t.Fatalf("an empty graph minted contracts: %v", context.UnitContracts)
 	}
 }
+
+// Rung 100 r18, adversarial critique #1 P1-5: every -transform unit's compiled
+// contract listed the PRIOR stage's output as its own — a state-flow's cited
+// upstream internal-value was bucketed "output" exactly like its subject. A
+// cited value is CONSUMED; only the owned subject is produced.
+func TestCitedUpstreamValuesAreInputsNotOutputs(t *testing.T) {
+	context := ImplementationContext{
+		SemanticSources: []SemanticSource{
+			{ID: "source-parser-value", Role: "internal-value", Text: "the parsed program"},
+			{ID: "source-checker-value", Role: "internal-value", Text: "the checked program"},
+			{ID: "source-checker-input", Role: "input", Text: "the parsed program to check"},
+		},
+		SemanticRelations: []SemanticRelation{
+			{ID: "relation-checker-result", Kind: "state-flow", SubjectSourceID: "source-checker-value",
+				SourceIDs: []string{"source-checker-input", "source-parser-value"}},
+		},
+		BehaviorUnits: []BehaviorUnit{
+			{ID: "unit-checker", ComponentID: "component-checker", Class: "atom", UnitKind: "atom",
+				SemanticRelationIDs: []string{"relation-checker-result"}},
+		},
+	}
+	contracts := CompileUnitContracts(context)
+	if len(contracts) != 1 {
+		t.Fatalf("contracts = %d", len(contracts))
+	}
+	checker := contracts[0]
+	for _, output := range checker.Outputs {
+		if output == "the parsed program" {
+			t.Fatalf("a consumed upstream value was attributed as this unit's output: %v", checker.Outputs)
+		}
+	}
+	if len(checker.Outputs) != 1 || checker.Outputs[0] != "the checked program" {
+		t.Fatalf("owned subject must be the sole output: %v", checker.Outputs)
+	}
+	wantInputs := map[string]bool{"the parsed program": true, "the parsed program to check": true}
+	for _, input := range checker.Inputs {
+		delete(wantInputs, input)
+	}
+	if len(wantInputs) != 0 {
+		t.Fatalf("consumed values missing from inputs: %v (inputs=%v)", wantInputs, checker.Inputs)
+	}
+}

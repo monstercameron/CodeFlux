@@ -19,7 +19,11 @@ DBQ = str(Path(__file__).resolve().parent.parent / ".artifacts" / "bin" / "dbq.e
 
 
 def q(db_path, sql):
-    out = subprocess.run([DBQ, db_path, sql], capture_output=True, text=True)
+    # dbq emits UTF-8; text=True alone decodes with the Windows locale
+    # codepage and mangles em-dashes into mojibake (critique #1, P2-10).
+    out = subprocess.run(
+        [DBQ, db_path, sql],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return out.stdout.strip().splitlines()[1:]
 
 
