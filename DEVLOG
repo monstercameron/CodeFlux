@@ -21328,7 +21328,7 @@ Date: 2026-08-28
 Status: Complete -- verification mint collision walk; next rung 100 launch
   awaits operator decision
 Change-ID: CL-20260828-021
-Commit: pending
+Commit: 4d99cad
 Request-or-TODO: Diagnose the rung 100 r11 audited cold run (root
   20260829T025202Z-isolated-rung-100-ru-1420661536); per the operator
   commitment, no run 12 launches without direction.
