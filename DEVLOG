@@ -22922,3 +22922,27 @@ Known-limitations: The retained epoch's blocked finding still carries
   in fresh reviews. If the current epoch loops on the stale finding,
   the cold re-plan inherits the fix regardless.
 Next-safe-step: Resume r19b.
+
+Dev-Log: DL-20260828-103
+Date: 2026-08-29
+Status: Complete -- r19b retired; r20 cold launched
+Change-ID: CL-20260828-065
+Commit: pending
+Request-or-TODO: Continue after r19b looped on its sealed stale finding
+  (20s, durable rejection count 4, interface budget spent).
+Goal: Give iteration 2 a clean traversal under the fully corrected
+  contract set.
+Decisions: Sealed findings are immutable by design; a lens correction
+  cannot rewrite the demand a retained epoch already carries, so the
+  resumed model faced the old unwinnable demand with one attempt left.
+  Cold economics again favor relaunch: r19/r19b burned ~40 minutes of
+  provider time total and yielded ten durable host/contract fixes; a
+  cold r20 re-pays only the traversal.
+Files-or-schemas: None.
+Validation: n/a.
+Failures-or-discarded-approaches: Resuming past a sealed unwinnable
+  finding (no mechanism exists and building one -- editing sealed
+  reviews -- would break the audit chain deliberately).
+Known-limitations: None new.
+Next-safe-step: r20 cold; on compilation, render and run adversarial
+  critique #2 with scoring.

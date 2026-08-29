@@ -50,6 +50,24 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-065
+Commit: pending
+Date: 2026-08-29
+Type: Operational: retire the r19b root; re-plan rung 100 cold as r20
+Request-or-TODO: Campaign loop, iteration 2 relaunch
+Outcome: r19b's resumed epoch looped on its SEALED stale finding (the
+  pre-CL-20260828-064 demand text) exactly as DL-20260828-102 predicted,
+  spending the interface retry budget's last attempt on the same
+  invented-evidence repair. The root is retired with its ten yields
+  (CL-055..064: compaction soundness x3, replay identity/derivation
+  doctrine x4, the closed stdin grammar lattice x2, and the enumeration
+  routing). Rung 100 relaunches cold as r20 with every corrected
+  contract live from the first turn
+Affected-behavior: None (no code change)
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-103
+
 Change-ID: CL-20260828-064
 Commit: 6f2354f
 Date: 2026-08-29
