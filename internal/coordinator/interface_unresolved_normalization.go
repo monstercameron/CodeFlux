@@ -92,7 +92,7 @@ func normalizeInterfaceUnresolved(answer interfacePhaseAnswer) (interfacePhaseAn
 				continue
 			}
 			seenID[normalized.ID] = true
-			seenPolicy[normalized.ScopeID+"\x00"+normalized.PolicyKind] = true
+			seenPolicy[unresolvedPolicyIdentity(normalized.ScopeID, normalized.PolicyKind, normalized.Field)] = true
 			kept = append(kept, normalized)
 		}
 		surface.Unresolved = kept
@@ -197,7 +197,7 @@ func normalizeOneUnresolved(
 	// same artifact -- most often a specific leaf plus an aggregate summary of
 	// it. The first is kept, which is the specific one whenever the model
 	// emitted leaves before overflows.
-	if seenPolicy[entry.ScopeID+"\x00"+entry.PolicyKind] {
+	if seenPolicy[unresolvedPolicyIdentity(entry.ScopeID, entry.PolicyKind, entry.Field)] {
 		return drop("unresolved-duplicate-policy",
 			fmt.Sprintf("policy_kind %q was already recorded for scope %q; the duplicate asks the same question twice and was dropped", entry.PolicyKind, entry.ScopeID))
 	}
@@ -302,7 +302,7 @@ func normalizeRepairAddedUnresolved(
 				continue
 			}
 			seenID[strings.TrimSpace(entry.ID)] = true
-			seenPolicy[strings.TrimSpace(entry.ScopeID)+"\x00"+strings.TrimSpace(entry.PolicyKind)] = true
+			seenPolicy[unresolvedPolicyIdentity(entry.ScopeID, entry.PolicyKind, entry.Field)] = true
 		}
 		for _, entry := range surface.Unresolved {
 			if untouched(entry) {
@@ -345,7 +345,7 @@ func normalizeRepairAddedUnresolved(
 				continue
 			}
 			seenID[normalized.ID] = true
-			seenPolicy[normalized.ScopeID+"\x00"+normalized.PolicyKind] = true
+			seenPolicy[unresolvedPolicyIdentity(normalized.ScopeID, normalized.PolicyKind, normalized.Field)] = true
 			kept = append(kept, normalized)
 		}
 		surface.Unresolved = kept
@@ -424,4 +424,16 @@ func unresolvedContentKey(scopeID, policyKind, field, class, constraint string) 
 func answerUnresolvedContentKey(entry interfaceUnresolvedAnswer) string {
 	return unresolvedContentKey(entry.ScopeID, entry.PolicyKind,
 		entry.Field, entry.Class, entry.Constraint)
+}
+
+// unresolvedPolicyIdentity mirrors the typed validator's uniqueness key: the
+// (scope, policy_kind) pair, extended by the FIELD for the open-ended "other"
+// kind, whose enumerated questions (a validation stage's rejection classes,
+// rung 100 r20) are distinct per field on one scope.
+func unresolvedPolicyIdentity(scopeID, policyKind, field string) string {
+	key := strings.TrimSpace(scopeID) + "\x00" + strings.TrimSpace(policyKind)
+	if strings.TrimSpace(policyKind) == "other" {
+		key += "\x00" + strings.ToLower(strings.TrimSpace(field))
+	}
+	return key
 }

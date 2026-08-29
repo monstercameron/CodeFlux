@@ -2833,6 +2833,15 @@ func interfaceUnresolvedDefect(values []InterfaceUnresolved) string {
 	seen, seenPolicy := map[string]bool{}, map[string]bool{}
 	for _, value := range values {
 		policyKey := value.ScopeID + "\x00" + value.PolicyKind
+		// "other" is the open-ended kind: a validation stage's enumerated
+		// rejection classes are several DISTINCT questions on one scope, each
+		// distinguished by its field (rung 100 r20: undefined references,
+		// arity mismatches and duplicate definitions all scoped to the
+		// checker's input). The field joins the identity for "other" only;
+		// closed kinds keep the strict pair so aggregates still collapse.
+		if value.PolicyKind == "other" {
+			policyKey += "\x00" + strings.ToLower(strings.TrimSpace(value.Field))
+		}
 		switch {
 		case cleanID(value.ID) == "":
 			return fmt.Sprintf("unresolved entry %q has an empty or untrimmed id", value.ID)

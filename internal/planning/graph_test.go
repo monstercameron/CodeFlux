@@ -193,16 +193,24 @@ func TestEmptyInventorySurfaceDiagnosticRejectsInternalPlaceholder(t *testing.T)
 
 func TestInterfaceUnresolvedDiagnosticNamesInvalidFieldAndDuplicatePolicy(t *testing.T) {
 	specification := validZeroInputCLIInventory()
+	// Two "other" leaves with DISTINCT fields are distinct questions (a
+	// validation stage's enumerated rejection classes, rung 100 r20) and
+	// coexist; the same field asked twice still collides.
 	specification.Surfaces[0].Unresolved = []InterfaceUnresolved{
 		{ID: "unresolved-first", ScopeID: "if-cli", PolicyKind: "other", Field: "encoding", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
 		{ID: "unresolved-second", ScopeID: "if-cli", PolicyKind: "other", Field: "framing", Class: ResolutionImplementationChoice, Constraint: "preserve acceptance"},
 	}
+	if !validInterfaceSpecification(specification) {
+		t.Fatalf("distinct-field other leaves must coexist: %s", interfaceUnresolvedDefect(specification.Surfaces[0].Unresolved))
+	}
+	specification.Surfaces[0].Unresolved[1].Field = "encoding"
 	defect := interfaceSpecificationDefect(specification)
 	for _, want := range []string{`unresolved entry "unresolved-second"`, `policy_kind "other"`, `scope_id "if-cli"`, "must be unique"} {
 		if !strings.Contains(defect, want) {
 			t.Fatalf("duplicate unresolved diagnostic %q omitted %q", defect, want)
 		}
 	}
+	specification.Surfaces[0].Unresolved[1].Field = "framing"
 
 	specification.Surfaces[0].Unresolved[1].ScopeID = "out-result"
 	specification.Surfaces[0].Unresolved[1].PolicyKind = "missing_policy"
