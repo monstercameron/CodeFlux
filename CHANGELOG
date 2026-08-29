@@ -50,6 +50,20 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-047
+Commit: pending
+Date: 2026-08-29
+Type: Operational: planner-robustness campaign structure
+Request-or-TODO: Operator goal 2026-08-29: three hardest plans, cycled;
+  adversarial critique per completed plan; refine until thesis /
+  decomposition-composition / correctness >= 9/10; final 10-rung sweep
+Outcome: Campaign structure, challenge-plan selection and critique
+  rubric recorded in DL-20260828-085; no code change
+Affected-behavior: None
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-085
+
 Change-ID: CL-20260828-046
 Commit: a1e1284
 Date: 2026-08-29

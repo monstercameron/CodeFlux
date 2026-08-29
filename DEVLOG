@@ -22357,3 +22357,45 @@ Known-limitations: The old candidate's cleared review remains sealed
 Next-safe-step: Resume the retained r18 root: fold -> demote ->
   fresh L9 on the pruned candidate -> promote -> final review ->
   compiled plan.
+
+Dev-Log: DL-20260828-085
+Date: 2026-08-29
+Status: In progress -- campaign running; plan 1 mid-cascade
+Change-ID: CL-20260828-047
+Commit: pending
+Request-or-TODO: Operator goal (2026-08-29): pick the three most
+  challenging plans, plan one at a time and cycle; run each completed
+  plan past an adversarial reviewer; fold critiques into the planner;
+  optimize thesis, decomposition-composition, costs and correctness;
+  loop until every dimension but costs scores >= 9/10 on all three;
+  final test: ten random rungs complete planner-only.
+Goal: Record the campaign structure and selection rationale.
+Decisions: Challenge plans chosen to stress orthogonal planner
+  dimensions: (1) rung 100, the staged compiler pipeline -- typed
+  intermediate identities, per-stage preservation contracts,
+  decomposition-composition across seven surfaces; (2) rung 200, the
+  whole-platform service -- maximum feature breadth (multi-tenant
+  SQLite, outbox, FTS, hash-chained audit, ~20 ordered transcript
+  steps) stressing constraint coverage and verification attribution;
+  (3) rung 250, the integrated service -- twelve external libraries
+  each contained to exactly one package, pure rule packages, and
+  cross-instance determinism, stressing import-DAG obligations and
+  composition. Critique protocol: one hostile subagent per compiled
+  plan, scored 1-10 on thesis, decomposition-composition, correctness
+  (costs reported, ungated), P0/P1/P2 defect list with exact plan
+  artifacts; every critique lands as planner contract/validator changes
+  with the established commit discipline, then the affected rung
+  re-runs cold to prove the class closed at source. Rubric retained in
+  the session scratchpad (adversarial-critique-rubric.md).
+Files-or-schemas: None (documentation).
+Validation: n/a.
+Failures-or-discarded-approaches: Running two ladder plans concurrently
+  was rejected: codex-exec transport contention plus a single staged
+  coordinator binary make interleaved rebuild-and-relaunch cycles
+  race-prone; the cycle is sequential by design.
+Known-limitations: Plan 1 (rung 100, r18 root) is mid-cascade at
+  revision 16 with the execution repair epoch re-folding under
+  CL-20260828-045/046; sixteen host defects (CL-20260828-032..046)
+  have been fixed off rungs 100 r15-r18 before the first compiled plan.
+Next-safe-step: On r18 promotion, render the compiled plan and run the
+  adversarial critique; then cycle to rung 200.
