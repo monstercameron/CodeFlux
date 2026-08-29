@@ -516,6 +516,19 @@ func decodeExecutionPhaseAnswer(raw string) (executionPhaseAnswer, error) {
 	for _, unit := range answer.Units {
 		path := strings.ToLower(strings.TrimSpace(unit.Path))
 		if path == "go.mod" || path == "go.sum" {
+			// Stripping silently DESTROYED obligation assignments on rung 100
+			// r13: the model owned architecture-obligation-program through a
+			// go.mod unit, the strip deleted both, and the ownership
+			// diagnostic reported the obligation unowned while the model's
+			// reply plainly assigned it -- an unwinnable contradiction of the
+			// host's own making. A bare scaffolding unit is still stripped;
+			// one carrying obligations or behavior units is refused with the
+			// move spelled out.
+			if len(unit.ObligationIDs) > 0 || len(unit.BehaviorUnitIDs) > 0 {
+				return answer, fmt.Errorf(
+					"unit %q plans host-owned module scaffolding (%s) and carries obligation_ids %v; go.mod and go.sum are host-owned and cannot own obligations or behavior units -- assign them to a real production-source unit and omit the scaffolding unit entirely",
+					unit.ID, unit.Path, unit.ObligationIDs)
+			}
 			removed[unit.ID] = true
 			continue
 		}

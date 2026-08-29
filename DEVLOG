@@ -21474,3 +21474,40 @@ Known-limitations: Codex weather on a seven-package execution decomposition
 Next-safe-step: Rebuild the staged binary and resume the r11 root a fourth
   time; on compilation render the plan through tools/plan_report.py and
   present it.
+
+Dev-Log: DL-20260828-062
+Date: 2026-08-29
+Status: Complete -- strip guarded; r13 root resume authorized
+Change-ID: CL-20260828-025
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r13 audited cold run (root
+  20260829T041245Z-isolated-rung-100-ru-3384936729, 24m34s, revision 11, no
+  compilation).
+Goal: Stop the host's own mechanical correction from manufacturing an
+  unwinnable ownership loop.
+Assumptions: Resume-as-finisher standing rule; r13's root cleared
+  interface, semantics, architecture, behavior AND verification in one
+  pass, so its retained value is high and its history budget young
+  (revision 11 of 24).
+Decisions: r13's three identical rejections read "unowned:
+  architecture-obligation-program" while the model's reply assigned exactly
+  that obligation -- to a unit whose path is go.mod (its required test runs
+  go list -m). The CL-20260828-024 strip deleted the unit and silently took
+  the obligation assignment with it: a host-made contradiction the model
+  could never see. The strip now refuses scaffolding units that carry
+  obligation_ids or behavior_unit_ids, naming the path, the obligations,
+  and the exact move; bare scaffolding units are still stripped silently.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (guarded strip). No schema change.
+Validation: Rung 100/150, 250-rung family sweep, execution and acceptance
+  suites pass; gofmt clean.
+Failures-or-discarded-approaches: Host-side reassignment of the stripped
+  unit's obligations was rejected: choosing the owning unit is a semantic
+  decision the model must make.
+Known-limitations: The lesson generalizes -- every mechanical correction
+  must preserve the model's semantic assignments or refuse loudly; the
+  identity-correction discharge and this guard are the two poles of that
+  rule.
+Next-safe-step: Rebuild the staged binary and resume the r13 root (young
+  budget, all phases through verification cleared); on compilation render
+  the plan through tools/plan_report.py and present it.

@@ -50,6 +50,26 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-025
+Commit: pending
+Date: 2026-08-29
+Type: The scaffolding strip refuses instead of eating obligations
+Request-or-TODO: Diagnose the rung 100 r13 audited cold run
+Outcome: r13 cleared every phase through verification in one pass and died
+  on three identical ownership rejections that were the host's own doing:
+  the model assigned architecture-obligation-program to a go.mod unit, the
+  CL-20260828-024 strip silently deleted the unit AND its assignment, and
+  the diagnostic then reported the obligation unowned while the reply
+  plainly owned it. A bare scaffolding unit is still stripped; one carrying
+  obligations or behavior units is now refused with the exact move spelled
+  out -- assign them to a real production-source unit and omit the
+  scaffolding unit
+Affected-behavior: Execution decode only
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep, execution and acceptance suites
+  pass
+Dev-Log: DL-20260828-062
+
 Change-ID: CL-20260828-024
 Commit: 06df5fd
 Date: 2026-08-29
