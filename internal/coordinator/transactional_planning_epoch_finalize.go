@@ -197,6 +197,16 @@ func (manager transactionalPlanningRepairManager) PrepareFinalCandidate(ctx cont
 	// intermediate staged numbers were never promoted. Setting it is a no-op
 	// whenever the merge already produced base+1.
 	graph.Revision = baseGraph.Revision + 1
+	// DL-20260828-066's growth engine, forced by rung 100 r18: a 27-group
+	// epoch staged 288 nodes, 246 of them invalidated INSIDE the epoch, and
+	// the 2.1MB composite failed planning_frontier_revisions' 1MiB CHECK at
+	// promotion. Every intra-epoch state is already durably retained link by
+	// link in repair_planning_candidate_payloads and the staged-revision
+	// chain, so the promoted frontier does not need the epoch's scaffolding:
+	// invalidated nodes absent from the epoch BASE are pruned, along with
+	// their edges and dispositions. Pre-epoch history is untouched, and
+	// graph.Validate() below stays the gate on the pruned composite.
+	graph = compactPlanningEpochComposite(baseGraph, graph)
 	canonicalJSON, err := graph.CanonicalJSON()
 	if err != nil {
 		return preparedPlanningRepairCandidate{}, fmt.Errorf("validate integrated planning candidate: %w", err)
@@ -347,4 +357,45 @@ func (manager transactionalPlanningRepairManager) advanceRepairEpoch(ctx context
 			return err
 		}
 	}
+}
+
+// compactPlanningEpochComposite removes the epoch's own staging scaffolding
+// from the integrated candidate: nodes that were minted AND invalidated within
+// the epoch (absent from the epoch base), plus the edges and dispositions that
+// reference only them. Obligations are kept whole — supersession chains thread
+// through them and they are cheap. The caller re-validates the pruned graph.
+func compactPlanningEpochComposite(base, graph planning.Graph) planning.Graph {
+	retainedBase := make(map[string]bool, len(base.Nodes))
+	for _, node := range base.Nodes {
+		retainedBase[node.ID] = true
+	}
+	pruned := map[string]bool{}
+	nodes := make([]planning.Node, 0, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		if node.State == planning.NodeInvalidated && !retainedBase[node.ID] {
+			pruned[node.ID] = true
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	if len(pruned) == 0 {
+		return graph
+	}
+	result := graph
+	result.Nodes = nodes
+	result.Edges = make([]planning.Edge, 0, len(graph.Edges))
+	for _, edge := range graph.Edges {
+		if pruned[edge.From] || pruned[edge.To] {
+			continue
+		}
+		result.Edges = append(result.Edges, edge)
+	}
+	result.Dispositions = make([]planning.Disposition, 0, len(graph.Dispositions))
+	for _, disposition := range graph.Dispositions {
+		if pruned[disposition.PhaseNodeID] {
+			continue
+		}
+		result.Dispositions = append(result.Dispositions, disposition)
+	}
+	return result
 }

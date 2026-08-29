@@ -50,6 +50,30 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-045
+Commit: pending
+Date: 2026-08-29
+Type: The epoch fold prunes its own staging scaffolding
+Request-or-TODO: Diagnose the rung 100 r18 fourth resume
+Outcome: The 27-group execution repair epoch integrated a 2.1MB composite
+  -- 288 nodes, 246 minted and invalidated inside the epoch -- and
+  promotion died on planning_frontier_revisions' 1MiB CHECK. This is
+  DL-20260828-066's growth engine arriving as a hard constraint. The fold
+  (PrepareFinalCandidate) now prunes intra-epoch invalidated nodes plus
+  their edges and dispositions before the candidate hash is sealed;
+  obligations stay whole, pre-epoch history stays whole, and
+  graph.Validate() remains the gate on the pruned composite. Every pruned
+  state is still durably retained link by link in the staged-revision
+  chain and candidate payloads
+Affected-behavior: Epoch final-candidate integration only
+Compatibility-or-migration: None; the pruning happens before hashing so
+  all downstream hash bindings see one consistent candidate
+Verification: Replayed against the retained r18 composite: 288 -> 42
+  nodes, 2134KB -> 482KB, Validate() green; a unit regression proves
+  scaffolding prunes while pre-epoch invalidated history survives;
+  rung/epoch suites pass
+Dev-Log: DL-20260828-083
+
 Change-ID: CL-20260828-044
 Commit: 12944d4
 Date: 2026-08-29

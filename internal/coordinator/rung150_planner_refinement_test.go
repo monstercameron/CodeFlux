@@ -988,3 +988,52 @@ func twoStagePipelineFrontier(t *testing.T) planning.Graph {
 	}
 	return frontier
 }
+
+// Rung 100 r18 (2026-08-29): a 27-group epoch staged 288 nodes, 246 of them
+// minted AND invalidated inside the epoch, and the 2.1MB composite failed
+// planning_frontier_revisions' 1MiB CHECK at promotion. The fold now prunes
+// the epoch's own staging scaffolding — every intra-epoch state stays durably
+// retained in the staged-revision chain — while pre-epoch history survives.
+func TestEpochCompositeCompactionPrunesIntraEpochScaffolding(t *testing.T) {
+	base := planning.Graph{Nodes: []planning.Node{
+		{ID: "if-inventory", State: planning.NodeAccepted},
+		{ID: "if-inventory-r2", State: planning.NodeInvalidated},
+	}}
+	composite := planning.Graph{
+		Nodes: []planning.Node{
+			{ID: "if-inventory", State: planning.NodeAccepted},
+			{ID: "if-inventory-r2", State: planning.NodeInvalidated},
+			{ID: "semantics-program-r17", State: planning.NodeInvalidated},
+			{ID: "semantics-program-r18", State: planning.NodeAccepted},
+		},
+		Edges: []planning.Edge{
+			{From: "semantics-program-r17", To: "semantics-program-r18", Kind: planning.EdgeRefines},
+			{From: "if-inventory", To: "semantics-program-r18", Kind: planning.EdgeReconciles},
+		},
+		Dispositions: []planning.Disposition{
+			{PhaseNodeID: "semantics-program-r17", Kind: planning.DispositionSuperseded},
+			{PhaseNodeID: "semantics-program-r18", Kind: planning.DispositionSuperseded},
+		},
+	}
+	compact := compactPlanningEpochComposite(base, composite)
+	ids := map[string]bool{}
+	for _, node := range compact.Nodes {
+		ids[node.ID] = true
+	}
+	if ids["semantics-program-r17"] || !ids["semantics-program-r18"] || !ids["if-inventory-r2"] {
+		t.Fatalf("compaction kept scaffolding or dropped history: %v", ids)
+	}
+	for _, edge := range compact.Edges {
+		if edge.From == "semantics-program-r17" {
+			t.Fatalf("edge to pruned node survived: %+v", edge)
+		}
+	}
+	for _, disposition := range compact.Dispositions {
+		if disposition.PhaseNodeID == "semantics-program-r17" {
+			t.Fatalf("disposition of pruned node survived: %+v", disposition)
+		}
+	}
+	if len(compact.Edges) != 1 || len(compact.Dispositions) != 1 {
+		t.Fatalf("unexpected pruning breadth: %d edges %d dispositions", len(compact.Edges), len(compact.Dispositions))
+	}
+}

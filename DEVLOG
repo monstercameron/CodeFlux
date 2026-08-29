@@ -22286,3 +22286,40 @@ Known-limitations: The compiled UnitContract port list now includes
 Next-safe-step: Resume the retained r18 root; execution should admit and
   the frontier proceed to final review and compilation, then render the
   plan against r14.
+
+Dev-Log: DL-20260828-083
+Date: 2026-08-29
+Status: Complete -- epoch composites compact at the fold; r18 resumed
+Change-ID: CL-20260828-045
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 fourth resume (35m of real
+  progress: one epoch promoted, the second died recording its promoted
+  frontier on the 1MiB CHECK).
+Goal: Bound the promoted frontier's size without losing audit history.
+Decisions: DL-20260828-066 predicted this: each repair group invalidates
+  and re-mints phase nodes, so a 27-group epoch staged 288 nodes with
+  246 invalidated intra-epoch (1.54MB of spec history) and the promoted
+  candidate could never fit the frontier row. Raising the cap was
+  rejected -- rung 200/250 epochs would outgrow any constant. The fold
+  is the only correct compaction point because the candidate hash seals
+  there; promotion-time pruning would break payload-hash agreement.
+  compactPlanningEpochComposite drops invalidated nodes absent from the
+  epoch base plus their edges/dispositions; obligations are kept whole
+  (supersession chains thread through them); Validate() gates the
+  result. The per-turn link-by-link transition validations at promotion
+  read STAGED payloads and are unaffected.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_epoch_finalize.go; regression in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: Real-payload replay (r18 epoch composite + r16 base):
+  288 -> 42 nodes, 2134KB -> 482KB, Validate() green. Unit regression
+  covers scaffolding pruning, edge/disposition pruning, and pre-epoch
+  invalidated history retention. Rung and PIPE-149 suites pass.
+Failures-or-discarded-approaches: Cap raise (unprincipled; loses to any
+  larger epoch); promotion-time pruning (breaks sealed hash bindings).
+Known-limitations: The retained r18 epoch sealed its UNPRUNED candidate
+  hash with a cleared L9; on resume, PrepareFinalCandidate computes the
+  pruned candidate, whose fresh hash routes through a fresh L9 review
+  rather than reusing the stale clearance -- one extra review turn.
+Next-safe-step: Resume the retained r18 root; promotion should record
+  the pruned frontier and the run proceed to final review/compilation.
