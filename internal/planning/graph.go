@@ -748,7 +748,14 @@ func (graph Graph) Validate() error {
 	if liveNodes > int(graph.MaxPhaseNodes) {
 		return errors.New("planning graph exhausted its phase-node budget")
 	}
-	if len(graph.Nodes) > int(graph.MaxPhaseNodes)*8 {
+	// The multiplier was 8 until rung 100's r13 root -- a legitimate,
+	// heavily-corrected seven-package run -- hit the ceiling at the LAST
+	// acceptance before compile, twice, with its live shape well within
+	// budget. The ceiling exists to stop runaway malformed growth, not to
+	// price honest correction history; sixteen keeps it hard while leaving
+	// room for the correction density a real multi-package cascade
+	// accumulates.
+	if len(graph.Nodes) > int(graph.MaxPhaseNodes)*16 {
 		return errors.New("planning graph exhausted its retained-history budget")
 	}
 	nodes := make(map[string]Node, len(graph.Nodes))

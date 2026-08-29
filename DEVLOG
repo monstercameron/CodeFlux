@@ -21585,3 +21585,36 @@ Known-limitations: Downstream review and compile judge the completed
 Next-safe-step: Rebuild the staged binary and resume the r13 root a third
   time; on compilation render the plan through tools/plan_report.py and
   present it.
+
+Dev-Log: DL-20260828-065
+Date: 2026-08-29
+Status: Complete -- history ceiling repriced; r13 root resume #4 authorized
+Change-ID: CL-20260828-028
+Commit: pending
+Request-or-TODO: Diagnose r13-root resume #3 (527s; three identical
+  "planning graph exhausted its retained-history budget" refusals; the
+  ownership rejections are gone).
+Goal: Let a legitimately corrected cascade accept its final phase.
+Assumptions: Resume-as-finisher; the r13 root's live shape is within the
+  phase-node budget and only total retained history exceeds
+  MaxPhaseNodes*8.
+Decisions: The coordinator completion (CL-20260828-027) cleared the last
+  ownership failure; the execution acceptance then tripped the
+  retained-history ceiling -- the anti-runaway bound whose own comment
+  states that immutable audit records must not make a reviewed,
+  within-budget replacement impossible. The multiplier moves 8 -> 16: still
+  a hard bound (384 nodes at the default budget), sized for the correction
+  density a real multi-package cascade accumulates. The live phase-node
+  budget is untouched.
+Files-or-schemas: internal/planning/graph.go (one bound). No schema change.
+Validation: Full planning suite, rung 100/150, 250-rung family sweep,
+  execution and acceptance suites pass; gofmt clean.
+Failures-or-discarded-approaches: Pruning invalidated audit nodes was not
+  considered seriously: retained history is the audit trail, and deleting
+  it to fit a bound inverts the product's own values.
+Known-limitations: The r11 root remains beyond even the new ceiling's
+  arithmetic relevance (its budget was the live-shape variant of the wall);
+  it stays retained as evidence.
+Next-safe-step: Rebuild the staged binary and resume the r13 root a fourth
+  time; on compilation render the plan through tools/plan_report.py and
+  present it.

@@ -50,6 +50,26 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-028
+Commit: pending
+Date: 2026-08-29
+Type: The retained-history ceiling prices runaway growth, not honest
+  correction
+Request-or-TODO: Diagnose r13-root resume #3
+Outcome: The ownership chain is fully cleared -- the coordinator completion
+  held and the execution decomposition passed -- and the acceptance was
+  refused by the retained-history ceiling (MaxPhaseNodes*8 total nodes
+  including immutable audit history), the same wall that ended the r11
+  root. The ceiling's own comment says dead audit records must not make a
+  within-budget replacement impossible; the multiplier moves to 16, hard
+  bound intact, correction density of a real multi-package cascade
+  accommodated
+Affected-behavior: One validator bound; live phase-node budget unchanged
+Compatibility-or-migration: None
+Verification: Full planning suite, rung 100/150, family-sweep, execution
+  and acceptance suites pass
+Dev-Log: DL-20260828-065
+
 Change-ID: CL-20260828-027
 Commit: 79e6266
 Date: 2026-08-29
