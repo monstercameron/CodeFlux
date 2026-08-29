@@ -21074,3 +21074,43 @@ Known-limitations: The degenerate behavior quotient (CL-20260828-013) still
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r4, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-052
+Date: 2026-08-28
+Status: Complete -- no-change rejections carry their evidence; rung 100 r5
+  authorized
+Change-ID: CL-20260828-015
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r4 cold run (root
+  20260829T014158Z-isolated-rung-100-ru-2118786903).
+Goal: Give the all-idempotent repair loop something to act on.
+Assumptions: Cold, Codex-authenticated, planner-only, no stage-audit flag.
+Decisions: r4 is the deepest rung-100 run: the free-form grammar cleared on
+  both paths, the degenerate behavior quotient carried live, and the run
+  reached stage 64 (compatibility) before the semantics repair loop from
+  r16 recurred -- the model's only operation was removing
+  source-...-segment-program-source from relation-program-source-record,
+  the member was already absent, the host annotated the no-op, the delta
+  emptied, and the generic refusal repeated identically three times. The
+  semantics flow now mirrors the interface flow's pre-stage observable-scope
+  check and, when every operation's postcondition already holds, says
+  exactly that with the operations named -- the findings' demanded state may
+  already be true, so repair what the findings name or assert the one
+  genuinely missing change. A deeper mechanism -- completing a group whose
+  findings' postconditions all already hold without demanding an observable
+  change -- was considered and deferred: it needs a no-op staged-revision
+  form the storage contract currently forbids, and the fresh L9 review at
+  finalize would re-raise a genuinely unfixed defect anyway.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (semantics
+  repair pre-check and diagnostic); source pin in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: TestRung100SemanticsNoChangeRejectionNamesSatisfiedOperations
+  pins the clauses. Rung 100/150, 250-rung family sweep, semantics,
+  acceptance, interface-gate and full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: The group-completes-on-satisfied-findings
+  mechanism, deferred with its blocking reasons recorded above.
+Known-limitations: A model that ignores the named operations still caps at
+  three identical rejections; the breaker is the backstop, not the fix.
+Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
+  planner-only cold as r5, and on compilation render the plan through
+  tools/plan_report.py and present it.

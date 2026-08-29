@@ -1490,8 +1490,8 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 	}
 	var answer semanticsPhaseAnswer
 	var decodeErr error
+	var shapeCorrections []string
 	if options.RepairReviewID != "" {
-		var shapeCorrections []string
 		answer, shapeCorrections, decodeErr = applyAtomicSemanticsRepair(frontier, turn.PromptEvidence.ReplyRedacted, allowed)
 		if decodeErr == nil && len(shapeCorrections) > 0 {
 			execution.say(ctx, scope, events.KindMessageFinal,
@@ -1508,6 +1508,23 @@ func (execution *AgentExecution) runAdaptivePlanningSemanticsPhaseWith(ctx conte
 		}
 		if semanticErr == nil {
 			proposed, semanticErr = applySemanticsPhaseRepair(frontier, answer)
+		}
+		// Rung 150 r16 and rung 100 r4 both looped to death here: every
+		// operation the model sent was an idempotent no-op (a removal whose
+		// member was already absent), the delta emptied, and the generic
+		// no-change refusal never told the model its operations were already
+		// TRUE. Saying which operations already hold turns "echoing the base
+		// back is not a repair" into something the next attempt can act on:
+		// the state the finding demands may already exist, so repair what the
+		// finding actually names or assert the one genuinely missing change.
+		if semanticErr == nil && options.RepairBinding != nil {
+			if _, scopeErr := observePlanningRepairScope(frontier, proposed, planningRepairObservedSurfaces(*options.RepairBinding)); errors.Is(scopeErr, errPlanningRepairNoObservableChange) {
+				detail := ""
+				if len(shapeCorrections) > 0 {
+					detail = " Already-satisfied operations: " + strings.Join(shapeCorrections, "; ") + "."
+				}
+				semanticErr = errors.New("atomic semantics repair normalized to its unchanged accepted base: every operation's postcondition already holds on active_group_base_candidate." + detail + " The state the findings demand may already be true; repair what the findings actually name, or assert the one change that is genuinely missing")
+			}
 		}
 	} else {
 		proposed, semanticErr = applySemanticsPhaseAnswer(frontier, answer)

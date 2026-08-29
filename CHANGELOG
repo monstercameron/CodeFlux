@@ -50,6 +50,26 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-015
+Commit: pending
+Date: 2026-08-28
+Type: The no-change rejection names the already-satisfied operations
+Request-or-TODO: Diagnose the rung 100 r4 cold run
+Outcome: r4 carried the degenerate behavior quotient live and reached stage
+  64 before dying on the r16 class: every semantics repair operation was an
+  idempotent no-op (removals of already-absent members), the delta emptied,
+  and the generic no-change refusal never told the model its operations
+  were already TRUE. The semantics repair flow now pre-checks the observable
+  scope like the interface flow does and names each already-satisfied
+  operation in the rejection, telling the next attempt the findings'
+  demanded state may already hold
+Affected-behavior: Rejection diagnostics only; no validator behavior changed
+Compatibility-or-migration: None
+Verification: A source pin holds the diagnostic clauses; rung 100/150,
+  family-sweep, semantics, acceptance, interface-gate and full planning
+  suites pass
+Dev-Log: DL-20260828-052
+
 Change-ID: CL-20260828-014
 Commit: aadfc68
 Date: 2026-08-28

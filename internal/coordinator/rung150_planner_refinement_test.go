@@ -644,3 +644,20 @@ func TestRung100RepairEditedStdinTupleRecanonicalizes(t *testing.T) {
 		t.Fatal("the re-completed tuple is not gate-admissible")
 	}
 }
+
+// r16 and rung 100 r4 both died on all-idempotent semantics repairs whose
+// generic no-change refusal never said the operations were already TRUE.
+// The semantics flow must name the already-satisfied operations in its
+// rejection so the next attempt can act.
+func TestRung100SemanticsNoChangeRejectionNamesSatisfiedOperations(t *testing.T) {
+	source := readCoordinatorSource(t, "adaptive_planning.go")
+	for _, clause := range []string{
+		"every operation's postcondition already holds on active_group_base_candidate",
+		"Already-satisfied operations: ",
+		"assert the one change that is genuinely missing",
+	} {
+		if !strings.Contains(source, clause) {
+			t.Fatalf("the semantics no-change rejection lost the clause %q", clause)
+		}
+	}
+}
