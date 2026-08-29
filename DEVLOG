@@ -21726,7 +21726,7 @@ Date: 2026-08-29
 Status: Complete -- decomposition invariants enforced; rung 100 r15
   authorized
 Change-ID: CL-20260828-031
-Commit: pending
+Commit: 3f861ab
 Request-or-TODO: Operator review of the rung 100 compiled plan: the
   hourglass (7 surfaces / 30 relations -> 1 component / 1 atom -> 7
   modules) is an IR discontinuity that destroys per-stage verification,

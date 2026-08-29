@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-031
-Commit: pending
+Commit: 3f861ab
 Date: 2026-08-29
 Type: The decomposition invariants make over-compression unpromotable
 Request-or-TODO: Operator review of the first rung 100 compiled plan (7/10:
