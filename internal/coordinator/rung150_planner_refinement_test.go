@@ -880,3 +880,36 @@ func acceptedSemanticsFrontierForCollisionTest(t *testing.T) planning.Graph {
 	}
 	return accepted
 }
+
+// Rung 100 r16 fourth resume (2026-08-29): the promoted per-stage semantics
+// makes relation-command-pipeline (domain class) a prerequisite of every
+// stage's state-flow (domain class), so the surface-blind co-location rule
+// demanded one giant domain component while the over-compression invariant
+// refuses exactly that — eight architecture attempts alternated between the
+// two refusals. A same-class dependency that crosses interface surfaces is a
+// permitted cut; within one surface the strict rule stands.
+func TestArchitectureCoLocationPermitsCrossSurfaceCuts(t *testing.T) {
+	relations := map[string]planning.SemanticRelation{
+		"relation-command-pipeline": {ID: "relation-command-pipeline", Kind: "constraint"},
+		"relation-checker-value":    {ID: "relation-checker-value", Kind: "state-flow", RelationIDs: []string{"relation-command-pipeline", "relation-checker-order"}},
+		"relation-checker-order":    {ID: "relation-checker-order", Kind: "constraint"},
+	}
+	components := map[string]string{
+		"relation-command-pipeline": "component-command",
+		"relation-checker-value":    "component-checker",
+		"relation-checker-order":    "component-checker-rules",
+	}
+	surfaces := map[string]string{
+		"relation-command-pipeline": "if-command",
+		"relation-checker-value":    "if-checker",
+		"relation-checker-order":    "if-checker",
+	}
+	violations := architectureCoLocationViolations(relations, components, surfaces)
+	rendered := strings.Join(violations, "\n")
+	if strings.Contains(rendered, "relation-command-pipeline") {
+		t.Fatalf("a cross-surface same-class edge was still bound: %s", rendered)
+	}
+	if !strings.Contains(rendered, `"relation-checker-order" and "relation-checker-value"`) {
+		t.Fatalf("the same-surface same-class split was not refused: %s", rendered)
+	}
+}

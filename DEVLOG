@@ -21985,3 +21985,49 @@ Known-limitations: The run again stopped without recording an ending when
 Next-safe-step: Resume the retained r16 root; on epoch completion the
   candidate goes to fresh hostile review and promotion, then render the
   compiled plan against r14.
+
+Dev-Log: DL-20260828-075
+Date: 2026-08-29
+Status: Complete -- co-location is surface-scoped; r16 root resumed again
+Change-ID: CL-20260828-037
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r16 fourth resume (406s, semantics
+  epoch promoted at revision 13, architecture rejected 8x alternating).
+Goal: Resolve the contradiction between co-location and over-compression
+  for multi-surface pipelines.
+Decisions: Milestone first: the semantics epoch is DONE and promoted --
+  per-stage state-flows, typed cross-stage citations (fourth rung),
+  relation-codegen-execution-preservation and
+  relation-optimiser-behavior-preservation all in the accepted graph.
+  Architecture then alternated: propose per-surface components ->
+  "same-class relations must be co-located" (relation-command-pipeline is
+  now a domain prerequisite of every stage's domain state-flow, so
+  surface-blind same-class closure spans the whole graph); merge ->
+  "architecture over-compression" (CL-20260828-031). Both rules are
+  host-canonical and jointly unsatisfiable on this graph; the model paid
+  eight turns discovering that. The co-location predicate was written for
+  single-surface programs where any same-class split is arbitrary; for a
+  multi-surface pipeline the cross-surface same-class edge IS the module
+  boundary. architectureCoLocationViolations now takes a relation-surface
+  map (subject's SurfaceID from the accepted interface catalog) and skips
+  pairs whose surfaces are both known and different; unknown surfaces
+  keep the strict rule. Instruction updated to teach the cut.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (predicate,
+  call site, instruction); regressions in
+  internal/coordinator/rung150_planner_refinement_test.go and the updated
+  signature in adaptive_planning_test.go.
+Validation: TestArchitectureCoLocationPermitsCrossSurfaceCuts proves the
+  pipeline edge unbinds and the same-surface split still refuses; the
+  batching test passes with an empty surface map; architecture, rung
+  100/150, family-sweep, semantics and observer suites pass (sole red is
+  the pre-existing TestArchitecturePartitionDerivesDeterministicExactEdges
+  bisected to 9ba1b7b); gofmt clean.
+Failures-or-discarded-approaches: Considered relaxing over-compression
+  instead; rejected -- that would surrender the operator's decomposition
+  invariant to preserve a grouping heuristic.
+Known-limitations: Architecture attempts burned 8 provider turns before
+  this fix; the phase resumes mid-cascade with the repaired rule.
+Next-safe-step: Resume the retained r16 root; architecture should now
+  accept a per-surface partition, then behavior/verification/execution
+  proceed under the decomposition invariants; render the compiled plan
+  against r14.

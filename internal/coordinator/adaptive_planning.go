@@ -456,7 +456,7 @@ func architecturePhaseSchema() *providers.StructuredOutputRequirement {
 }
 
 func architecturePhaseInstruction() string {
-	return `Perform only semantic component partitioning. Partition every implementation-bearing relation ID offered by the schema into exactly one component. Acceptance-oracle relations are verification evidence: never place them in a component; CodeFlux attaches them to their runtime producer. A component ID is only a stable grouping handle and carries no implementation authority. Relations in one authenticated class must remain co-located along direct dependencies: constraint, feasibility, objective, and state-flow form domain semantics; coupled-record and output-binding form interaction semantics. State-flow owns the computed value; an output-binding that depends on it consumes that typed value and must not be given the original input contract instead. A cut is permitted only where a dependency crosses those authenticated classes. The quotient graph must remain acyclic. In an input→domain→output chain, do not co-locate the input-side coupled-record relations with the output-side output-binding when doing so creates interaction→domain and domain→interaction edges between the same two components; use separate input and output interaction components. Use no more than 32 components or 64 cross-component dependency pairs. CodeFlux derives component classes, dependencies, boundaries, dependency direction, and typed value ports mechanically. Do not return roles, descriptions, boundaries, dependencies, packages, files, functions, types, algorithms, data structures, tests, logging, persistence, networking, concurrency, caches, frameworks, error defaults, performance claims, implementation choices, or new product behavior.`
+	return `Perform only semantic component partitioning. Partition every implementation-bearing relation ID offered by the schema into exactly one component. Acceptance-oracle relations are verification evidence: never place them in a component; CodeFlux attaches them to their runtime producer. A component ID is only a stable grouping handle and carries no implementation authority. Relations in one authenticated class must remain co-located along direct dependencies WITHIN one interface surface: constraint, feasibility, objective, and state-flow form domain semantics; coupled-record and output-binding form interaction semantics. A same-class dependency that crosses interface surfaces is a permitted cut — for a staged pipeline it is exactly where the module boundary belongs, and each surface's transformations get their own component. State-flow owns the computed value; an output-binding that depends on it consumes that typed value and must not be given the original input contract instead. Any other cut is permitted only where a dependency crosses those authenticated classes. The quotient graph must remain acyclic. In an input→domain→output chain, do not co-locate the input-side coupled-record relations with the output-side output-binding when doing so creates interaction→domain and domain→interaction edges between the same two components; use separate input and output interaction components. Use no more than 32 components or 64 cross-component dependency pairs. CodeFlux derives component classes, dependencies, boundaries, dependency direction, and typed value ports mechanically. Do not return roles, descriptions, boundaries, dependencies, packages, files, functions, types, algorithms, data structures, tests, logging, persistence, networking, concurrency, caches, frameworks, error defaults, performance claims, implementation choices, or new product behavior.`
 }
 
 // THE RELATION CAP MUST EXCEED THE SOURCE CATALOG IT DESCRIBES.
@@ -5866,7 +5866,16 @@ func deriveArchitectureSpecification(frontier planning.Graph, answer architectur
 			"architecture over-compression; every independently meaningful typed transformation must map to its own component: %s",
 			strings.Join(merges, "; "))
 	}
-	if violations := architectureCoLocationViolations(relations, relationComponent); len(violations) > 0 {
+	relationSurface := map[string]string{}
+	{
+		catalog := semanticCatalogOfAcceptedInterfaces(frontier)
+		for relationID, relation := range relations {
+			if subject, held := catalog[relation.SubjectSourceID]; held && subject.SurfaceID != "" {
+				relationSurface[relationID] = subject.SurfaceID
+			}
+		}
+	}
+	if violations := architectureCoLocationViolations(relations, relationComponent, relationSurface); len(violations) > 0 {
 		return planning.ArchitectureSpecification{}, fmt.Errorf(
 			"architecture co-location violations; repair every listed violation in the same response: %s",
 			strings.Join(violations, "; "))
@@ -5994,9 +6003,19 @@ func architectureStrandedComponents(spec planning.ArchitectureSpecification) []s
 // grouping constraints before deriving the quotient. Returning the first cut
 // made repairs alternate between one same-class edge and one acceptance-oracle
 // producer set even though both were visible in the same proposed partition.
+// A same-class dependency binds two relations into one component only when
+// they belong to the same interface surface. Rung 100 r16's fourth resume: the
+// promoted per-stage semantics makes relation-command-pipeline (domain) a
+// prerequisite of every stage's state-flow (domain), so the surface-blind rule
+// demanded the whole domain graph in ONE component while the over-compression
+// invariant above refuses exactly that — eight attempts alternated between the
+// two refusals. A same-class edge that crosses surfaces is where a staged
+// pipeline's module boundary belongs, so it is a permitted cut; relations with
+// no resolvable surface keep the strict rule.
 func architectureCoLocationViolations(
 	relations map[string]planning.SemanticRelation,
 	relationComponent map[string]string,
+	relationSurface map[string]string,
 ) []string {
 	violations := map[string]bool{}
 	for _, relation := range relations {
@@ -6028,6 +6047,10 @@ func architectureCoLocationViolations(
 			if !ok || coordinatorArchitectureRelationClass(prerequisite.Kind) !=
 				coordinatorArchitectureRelationClass(relation.Kind) ||
 				relationComponent[prerequisiteID] == relationComponent[relation.ID] {
+				continue
+			}
+			if relationSurface[prerequisiteID] != "" && relationSurface[relation.ID] != "" &&
+				relationSurface[prerequisiteID] != relationSurface[relation.ID] {
 				continue
 			}
 			left, right := prerequisiteID, relation.ID

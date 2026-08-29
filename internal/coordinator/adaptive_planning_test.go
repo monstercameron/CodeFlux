@@ -2072,7 +2072,7 @@ func TestArchitectureCoLocationDiagnosticBatchesEveryViolation(t *testing.T) {
 		"relation-input": "component-a", "relation-output": "component-b",
 		"relation-other": "component-c",
 	}
-	violations := architectureCoLocationViolations(relations, components)
+	violations := architectureCoLocationViolations(relations, components, map[string]string{})
 	if len(violations) != 1 {
 		t.Fatalf("violations=%v, want only the verification producer constraint; state-flow to output-binding is the typed domain-to-output cut", violations)
 	}

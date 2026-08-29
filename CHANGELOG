@@ -50,6 +50,30 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-037
+Commit: pending
+Date: 2026-08-29
+Type: Cross-surface same-class edges are permitted architecture cuts
+Request-or-TODO: Diagnose the rung 100 r16 fourth resume
+Outcome: The semantics repair epoch PROMOTED (revision 13) with the
+  decomposed per-stage relations, typed cross-stage citations and both
+  preservation contracts. Architecture then wedged for eight attempts
+  between two host validators: the surface-blind co-location rule -- the
+  widened relation-command-pipeline is a domain-class prerequisite of
+  every stage's domain-class state-flow, so the whole domain graph had to
+  be ONE component -- and the over-compression invariant that refuses a
+  component spanning surfaces. The co-location predicate now binds a
+  same-class dependency only within one interface surface; a same-class
+  edge that crosses surfaces is a permitted cut, which for a staged
+  pipeline is exactly where the module boundary belongs. The architecture
+  instruction teaches the refined rule
+Affected-behavior: Architecture co-location validation and instruction
+Compatibility-or-migration: None
+Verification: A regression proves the cross-surface edge unbinds while a
+  same-surface same-class split still refuses; architecture, rung
+  100/150, family-sweep, semantics and observer suites pass
+Dev-Log: DL-20260828-075
+
 Change-ID: CL-20260828-036
 Commit: 70301a0
 Date: 2026-08-29
