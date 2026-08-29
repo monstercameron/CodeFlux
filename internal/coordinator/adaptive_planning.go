@@ -1284,7 +1284,7 @@ func (execution *AgentExecution) runAdaptivePlanningInterfacePhaseWith(ctx conte
 					}
 				}
 			}
-			answer = normalizeWholeStreamStdinGrammar(answer)
+			answer = normalizeWholeStreamStdinGrammar(scope.requirement, answer)
 			for _, surface := range answer.Interfaces {
 				for _, grammar := range surface.Grammars {
 					for _, segment := range grammar.Segments {
@@ -2718,7 +2718,7 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 func normalizeInterfaceUncertainty(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
 	answer = ensureExplicitPurePackageInterface(requirement, answer)
 	answer = normalizeExplicitCommandBoundary(requirement, answer)
-	answer = normalizeWholeStreamStdinGrammar(answer)
+	answer = normalizeWholeStreamStdinGrammar(requirement, answer)
 	matchedCLI, hasMatchedCLI := uniqueAcceptanceCLI(requirement, answer)
 	rateLimitSurfaceID := ""
 	if lower := strings.ToLower(requirementProse(requirement)); strings.Contains(lower, "requests per second") {
@@ -3240,7 +3240,13 @@ func normalizeAtomicInterfaceEvidence(requirement string, answer interfacePhaseA
 // acceptance-compatibility probe. The host knows the one canonical tuple, so
 // when the shape matches and the model's structure is not prose-grounded, the
 // host sets it instead of selling the model a maze.
-func normalizeWholeStreamStdinGrammar(answer interfacePhaseAnswer) interfacePhaseAnswer {
+func normalizeWholeStreamStdinGrammar(requirement string, answer interfacePhaseAnswer) interfacePhaseAnswer {
+	multiRecordAcceptance := false
+	for _, example := range parseAcceptanceExamples(requirement) {
+		if strings.Contains(strings.TrimRight(example.Stdin, "\n"), "\n") {
+			multiRecordAcceptance = true
+		}
+	}
 	for surfaceIndex := range answer.Interfaces {
 		surface := &answer.Interfaces[surfaceIndex]
 		stdinIndexes := []int{}
@@ -3261,6 +3267,18 @@ func normalizeWholeStreamStdinGrammar(answer interfacePhaseAnswer) interfacePhas
 		evidence := interfaceSegmentStructuralEvidence(*surface, *grammar, *segment)
 		grounded := segmentOccurrenceGrounded(*segment, evidence) &&
 			(segment.RecordDelimiter == "unspecified" || recordDelimiterGrounded(segment.RecordDelimiter, evidence))
+		// Groundedness is necessary but not sufficient: the acceptance parser
+		// must be able to PARSE the retained vector under the stated tuple.
+		// Rung 100 r19b wandered the lattice — a variadic segment over a
+		// required-one input (typing refusal), then a grounded fixed segment
+		// that cannot parse the two-line acceptance stdin (acceptance-match
+		// refusal). A multi-record acceptance stdin is parseable only by a
+		// repeated shape, so a grounded fixed tuple loses its exemption and
+		// canonicalizes with the rest.
+		if grounded && multiRecordAcceptance &&
+			segment.Cardinality != "variadic" && segment.Cardinality != "repeated" {
+			grounded = false
+		}
 		if grounded {
 			// The model stated a structure its own evidence carries; keep it —
 			// but the typing rule demands the INPUT's multiplicity mirror the

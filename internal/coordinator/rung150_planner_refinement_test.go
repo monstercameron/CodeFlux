@@ -648,7 +648,7 @@ func TestRung100RepairEditedStdinTupleRecanonicalizes(t *testing.T) {
 			Segments: []interfaceGrammarSegmentAnswer{{ID: "segment-program-source", Order: 0, Cardinality: "variadic", OccurrencePolicy: "unspecified", InputIDs: []string{"in-program-source"}, FieldDelimiter: "none", RecordDelimiter: "line", Termination: "eof", Evidence: []string{"reads a program from standard input"}}},
 		}},
 	}}}
-	answer = normalizeWholeStreamStdinGrammar(answer)
+	answer = normalizeWholeStreamStdinGrammar("", answer)
 	segment := answer.Interfaces[0].Grammars[0].Segments[0]
 	if segment.OccurrencePolicy != "zero-or-more" || segment.RecordDelimiter != "line" || segment.Termination != "eof" {
 		t.Fatalf("the partial tuple was not re-completed: %#v", segment)
@@ -1113,8 +1113,24 @@ func TestWholeStreamGroundedSegmentAlignsInputCardinality(t *testing.T) {
 			ID: "segment-program-source-lines", InputIDs: []string{"in-program-source"}, Cardinality: "variadic", OccurrencePolicy: "zero-or-more", Termination: "eof", RecordDelimiter: "line", FieldDelimiter: "none",
 			Evidence: []string{"prints each print statement's value on its own line"}}}}},
 	}}}
-	normalized := normalizeWholeStreamStdinGrammar(answer)
+	normalized := normalizeWholeStreamStdinGrammar("", answer)
 	if got := normalized.Interfaces[0].Inputs[0].Cardinality; got != "variadic" {
 		t.Fatalf("input cardinality = %q, want aligned to the grounded segment", got)
+	}
+
+	// The lattice's other corner (same run, attempt 6): a grounded FIXED
+	// segment cannot parse a multi-line acceptance stdin, so groundedness
+	// loses its exemption and the tuple canonicalizes to the line stream.
+	fixed := answer
+	fixed.Interfaces = append([]interfaceAnswer(nil), answer.Interfaces...)
+	fixed.Interfaces[0].Inputs = []interfaceInputAnswer{{ID: "in-program-source", Name: "program", Transport: "stdin", Cardinality: "required-one", Domain: "stream", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"reads a program from standard input"}}}
+	fixed.Interfaces[0].Grammars = []interfaceGrammarAnswer{{ID: "grammar-stdin", Evidence: []string{"reads a program from standard input"}, Segments: []interfaceGrammarSegmentAnswer{{
+		ID: "segment-program-source-lines", InputIDs: []string{"in-program-source"}, Cardinality: "required-one", OccurrencePolicy: "exactly-one", Termination: "eof", RecordDelimiter: "unspecified", FieldDelimiter: "none",
+		Evidence: []string{"reads a program from standard input"}}}}}
+	requirement := "The command reads a program from standard input.\n<<<ACCEPTANCE\nstdin: fun add(a, b) = a + b\\nprint add(2, 3) * 7\\n\nexpected:\n35\n>>>"
+	viability := normalizeWholeStreamStdinGrammar(requirement, fixed)
+	segment := viability.Interfaces[0].Grammars[0].Segments[0]
+	if segment.Cardinality != "variadic" || viability.Interfaces[0].Inputs[0].Cardinality != "variadic" {
+		t.Fatalf("multi-record acceptance must canonicalize a fixed tuple: segment=%q input=%q", segment.Cardinality, viability.Interfaces[0].Inputs[0].Cardinality)
 	}
 }

@@ -50,6 +50,27 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-062
+Commit: pending
+Date: 2026-08-29
+Type: Groundedness requires acceptance parse-viability
+Request-or-TODO: rung 100 r19b epoch rejected 3x on acceptance matching
+Outcome: The grammar lattice wedge returned one corner over: after
+  CL-20260828-061 aligned inputs to grounded segments, the model's next
+  attempt stated a grounded FIXED tuple that passes typing but cannot
+  parse the two-line acceptance stdin ("fixed-cardinality segment has
+  termination eof"), refused three identical times. Groundedness now
+  loses its canonicalization exemption when the retained acceptance
+  stdin is multi-record and the stated tuple is not a repeated shape --
+  the one tuple that parses every free-form document wins, exactly as
+  the ungrounded branch already concluded
+Affected-behavior: Whole-stream stdin canonicalization
+  (normalizeWholeStreamStdinGrammar now takes the requirement)
+Compatibility-or-migration: None
+Verification: Regression extended with the fixed-tuple/multi-record
+  case; rung, family-sweep, interface-gate and acceptance suites pass
+Dev-Log: DL-20260828-100
+
 Change-ID: CL-20260828-061
 Commit: 8ffa83a
 Date: 2026-08-29
