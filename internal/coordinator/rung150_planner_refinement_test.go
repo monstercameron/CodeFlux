@@ -1015,6 +1015,10 @@ func TestEpochCompositeCompactionPrunesIntraEpochScaffolding(t *testing.T) {
 			{PhaseNodeID: "semantics-program-r18", Kind: planning.DispositionSuperseded},
 		},
 	}
+	composite.Obligations = []planning.Obligation{
+		{ID: "obligation-live", State: planning.ObligationActive, SourceNodeID: "if-live-source"},
+	}
+	composite.Nodes = append(composite.Nodes, planning.Node{ID: "if-live-source", State: planning.NodeInvalidated})
 	compact := compactPlanningEpochComposite(base, composite)
 	ids := map[string]bool{}
 	for _, node := range compact.Nodes {
@@ -1022,6 +1026,9 @@ func TestEpochCompositeCompactionPrunesIntraEpochScaffolding(t *testing.T) {
 	}
 	if ids["semantics-program-r17"] || !ids["semantics-program-r18"] || !ids["if-inventory-r2"] {
 		t.Fatalf("compaction kept scaffolding or dropped history: %v", ids)
+	}
+	if !ids["if-live-source"] {
+		t.Fatalf("an ACTIVE obligation's invalidated source must survive compaction: %v", ids)
 	}
 	for _, edge := range compact.Edges {
 		if edge.From == "semantics-program-r17" {

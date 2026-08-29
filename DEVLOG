@@ -22624,3 +22624,31 @@ Known-limitations: Cold traversal re-pays all phases under codex-exec.
 Next-safe-step: On r19 compilation, render and run adversarial critique
   #2; score thesis/decomposition-composition/correctness; cycle to rung
   200.
+
+Dev-Log: DL-20260828-093
+Date: 2026-08-29
+Status: Complete -- active-source nodes survive compaction; r19 relaunched
+Change-ID: CL-20260828-055
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r19 cold run (2m48s, interface
+  repair fold refused: active obligation with no source).
+Goal: Keep the compaction sound for epochs whose obligations outlive
+  their minting nodes.
+Decisions: The r19 interface epoch superseded if-inventory-r5 in a
+  later round while its produced obligation stayed active -- a state
+  graph.Validate() tolerates when the source node remains (invalidated)
+  but refuses when the node is gone. Compaction now collects
+  SourceNodeIDs of active obligations and spares those nodes. The
+  incidental good news from r19's three minutes: the refined interface
+  contract minted the associativity leaf (the one rejection named its
+  scope, and the model corrected in one turn), and the trivial-shape
+  corrector saved eleven repair payload turns.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_epoch_finalize.go; regression extended in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: Extended regression green; rung/epoch/PIPE-149/canonical
+  slices green; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: Spared sources bound the compaction's floor; an
+  epoch churning many still-active obligations compacts less.
+Next-safe-step: Relaunch rung 100 cold as r19b on the fixed binary.

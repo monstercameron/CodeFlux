@@ -50,6 +50,25 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-055
+Commit: pending
+Date: 2026-08-29
+Type: Compaction spares active obligations' sources
+Request-or-TODO: Diagnose the rung 100 r19 cold run
+Outcome: r19 died at 2m48s folding its interface repair epoch:
+  "planning obligation interface-obligation-inventory-r5 has no active
+  source". The fold tolerates an active obligation whose source node a
+  later round invalidated; CL-20260828-045's compaction pruned that
+  source and turned the tolerated state into a refused one.
+  compactPlanningEpochComposite now keeps any node an ACTIVE obligation
+  names as its source, invalidated or not
+Affected-behavior: Epoch composite compaction only
+Compatibility-or-migration: None
+Verification: Compaction regression extended with an active obligation
+  whose invalidated source must survive; rung/epoch/canonical suites
+  pass
+Dev-Log: DL-20260828-093
+
 Change-ID: CL-20260828-054
 Commit: 1ba15f3
 Date: 2026-08-29

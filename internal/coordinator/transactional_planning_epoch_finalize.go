@@ -387,10 +387,22 @@ func compactPlanningEpochComposite(base, graph planning.Graph) planning.Graph {
 	for _, node := range base.Nodes {
 		retainedBase[node.ID] = true
 	}
+	// An ACTIVE obligation's source node survives even when a later round
+	// invalidated it — rung 100 r19's interface epoch folded with obligation
+	// interface-obligation-inventory-r5 still active while its minting node
+	// was intra-epoch scaffolding, and pruning the node turned a state the
+	// validator tolerates (active obligation, invalidated source) into one it
+	// refuses (active obligation, NO source).
+	activeSources := map[string]bool{}
+	for _, obligation := range graph.Obligations {
+		if obligation.State == planning.ObligationActive && obligation.SourceNodeID != "" {
+			activeSources[obligation.SourceNodeID] = true
+		}
+	}
 	pruned := map[string]bool{}
 	nodes := make([]planning.Node, 0, len(graph.Nodes))
 	for _, node := range graph.Nodes {
-		if node.State == planning.NodeInvalidated && !retainedBase[node.ID] {
+		if node.State == planning.NodeInvalidated && !retainedBase[node.ID] && !activeSources[node.ID] {
 			pruned[node.ID] = true
 			continue
 		}
