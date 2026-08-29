@@ -22865,7 +22865,7 @@ Date: 2026-08-29
 Status: Complete -- compaction spares all obligation sources; r19b
   resumed
 Change-ID: CL-20260828-063
-Commit: pending
+Commit: 09bd9bc
 Request-or-TODO: r19b resume (100s): repair ACCEPTED under the closed
   lattice, fold refused "interface-obligation-inventory-r10 has no
   active source".

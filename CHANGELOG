@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-063
-Commit: pending
+Commit: 09bd9bc
 Date: 2026-08-29
 Type: Compaction spares every obligation's source
 Request-or-TODO: rung 100 r19b fold refused after the accepted repair
