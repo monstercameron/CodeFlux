@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-068
+Commit: pending
+Date: 2026-08-29
+Type: Spared obligation-source shells drop their phase payloads
+Request-or-TODO: rung 100 r20 semantics promotion hit the 1MiB CHECK
+Outcome: The semantics epoch's promoted composite reached 1,051,419
+  bytes -- 920KB of it invalidated intra-epoch semantics re-mints spared
+  by CL-20260828-063 because their obligations name them. The validator
+  needs the node SHELL to exist, not its payload: spared intra-epoch
+  invalidated nodes now drop Interface/Semantics/Architecture/Behavior/
+  Verification/Execution while keeping identity, state and bookkeeping.
+  Base (pre-epoch) nodes are untouched -- the original interface node's
+  typing anchors evidence even invalidated (full-strip probe refused).
+  Replayed against the retained composite: 1052KB -> 873KB, Validate()
+  green, under cap
+Affected-behavior: Epoch composite compaction only
+Compatibility-or-migration: None; full payloads remain durably in the
+  staged-revision chain
+Verification: Real-payload replay green and under cap; compaction, rung,
+  PIPE-149 and canonical suites pass
+Dev-Log: DL-20260828-106
+
 Change-ID: CL-20260828-067
 Commit: 79dffa1
 Date: 2026-08-29

@@ -401,15 +401,33 @@ func compactPlanningEpochComposite(base, graph planning.Graph) planning.Graph {
 		}
 	}
 	pruned := map[string]bool{}
+	stripped := 0
 	nodes := make([]planning.Node, 0, len(graph.Nodes))
 	for _, node := range graph.Nodes {
-		if node.State == planning.NodeInvalidated && !retainedBase[node.ID] && !activeSources[node.ID] {
-			pruned[node.ID] = true
-			continue
+		if node.State == planning.NodeInvalidated && !retainedBase[node.ID] {
+			if !activeSources[node.ID] {
+				pruned[node.ID] = true
+				continue
+			}
+			stripped++
+			// Spared only because an obligation names it: the validator needs
+			// the node SHELL to exist, not its phase payload — a multi-round
+			// semantics epoch's spared re-mints carried 920KB of invalidated
+			// relation specs past the frontier row's 1MiB CHECK (rung 100
+			// r20). The full payload stays durably in the staged-revision
+			// chain; the shell keeps identity, state and bookkeeping. Base
+			// nodes are never touched — the original interface node's typing
+			// anchors evidence even invalidated.
+			node.Interface = nil
+			node.Semantics = nil
+			node.Architecture = nil
+			node.Behavior = nil
+			node.Verification = nil
+			node.Execution = nil
 		}
 		nodes = append(nodes, node)
 	}
-	if len(pruned) == 0 {
+	if len(pruned) == 0 && stripped == 0 {
 		return graph
 	}
 	result := graph

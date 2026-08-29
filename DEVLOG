@@ -23009,3 +23009,36 @@ Known-limitations: Any-cited-source is broader than one-cited-source;
   RIGHT discharge.
 Next-safe-step: Resume r20; semantics epoch should accept the
   enumeration constraints.
+
+Dev-Log: DL-20260828-106
+Date: 2026-08-29
+Status: Complete -- spared shells strip payloads; r20 resumed
+Change-ID: CL-20260828-068
+Commit: pending
+Request-or-TODO: r20 resume3 (127s): semantics epoch 4/5 -> 5/5,
+  promotion refused by the 1MiB frontier CHECK at 1,051,419 bytes.
+Goal: Keep the compaction's floor bounded when every intra-epoch
+  re-mint is an obligation source.
+Decisions: CL-063's all-source sparing and CL-045's pruning compose
+  into a third form: prune unsourced scaffolding entirely, keep sourced
+  scaffolding as SHELLS (payloads nil, identity/state kept), never
+  touch base nodes. A full-strip probe (base nodes too) refused with
+  "inconsistent interface typing" -- the original interface node
+  anchors evidence records; the intra-epoch-only strip validates. One
+  implementation bug en route: the early-return for len(pruned)==0
+  discarded the strip; a stripped counter joins the condition.
+Files-or-schemas: internal/coordinator/
+  transactional_planning_epoch_finalize.go.
+Validation: Real-payload replay 1052KB -> 873KB green under cap;
+  compaction unit regression, rung 100, PIPE-149, canonical suites
+  green; gofmt clean.
+Failures-or-discarded-approaches: Full strip including base nodes
+  (refused by interface-typing consistency); raising the cap (again
+  rejected -- the committed frontier's own growth would consume any
+  constant).
+Known-limitations: The committed frontier itself accretes across
+  promotions (818KB at revision 12); headroom per epoch is the cap
+  minus that floor. A frontier-commit-time strip is the eventual
+  answer, ledgered as an observation.
+Next-safe-step: Resume r20; semantics promotes and the cascade
+  proceeds to architecture.
