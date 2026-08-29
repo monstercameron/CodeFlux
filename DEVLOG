@@ -22781,7 +22781,7 @@ Dev-Log: DL-20260828-098
 Date: 2026-08-29
 Status: Complete -- replay doctrine covers group surfaces; r19b resumed
 Change-ID: CL-20260828-060
-Commit: pending
+Commit: 51b8b64
 Request-or-TODO: r19b resume refused at "append repair batch changed
   group surfaces" (2.3s).
 Goal: Finish walking the replay verification's derivation-owned checks.
