@@ -22629,7 +22629,7 @@ Dev-Log: DL-20260828-093
 Date: 2026-08-29
 Status: Complete -- active-source nodes survive compaction; r19 relaunched
 Change-ID: CL-20260828-055
-Commit: pending
+Commit: d9368fd
 Request-or-TODO: Diagnose the rung 100 r19 cold run (2m48s, interface
   repair fold refused: active obligation with no source).
 Goal: Keep the compaction sound for epochs whose obligations outlive

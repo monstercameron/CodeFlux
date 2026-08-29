@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-055
-Commit: pending
+Commit: d9368fd
 Date: 2026-08-29
 Type: Compaction spares active obligations' sources
 Request-or-TODO: Diagnose the rung 100 r19 cold run
