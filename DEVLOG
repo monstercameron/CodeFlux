@@ -22222,3 +22222,33 @@ Known-limitations: The r18 root has 2 of 8 architecture attempts left;
   now validates.
 Next-safe-step: Resume the retained r18 root; on architecture promotion
   the cascade proceeds to behavior.
+
+Dev-Log: DL-20260828-081
+Date: 2026-08-29
+Status: Complete -- behavior validates the shared quotient; r18 resumed
+Change-ID: CL-20260828-043
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r18 resume (46s: architecture
+  ACCEPTED at revision 10 -- 15 components, 20 boundaries, the model's
+  own per-surface partition -- then "behavior node behavior-program has
+  non-derived dependencies").
+Goal: Make every quotient consumer read the one authority.
+Decisions: The behavior phase is a deterministic projection: one unit
+  per component, dependencies relabeled from the architecture's. The
+  coordinator side already projects the accepted (shared-authority)
+  dependency list, but the validator recomputed expected unit edges with
+  the old RelationIDs-only walk, so the projection of freshly validated
+  edges was refused one phase later. The validator now calls
+  planning.ArchitectureQuotientEdges with relationUnit as the component
+  map and the accepted-interface catalog, mirroring CL-20260828-042.
+Files-or-schemas: internal/planning/graph.go.
+Validation: Replay of the retained revision-10 frontier through
+  applyDeterministicBehaviorPhase validates to revision 11; planning
+  suite green; coordinator slice green except the two pre-existing
+  9ba1b7b reds; gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: Verification/execution phases have their own derived
+  checks; each will be validated live by the resumed run and repaired to
+  the shared authority if a twin walk surfaces.
+Next-safe-step: Resume the retained r18 root; behavior should project
+  and the cascade proceeds to verification/execution.

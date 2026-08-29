@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-043
+Commit: pending
+Date: 2026-08-29
+Type: The behavior validator reads the shared quotient authority
+Request-or-TODO: Diagnose the rung 100 r18 resume after architecture
+  promotion
+Outcome: Architecture promoted the per-surface decomposition (15
+  components, 20 boundaries, revision 10) and the deterministic behavior
+  projection then failed validation: the behavior validator still
+  computed expected unit dependencies with its own RelationIDs-only walk,
+  refusing the projection of the very edges architecture just validated.
+  Since units relabel components one-to-one, the walk is replaced by the
+  same planning.ArchitectureQuotientEdges call with the unit map
+Affected-behavior: Behavior dependency validation only; the coordinator
+  derivation already projected the architecture's dependencies
+Compatibility-or-migration: Legacy single-surface graphs derive
+  identical sets (no cross-surface pairs, no citation owners)
+Verification: The retained revision-10 frontier replays through
+  applyDeterministicBehaviorPhase to revision 11; planning suite and
+  coordinator slices pass (the two pre-existing 9ba1b7b reds remain)
+Dev-Log: DL-20260828-081
+
 Change-ID: CL-20260828-042
 Commit: 52c70f5
 Date: 2026-08-29

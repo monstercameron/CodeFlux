@@ -1288,17 +1288,24 @@ func validateTypedReferences(nodeList []Node, edges []Edge, nodes map[string]Nod
 				if len(covered) != len(relationComponent) || len(componentUnits) != len(components) {
 					return fmt.Errorf("behavior node %q does not partition runtime relations", node.ID)
 				}
-				expected := map[string]bool{}
-				for _, relation := range relations {
-					if relation.Kind == "acceptance-oracle" {
+				// Units are the components relabeled one-to-one, so their
+				// dependency graph is the SAME quotient the architecture
+				// carries — computed by the shared authority, not a private
+				// RelationIDs-only walk (rung 100 r18: architecture promoted
+				// the typed dataflow edges and this walk refused the behavior
+				// projection derived from them as non-derived).
+				behaviorCatalog := map[string]SemanticSource{}
+				for _, candidate := range nodeList {
+					if candidate.Interface == nil || candidate.State != NodeAccepted {
 						continue
 					}
-					for _, prerequisite := range relation.RelationIDs {
-						from, to := relationUnit[prerequisite], relationUnit[relation.ID]
-						if from != to {
-							expected[from+"\x00"+to] = true
-						}
+					for id, source := range InterfaceSemanticCatalog(candidate.ID, *candidate.Interface) {
+						behaviorCatalog[id] = source
 					}
+				}
+				expected, quotientErr := ArchitectureQuotientEdges(behaviorCatalog, relations, relationUnit)
+				if quotientErr != nil {
+					return fmt.Errorf("behavior node %q %s", node.ID, quotientErr)
 				}
 				actual := map[string]bool{}
 				for _, dependency := range node.Behavior.Dependencies {
