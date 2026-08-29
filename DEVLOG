@@ -22946,3 +22946,37 @@ Failures-or-discarded-approaches: Resuming past a sealed unwinnable
 Known-limitations: None new.
 Next-safe-step: r20 cold; on compilation, render and run adversarial
   critique #2 with scoring.
+
+Dev-Log: DL-20260828-104
+Date: 2026-08-29
+Status: Complete -- "other" identity includes the field; r20 resumed
+Change-ID: CL-20260828-066
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r20 cold run (300s; the model
+  enumerated unresolved-checker-undefined-parameter-reference and
+  siblings exactly as the corrected contract asked, and the duplicate
+  dedupe ate them).
+Goal: Let the enumeration the contracts now demand actually exist.
+Decisions: (scope, policy_kind) was the right identity when every kind
+  was closed; "other" is the open-ended kind and CL-20260828-064 makes
+  it carry several distinct questions per scope. The field joins the
+  identity for "other" only, implemented once (unresolvedPolicyIdentity)
+  and used by the typed validator and the normalizer's three dedupe
+  sites. Tooling note: this box's bash mangles backslash escapes inside
+  even single-quoted heredocs -- two NUL bytes landed in Go source and
+  gofmt/compile caught them; PowerShell performed the byte-exact
+  replacement. All escape-bearing edits now go through the Edit tool or
+  PowerShell (memory updated earlier today applies repo-wide).
+Files-or-schemas: internal/planning/graph.go,
+  internal/coordinator/interface_unresolved_normalization.go,
+  internal/planning/graph_test.go (fixture intent updated).
+Validation: Planning suite green (fixture asserts both directions);
+  coordinator rung/interface/lattice slices green; gofmt clean.
+Failures-or-discarded-approaches: Asserting coexistence through
+  interfaceSpecificationDefect -- that renderer assumes an invalid spec
+  and returns a generic fallback for valid ones; the validator is the
+  authority for the positive direction.
+Known-limitations: "other" leaves differing only by field spelling are
+  distinct questions; the reviewer owns spotting synonymous duplicates.
+Next-safe-step: Resume the retained r20 root (interface budget has
+  three rejections; two attempts remain).

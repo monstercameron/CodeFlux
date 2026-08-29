@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-066
+Commit: pending
+Date: 2026-08-29
+Type: Distinct "other" questions coexist on one scope
+Request-or-TODO: Diagnose the rung 100 r20 cold run
+Outcome: r20 cold MINTED the checker rejection-class choice leaves --
+  CL-20260828-064's routing worked -- and then the (scope, policy_kind)
+  uniqueness collapsed them: several distinct enumerated classes all
+  carry kind "other" on the stage's input scope, the dedupe dropped the
+  second as "the same question asked twice", and the drop guard refused
+  the repair three identical times. For the open-ended "other" kind the
+  FIELD joins the identity, in both the typed validator and the
+  normalizer (via one shared unresolvedPolicyIdentity helper); closed
+  kinds keep the strict pair so aggregate summaries still collapse.
+  The duplicate-diagnostic fixture now asserts coexistence for distinct
+  fields and collision for a repeated field
+Affected-behavior: Unresolved-leaf identity in validation and
+  normalization
+Compatibility-or-migration: None
+Verification: Updated fixture green; planning suite, rung, family-sweep,
+  interface-gate and lattice suites pass
+Dev-Log: DL-20260828-104
+
 Change-ID: CL-20260828-065
 Commit: 5416d45
 Date: 2026-08-29
