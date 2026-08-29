@@ -21548,3 +21548,40 @@ Known-limitations: The relocation target heuristic (most behavior units) is
   trail in the decode makes it auditable.
 Next-safe-step: Rebuild the staged binary and resume the r13 root again; on
   compilation render the plan through tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-064
+Date: 2026-08-29
+Status: Complete -- coordinator completion; r13 root resume #3 authorized
+Change-ID: CL-20260828-027
+Commit: pending
+Request-or-TODO: Diagnose r13-root resume #2 (500s, revision held at 11,
+  behavior-obligation-program unowned after the architecture relocation
+  held).
+Goal: End the carry-obligation whack-a-mole without touching model
+  authority.
+Assumptions: Resume-as-finisher; the r13 root's execution phase is the only
+  uncompiled work.
+Decisions: The two "carried to execution" obligations are coordinator
+  bookkeeping (Authority coordinator) whose realization is by construction
+  the production unit implementing the compiled partition; the model
+  reliably owns every user and model obligation and drops one coordinator
+  marker per round. The ownership check now performs coordinator completion
+  before refusing: when every unowned active obligation carries coordinator
+  authority and a production unit exists, they are placed on the
+  production-source unit with the most behavior units (ties lexicographic);
+  a single unowned user or model obligation still fails with the
+  CL-20260828-022 named diagnostic.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (ownership completion). No schema change.
+Validation: Rung 100/150, 250-rung family sweep, execution and acceptance
+  suites pass; gofmt clean.
+Failures-or-discarded-approaches: Prompt-only escalation -- the fixation
+  survived an explicit contract clause and a named diagnostic across three
+  resumes; authority-scoped completion is the bounded honest end of that
+  road.
+Known-limitations: Downstream review and compile judge the completed
+  assignment as if the model wrote it; the completion never touches
+  non-coordinator obligations.
+Next-safe-step: Rebuild the staged binary and resume the r13 root a third
+  time; on compilation render the plan through tools/plan_report.py and
+  present it.

@@ -753,6 +753,50 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 			ownedBehavior[id] = true
 		}
 	}
+	if hasProduction && len(owned) != len(active) {
+		// COORDINATOR OBLIGATIONS GET COORDINATOR COMPLETION. The r13 resumes
+		// played whack-a-mole: relocate the architecture carry obligation and
+		// the model drops the behavior one instead. These "carried to
+		// execution" markers are coordinator-authored bookkeeping with one
+		// natural realization -- the production unit implementing the
+		// partition -- so when the ONLY unowned obligations carry coordinator
+		// authority, the coordinator places them itself, on the
+		// production-source unit with the most behavior units, and the model
+		// keeps full authority over every user and model obligation.
+		unownedCoordinator := []string{}
+		blocked := false
+		for id, obligation := range active {
+			if owned[id] {
+				continue
+			}
+			if obligation.Authority != planning.AuthorityCoordinator {
+				blocked = true
+				break
+			}
+			unownedCoordinator = append(unownedCoordinator, id)
+		}
+		if !blocked && len(unownedCoordinator) > 0 {
+			target := -1
+			for index, unit := range answer.Units {
+				if unit.Role != planning.FileTestSource &&
+					(target < 0 || len(unit.BehaviorUnitIDs) > len(answer.Units[target].BehaviorUnitIDs) ||
+						(len(unit.BehaviorUnitIDs) == len(answer.Units[target].BehaviorUnitIDs) && unit.ID < answer.Units[target].ID)) {
+					target = index
+				}
+			}
+			if target >= 0 {
+				slices.Sort(unownedCoordinator)
+				for _, obligationID := range unownedCoordinator {
+					if !slices.Contains(answer.Units[target].ObligationIDs, obligationID) {
+						answer.Units[target].ObligationIDs = append(answer.Units[target].ObligationIDs, obligationID)
+					}
+					owned[obligationID] = true
+				}
+				slices.Sort(answer.Units[target].ObligationIDs)
+				unitByID[answer.Units[target].ID] = answer.Units[target]
+			}
+		}
+	}
 	if !hasProduction || !hasTest || len(owned) != len(active) {
 		// The counts alone are a dare, not a diagnosis (rung 100 r11 resume:
 		// three identical owned=4 active=5 rejections, cascade abandoned).
