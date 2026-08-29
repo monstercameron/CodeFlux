@@ -728,3 +728,20 @@ func TestRung100DispatchGateAdmitsTheDegeneratePrerequisite(t *testing.T) {
 		}
 	}
 }
+
+// r11 died at stage 60 on three identical "duplicate planning node
+// verification-acceptance-r18" refusals: two verification rounds arrived at
+// the same revision number and the mint had no collision walk -- the exact
+// defect the interface correction mint fixed on the live rung-6 cascade.
+func TestRung100VerificationMintWalksPastCollisions(t *testing.T) {
+	source := readCoordinatorSource(t, "adaptive_planning.go")
+	for _, clause := range []string{
+		`for ordinal := 2; taken[acceptanceID] || taken[propertyID]; ordinal++ {`,
+		`acceptanceID = fmt.Sprintf("verification-acceptance-r%d%s", revision, mintSuffix)`,
+		`candidateEvidence := fmt.Sprintf("coordinator-verification-plan-%s-r%d%s", frontier.ID, revision, mintSuffix)`,
+	} {
+		if !strings.Contains(source, clause) {
+			t.Fatalf("the verification mint lost the collision walk %q", clause)
+		}
+	}
+}

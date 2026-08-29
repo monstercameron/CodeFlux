@@ -2287,7 +2287,24 @@ func applyDeterministicVerificationPhase(frontier planning.Graph) (planning.Grap
 	revision := result.Revision
 	acceptanceID := fmt.Sprintf("verification-acceptance-r%d", revision)
 	propertyID := fmt.Sprintf("verification-properties-r%d", revision)
-	candidateEvidence := fmt.Sprintf("coordinator-verification-plan-%s-r%d", frontier.ID, revision)
+	// FRESH MEANS COLLISION-FREE, exactly as the interface correction mint
+	// learned on the live rung-6 cascade: two verification rounds in one
+	// epoch can arrive at the same revision number, and rung 100 r11 died on
+	// three identical "duplicate planning node verification-acceptance-r18"
+	// refusals at stage 60 with every earlier phase cleared. The ordinal
+	// walks past every identity the frontier already holds; determinism is
+	// preserved because the walk depends only on the frontier's contents.
+	taken := map[string]bool{}
+	for _, node := range result.Nodes {
+		taken[node.ID] = true
+	}
+	mintSuffix := ""
+	for ordinal := 2; taken[acceptanceID] || taken[propertyID]; ordinal++ {
+		mintSuffix = fmt.Sprintf("-c%d", ordinal)
+		acceptanceID = fmt.Sprintf("verification-acceptance-r%d%s", revision, mintSuffix)
+		propertyID = fmt.Sprintf("verification-properties-r%d%s", revision, mintSuffix)
+	}
+	candidateEvidence := fmt.Sprintf("coordinator-verification-plan-%s-r%d%s", frontier.ID, revision, mintSuffix)
 	bindings := []planning.VerificationOracleBinding{}
 	for _, relationID := range oracleRelations {
 		relation := relations[relationID]

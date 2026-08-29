@@ -50,6 +50,30 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-021
+Commit: pending
+Date: 2026-08-28
+Type: The verification mint walks past collisions
+Request-or-TODO: Diagnose the rung 100 r11 audited cold run
+Outcome: r11 -- the forced-architecture route -- went deeper than any rung
+  100 run: revision 10, stage 60, with interface, semantics, architecture
+  and behavior all cleared, then died on three identical "duplicate
+  planning node verification-acceptance-r18" refusals. Two verification
+  rounds in one epoch arrived at the same revision number and the mint had
+  no collision walk -- the exact defect the interface correction mint fixed
+  on the live rung-6 cascade. The acceptance/property IDs and the candidate
+  evidence ID now walk past every identity the frontier already holds
+Affected-behavior: Verification derivation identity minting only;
+  first-round mints are byte-identical to before
+Compatibility-or-migration: None
+Verification: A pin holds the walk and the suffixed evidence ID; rung
+  100/150, family-sweep and acceptance suites pass. Three verification
+  repair tests (mixes requirement-semantic and architecture-conformance
+  obligations) fail at the committed HEAD before this change -- retained
+  fixtures outrun by a newer validator, the TestPIPE151ch class -- and are
+  untouched
+Dev-Log: DL-20260828-058
+
 Change-ID: CL-20260828-020
 Commit: f5564b7
 Date: 2026-08-28

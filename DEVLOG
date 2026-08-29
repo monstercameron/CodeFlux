@@ -21322,3 +21322,49 @@ Known-limitations: The derived architecture's hostile review is a fresh
 Next-safe-step: Rebuild the staged coordinator binary, relaunch rung 100
   planner-only cold as r10, and on compilation render the plan through
   tools/plan_report.py and present it.
+
+Dev-Log: DL-20260828-058
+Date: 2026-08-28
+Status: Complete -- verification mint collision walk; next rung 100 launch
+  awaits operator decision
+Change-ID: CL-20260828-021
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r11 audited cold run (root
+  20260829T025202Z-isolated-rung-100-ru-1420661536); per the operator
+  commitment, no run 12 launches without direction.
+Goal: Remove the last defect r11 exposed on the audited route.
+Assumptions: Cold, Codex-authenticated, planner-only, stage-audit flag SET
+  (forced architecture) -- the historically proven configuration.
+Decisions: r11 cleared interface, semantics, architecture and behavior and
+  reached verification at revision 10, stage 60 -- the deepest rung 100 has
+  gone -- then minted verification-acceptance-r18 while an earlier round's
+  node already held that identity, and the duplicate-node refusal repeated
+  identically three times. The fix is the interface mint's FRESH MEANS
+  COLLISION-FREE ordinal walk applied to the verification derivation:
+  acceptance and property IDs, plus the candidate evidence ID, walk past
+  every identity the frontier already holds; determinism is preserved
+  because the walk depends only on frontier contents, and
+  planningVerificationCandidateIDs already resolves the sealed IDs by
+  strategy rather than by name, so suffixed identities seal unchanged.
+Files-or-schemas: internal/coordinator/adaptive_planning.go (verification
+  mint walk); pin in
+  internal/coordinator/rung150_planner_refinement_test.go. No schema change.
+Validation: TestRung100VerificationMintWalksPastCollisions pins the walk.
+  Rung 100/150, 250-rung family sweep and acceptance suites pass; gofmt
+  clean. Pre-existing reds recorded, all verified red at the committed HEAD
+  before this change: TestVerificationAggregateRepairAtomically...,
+  TestVerificationLeafRepairPreserves...,
+  TestVerificationRepairPromptCandidate... (retained fixtures mixing
+  requirement-semantic and architecture-conformance obligations under a
+  newer validator; the TestPIPE151ch class), untouched.
+Failures-or-discarded-approaches: None; r11 narrowed the defect to one
+  missing walk.
+Known-limitations: r10's lease-breach loop class (model repeatedly writing
+  outside its lease) remains model behavior the breaker caps rather than a
+  host defect; the audited route sidesteps the never-live architecture-skip
+  path whose hardening (CL-013 through CL-020) stays in place for its own
+  track.
+Next-safe-step: On operator direction, relaunch rung 100 on the audited
+  configuration (r12) with this fix staged; on compilation render the plan
+  through tools/plan_report.py and present it. The skip-path track resumes
+  afterward.
