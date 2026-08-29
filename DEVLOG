@@ -21815,7 +21815,7 @@ Dev-Log: DL-20260828-071
 Date: 2026-08-29
 Status: Complete -- wiring recompilation authorized; r16 root resumed
 Change-ID: CL-20260828-033
-Commit: pending
+Commit: 35ca5b0
 Request-or-TODO: Diagnose the rung 100 r16 run (root
   20260829T105044Z-isolated-rung-100-ru-1813600733, 6m34s, cascade
   abandoned on three identical semantics lease refusals).

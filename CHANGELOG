@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-033
-Commit: pending
+Commit: 35ca5b0
 Date: 2026-08-29
 Type: Host-recompiled semantic wiring is not a lease breach
 Request-or-TODO: Diagnose the rung 100 r16 run
