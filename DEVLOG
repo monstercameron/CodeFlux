@@ -21857,3 +21857,41 @@ Known-limitations: Sibling deltas that mix an authorized wiring change
 Next-safe-step: Resume the retained r16 root with the fixed binary
   (resume-as-finisher); render the compiled plan for operator comparison
   against r14.
+
+Dev-Log: DL-20260828-072
+Date: 2026-08-29
+Status: Complete -- repair mints collision-free; r16 root resumed again
+Change-ID: CL-20260828-034
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r16 resume (154s, three identical
+  semantics rejections: duplicate planning node "semantics-program-r9").
+Goal: Make every phase-repair identity mint collision-safe under resume.
+Decisions: CL-20260828-033's wiring authorization worked -- the resumed
+  epoch got past the lease observer and staged real repair turns. The next
+  death was the semantics repair mint computing semantics-program-r9 from
+  frontier.Revision+1 while the retained epoch history already held that
+  node. This is the FRESH MEANS COLLISION-FREE class (CL-20260828-022/-023)
+  and the fix is mechanical: semantics (applySemanticsPhaseRepair),
+  architecture (applyArchitecturePhaseRepair) and behavior (replacedPrior
+  branch) mints now walk planningNodeIDsTaken + collisionFreeNodeID with
+  obligation IDs added to the taken set. Grepped for remaining naked
+  "-r%d" mints: the interface inventory mint has its own walk, the
+  verification mint has the mintSuffix walk, and the two Evidence IDs are
+  not node identities.
+Files-or-schemas: internal/coordinator/adaptive_planning.go; regression
+  TestSemanticsRepairMintsCollisionFreeIdentities in
+  internal/coordinator/rung150_planner_refinement_test.go.
+Validation: The regression retains a colliding invalidated
+  semantics-program-r{N+1} and the repair mints the -c2 identity and
+  validates; rung 100/150, 250-rung family sweep, acceptance,
+  interface-gate, architecture, behavior and execution suites pass;
+  gofmt clean.
+Failures-or-discarded-approaches: None.
+Known-limitations: TestArchitecturePartitionDerivesDeterministicExactEdges
+  ("invalid architecture typing") bisected to 9ba1b7b "Refine planner for
+  complex service cascades" (prior session) -- the third pre-existing red
+  of that commit family, alongside TestPIPE151ch and
+  TestBehaviorUnitsStayInsideArchitectureAndDeriveDependencies. Not
+  touched in this lane.
+Next-safe-step: Resume the retained r16 root with the fixed binary and
+  render the compiled plan against r14.

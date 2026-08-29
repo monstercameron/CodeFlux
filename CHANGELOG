@@ -50,6 +50,28 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-034
+Commit: pending
+Date: 2026-08-29
+Type: Phase repair mints join the collision-free walk
+Request-or-TODO: Diagnose the rung 100 r16 resume
+Outcome: The resumed repair epoch minted "semantics-program-r9" from
+  revision+1 while the retained history already held that identity, so
+  every attempt died on "duplicate planning node" until the cascade was
+  abandoned. The semantics, architecture and behavior repair mints now go
+  through planningNodeIDsTaken/collisionFreeNodeID (obligations included
+  in the taken set), the same walk the interface, verification and
+  execution mints already use
+Affected-behavior: Repair node/obligation identity minting only; the
+  non-colliding names are unchanged
+Compatibility-or-migration: None
+Verification: A regression retains a colliding invalidated node and
+  proves the repair mints past it; rung 100/150, family-sweep and phase
+  suites pass. TestArchitecturePartitionDerivesDeterministicExactEdges
+  is a pre-existing red bisected to 9ba1b7b (prior session), alongside
+  the two known reds from that same commit family
+Dev-Log: DL-20260828-072
+
 Change-ID: CL-20260828-033
 Commit: 35ca5b0
 Date: 2026-08-29

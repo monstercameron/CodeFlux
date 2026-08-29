@@ -822,3 +822,61 @@ func TestRung100InputEvidenceJoinsTheBinderWalk(t *testing.T) {
 		t.Fatalf("bound input evidence is not an exact requirement fragment: %q", bound)
 	}
 }
+
+// Rung 100 r16 resume (2026-08-29): the retained repair-epoch history already
+// held "semantics-program-r9", and applySemanticsPhaseRepair minted the same
+// name from revision+1, so every attempt died on "duplicate planning node"
+// until the cascade was abandoned. The mint joins the FRESH MEANS
+// COLLISION-FREE walk (as do the architecture and behavior repair mints).
+func TestSemanticsRepairMintsCollisionFreeIdentities(t *testing.T) {
+	accepted := acceptedSemanticsFrontierForCollisionTest(t)
+	ghost := planning.Node{ID: fmt.Sprintf("semantics-program-r%d", accepted.Revision+1),
+		Kind: planning.NodeArtifact, Phase: planning.PhaseSemantics, State: planning.NodeInvalidated,
+		Authority: planning.AuthorityModel, Claim: planning.ClaimBehavior,
+		Subject: "stale staged repair attempt", RepositoryRevision: accepted.RepositoryRevision}
+	accepted.Nodes = append(accepted.Nodes, ghost)
+	relation := semanticRelationAnswer{ID: "relation-input-output", Kind: "state-flow",
+		SubjectSourceID: "source-if-inventory-if-cli-output-out-value",
+		SourceIDs:       []string{"source-if-inventory-if-cli-input-in-value"}}
+	repaired, err := applySemanticsPhaseRepair(accepted, semanticsPhaseAnswer{Relations: []semanticRelationAnswer{relation}})
+	if err != nil {
+		t.Fatalf("retained colliding identity killed the repair mint: %v", err)
+	}
+	replacement := repaired.Nodes[len(repaired.Nodes)-1]
+	if replacement.ID == ghost.ID || replacement.State != planning.NodeAccepted {
+		t.Fatalf("repair reused a retained identity: %+v", replacement)
+	}
+}
+
+func acceptedSemanticsFrontierForCollisionTest(t *testing.T) planning.Graph {
+	t.Helper()
+	seed, err := planning.NewSeed(planning.SeedInput{GraphID: "semantic-collision", RepositoryRevision: "repo",
+		RequirementRevision: 1, RequirementBody: "read one integer argument and print it",
+		RequirementSHA256: textSHA("read one integer argument and print it")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := append([]planning.FeatureEvidence(nil), seed.Profile.Features...)
+	for index := range updates {
+		updates[index].State, updates[index].Screened = planning.EvidenceAbsent, true
+		updates[index].Confidence, updates[index].Evidence = 100, "test screening"
+		updates[index].ContentSHA256, updates[index].RuleVersion = textSHA(updates[index].Evidence), "test-v1"
+	}
+	frontier, err := planning.ApplyTrustedScreenings(seed, updates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontier, err = applyInterfacePhaseAnswer(frontier, interfacePhaseAnswer{Interfaces: []interfaceAnswer{{ID: "if-cli", Kind: "cli",
+		Inputs:  []interfaceInputAnswer{{ID: "in-value", Name: "value", Transport: "argv", Position: 0, Cardinality: "required-one", Domain: "integer", MissingPolicy: "unspecified", MalformedPolicy: "unspecified", Evidence: []string{"one integer argument"}}},
+		Outputs: []interfaceOutputAnswer{{ID: "out-value", Channel: "stdout", Domain: "integer", Cardinality: "required-one", Framing: "one value", Condition: "print it", AdditionalOutputPolicy: "rejected", TerminatorPolicy: "unspecified", Evidence: []string{"print it"}}}}}, Evidence: "exact interface"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := applySemanticsPhaseAnswer(frontier, semanticsPhaseAnswer{Relations: []semanticRelationAnswer{{ID: "relation-input-output", Kind: "state-flow",
+		SubjectSourceID: "source-if-inventory-if-cli-output-out-value",
+		SourceIDs:       []string{"source-if-inventory-if-cli-input-in-value"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accepted
+}

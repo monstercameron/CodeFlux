@@ -2642,8 +2642,14 @@ func applyDeterministicBehaviorPhase(frontier planning.Graph) (planning.Graph, e
 		}
 	}
 	if replacedPrior {
-		nodeID = fmt.Sprintf("behavior-program-r%d", result.Revision)
-		outputID = fmt.Sprintf("behavior-obligation-program-r%d", result.Revision)
+		// FRESH MEANS COLLISION-FREE: retained history on a resumed epoch can
+		// already hold this revision's identities.
+		takenBehaviorIDs := planningNodeIDsTaken(result.Nodes)
+		for _, obligation := range result.Obligations {
+			takenBehaviorIDs[obligation.ID] = true
+		}
+		nodeID = collisionFreeNodeID(takenBehaviorIDs, fmt.Sprintf("behavior-program-r%d", result.Revision))
+		outputID = collisionFreeNodeID(takenBehaviorIDs, fmt.Sprintf("behavior-obligation-program-r%d", result.Revision))
 	}
 	for index := range result.Obligations {
 		if superseded[result.Obligations[index].ID] {
@@ -6115,7 +6121,15 @@ func applyArchitecturePhaseRepair(frontier planning.Graph, answer architecturePh
 	if err != nil {
 		return planning.Graph{}, err
 	}
-	newNodeID, newObligationID := fmt.Sprintf("architecture-program-r%d", frontier.Revision+1), fmt.Sprintf("architecture-obligation-program-r%d", frontier.Revision+1)
+	// FRESH MEANS COLLISION-FREE: same exposure as the semantics repair mint
+	// above — a resumed epoch's retained history can already hold this
+	// revision's identities.
+	takenArchitectureIDs := planningNodeIDsTaken(result.Nodes)
+	for _, obligation := range result.Obligations {
+		takenArchitectureIDs[obligation.ID] = true
+	}
+	newNodeID := collisionFreeNodeID(takenArchitectureIDs, fmt.Sprintf("architecture-program-r%d", frontier.Revision+1))
+	newObligationID := collisionFreeNodeID(takenArchitectureIDs, fmt.Sprintf("architecture-obligation-program-r%d", frontier.Revision+1))
 	replacement := planning.Node{ID: newNodeID, Kind: planning.NodeArtifact, Phase: planning.PhaseArchitecture, State: planning.NodeAccepted, Authority: planning.AuthorityModel, Claim: planning.ClaimArchitecture, Subject: "corrected program architecture", RepositoryRevision: frontier.RepositoryRevision, ProducedObligationIDs: []string{newObligationID}, Architecture: &spec}
 	for _, obligation := range frontier.Obligations {
 		if obligation.State == planning.ObligationActive || obligation.ID == oldObligationID {
@@ -6259,8 +6273,15 @@ func applySemanticsPhaseRepair(frontier planning.Graph, answer semanticsPhaseAns
 	if oldNodeID == "" {
 		return planning.Graph{}, errors.New("semantics repair has no accepted semantics source")
 	}
-	newNodeID := fmt.Sprintf("semantics-program-r%d", frontier.Revision+1)
-	newObligationID := fmt.Sprintf("semantics-obligation-program-r%d", frontier.Revision+1)
+	// FRESH MEANS COLLISION-FREE: a resumed repair epoch's retained history
+	// can already hold this revision's minted identities (rung 100 r16's
+	// resume died three identical times on duplicate "semantics-program-r9").
+	takenSemanticsIDs := planningNodeIDsTaken(result.Nodes)
+	for _, obligation := range result.Obligations {
+		takenSemanticsIDs[obligation.ID] = true
+	}
+	newNodeID := collisionFreeNodeID(takenSemanticsIDs, fmt.Sprintf("semantics-program-r%d", frontier.Revision+1))
+	newObligationID := collisionFreeNodeID(takenSemanticsIDs, fmt.Sprintf("semantics-obligation-program-r%d", frontier.Revision+1))
 	for index := range result.Obligations {
 		if result.Obligations[index].ID == oldObligationID {
 			result.Obligations[index].State = planning.ObligationSuperseded
