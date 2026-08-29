@@ -50,6 +50,19 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-051
+Commit: pending
+Date: 2026-08-29
+Type: Operational: adversarial critique #1 of the rung-100 plan
+Request-or-TODO: Campaign step per CL-20260828-047
+Outcome: Critique recorded (thesis 4/10, decomposition-composition
+  5/10, correctness 4/10; 10 findings) and the refinement pass
+  sequenced; see DL-20260828-089
+Affected-behavior: None (record)
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-089
+
 Change-ID: CL-20260828-050
 Commit: 43c0a2b
 Date: 2026-08-29

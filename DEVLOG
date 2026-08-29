@@ -22486,3 +22486,35 @@ Known-limitations: The reviewer may still spend the current epoch's
   remaining rounds on the stale contract until the next binary swap.
 Next-safe-step: When the running resume ends, stage the new binary and
   resume; the L9 contract then excludes the manifest demand.
+
+Dev-Log: DL-20260828-089
+Date: 2026-08-29
+Status: In progress -- critique #1 recorded; refinement pass beginning
+Change-ID: CL-20260828-051
+Commit: pending
+Request-or-TODO: Campaign step (DL-20260828-085): adversarial critique
+  of the first compiled rung-100 plan.
+Goal: Record the critique verbatim-in-substance and sequence the
+  refinement work.
+Decisions: The rung 100 r18 plan compiled at revision 50 (7 surfaces,
+  30 relations, 15 components, 15 behavior units, 8 execution units,
+  full source bindings; 69 planning calls, 2.83M input / 170K output
+  tokens). The hostile subagent scored it thesis 4/10,
+  decomposition-composition 5/10, correctness 4/10 -- far under the
+  9/10 gate, with ten findings (P0 x3, P1 x4, P2 x3) retained at
+  .artifacts/tmp/rung100-critique-1.txt. Sequencing: mechanical host
+  bugs first (P1-5 output attribution, P2-8 obligation wiring, P2-9
+  vacuous choices, P2-10 renderer encoding), then contract-level
+  robustness (P0-1 import/purity mechanical obligations, P0-3
+  associativity pinning, P1-6 choice-derived positive-path tests, P1-4
+  typed intermediate identities, P1-7 preservation assertions), then
+  P0-2 (semantic-analysis stages must enumerate their rejection
+  domain). Each class lands as planner contract/validator work with a
+  regression, so the fix holds for every rung, not this plan.
+Files-or-schemas: .artifacts/tmp/rung100-critique-1.txt (retained).
+Validation: n/a (record).
+Failures-or-discarded-approaches: None yet.
+Known-limitations: Scores gate the campaign loop; rung 100 will be
+  re-planned and re-critiqued after the refinement pass.
+Next-safe-step: Fix P1-5 (unit contract output attribution) with a
+  regression, then walk the sequenced list.
