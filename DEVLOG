@@ -23081,3 +23081,40 @@ Failures-or-discarded-approaches: Hand-compacting the retained root's
 Known-limitations: r21's committed frontier still accretes shells
   (small); node-count ceiling remains the backstop.
 Next-safe-step: r21 cold; on compilation, critique #2 and scoring.
+
+Dev-Log: DL-20260828-108
+Date: 2026-08-29
+Status: Paused -- Codex quota exhausted; resume at reset or on credits
+Change-ID: CL-20260828-070
+Commit: pending
+Request-or-TODO: Operator goal campaign (DL-20260828-085), paused by
+  the provider.
+Goal: Record the pause point so any session can resume exactly here.
+Decisions: The campaign's day: 39 ledgered fixes (CL-032..069) off
+  rung-100 iterations r15-r21 -- evidence binding, repair-mint
+  collisions, the typed-dataflow architecture stack (quotient authority
+  shared by derivation, validators, behavior projection and port
+  compilation), the replay identity/derivation doctrine, epoch
+  compaction with uniform history shells, the closed stdin grammar
+  lattice, rejection-class enumeration routed to choice leaves with
+  field-scoped identity, and the prohibition-boundary connectivity
+  exemption. Plan-1 iteration 1 compiled and scored (4-5/10, critique
+  #1); both refinement batches landed. Iteration 2 (r21 cold) was
+  mid-semantics and CLEAN when the quota ended it: no host defect is
+  pending for the first time all day.
+  RESUME PLAYBOOK: (1) resume the r21 root
+  20260829T180757Z-isolated-rung-100-ru-1489318875 with the standard
+  recipe once Codex credits exist (or switch
+  CODEFLUX_MODEL_TRANSPORT if an API-key transport is authorized);
+  (2) on compilation, render via tools/plan_report.py and run
+  adversarial critique #2 with scoring
+  (scratchpad/adversarial-critique-rubric.md); (3) cycle to rung 200,
+  then rung 250 (DL-20260828-085 selection); (4) final gate:
+  pre-registered rungs 11, 15, 18, 88, 106, 155, 168, 169, 241, 246
+  (seed 20260829, DL-20260828-096).
+Files-or-schemas: None.
+Validation: n/a.
+Failures-or-discarded-approaches: None (external blocker).
+Known-limitations: Quota resets Sep 3rd 12:29 PM; purchase at
+  chatgpt.com/codex/settings/usage unblocks sooner.
+Next-safe-step: The resume playbook above, step 1.

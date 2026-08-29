@@ -50,6 +50,23 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-070
+Commit: pending
+Date: 2026-08-29
+Type: Operational: campaign paused on Codex quota exhaustion
+Request-or-TODO: rung 100 r21 died at the provider boundary
+Outcome: r21 was healthy (revision 9, semantics repair epoch, every
+  refined contract path clear at nine minutes) when the Codex CLI
+  returned "You've hit your usage limit ... try again at Sep 3rd, 2026
+  12:29 PM". All codex-exec planner work is blocked until credits are
+  purchased or the window resets; the r21 root is retained and
+  resumable with no host defect pending. Campaign state at pause is
+  recorded in DL-20260828-108
+Affected-behavior: None (no code change)
+Compatibility-or-migration: None
+Verification: n/a
+Dev-Log: DL-20260828-108
+
 Change-ID: CL-20260828-069
 Commit: faed4ed
 Date: 2026-08-29
