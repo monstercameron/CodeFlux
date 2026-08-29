@@ -22111,7 +22111,7 @@ Dev-Log: DL-20260828-078
 Date: 2026-08-29
 Status: Complete -- quotient edges follow typed dataflow; r17 resumed
 Change-ID: CL-20260828-040
-Commit: pending
+Commit: 9db3fb2
 Request-or-TODO: Diagnose the rung 100 r17 cold run (8m10s, architecture
   rejected 7x cycling connectivity / over-compression / co-location).
 Goal: Make the per-surface pipeline partition derivable end to end.

@@ -51,7 +51,7 @@ Dev-Log:
 Entries
 -------
 Change-ID: CL-20260828-040
-Commit: pending
+Commit: 9db3fb2
 Date: 2026-08-29
 Type: Typed source citations become the quotient's dataflow edges
 Request-or-TODO: Diagnose the rung 100 r17 cold run
