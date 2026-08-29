@@ -634,6 +634,38 @@ func applyModelExecutionPhase(frontier planning.Graph, answer executionPhaseAnsw
 	result.Dispositions = append([]planning.Disposition(nil), frontier.Dispositions...)
 	result.InterfaceResolutions = append([]planning.InterfaceChoiceResolution(nil), frontier.InterfaceResolutions...)
 	if repair {
+		// A repair delta is edited against the accepted decomposition, and
+		// the model reliably omits the bookkeeping it is not changing: r13's
+		// resume #6 burned its window on "owned=0 active=5" because every
+		// repair answer left obligation_ids empty and this apply rebuilt from
+		// the answer alone, losing the base's assignments. The semantics
+		// repair contract already promises omission-is-preservation; the
+		// execution repair inherits by the same doctrine -- a unit matching
+		// an accepted base unit by ID or path keeps the base's obligations
+		// and behavior bindings when the repair leaves them empty. A repair
+		// that explicitly reassigns still wins.
+		baseObligations := map[string][]string{}
+		baseBehavior := map[string][]string{}
+		for _, node := range result.Nodes {
+			if node.Phase != planning.PhaseExecution || node.State != planning.NodeAccepted || node.Execution == nil {
+				continue
+			}
+			for _, key := range []string{node.Execution.ID, strings.ToLower(node.Execution.Path)} {
+				baseObligations[key] = append([]string(nil), node.Execution.VerifiedObligationIDs...)
+				baseBehavior[key] = append([]string(nil), node.Execution.BehaviorUnitIDs...)
+			}
+		}
+		for index := range answer.Units {
+			unit := &answer.Units[index]
+			for _, key := range []string{unit.ID, strings.ToLower(strings.TrimSpace(unit.Path))} {
+				if len(unit.ObligationIDs) == 0 && len(baseObligations[key]) > 0 {
+					unit.ObligationIDs = append([]string(nil), baseObligations[key]...)
+				}
+				if len(unit.BehaviorUnitIDs) == 0 && len(baseBehavior[key]) > 0 {
+					unit.BehaviorUnitIDs = append([]string(nil), baseBehavior[key]...)
+				}
+			}
+		}
 		for index := range result.Nodes {
 			if result.Nodes[index].Phase == planning.PhaseExecution && result.Nodes[index].State == planning.NodeAccepted {
 				result.Nodes[index].State = planning.NodeInvalidated

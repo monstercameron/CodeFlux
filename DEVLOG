@@ -21657,3 +21657,37 @@ Known-limitations: Epoch-candidate compaction is the real fix and remains
 Next-safe-step: Rebuild the staged binary and resume the r13 root a fifth
   time; on compilation render the plan through tools/plan_report.py and
   present it.
+
+Dev-Log: DL-20260828-067
+Date: 2026-08-29
+Status: Complete -- execution repairs inherit by omission; r13 root resume
+  #7 authorized
+Change-ID: CL-20260828-030
+Commit: pending
+Request-or-TODO: Diagnose r13-root resume #6 (1527s; repeated owned=0
+  ownership rejections on repair turns).
+Goal: Stop execution repair rounds from losing the base decomposition's
+  bookkeeping.
+Assumptions: Resume-as-finisher; the epoch's repair projection tells the
+  model unedited fields are preserved, and the model behaves accordingly.
+Decisions: The repair apply invalidated the accepted execution nodes and
+  rebuilt purely from the answer, so answers that omitted obligation_ids --
+  which the model does reliably, exactly as the semantics contract
+  encourages -- owned zero obligations and every round died on the
+  ownership gate. applyModelExecutionPhase's repair branch now snapshots
+  the accepted base units' VerifiedObligationIDs and BehaviorUnitIDs by
+  unit ID and path, and fills them into repair units that left those lists
+  empty; explicit reassignment wins, and the coordinator completion plus
+  named diagnostics stay downstream unchanged.
+Files-or-schemas: internal/coordinator/adaptive_planning_execution.go
+  (repair inheritance). No schema change.
+Validation: Rung 100/150, 250-rung family sweep, execution, acceptance and
+  full planning suites pass; gofmt clean.
+Failures-or-discarded-approaches: None; the semantics contract named the
+  doctrine years of turns ago and execution simply never implemented it.
+Known-limitations: Inheritance keys on unit ID and lowercase path; a repair
+  that renames a unit AND its path starts clean, which is the honest
+  reading of a full replacement.
+Next-safe-step: Rebuild the staged binary and resume the r13 root a seventh
+  time with the 60m wall clock; on compilation render the plan through
+  tools/plan_report.py and present it.

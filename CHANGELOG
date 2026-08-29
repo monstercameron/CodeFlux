@@ -50,6 +50,25 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-030
+Commit: pending
+Date: 2026-08-29
+Type: Execution repairs inherit omitted bookkeeping from their base
+Request-or-TODO: Diagnose r13-root resume #6
+Outcome: Resume #6 burned its window on repeated "owned=0 active=5": every
+  execution repair answer left obligation_ids empty and the repair apply
+  rebuilt from the answer alone, losing the accepted base's assignments.
+  The semantics repair contract already promises omission-is-preservation;
+  execution repair now inherits by the same doctrine -- a unit matching an
+  accepted base unit by ID or path keeps the base's obligations and
+  behavior bindings when the repair leaves them empty, and an explicit
+  reassignment still wins
+Affected-behavior: Execution repair application only
+Compatibility-or-migration: None
+Verification: Rung 100/150, family-sweep, execution, acceptance and full
+  planning suites pass
+Dev-Log: DL-20260828-067
+
 Change-ID: CL-20260828-029
 Commit: 668d0f0
 Date: 2026-08-29
