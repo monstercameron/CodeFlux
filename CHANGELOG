@@ -50,6 +50,25 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-057
+Commit: pending
+Date: 2026-08-29
+Type: Replayed findings keep their first-recorded surface routing
+Request-or-TODO: Diagnose the rung 100 r19b resume collision
+Outcome: The enriched replay error named it exactly:
+  missing-required-library-interfaces recorded 10 write surfaces at its
+  first batch persist and re-derived 7 on a mid-epoch replan after
+  interface repairs moved the frontier. Identity verification stays
+  strict (all evidence hashes, review and finding bindings); surface
+  ROUTING is re-derived from the live frontier by construction, so on
+  divergence the caller now adopts the stored binding -- the one the
+  epoch's groups were actually scheduled against -- instead of refusing
+  the whole batch. The enriched error text from the diagnosis is kept
+Affected-behavior: Canonical finding replay only
+Compatibility-or-migration: None
+Verification: Storage and coordinator canonical/rung suites pass
+Dev-Log: DL-20260828-095
+
 Change-ID: CL-20260828-056
 Commit: bafdac7
 Date: 2026-08-29

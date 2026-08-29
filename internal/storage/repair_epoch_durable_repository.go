@@ -422,8 +422,17 @@ func (repositories *Repositories) RecordOrLoadCanonicalFindings(ctx context.Cont
 				storedID, _ := domain.ParseFindingID(durableID)
 				finding.ID = storedID
 				finding.AffectedSurfaces = nil
-				if err := verifyCanonicalFindingReplay(ctx, tx, projectID, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID, finding, raw.SurfaceIDs); err != nil {
-					return err
+				replayErr := verifyCanonicalFindingReplay(ctx, tx, projectID, raw.SourcePhaseReviewID, raw.SourceReviewerFindingID, finding, raw.SurfaceIDs)
+				if errors.Is(replayErr, errCanonicalFindingRoutingDiverged) {
+					stored, loadErr := loadCanonicalFindingSurfaceIDs(ctx, tx, finding.ID)
+					if loadErr != nil {
+						return loadErr
+					}
+					raw.SurfaceIDs = stored
+					replayErr = nil
+				}
+				if replayErr != nil {
+					return replayErr
 				}
 				result = append(result, CanonicalFinding{SourcePhaseReviewID: raw.SourcePhaseReviewID, SourceReviewerFindingID: raw.SourceReviewerFindingID, Finding: finding, SurfaceIDs: append([]domain.CanonicalSurfaceID(nil), raw.SurfaceIDs...)})
 				continue
@@ -506,18 +515,30 @@ func verifyCanonicalFindingReplay(ctx context.Context, tx *Transaction, projectI
 			return fmt.Errorf("canonical finding changed authority: %w", ErrConflict)
 		}
 	}
+	// Surface ROUTING is re-derived from the live frontier on every replan,
+	// and a mid-epoch replan legitimately sees a moved frontier (rung 100
+	// r19b: missing-required-library-interfaces recorded 10 write surfaces at
+	// its first batch and re-derived 7 after interface repairs landed). The
+	// stored binding is what the epoch's groups were scheduled against, so it
+	// wins: the identity fields above stay strict, and the divergence is
+	// surfaced as errCanonicalFindingRoutingDiverged for the caller to adopt
+	// the stored routing rather than refuse the batch.
 	_ = tx.sql.QueryRowContext(ctx, `SELECT count(*) FROM repair_canonical_finding_surfaces WHERE finding_id=?`, want.ID).Scan(&count)
 	if count != len(surfaces) {
-		return fmt.Errorf("canonical finding changed surfaces: %w", ErrConflict)
+		return errCanonicalFindingRoutingDiverged
 	}
 	for ordinal, id := range surfaces {
 		var stored string
 		if err := tx.sql.QueryRowContext(ctx, `SELECT surface_id FROM repair_canonical_finding_surfaces WHERE finding_id=? AND ordinal=?`, want.ID, ordinal).Scan(&stored); err != nil || stored != id.String() {
-			return fmt.Errorf("canonical finding changed surface: %w", ErrConflict)
+			return errCanonicalFindingRoutingDiverged
 		}
 	}
 	return nil
 }
+
+// errCanonicalFindingRoutingDiverged marks a replayed canonical finding whose
+// identity matched while its re-derived surface routing did not.
+var errCanonicalFindingRoutingDiverged = errors.New("canonical finding surface routing diverged")
 
 func nullableHash(v sql.NullString) string {
 	if v.Valid {
@@ -3492,3 +3513,27 @@ func (repositories *Repositories) PromoteCanonicalRepairEpoch(ctx context.Contex
 // reported rather than silently truncated, because a partial recovery that
 // looked complete would leave attempts running that nothing would reconcile.
 const maximumAbandonedAttemptRows = 1_000
+
+func loadCanonicalFindingSurfaceIDs(ctx context.Context, tx *Transaction, findingID domain.FindingID) ([]domain.CanonicalSurfaceID, error) {
+	rows, err := tx.sql.QueryContext(ctx, `SELECT surface_id FROM repair_canonical_finding_surfaces WHERE finding_id=? ORDER BY ordinal`, findingID)
+	if err != nil {
+		return nil, classify("load canonical finding surfaces", err)
+	}
+	defer func() { _ = rows.Close() }()
+	result := []domain.CanonicalSurfaceID{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, classify("load canonical finding surfaces", err)
+		}
+		id, parseErr := domain.ParseCanonicalSurfaceID(raw)
+		if parseErr != nil {
+			return nil, fmt.Errorf("load canonical finding surfaces: %w", ErrCorrupt)
+		}
+		result = append(result, id)
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("load canonical finding surfaces: %w", ErrNotFound)
+	}
+	return result, nil
+}

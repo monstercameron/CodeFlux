@@ -22691,3 +22691,34 @@ Known-limitations: A finding whose work has no write surfaces would
   still refuse bare (len(SurfaceIDs)==0); not observed, left strict.
 Next-safe-step: Resume the r19b root; the open epoch replans its batch
   deduped and the cascade continues.
+
+Dev-Log: DL-20260828-095
+Date: 2026-08-29
+Status: Complete -- routing replay is first-write-wins; r19b resumed
+Change-ID: CL-20260828-057
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r19b resume (172s: "canonical
+  finding changed surfaces: database write conflict").
+Goal: Let a mid-epoch replan of a still-blocked review survive frontier
+  movement.
+Decisions: The CL-20260828-056 annotations paid immediately: one more
+  resume named the review, the finding, and the exact divergence
+  (stored=10, incoming=7). A finding's identity is its evidence hashes;
+  its surface routing is a projection of the live frontier and moves
+  when repairs land mid-epoch. verifyCanonicalFindingReplay now returns
+  a typed routing-divergence sentinel for the surface section only, and
+  recordOrLoadCanonicalFindingsTx adopts the stored surface ids (the
+  binding the epoch's groups were scheduled against). Text drift and
+  binding drift still fail closed.
+Files-or-schemas: internal/storage/repair_epoch_durable_repository.go.
+Validation: Storage repair-epoch/canonical suites and coordinator
+  canonical/rung slices green; gofmt clean.
+Failures-or-discarded-approaches: Desk-deriving the divergence source
+  (three hypotheses -- surface mint nondeterminism, set ordering,
+  dedupe interaction) before the enriched error settled it in one
+  resume.
+Known-limitations: Adopted routing can lag the live frontier within an
+  epoch; the fresh L9 after promotion re-reviews against the real
+  frontier, which bounds the drift to one epoch.
+Next-safe-step: Resume the r19b root; the replayed batch adopts stored
+  routing and the cascade continues.
