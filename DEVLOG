@@ -21810,3 +21810,50 @@ Known-limitations: The truncate-to-prefix binding loses the divergent tail
 Next-safe-step: Rebuild the staged binary, launch rung 100 fresh audited
   r16 under the decomposition invariants, and render the plan for
   comparison against the reviewed r14 plan.
+
+Dev-Log: DL-20260828-071
+Date: 2026-08-29
+Status: Complete -- wiring recompilation authorized; r16 root resumed
+Change-ID: CL-20260828-033
+Commit: pending
+Request-or-TODO: Diagnose the rung 100 r16 run (root
+  20260829T105044Z-isolated-rung-100-ru-1813600733, 6m34s, cascade
+  abandoned on three identical semantics lease refusals).
+Goal: Stop charging the host's own invariant recompilation to the model.
+Decisions: The good news first: r16 validates CL-20260828-031/-032 -- the
+  binder held (interface accepted through two repair groups), and the
+  accepted semantics is the decomposed per-stage graph the invariants
+  demanded (per-stage state-flow, constraints, output-bindings). The death
+  was new: the leased group scheduled exactly relation-command-pipeline,
+  the model's patch touched exactly that relation, and the typed delta was
+  clean. But applySemanticsPhaseRepair reruns compileSemanticHostInvariants
+  over the WHOLE merged relation set, and its state-flow wiring pass
+  appends any constraint whose sources intersect -- so widening the
+  pipeline constraint to span the twelve stage inputs/outputs
+  deterministically rewrote relation-lexer/parser/checker/optimiser/
+  codegen/vm-value's RelationIDs. observePlanningRepairScope saw six
+  changed unscheduled artifacts and refused; the model, told only "change
+  nothing but the leased artifact", could never comply, because it had
+  complied already. Same doctrine class as assert-relation-* and
+  boundary-semantic-*: a write the model cannot author is host envelope.
+  hostRecompiledSemanticWiringIDs authorizes a relation present in both
+  graphs whose kind, subject, sources, operators and provenance are
+  untouched and whose dependency-list delta members are all scheduled,
+  scheduled-added, or relation-supported-operators.
+Files-or-schemas: internal/coordinator/transactional_planning_scope.go;
+  regression in
+  internal/coordinator/transactional_planning_scope_test.go.
+Validation: TestObservePlanningRepairScopeAdmitsHostRecompiledWiringOnly
+  admits the r16 shape and fails closed on an unscheduled member and on a
+  sibling source edit; observer, lease-breach, rung 100/150, 250-rung
+  family sweep and PIPE-174 suites pass; gofmt clean.
+Failures-or-discarded-approaches: Considered restricting the invariant
+  recompilation to touched relations instead; rejected -- host-canonical
+  wiring must stay globally consistent, so the authorization belongs in
+  the observer, not the compiler.
+Known-limitations: Sibling deltas that mix an authorized wiring change
+  with a genuine unauthorized edit fail closed as a unit, which is the
+  correct direction of error.
+Next-safe-step: Resume the retained r16 root with the fixed binary
+  (resume-as-finisher); render the compiled plan for operator comparison
+  against r14.

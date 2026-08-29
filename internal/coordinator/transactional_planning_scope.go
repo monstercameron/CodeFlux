@@ -369,6 +369,21 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 	// subject OriginalID is scheduled is admitted. Existing relation edits still
 	// require their own scheduled IDs, so this cannot be used to rewrite GOOD.
 	allowedAddedRelations := scheduledAddedSemanticRelationIDs(before, after, allowed)
+	// compileSemanticHostInvariants wires every state-flow and output-binding
+	// to the constraint relations its typed sources intersect, and it runs over
+	// the WHOLE merged relation set on every repair. Widening one leased
+	// constraint's member list therefore rewrites sibling relations'
+	// RelationIDs deterministically: rung 100's 2026-08-29 r16 run repaired
+	// missing-pipeline-state-conservation with twelve add-source-id operations
+	// on the exactly leased relation-command-pipeline, and the host's own
+	// wiring pass then appended that constraint into every per-stage
+	// state-flow's dependency list, which the observer charged to the model
+	// three times until the cascade died. Those edges carry no model authority:
+	// a change is admitted only when the relation's own content (kind, subject,
+	// sources, operators, provenance) is untouched and every dependency-list
+	// delta member is itself a scheduled or scheduled-added relation. A scalar
+	// edit or an unscheduled dependency member still fails closed.
+	hostWiringRelations := hostRecompiledSemanticWiringIDs(before, after, allowed, allowedAddedRelations)
 	executionRepairArtifacts := scheduledExecutionRepairArtifactIDs(before, after, allowed)
 	// Evidence records are content-addressed at the owning interface because the
 	// planning schema requires that scope, while their actual consumers are
@@ -498,7 +513,7 @@ func observePlanningRepairScope(before, after planning.Graph, scheduled []repair
 		// component necessarily regenerates these records, so they belong to the
 		// host transaction envelope just like relation assertions.
 		hostDerivedArchitectureBoundary := strings.HasPrefix(baseID, "boundary-semantic-")
-		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || allowedAcceptance[baseID] || executionRepairArtifacts[baseID] || hostDerivedRelationAssertion || hostDerivedArchitectureBoundary || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
+		if global || allowed[id] || allowed[baseID] || allowedAddedRelations[baseID] || hostWiringRelations[baseID] || allowedRequirementAssertions[baseID] || allowedEvidence[baseID] || allowedAcceptance[baseID] || executionRepairArtifacts[baseID] || hostDerivedRelationAssertion || hostDerivedArchitectureBoundary || (scopeID != "" && allowed[scopeID]) || removedChildEnvelopes[id] || addedScopedChildEnvelopes[id] || scheduledChildEnvelopes[id] {
 			continue
 		}
 		parent := newIndex.parent[id]
@@ -626,6 +641,55 @@ func scheduledExecutionRepairArtifactIDs(before, after planning.Graph, allowed m
 				result[node.ID] = true
 				result[node.Execution.ID] = true
 			}
+		}
+	}
+	return result
+}
+
+// hostRecompiledSemanticWiringIDs authorizes semantic relations whose only
+// change is a dependency-list delta the host's invariant compiler derived from
+// a scheduled relation edit. See the call site for the rung 100 r16 account.
+func hostRecompiledSemanticWiringIDs(before, after planning.Graph, allowed, addedRelations map[string]bool) map[string]bool {
+	collect := func(graph planning.Graph) map[string]planning.SemanticRelation {
+		relations := map[string]planning.SemanticRelation{}
+		for _, node := range graph.Nodes {
+			if node.Semantics == nil || node.State != planning.NodeAccepted {
+				continue
+			}
+			for _, relation := range node.Semantics.Relations {
+				relations[relation.ID] = relation
+			}
+		}
+		return relations
+	}
+	oldRelations, newRelations := collect(before), collect(after)
+	memberAuthorized := func(id string) bool {
+		return allowed[id] || addedRelations[id] || id == "relation-supported-operators"
+	}
+	result := map[string]bool{}
+	for id, updated := range newRelations {
+		previous, exists := oldRelations[id]
+		if !exists || allowed[id] {
+			continue
+		}
+		if previous.Kind != updated.Kind || previous.SubjectSourceID != updated.SubjectSourceID ||
+			!slices.Equal(previous.SourceIDs, updated.SourceIDs) || !slices.Equal(previous.Operators, updated.Operators) ||
+			previous.Provenance != updated.Provenance || slices.Equal(previous.RelationIDs, updated.RelationIDs) {
+			continue
+		}
+		authorized := true
+		for _, member := range updated.RelationIDs {
+			if !slices.Contains(previous.RelationIDs, member) && !memberAuthorized(member) {
+				authorized = false
+			}
+		}
+		for _, member := range previous.RelationIDs {
+			if !slices.Contains(updated.RelationIDs, member) && !memberAuthorized(member) {
+				authorized = false
+			}
+		}
+		if authorized {
+			result[id] = true
 		}
 	}
 	return result

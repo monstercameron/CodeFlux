@@ -50,6 +50,29 @@ Dev-Log:
 
 Entries
 -------
+Change-ID: CL-20260828-033
+Commit: pending
+Date: 2026-08-29
+Type: Host-recompiled semantic wiring is not a lease breach
+Request-or-TODO: Diagnose the rung 100 r16 run
+Outcome: r16 carried the decomposed per-stage semantics all the way to the
+  repair epoch, where the model fixed missing-pipeline-state-conservation
+  with twelve add-source-id operations on the exactly leased
+  relation-command-pipeline -- and compileSemanticHostInvariants, which
+  reruns over the whole merged relation set, then wired the widened
+  constraint into every per-stage state-flow's dependency list. The scope
+  observer charged those host-compiled edges to the model and the cascade
+  died on three identical lease refusals. The observer now authorizes a
+  sibling relation whose only change is a dependency-list delta made of
+  scheduled (or scheduled-added, or host-canonical operator) relations;
+  scalar, subject, source, operator and provenance edits still fail closed
+Affected-behavior: Repair scope observation only
+Compatibility-or-migration: None
+Verification: A regression admits the wiring while refusing an unscheduled
+  dependency member and a source edit on the sibling; observer, lease,
+  rung 100/150, family-sweep and PIPE-174 suites pass
+Dev-Log: DL-20260828-071
+
 Change-ID: CL-20260828-032
 Commit: 54538f1
 Date: 2026-08-29

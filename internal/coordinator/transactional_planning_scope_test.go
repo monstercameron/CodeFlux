@@ -935,3 +935,48 @@ func TestPIPE174p_ARemovalOfAnEnvelopeParentedChildIsObservable(t *testing.T) {
 		t.Fatalf("the removed artifact must appear in the observed scope, got %v", observed.ChangedIDs)
 	}
 }
+
+// Rung 100 r16 (2026-08-29): the model repaired the exactly leased
+// relation-command-pipeline with add-source-id operations, and
+// compileSemanticHostInvariants then rewired every per-stage state-flow's
+// dependency list to the widened constraint. The observer charged those
+// host-compiled edges to the model and the cascade died on three identical
+// lease refusals. A dependency-list delta whose members are all scheduled
+// relations is host-derived; any content edit on the sibling still fails.
+func TestObservePlanningRepairScopeAdmitsHostRecompiledWiringOnly(t *testing.T) {
+	base := planning.Graph{ID: "graph", Nodes: []planning.Node{
+		{ID: "semantics-program", State: planning.NodeAccepted, Phase: planning.PhaseSemantics, Semantics: &planning.ProgramSemanticsSpecification{Relations: []planning.SemanticRelation{
+			{ID: "relation-command-pipeline", Kind: "constraint", SubjectSourceID: "source-deferred-pipeline", SourceIDs: []string{"source-in-command"}},
+			{ID: "relation-parser-value", Kind: "state-flow", SubjectSourceID: "source-value-parser", SourceIDs: []string{"source-in-parser-tokens"}, RelationIDs: []string{"relation-parser-order"}},
+		}}},
+	}}
+	repaired := func(mutate func(relations []planning.SemanticRelation)) planning.Graph {
+		after := base
+		after.Nodes = append([]planning.Node(nil), base.Nodes...)
+		after.Nodes[0].State = planning.NodeInvalidated
+		relations := []planning.SemanticRelation{
+			{ID: "relation-command-pipeline", Kind: "constraint", SubjectSourceID: "source-deferred-pipeline", SourceIDs: []string{"source-in-command", "source-in-parser-tokens"}},
+			{ID: "relation-parser-value", Kind: "state-flow", SubjectSourceID: "source-value-parser", SourceIDs: []string{"source-in-parser-tokens"}, RelationIDs: []string{"relation-parser-order", "relation-command-pipeline"}},
+		}
+		mutate(relations)
+		after.Nodes = append(after.Nodes, planning.Node{ID: "semantics-program-r2", State: planning.NodeAccepted, Phase: planning.PhaseSemantics,
+			Semantics: &planning.ProgramSemanticsSpecification{Relations: relations}})
+		return after
+	}
+	lease := []repair.Surface{{Kind: repair.SurfaceDependency, Name: "relation-command-pipeline"}}
+	if _, err := observePlanningRepairScope(base, repaired(func([]planning.SemanticRelation) {}), lease); err != nil {
+		t.Fatalf("host-recompiled wiring toward the leased relation was charged to the model: %v", err)
+	}
+	_, err := observePlanningRepairScope(base, repaired(func(relations []planning.SemanticRelation) {
+		relations[1].RelationIDs = append(relations[1].RelationIDs, "relation-parser-purity")
+	}), lease)
+	if !errors.Is(err, errPlanningRepairUnscheduledArtifact) {
+		t.Fatalf("an unscheduled dependency member must fail closed, got %v", err)
+	}
+	_, err = observePlanningRepairScope(base, repaired(func(relations []planning.SemanticRelation) {
+		relations[1].SourceIDs = []string{"source-in-parser-tokens", "source-in-command"}
+	}), lease)
+	if !errors.Is(err, errPlanningRepairUnscheduledArtifact) {
+		t.Fatalf("a source edit on the unscheduled sibling must fail closed, got %v", err)
+	}
+}
