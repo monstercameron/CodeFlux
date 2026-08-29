@@ -22894,7 +22894,7 @@ Dev-Log: DL-20260828-102
 Date: 2026-08-29
 Status: Complete -- enumeration routed to choices; r19b resumed
 Change-ID: CL-20260828-064
-Commit: pending
+Commit: 6f2354f
 Request-or-TODO: r19b resume (801s -- longest yet, frontier 8 -> 12
   with interface epochs promoting; died on three identical
   evidence-exactness rejections).
